@@ -65,8 +65,8 @@ type EmitCtx
     as DebugInfo ptr         dbg
     as boolean               asan, optSize, optimizing, profile '' -fsanitize; '-Os'; -O1+; -profile (llvmprofile)
     as int32                  dbgLine
-    '' WHICH HALF OF AN M_ALLOCA TO WRITE -- see EmitBlock's split: 0 both, 1 the 'alloca'
-    '' line alone (hoisted to the top of the entry block), 2 everything but that line.
+    '' WHICH HALF OF AN M_ALLOCA TO WRITE -- see EmitBlock's entry block: 0 both, 1 the
+    '' 'alloca' line alone (hoisted to the top of the entry block), 2 everything but that line.
     as int32                  allocaPart
 end type
 
@@ -947,10 +947,13 @@ end sub
 '' 2026-10-07 (speed audit): flat from 25 to ~3,000 lines a piece, 0.61 s at 10,000.
 '' Any optimisation level merges the pieces back.
 ''
-'' THE ENTRY BLOCK'S ALLOCAS STAY IN THE ENTRY BLOCK: only an alloca there is a static
-'' stack slot, so a split entry block writes every 'alloca' line first and each one's
-'' debug declaration where it always was. A block below the threshold -- every block of
-'' every ordinary procedure -- is written exactly as before.
+'' THE ENTRY BLOCK'S ALLOCAS GO FIRST, every 'alloca' line straight after the label and each
+'' one's debug declaration where it always was. Only an alloca in the entry block is a static
+'' stack slot, and passes split that block: a split entry block (above) would put the later
+'' allocas in its pieces, and so does ASan, which instruments the loads and stores first --
+'' a local declared after any checked access (-elocation's tko_ErrorNameSlots stores, or a
+'' plain '*p') became a dynamic alloca, off ASan's fake stack, and stack-use-after-return
+'' went unreported (tests/codegen/asan-uar-exx-run.test).
 #include once "codegen/llvmaggcopy.tiko"   '' MarkAggCopies_, EmitAggShadows_, EmitAggCopy_
 
 const SPLIT_INSTS_ = 1000
@@ -961,7 +964,7 @@ private sub EmitBlock _
     e.outp += BlockName( bi ) & ":" & chr( 10 )
     if bi = 0 then e.outp += iif( e.profile, McountEntry( e.tgt->layout.arch = Tko.ARCH_ARM64, iif( e.dbg <> nullptr, DbgLocSuffix( *e.dbg, e.dbgLine ), "" ) ), "" ) : EmitAggShadows_( e )
     dim as boolean split = (b.insts.Count > SPLIT_INSTS_)
-    if split andalso (bi = 0) then
+    if bi = 0 then
         e.allocaPart = 1
         for i as int32 = 0 to b.insts.Count - 1
             if cast( MirOp, b.insts[i].op ) = M_ALLOCA then EmitInst( e, b.insts[i] )

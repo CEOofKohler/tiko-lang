@@ -1,0 +1,12 @@
+'' RUN: -fsanitize=address -g -exx still reports stack-use-after-return. -elocation's procedure-name
+'' stores open every procedure with checked accesses; a local's alloca written after them ended up
+'' outside the entry block once ASan split it, off the fake stack, and the report was lost.
+'' TEST: cli
+'' HOSTS: windows
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ARGS: -g -exx -fsanitize=address --no-module-cache -target windows-x86_64 tests/codegen/src/asan-uar.tiko -o tests/codegen/asanuarexx.exe
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/asanuarexx.exe
+'' EXPECT-RUN-EXIT: 1
+'' EXPECT-RUN-OUT: ERROR: AddressSanitizer: stack-use-after-return
+'' EXPECT-RUN-OUT: asan-uar.tiko:6
