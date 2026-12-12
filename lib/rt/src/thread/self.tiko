@@ -10,27 +10,13 @@
 '' special case. The context's own destructor stays NULL, which is why nothing
 '' tries to free the FBTHREAD separately.
 ''
-'' fb_AtomicSetThreadFlags USES A MUTEX, DELIBERATELY.
-''
-'' The C version prefers __sync_fetch_and_or or InterlockedOr and falls back to
-'' a mutex on toolchains that have neither. FreeBASIC has no atomics at all --
-'' fbc's own atomic.c says so in as many words -- and neither builtin is
-'' reachable as a call: __sync_* is a compiler intrinsic with no symbol, and
-'' InterlockedOr is a macro in the Windows headers. So tiko-rt takes the path
-'' fbc itself ships for that case, on both platforms.
-''
-'' It is CORRECT rather than merely acceptable: every read and every write of
-'' the flags word in the whole runtime goes through this function -- a read is an
-'' OR of 0 (fb_ThreadWait) -- so the mutex is a complete critical section rather
-'' than a partial one. What it costs is speed, on a call that runs twice in the
-'' life of a thread -- once at exit and once if it is detached.
-''
-'' AND THE MUTEX IS NEVER DESTROYED (TK-005). fb_TlsExit runs from fb_hRtExit, and
-'' a thread can still be in its threadproc then -- a goroutine's pool worker the
-'' scheduler abandoned, a THREADCREATE nobody waited for -- about to take this lock
-'' for its EXITED bit. Destroying the mutex under it meant locking freed memory: a
-'' heap the next free found corrupt (tkEdit, helgrind). The process is ending, so
-'' the one mutex is left for the OS to reclaim.
+'' fb_AtomicSetThreadFlags IS ONE ATOMIC OR (REPORT-0.2.1 H4), as the C version's
+'' __sync_fetch_and_or. It was a mutex while FreeBASIC had no way to spell one -- fbc ships that
+'' fallback for toolchains without the builtin -- and the mutex had to be left undestroyed at exit
+'' (TK-005): a thread still in its threadproc during fb_hRtExit would lock freed memory. An atomic
+'' has nothing to destroy, so both are gone. SEQ_CST, as the mutex was: every read and write of
+'' the flags word goes through here -- a read is an OR of 0 (fb_ThreadWait) -- and it runs twice
+'' in the life of a thread.
 ''
 '' Without ENABLE_MT there is nothing to serialise and the update is a plain
 '' read-modify-write, exactly as in fbc.
@@ -38,9 +24,6 @@
 #include once "inc/thread.ti"
 #include once "inc/sysbind.ti"
 
-#ifdef ENABLE_MT
-	dim shared as FBMUTEX ptr tkort_threadFlagMutex
-#endif
 
 extern "rtlib"
 
@@ -65,14 +48,10 @@ sub tkort_AllocateMainFBThread alias "fb_AllocateMainFBThread" ( )
 		memset( ctx->self_, 0, sizeof( FBTHREAD ) )
 		ctx->self_->flags = FBTHREAD_MAIN
 	end if
-
-#ifdef ENABLE_MT
-	tkort_threadFlagMutex = fb_MutexCreate( )
-#endif
 end sub
 
 #ifdef ENABLE_MT
-'' KEPT, AND EMPTY: see the file header. fb_TlsExit calls it, as fbc's does.
+'' KEPT, AND EMPTY: there is no mutex (see the file header). fb_TlsExit calls it, as fbc's does.
 sub tkort_CloseAtomicFBThreadFlagMutex alias "fb_CloseAtomicFBThreadFlagMutex" ( )
 end sub
 #endif
@@ -82,19 +61,13 @@ end sub
 function tkort_AtomicSetThreadFlags alias "fb_AtomicSetThreadFlags" _
 	( byval threadFlags as int32 ptr, byval newFlag as int32 ) as int32
 
-	dim as int32 before = any
-
 #ifdef ENABLE_MT
-	fb_MutexLock( tkort_threadFlagMutex )
-	before = *threadFlags
-	*threadFlags or= newFlag
-	fb_MutexUnlock( tkort_threadFlagMutex )
+	return __tko_atomic_fetchor( threadFlags, newFlag, 4 )
 #else
-	before = *threadFlags
+	dim as int32 before = *threadFlags
 	*threadFlags or= newFlag
-#endif
-
 	return before
+#endif
 end function
 
 end extern

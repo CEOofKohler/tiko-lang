@@ -1,0 +1,38 @@
+'' atomic.tiko -- fbc's three runtime atomics, fb_AtomicFetchAddLong, fb_AtomicCasLong and
+'' fb_AtomicLoadLong (fb_thread.h's signatures), over the compiler's '__tko_atomic_*' builtins.
+''
+'' They were src/c/atomic.c, the one C file kept because FreeBASIC could not spell an atomic
+'' (README there, "until RFC-0002 lands"). tiko can now (REPORT-0.2.1 H4, inc/fbatomic.bi), so
+'' they are tiko-rt's own like the rest, and each is the one LLVM instruction atomic.c's clang
+'' builtin was. Kept as exported entry points because inc/fbatomic.bi declares them and code
+'' compiled against fbc's libfb calls them; new code uses FB.Atomic( of T ).
+''
+'' SEQUENTIALLY CONSISTENT, as atomic.c was and as fb_thread.h promises: callers rely on the
+'' full barrier. int32, not 'long': FreeBASIC's LONG is 32-bit on every target.
+''
+'' In BOTH archives: thread/core.tiko and std's SharedPtr reach them without ENABLE_MT too.
+
+extern "rtlib"   '' FBCALL, as fb_thread.h declares them
+
+'' Adds v to *p and returns the value it held BEFORE.
+function tkort_AtomicFetchAddLong alias "fb_AtomicFetchAddLong" _
+	( byval p as int32 ptr, byval v as int32 ) as int32
+	return __tko_atomic_fetchadd( p, v, 4 )
+end function
+
+'' Stores desired when *p is expected. Returns the value *p held before -- not a flag -- so
+'' success is (result = expected): increment-if-not-zero needs what it lost the race to.
+function tkort_AtomicCasLong alias "fb_AtomicCasLong" _
+	( byval p as int32 ptr, byval expected as int32, byval desired as int32 ) as int32
+	dim as int32 e = expected
+	__tko_atomic_cas( p, @e, desired, 0, 4, 4 )
+	return e
+end function
+
+'' An ordered read: an aligned 32-bit load is atomic already; this is for the barrier.
+function tkort_AtomicLoadLong alias "fb_AtomicLoadLong" _
+	( byval p as int32 ptr ) as int32
+	return __tko_atomic_load( p, 4 )
+end function
+
+end extern

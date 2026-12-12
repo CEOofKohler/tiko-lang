@@ -245,6 +245,35 @@ function Verify _
                     end if
                 end if
 
+                '' Rule 9c: AN ATOMIC is on an integer or a pointer of 1-8 bytes, through an
+                '' address, at the orders LLVM takes: a load is never release or acq_rel, a
+                '' store never acquire or acq_rel, and a cmpxchg's failure order never either
+                '' (mir/loweratomic.tiko clamps them before they get here).
+                select case op
+                case M_ATOMIC_LOAD, M_ATOMIC_STORE, M_ATOMIC_RMW, M_CMPXCHG
+                    dim as MirType vt = cast( MirType, ins->ty )
+                    if op = M_ATOMIC_STORE then vt = cast( MirType, ins->b.ty )
+                    if op = M_CMPXCHG then vt = cast( MirType, ins->imm )
+                    select case vt
+                    case MT_I8, MT_I16, MT_I32, MT_I64, MT_PTR
+                    case else
+                        Fail( r, IW_( bn, i, op ), "an atomic on a " & TypeName( vt ) )
+                    end select
+                    if (ins->a.ty <> cast( uint8, MT_PTR )) andalso (ins->a.ty <> cast( uint8, MT_VOID )) then
+                        Fail( r, IW_( bn, i, op ), "an atomic through a " & TypeName( cast( MirType, ins->a.ty ) ) )
+                    end if
+                    dim as uint32 o1 = TKO_AO_ORDER( ins->aord ), o2 = TKO_AO_FAIL( ins->aord )
+                    dim as boolean badOrd = (o1 > TKO_AO_SEQCST)
+                    if op = M_ATOMIC_LOAD then badOrd = badOrd orelse (o1 = TKO_AO_RELEASE) orelse (o1 = TKO_AO_ACQREL)
+                    if op = M_ATOMIC_STORE then badOrd = badOrd orelse (o1 = TKO_AO_ACQUIRE) orelse (o1 = TKO_AO_ACQREL)
+                    if op = M_CMPXCHG then badOrd = badOrd orelse (o2 = TKO_AO_RELEASE) orelse (o2 = TKO_AO_ACQREL) orelse (o2 > TKO_AO_SEQCST)
+                    if badOrd then Fail( r, IW_( bn, i, op ), "an atomic at an order LLVM refuses" )
+                case M_FENCE
+                    if TKO_AO_ORDER( ins->aord ) = TKO_AO_RELAXED then
+                        Fail( r, IW_( bn, i, op ), "a relaxed fence" )
+                    end if
+                end select
+
                 '' Rule 10: a STORE's value must have the destination slot's type.
                 ''
                 '' MIR has no implicit conversions, so a mismatch is a WRONG STORE --

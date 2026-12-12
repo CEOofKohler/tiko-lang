@@ -25,13 +25,6 @@ end type
 '' 16, not 4: the closure object after it keeps the allocator's alignment.
 const TKORT_DLG_HDR = 16
 
-#ifdef ENABLE_MT
-extern "rtlib"
-	declare function tkrt_DlgFetchAdd alias "fb_AtomicFetchAddLong" _
-		( byval p as int32 ptr, byval v as int32 ) as int32
-end extern
-#endif
-
 private function RcOf_( byval env as any ptr ) as int32 ptr
 	return cast( int32 ptr, cast( uint8 ptr, env ) - TKORT_DLG_HDR )
 end function
@@ -39,7 +32,8 @@ end function
 private sub Retain_( byval d as TKORT_DELEGATE ptr )
 	if( d->drop_ = nullptr ) then return
 #ifdef ENABLE_MT
-	tkrt_DlgFetchAdd( RcOf_( d->env ), 1 )
+	'' RELAXED: a new reference is made from one already held, so nothing can be freed under it.
+	__tko_atomic_fetchadd( RcOf_( d->env ), 1, 0 )
 #else
 	*RcOf_( d->env ) += 1
 #endif
@@ -49,7 +43,10 @@ private sub Release_( byval d as TKORT_DELEGATE ptr )
 	if( d->drop_ = nullptr ) then return
 	dim as int32 was
 #ifdef ENABLE_MT
-	was = tkrt_DlgFetchAdd( RcOf_( d->env ), -1 )
+	'' RELEASE on the decrement, so this thread's writes to the environment happen before the
+	'' last owner's drop; that owner's ACQUIRE fence makes them visible to it (REPORT-0.2.1 H4).
+	was = __tko_atomic_fetchadd( RcOf_( d->env ), -1, 2 )
+	if( was = 1 ) then __tko_atomic_fence( 1 )
 #else
 	was = *RcOf_( d->env )
 	*RcOf_( d->env ) = was - 1

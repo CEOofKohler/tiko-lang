@@ -1,0 +1,23 @@
+'' REPORT-0.2.1 H4: each '__tko_atomic_*' builtin is one LLVM atomic at the order asked for,
+'' clamped where LLVM refuses it, and a variable order is a switch (tests/codegen/atomic-ir.test).
+dim as int32 x, e
+dim as uint32 u
+dim as int64 q
+dim as uint8 b8
+dim as integer ptr p
+dim as int32 ord = 2
+print __tko_atomic_load( @x, 1 )                 '' acquire
+print __tko_atomic_load( @u, 2 )                 '' release, clamped to monotonic
+__tko_atomic_store( @q, 7, 2 )                   '' release
+__tko_atomic_store( @q, 8, 1 )                   '' acquire, clamped to monotonic
+print __tko_atomic_fetchadd( @x, 3, 3 )          '' acq_rel
+print __tko_atomic_fetchmax( @x, 9, 4 )          '' signed: max
+print __tko_atomic_fetchmax( @u, 9, 0 )          '' unsigned: umax
+print __tko_atomic_fetchsub( @b8, 1, 0 )         '' i8, align 1
+print __tko_atomic_fetchadd( @p, 0, 4 )          '' a pointer: through i64
+print __tko_atomic_xchg( @p, 0, 4 )              '' ...but xchg takes the ptr
+print __tko_atomic_cas( @x, @e, 5, 1, 3, 2 )     '' weak; failure release clamped to monotonic
+print __tko_atomic_load( @x, ord )               '' a variable order: a switch
+__tko_atomic_fence( 4 )
+__tko_atomic_fence( 0 )                          '' relaxed: no fence
+__tko_atomic_signalfence( 1 )

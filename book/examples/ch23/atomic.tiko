@@ -2,18 +2,19 @@
 #include once "fbatomic.bi"
 
 '' No mutex: each add is one indivisible step.
+dim shared as FB.Atomic( of int32 ) hits
+
 sub Bump( byval p as any ptr )
     for i as int32 = 1 to 100000
-        FB.AtomicFetchAddLong( cptr( long ptr, p ), 1 )
+        hits.FetchAdd( 1, FB.MemoryOrder.Relaxed )
     next
 end sub
 
-dim as long hits
 dim workers( 0 to 3 ) as any ptr
 for each byref w in workers
-    w = threadcreate( @Bump, @hits )
+    w = threadcreate( @Bump )
 next
 for each w in workers
     threadwait( w )
 next
-print "hits:"; FB.AtomicLoadLong( @hits )
+print "hits:"; hits.Load( )

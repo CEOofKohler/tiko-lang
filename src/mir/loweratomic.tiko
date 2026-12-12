@@ -1,0 +1,309 @@
+'' loweratomic.tiko -- THE '__tko_atomic_*' BUILTINS (REPORT-0.2.1 H4; docs/concurrency
+'' RFC-0001, RFC-0002), each to one MIR atomic.
+''
+'' They are typed in Check (symbols/intratomic.tiko), which has already refused every
+'' misuse, and called by inc/fbatomic.bi's FB.Atomic( of T ). Like 'hashvalue' they bind
+'' nothing, so lowering claims them by spelling on the unbound-callee path (lowercall.tiko).
+''
+''     __tko_atomic_load( p, order )                              -> *p
+''     __tko_atomic_store( p, v, order )
+''     __tko_atomic_xchg / _fetchadd / _fetchsub / _fetchand / _fetchor / _fetchxor /
+''         _fetchmax / _fetchmin( p, v, order )                   -> *p before
+''     __tko_atomic_cas( p, pexpected, desired, weak, success, failure )   -> boolean
+''     __tko_atomic_fence( order ), __tko_atomic_signalfence( order )
+''
+'' 'p' points at an integer, a boolean or a pointer of 1, 2, 4 or 8 bytes. MAX and MIN are
+'' signed or unsigned as *p is; a pointer and a boolean compare unsigned.
+''
+'' AN ORDER NEED NOT BE A CONSTANT. RFC-0002 §3 asks for one, but its own Atomic.Load( o )
+'' passes a parameter, so inside the method it never is. A constant order -- a literal, or a
+'' MemoryOrder member -- is the instruction's; any other is a SWITCH over the five orders,
+'' one atomic per arm, which is what clang does for '__atomic_load_n( p, o )'. Once
+'' Atomic.Load is inlined at -O2 the order is a constant again and LLVM folds the switch
+'' away. 'weak' must be a constant to mean anything: a variable one is a strong cmpxchg,
+'' which is always a correct weak one.
+''
+'' AN ORDER LLVM REFUSES IS CLAMPED, as clang clamps it: a load never releases (release is
+'' relaxed, acq_rel is acquire), a store never acquires (acquire is relaxed, acq_rel is
+'' release), and neither does a cmpxchg's failure. A relaxed fence is no fence. A value
+'' outside 0-4 is seq_cst.
+
+#import "std/containers"
+#include once "mir/lowerctx.ti"
+#include once "mir/lowerstr.ti"
+#include once "mir/lowercall.ti"
+#include once "mir/lowerstruct.ti"
+#include once "mir/lowerexpr.ti"
+#include once "mir/lowerstore.ti"
+#include once "symbols/check.ti"
+
+namespace Tko.Mir
+
+'' ONE ATOMIC, BEFORE ITS ORDERS ARE KNOWN.
+private type AtomicReq_
+    as MirOp op
+    as MirType vt           '' the value's type
+    as MirType rt           '' the result's type: vt, or the boolean for a cmpxchg
+    as int32 rmw            '' TKO_RMW_*
+    as uint32 flags         '' TKO_AO_WEAK, TKO_AO_SINGLE
+    as MirValue a, b
+    as MirValue ord(0 to 1) '' the order, and a cmpxchg's failure order
+    as int32 nOrd
+end type
+
+'' The integer a constant value holds: a literal operand, or a temp this block made with
+'' M_CONST. A constant from another block is not seen, and takes the switch, which is still right.
+private function ConstOf_( byref c as Ctx, byref v as MirValue, byref k as int64 ) as boolean
+    if v.kind = cast( uint8, MV_CONST_INT ) then k = cast( int64, cast( int32, v.id ) ) : return true
+    if (v.kind <> cast( uint8, MV_TEMP )) orelse (c.curBlock < 0) then return false
+    dim as MirBlock ptr bk = @c.f->blocks[c.curBlock]
+    for i as int32 = bk->insts.Count - 1 to 0 step -1
+        if bk->insts[i].result = v.id then
+            if bk->insts[i].op <> cast( uint16, M_CONST ) then return false
+            k = bk->insts[i].imm
+            return true
+        end if
+    next
+    return false
+end function
+
+private function Clamp_( byval op as MirOp, byval k as int64, byval isFail as boolean ) as uint32
+    if (k < 0) orelse (k > 4) then return TKO_AO_SEQCST
+    dim as uint32 o = cast( uint32, k )
+    if (op = M_ATOMIC_LOAD) orelse isFail then
+        if o = TKO_AO_RELEASE then return TKO_AO_RELAXED
+        if o = TKO_AO_ACQREL then return TKO_AO_ACQUIRE
+    elseif op = M_ATOMIC_STORE then
+        if o = TKO_AO_ACQUIRE then return TKO_AO_RELAXED
+        if o = TKO_AO_ACQREL then return TKO_AO_RELEASE
+    end if
+    return o
+end function
+
+'' The instruction itself, at orders now known.
+private function EmitAt_( byref c as Ctx, byref q as AtomicReq_, byval o1 as int64, byval o2 as int64 ) as MirValue
+    dim as MirInst ins
+    ins.op = cast( uint16, q.op )
+    ins.a = q.a
+    ins.b = q.b
+    dim as uint32 ao = Clamp_( q.op, o1, false ) or q.flags
+    select case q.op
+    case M_ATOMIC_LOAD, M_ATOMIC_RMW
+        ins.ty = cast( uint8, q.vt )
+        if q.op = M_ATOMIC_RMW then ins.imm = q.rmw
+    case M_CMPXCHG
+        ins.ty = cast( uint8, q.rt )
+        ins.imm = cast( int64, q.vt )
+        ao or= (Clamp_( q.op, o2, true ) shl 3)
+    case M_FENCE
+        if TKO_AO_ORDER( ao ) = TKO_AO_RELAXED then return NoVal( )
+    end select
+    ins.aord = cast( uint8, ao )
+    return Emit( c, ins )
+end function
+
+'' THE ORDERS, constant or switched on. 'k0'/'k1' are the orders already decided, -1 for one
+'' not known: the caller asks ConstOf_ once, in the block the order was computed in, before
+'' any arm exists.
+private function EmitOrdered_( byref c as Ctx, byref q as AtomicReq_, byval k0 as int64, byval k1 as int64 ) as MirValue
+    if q.nOrd < 2 then k1 = 0
+    if (k0 >= 0) andalso (k1 >= 0) then return EmitAt_( c, q, k0, k1 )
+
+    '' A SWITCH over the first order not known: one arm per order, seq_cst the default.
+    dim as int32 which = iif( k0 < 0, 0, 1 )
+    dim as boolean hasRes = (q.op <> M_ATOMIC_STORE) andalso (q.op <> M_FENCE)
+    dim as int32 slot = -1
+    if hasRes then slot = NewTempLocal( c, q.rt, TyWidthBytes_( q.rt ) )
+    dim as MirValue subj = Coerce( c, q.ord(which), MT_I32, false )
+    if subj.kind = cast( uint8, MV_NONE ) then return subj
+    dim as int32 switchB = c.curBlock
+    dim as int32 arms(0 to 4)
+    for o as int32 = 0 to 4
+        arms(o) = NewBlock( c, "atom.ord" )
+    next
+    dim as int32 joinB = NewBlock( c, "atom.join" )
+    Terminate( c, MTERM_SWITCH, -1, arms(4), subj )
+    for o as int32 = 0 to 3
+        c.f->blocks[switchB].switchVals.Push( o )
+        c.f->blocks[switchB].indirectTargets.Push( cast( uint32, arms(o) ) )
+    next
+    for o as int32 = 0 to 4
+        c.curBlock = arms(o)
+        dim as MirValue r
+        if which = 0 then r = EmitOrdered_( c, q, o, k1 ) else r = EmitOrdered_( c, q, k0, o )
+        if hasRes then
+            if r.kind = cast( uint8, MV_NONE ) then return r
+            dim as MirInst st
+            st.op = cast( uint16, M_STORE )
+            st.a.kind = cast( uint8, MV_LOCAL ) : st.a.ty = cast( uint8, MT_PTR ) : st.a.id = cast( uint32, slot )
+            st.b = r
+            Emit( c, st )
+        end if
+        Terminate( c, MTERM_BR, joinB, -1, NoVal( ) )
+    next
+    c.curBlock = joinB
+    if hasRes = false then
+        dim as MirValue none_
+        none_.kind = cast( uint8, MV_UNDEF )
+        return none_
+    end if
+    dim as MirValue sa
+    sa.kind = cast( uint8, MV_LOCAL ) : sa.ty = cast( uint8, MT_PTR ) : sa.id = cast( uint32, slot )
+    return LowerExprLoad( c, sa, q.rt )
+end function
+
+'' An order known now, or -1.
+private function KnownOrder_( byref c as Ctx, byref v as MirValue ) as int64
+    dim as int64 k
+    if ConstOf_( c, v, k ) = false then return -1
+    if (k < 0) orelse (k > 4) then return TKO_AO_SEQCST
+    return k
+end function
+
+private function Arg_( byref c as Ctx, byval argFirst as int32, byval i as int32 ) as Tko.NodeId
+    return cast( Tko.NodeId, c.ast->ChildSlot( argFirst + i ) )
+end function
+
+'' What 'p' points at, its qualifiers stripped.
+private function Pointee_( byref c as Ctx, byval n as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( n ) )
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> Tko.TK_POINTER then return Tko.TYPE_NONE
+    return c.types->Unqualify( c.types->Inner( t ) )
+end function
+
+'' A value argument, converted to the pointee's type.
+private function ValueArg_( byref c as Ctx, byval n as Tko.NodeId, byval vt as MirType, byval pt as Tko.TypeId ) as MirValue
+    return CoerceTy( c, LowerExpr( c, n ), vt, c.info->TypeOf_( n ), pt )
+end function
+
+function LowerAtomicIntr_ _
+    ( byref c as Ctx, byval calleeNode as Tko.NodeId, byval argFirst as int32, _
+      byval argCount as int32, byref outv as MirValue ) as boolean
+
+    if calleeNode = Tko.NODE_NONE then return false
+    if c.ast->Kind( calleeNode ) <> Tko.N_IDENT then return false
+    dim as string nm = LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( calleeNode )->name )
+    if left( nm, 13 ) <> "__tko_atomic_" then return false
+    nm = mid( nm, 14 )
+
+    dim as AtomicReq_ q
+    q.nOrd = 1
+    '' THE FENCES take only an order.
+    if (nm = "fence") orelse (nm = "signalfence") then
+        if argCount <> 1 then return false
+        q.op = M_FENCE
+        if nm = "signalfence" then q.flags = TKO_AO_SINGLE
+        q.ord(0) = LowerExpr( c, Arg_( c, argFirst, 0 ) )
+        if q.ord(0).kind = cast( uint8, MV_NONE ) then return false
+        EmitOrdered_( c, q, KnownOrder_( c, q.ord(0) ), 0 )
+        outv = NoVal( )
+        c.stmt.lastCallOk = true
+        return true
+    end if
+
+    if argCount < 2 then return false
+    dim as Tko.TypeId pt = Pointee_( c, Arg_( c, argFirst, 0 ) )
+    if pt = Tko.TYPE_NONE then return false
+    q.vt = LowerType( pt, *c.types )
+    select case q.vt
+    case MT_I8, MT_I16, MT_I32, MT_I64, MT_PTR
+    case else : return false
+    end select
+    q.rt = q.vt
+    dim as boolean uns = IsUnsignedType( c, pt ) orelse IsBooleanType( c, pt ) orelse (q.vt = MT_PTR)
+
+    select case nm
+    case "load"
+        if argCount <> 2 then return false
+        q.op = M_ATOMIC_LOAD
+    case "store"
+        if argCount <> 3 then return false
+        q.op = M_ATOMIC_STORE
+    case "xchg", "fetchadd", "fetchsub", "fetchand", "fetchor", "fetchxor", "fetchmax", "fetchmin"
+        if argCount <> 3 then return false
+        q.op = M_ATOMIC_RMW
+        select case nm
+        case "xchg"     : q.rmw = TKO_RMW_XCHG
+        case "fetchadd" : q.rmw = TKO_RMW_ADD
+        case "fetchsub" : q.rmw = TKO_RMW_SUB
+        case "fetchand" : q.rmw = TKO_RMW_AND
+        case "fetchor"  : q.rmw = TKO_RMW_OR
+        case "fetchxor" : q.rmw = TKO_RMW_XOR
+        case "fetchmax" : q.rmw = iif( uns, TKO_RMW_UMAX, TKO_RMW_MAX )
+        case "fetchmin" : q.rmw = iif( uns, TKO_RMW_UMIN, TKO_RMW_MIN )
+        end select
+    case "cas"
+        if argCount <> 6 then return false
+        q.op = M_CMPXCHG
+        q.rt = LowerType( c.types->Builtin( Tko.TY_BOOLEAN ), *c.types )
+    case else
+        return false
+    end select
+
+    q.a = LowerExpr( c, Arg_( c, argFirst, 0 ) )
+    if q.a.kind = cast( uint8, MV_NONE ) then return false
+
+    dim as int32 w = TyWidthBytes_( q.vt )
+    dim as int32 pairSlot = -1
+    dim as MirValue pexp
+    if q.op = M_CMPXCHG then
+        '' THE PAIR: the expected value, then the desired one, in a local the cmpxchg reads
+        '' and writes the found value back into. SROA takes it apart at -O2.
+        pexp = LowerExpr( c, Arg_( c, argFirst, 1 ) )
+        dim as MirValue des = ValueArg_( c, Arg_( c, argFirst, 2 ), q.vt, pt )
+        if (pexp.kind = cast( uint8, MV_NONE )) orelse (des.kind = cast( uint8, MV_NONE )) then return false
+        dim as int64 wk = 0
+        dim as MirValue wv = LowerExpr( c, Arg_( c, argFirst, 3 ) )
+        if ConstOf_( c, wv, wk ) andalso (wk <> 0) then q.flags or= TKO_AO_WEAK
+        q.ord(0) = LowerExpr( c, Arg_( c, argFirst, 4 ) )
+        q.ord(1) = LowerExpr( c, Arg_( c, argFirst, 5 ) )
+        q.nOrd = 2
+        pairSlot = NewTempLocal( c, MT_AGG, 2 * w )
+        dim as MirValue pa
+        pa.kind = cast( uint8, MV_LOCAL ) : pa.ty = cast( uint8, MT_PTR ) : pa.id = cast( uint32, pairSlot )
+        dim as MirValue ev = LowerExprLoad( c, pexp, q.vt )
+        dim as MirInst st
+        st.op = cast( uint16, M_STORE ) : st.a = pa : st.b = ev
+        Emit( c, st )
+        dim as MirInst fa
+        fa.op = cast( uint16, M_FIELD_ADDR ) : fa.ty = cast( uint8, MT_PTR ) : fa.a = pa : fa.imm = w
+        dim as MirValue dp = Emit( c, fa )
+        dim as MirInst st2
+        st2.op = cast( uint16, M_STORE ) : st2.a = dp : st2.b = des
+        Emit( c, st2 )
+        q.b = pa
+    else
+        if q.op <> M_ATOMIC_LOAD then
+            q.b = ValueArg_( c, Arg_( c, argFirst, 1 ), q.vt, pt )
+            if q.b.kind = cast( uint8, MV_NONE ) then return false
+        end if
+        q.ord(0) = LowerExpr( c, Arg_( c, argFirst, argCount - 1 ) )
+    end if
+    if q.ord(0).kind = cast( uint8, MV_NONE ) then return false
+    if (q.nOrd = 2) andalso (q.ord(1).kind = cast( uint8, MV_NONE )) then return false
+
+    dim as int64 k1 = 0
+    if q.nOrd = 2 then k1 = KnownOrder_( c, q.ord(1) )
+    dim as MirValue r = EmitOrdered_( c, q, KnownOrder_( c, q.ord(0) ), k1 )
+    if q.op = M_CMPXCHG then
+        '' THE VALUE FOUND goes back to *pexpected, success or not: on success it is the
+        '' expected value already, so writing it changes nothing.
+        dim as MirValue pa
+        pa.kind = cast( uint8, MV_LOCAL ) : pa.ty = cast( uint8, MT_PTR ) : pa.id = cast( uint32, pairSlot )
+        dim as MirValue found = LowerExprLoad( c, pa, q.vt )
+        dim as MirInst st
+        st.op = cast( uint16, M_STORE ) : st.a = pexp : st.b = found
+        Emit( c, st )
+    end if
+    if q.op = M_ATOMIC_STORE then
+        outv = NoVal( )
+    else
+        if r.kind = cast( uint8, MV_NONE ) then return false
+        outv = r
+    end if
+    c.stmt.lastCallOk = true
+    return true
+end function
+
+end namespace

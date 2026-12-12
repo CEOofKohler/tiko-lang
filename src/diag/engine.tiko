@@ -206,6 +206,12 @@ sub DiagnosticEngine.MuteInstAt( byref prefix as string, byval at_ as SourceLoc 
     next
 end sub
 
+sub DiagnosticEngine.MuteActiveInst( )
+    dim as int32 f = this.ActiveInst( )
+    if (f <= 0) orelse (f > this.instFrames.Count) then return
+    this.MuteInstAt( this.instFrames[f - 1].text, this.instFrames[f - 1].range.first )
+end sub
+
 '' Walks outward: a parent is always an EARLIER frame (AddInstFrame), so this ends.
 function DiagnosticEngine.InstMuted( byval frame as int32 ) as boolean
     for guard as int32 = 0 to 255

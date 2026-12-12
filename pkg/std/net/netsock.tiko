@@ -18,6 +18,10 @@ using outcome
 #ifdef __FB_WIN32__
 
 #include once "fbatomic.bi"
+'' The '__tko_atomic_*' builtins' memory orders (RFC-0001's FB.MemoryOrder), spelled here so
+'' no header is needed: an older fbatomic.bi earlier on the -i path has no MemoryOrder.
+const TKN_AO_ACQUIRE = 1
+const TKN_AO_RELEASE = 2
 #inclib "ws2_32"
 #inclib "iphlpapi"
 
@@ -109,7 +113,25 @@ end function
 
 '' WSAStartup once per process, whichever thread gets there first; never
 '' cleaned up.  0, or the WSAStartup error.
+''
+'' RELEASE on the store of 2 and ACQUIRE on every load that may see it, so a thread that finds
+'' the state 2 finds WSAStartup's work done (REPORT-0.2.1 H4). The #else is for the pinned seed,
+'' which compiles std/net (through std/http) and has no '__tko_atomic_*': it goes at the next bump.
 function hStartup( ) as long
+#ifdef __TIKO_ATOMICS__
+    if( __tko_atomic_load( @tkn_wsaState, TKN_AO_ACQUIRE ) = 2 ) then return 0
+    dim as long expected = 0
+    if( __tko_atomic_cas( @tkn_wsaState, @expected, 1, 0, TKN_AO_ACQUIRE, TKN_AO_ACQUIRE ) ) then
+        dim as ubyte wsa( 0 to 511 )
+        dim as long rc = tkn_WSAStartup( &h0202, @wsa( 0 ) )
+        __tko_atomic_store( @tkn_wsaState, iif( rc = 0, 2, 0 ), TKN_AO_RELEASE )
+        return rc
+    end if
+    while( __tko_atomic_load( @tkn_wsaState, TKN_AO_ACQUIRE ) = 1 )
+        tkn_Sleep( 0 )
+    wend
+    return iif( __tko_atomic_load( @tkn_wsaState, TKN_AO_ACQUIRE ) = 2, 0, 10093 )    '' WSANOTINITIALISED
+#else
     if( FB.AtomicLoadLong( @tkn_wsaState ) = 2 ) then return 0
     if( FB.AtomicCasLong( @tkn_wsaState, 0, 1 ) = 0 ) then
         dim as ubyte wsa( 0 to 511 )
@@ -121,6 +143,7 @@ function hStartup( ) as long
         tkn_Sleep( 0 )
     wend
     return iif( FB.AtomicLoadLong( @tkn_wsaState ) = 2, 0, 10093 )    '' WSANOTINITIALISED
+#endif
 end function
 
 '' A socket nothing inherits (rule 2): -1 on failure.

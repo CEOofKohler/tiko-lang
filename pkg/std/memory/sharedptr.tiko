@@ -45,7 +45,7 @@
 ''
 '' ------------------------------------------------------------ thread safety
 ''
-'' Under -mt every count is touched through the rtlib atomics in fbatomic.bi;
+'' Under -mt every count is touched atomically (the '__tko_atomic_*' builtins, below);
 '' without -mt they are plain reads and writes.  The gate is __FB_MT__ and it is
 '' safe because -mt is a whole-program link option -- a program cannot mix the
 '' two, and without -mt it has no threads to race with.
@@ -113,9 +113,20 @@ end type
 '' Not 'public', so the module keeps them to itself. As a header they were PRIVATE so a header
 '' included by two modules did not define them twice, as channel.bi's queue helpers were.
 
+'' WITH THE '__tko_atomic_*' BUILTINS (REPORT-0.2.1 H4) the orders are the ones a refcount needs,
+'' as libstdc++'s shared_ptr has them: a new reference is made from one already held, so its
+'' increment is RELAXED; a drop is a RELEASE, and the drop that reaches zero is followed by an
+'' ACQUIRE fence, so every other owner's writes happen before the object is destroyed. The rtlib
+'' calls are each a full barrier; they stay for a seed that has no builtins (the #else goes at
+'' the next seed bump).
+
 function hRefInc( byval p as long ptr ) as long
 #ifdef __FB_MT__
+#ifdef __TIKO_ATOMICS__
+    return __tko_atomic_fetchadd( p, 1, 0 )
+#else
     return AtomicFetchAddLong( p, 1 )
+#endif
 #else
     dim as long before = *p
     *p = before + 1
@@ -125,7 +136,13 @@ end function
 
 function hRefDec( byval p as long ptr ) as long
 #ifdef __FB_MT__
+#ifdef __TIKO_ATOMICS__
+    dim as long before = __tko_atomic_fetchadd( p, -1, 2 )
+    if( before = 1 ) then __tko_atomic_fence( 1 )
+    return before
+#else
     return AtomicFetchAddLong( p, -1 )
+#endif
 #else
     dim as long before = *p
     *p = before - 1
@@ -135,7 +152,11 @@ end function
 
 function hRefLoad( byval p as long ptr ) as long
 #ifdef __FB_MT__
+#ifdef __TIKO_ATOMICS__
+    return __tko_atomic_load( p, 1 )
+#else
     return AtomicLoadLong( p )
+#endif
 #else
     return *p
 #endif
@@ -150,6 +171,18 @@ end function
 '' resurrect a destroyed object.
 function hRefIncIfLive( byval p as long ptr ) as boolean
 #ifdef __FB_MT__
+#ifdef __TIKO_ATOMICS__
+    '' A failed CompareExchangeWeak leaves the count it found in 'cur', so the loop re-reads nothing.
+    dim as long cur = __tko_atomic_load( p, 0 )
+    do
+        if( cur = 0 ) then
+            return FALSE
+        end if
+        if __tko_atomic_cas( p, @cur, cur + 1, 1, 3, 0 ) then
+            return TRUE
+        end if
+    loop
+#else
     do
         dim as long cur = AtomicLoadLong( p )
         if( cur = 0 ) then
@@ -160,6 +193,7 @@ function hRefIncIfLive( byval p as long ptr ) as boolean
         end if
         '' another thread moved the count; re-read and try again
     loop
+#endif
 #else
     if( *p = 0 ) then
         return FALSE

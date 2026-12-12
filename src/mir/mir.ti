@@ -197,7 +197,50 @@ namespace Tko.Mir
         OP( M_SADD_OVF,   "sadd.ovf",   2, true  )
         OP( M_SSUB_OVF,   "ssub.ovf",   2, true  )
         OP( M_SMUL_OVF,   "smul.ovf",   2, true  )
+        '' ATOMICS (REPORT-0.2.1 H4; docs/concurrency RFC-0001, RFC-0002), from the
+        '' '__tko_atomic_*' builtins (mir/loweratomic.tiko). Each carries its memory order(s)
+        '' in 'aord' (TKO_AO_*); the value type is the instruction's own 'ty', or for
+        '' M_CMPXCHG, whose result is the success flag, 'imm'. LLVM's own instructions,
+        '' emitted in codegen/llvmatomic.tiko. Last, so every older opcode keeps its number.
+        ''   atomic.load   %p                 -> the value at p
+        ''   atomic.store  %p, %v
+        ''   atomic.rmw    %p, %v  (imm: TKO_RMW_*)  -> the value BEFORE
+        ''   cmpxchg       %p, %pair          -> 1 when it stored. 'pair' is two slots of the
+        ''                 value's width: the expected value, then the desired one. The value
+        ''                 found at p is written back to the first. Three inputs in two
+        ''                 operands, so no pass that walks operands has to learn a new shape.
+        ''   fence
+        OP( M_ATOMIC_LOAD,  "atomic.load",  1, true  )
+        OP( M_ATOMIC_STORE, "atomic.store", 2, false )
+        OP( M_ATOMIC_RMW,   "atomic.rmw",   2, true  )
+        OP( M_CMPXCHG,      "cmpxchg",      2, true  )
+        OP( M_FENCE,        "fence",        0, false )
     #endmacro
+
+    '' MEMORY ORDERS, as RFC-0001's FB.MemoryOrder numbers them (inc/fbatomic.bi). Packed in
+    '' MirInst.aord: bits 0-2 the order (a cmpxchg's success order), bits 3-5 a cmpxchg's
+    '' failure order, bit 6 a WEAK cmpxchg, bit 7 a SINGLE-THREAD fence (a signal fence).
+    const TKO_AO_RELAXED as uint32 = 0
+    const TKO_AO_ACQUIRE as uint32 = 1
+    const TKO_AO_RELEASE as uint32 = 2
+    const TKO_AO_ACQREL  as uint32 = 3
+    const TKO_AO_SEQCST  as uint32 = 4
+    const TKO_AO_WEAK    as uint32 = 64
+    const TKO_AO_SINGLE  as uint32 = 128
+    #define TKO_AO_ORDER( p )    ((p) and 7)
+    #define TKO_AO_FAIL( p )     (((p) shr 3) and 7)
+
+    '' M_ATOMIC_RMW's operation, in 'imm'. MAX and MIN are signed, UMAX and UMIN unsigned.
+    const TKO_RMW_XCHG as int32 = 0
+    const TKO_RMW_ADD  as int32 = 1
+    const TKO_RMW_SUB  as int32 = 2
+    const TKO_RMW_AND  as int32 = 3
+    const TKO_RMW_OR   as int32 = 4
+    const TKO_RMW_XOR  as int32 = 5
+    const TKO_RMW_MAX  as int32 = 6
+    const TKO_RMW_MIN  as int32 = 7
+    const TKO_RMW_UMAX as int32 = 8
+    const TKO_RMW_UMIN as int32 = 9
 
     enum MirOp
         M_NONE = 0
@@ -333,7 +376,7 @@ namespace Tko.Mir
     type MirInst
         as uint16   op          '' MirOp
         as uint8    ty          '' result type
-        as uint8    _pad
+        as uint8    aord        '' the atomics' memory orders (TKO_AO_*); 0 for every other opcode
         as uint32    result      '' temp id, or 0 when the opcode has no result
         as MirValue a
         as MirValue b
@@ -801,6 +844,8 @@ namespace Tko.Mir
     declare function TypeName( byval t as MirType ) as string
     declare function OpName( byval o as MirOp ) as string
     declare function OpArity( byval o as MirOp ) as int32
+    declare function AtomicOrderName( byval o as uint32 ) as string
+    declare function AtomicRmwName( byval k as int32 ) as string
     declare function OpHasResult( byval o as MirOp ) as boolean
 
     '' The MIR type a frontend type lowers to. Aggregates keep their TypeId.

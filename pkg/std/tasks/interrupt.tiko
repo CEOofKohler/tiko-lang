@@ -13,7 +13,11 @@
 '' one pool worker until the first interrupt, or for the life of the program.
 '' os.ResetInterrupt( ) does not un-cancel it: a cancelled context stays cancelled.
 
-#include once "fbatomic.bi"
+'' The '__tko_atomic_*' builtins' memory orders (RFC-0001's FB.MemoryOrder), spelled here so
+'' no header is needed: an older fbatomic.bi earlier on the -i path has no MemoryOrder.
+const TKINT_AO_RELAXED = 0
+const TKINT_AO_ACQUIRE = 1
+const TKINT_AO_RELEASE = 2
 
 dim shared as any ptr tkint_st
 dim shared as long tkint_lock
@@ -26,7 +30,10 @@ private sub hIntWatch( byval p as any ptr )
 end sub
 
 public function InterruptContext( ) as Context
-    while( FB.AtomicCasLong( @tkint_lock, 0, 1 ) <> 0 )
+    '' A spinlock: ACQUIRE when taken, RELEASE when let go (REPORT-0.2.1 H4).
+    dim as long unlocked = 0
+    while( __tko_atomic_cas( @tkint_lock, @unlocked, 1, 1, TKINT_AO_ACQUIRE, TKINT_AO_RELAXED ) = FALSE )
+        unlocked = 0
         sleep 0, 1
     wend
     if( tkint_st = nullptr ) then
@@ -42,6 +49,6 @@ public function InterruptContext( ) as Context
     MutexLock( s->lok )
     s->refs += 1
     MutexUnlock( s->lok )
-    FB.AtomicFetchAddLong( @tkint_lock, -1 )
+    __tko_atomic_store( @tkint_lock, 0, TKINT_AO_RELEASE )
     return c
 end function

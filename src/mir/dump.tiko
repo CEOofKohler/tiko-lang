@@ -114,6 +114,24 @@ private function InstStr _
     case M_FIELD_ADDR
         s += " " & ValStr( f, ins.a, names, @m ) & ", " & str( ins.imm )
 
+    '' THE ATOMICS NAME THEIR ORDERS, which are the whole point of them: 'atomic.rmw add i32
+    '' %p, %v acq_rel'. The golden tests assert on exactly this.
+    case M_ATOMIC_LOAD, M_ATOMIC_STORE, M_ATOMIC_RMW, M_CMPXCHG, M_FENCE
+        dim as uint32 ao = ins.aord
+        if op = M_ATOMIC_RMW then s += " " & AtomicRmwName( cast( int32, ins.imm ) )
+        if op = M_CMPXCHG then
+            if (ao and TKO_AO_WEAK) <> 0 then s += " weak"
+            s += " " & TypeName( cast( MirType, ins.imm ) )
+        elseif op <> M_FENCE then
+            s += " " & TypeName( cast( MirType, iif( op = M_ATOMIC_STORE, ins.b.ty, ins.ty ) ) )
+        end if
+        if (op = M_FENCE) andalso ((ao and TKO_AO_SINGLE) <> 0) then s += " singlethread"
+        dim as int32 n = OpArity( op )
+        if n >= 1 then s += " " & ValStr( f, ins.a, names, @m )
+        if n >= 2 then s += ", " & ValStr( f, ins.b, names, @m )
+        s += " " & AtomicOrderName( TKO_AO_ORDER( ao ) )
+        if op = M_CMPXCHG then s += " " & AtomicOrderName( TKO_AO_FAIL( ao ) )
+
     case M_ALLOCA
         dim as int32 li = cast( int32, ins.imm )
         s += " " & TypeName( cast( MirType, ins.ty ) )
