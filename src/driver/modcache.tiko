@@ -293,14 +293,6 @@ private function OptionLines_( byref ctx as Tko.CompilerContext ) as string
     '' ...prof= because -profile puts an mcount call in every procedure: reused by a plain build
     '' it fails to link (no gcrt1.o, no mcount), and a plain one in a -profile build counts nothing.
     '' Written only when set, so every plain build's key is what it was before -profile.
-    '' ...and the STRICT PACKAGES (source/manager.tiko AddStrictRoot): a strict file's procedures
-    '' get bounds, null, overflow and cleanup checks, so an object built without them is never
-    '' reused by a strict build, or the reverse. Written only when there are any, so a build
-    '' with no strict package keys what it did before.
-    for each r as string in ctx.sources.strictRoots
-        k &= "strict " & r & nl
-    next
-    if len( ctx.sources.strictBare ) > 0 then k &= "strict-bare " & ctx.sources.strictBare & nl
     '' A module's headers are found through these.
     for each p as string in o->includePaths
         k &= "include " & KeyPath_( p ) & nl
@@ -345,6 +337,12 @@ function ModuleKey( byref ctx as Tko.CompilerContext, byval n as int32 ) as stri
     next
     k &= "module " & ctx.ifaceChains[n] & nl
     k &= "dir " & KeyPath_( ctx.ifaceDirs[n] ) & nl
+    '' ITS PACKAGE RULES (source/manager.tiko DirRules): a strict package's procedures get bounds,
+    '' null, overflow and cleanup checks, the default checks' package bounds and null checks, so an
+    '' object built without them is never reused by a build with them, or the reverse. By the
+    '' module's own directory, not the build's roots: std keys the same from every project.
+    dim as string rules = ctx.sources.DirRules( ctx.ifaceDirs[n] )
+    if len( rules ) > 0 then k &= "rules " & rules & nl
     '' A TEST BUILD of a module of the project's own package: its test files are in the source list
     '' below already, and this line covers its 'test' blocks (registered here, dropped otherwise).
     if TestFilesWanted( ctx, ctx.unit.modPkgName, ctx.ifaceDirs[n] ) then k &= "test 1" & nl
@@ -493,6 +491,16 @@ function UnitKey _
     k &= "tiko " & Tko.DiskCache.CompilerStamp( ) & nl
     k &= "triple " & Tko.Codegen.TargetFor( ctx.options.target ).triple & nl
     k &= OptionLines_( ctx )
+    '' THE STRICT PACKAGES (source/manager.tiko AddStrictRoot): a strict file's procedures
+    '' get bounds, null, overflow and cleanup checks, so an object built without them is never
+    '' reused by a strict build, or the reverse. Written only when there are any, so a build
+    '' with no strict package keys what it did before.
+    for each r as string in ctx.sources.strictRoots
+        k &= "strict " & r & nl
+    next
+    if len( ctx.sources.strictBare ) > 0 then k &= "strict-bare " & ctx.sources.strictBare & nl
+    '' ...and the DEFAULT CHECKS' package (SetCheckRoot), likewise only when there is one.
+    if len( ctx.sources.checkRoot ) > 0 then k &= "checks " & iif( ctx.sources.checkBare, "bare ", "" ) & ctx.sources.checkRoot & nl
     k &= "args " & args & nl
     for each d as string in ctx.options.defines
         k &= "define " & d & nl

@@ -153,7 +153,7 @@ A profile is a named set of compiler options, and part of every cache key.
 | `debug` | `-g -exx -O0 -eoverflow -etrace`, the default: [overflow checks](Compiler-Option-Eoverflow) and [stack traces](Compiler-Option-Etrace) on top of `-exx` |
 | `release` | `-O2` |
 | `asan` | `-g -exx -O1 -fsanitize=address -eoverflow -etrace`: [AddressSanitizer](Compiler-Option-Fsanitize) on top of the debug checks |
-| `none` | nothing: `--options` alone says how the build is made (what tkEdit builds with). Accepted, not listed by `tiko metadata` |
+| `none` | nothing: `--options` alone says how the build is made (what tkEdit builds with). Without `-O` in them, the package's `.tiko` files get the [default checks](Compiler-Option-Fno-Checks). Accepted, not listed by `tiko metadata` |
 
 `[profile.<name>]` changes a built-in or declares another:
 

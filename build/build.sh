@@ -131,6 +131,9 @@ seed_env
 
 case "$CFG" in
     Debug)          FLAGS="-g -exx -w all" ;;
+    # No -O, so once the seed is a tiko with default checks (wiki Compiler-Option-Fno-Checks)
+    # this build checks bounds and null pointers in the compiler's own .tiko files, as Debug's
+    # -exx does. A seed that knows -fno-checks can take it here if that is not wanted.
     RelWithDebInfo) FLAGS="-g -w all" ;;
     # -O 2 like everything else in this tree. Release passed no optimization flag at
     # all, so the shipped compiler was built at fbc's default -- which is -O 0 --
