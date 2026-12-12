@@ -622,6 +622,11 @@ private function CompileIrArgs_ _
     '' '-dll': objects meant for a shared library later, as fbc's '-pic' -- measured with
     '' 'fbc -v', it reaches the same clang flag (lib/rt/build/build.sh's pic archives).
     if (t.buildDll orelse t.pic) andalso (target.objFormat <> OBJ_COFF) then cmd += " -fPIC"
+    '' INLINE ATOMICS ON arm64 Linux and Android (REPORT-0.2.1 H4), as lib/rt/build/build.sh pins
+    '' for its C: Ubuntu's clang turns -moutline-atomics on when it finds libgcc, a clang with no
+    '' sysroot does not, so an atomicrmw became a call to __aarch64_ldadd4_acq_rel natively and
+    '' LL/SC cross-built. LL/SC runs on every ARMv8 and needs no helper library.
+    if (left( target.triple, 7 ) = "aarch64") andalso (instr( target.triple, "linux" ) > 0) then cmd += " -mno-outline-atomics"
     return cmd & AsanCompileFlags_( t )
 end function
 

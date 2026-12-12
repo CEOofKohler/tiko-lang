@@ -12,7 +12,9 @@ using outcome
 
 #ifdef __FB_WIN32__
 
-#include once "fbatomic.bi"
+'' The '__tko_atomic_*' builtins' memory orders (RFC-0001's FB.MemoryOrder), spelled here so
+'' no header is needed: an older fbatomic.bi earlier on the -i path has no MemoryOrder.
+const TKP_AO_RELAXED = 0
 
 type TkpStartupInfoEx
     as ulong cb
@@ -202,7 +204,7 @@ end sub
 '' One pipe.  Our end is overlapped and not inheritable; the child's end is a plain
 '' inheritable handle.  0, or the GetLastError code.
 private function hPipe( byval childReads as boolean, byref ours as any ptr, byref theirs as any ptr ) as ulong
-    dim as long seq = FB.AtomicFetchAddLong( @tkp_pipeSeq, 1 )
+    dim as long seq = __tko_atomic_fetchadd( @tkp_pipeSeq, 1, TKP_AO_RELAXED )   '' only unique
     dim as ushort ptr w = hToW( "\\.\pipe\tiko-process-" & tkp_GetCurrentProcessId( ) & "-" & seq & "-" & hex( cuint( timer * 1000 ) ) )
     '' PIPE_ACCESS_OUTBOUND (2) or INBOUND (1), FILE_FLAG_OVERLAPPED, FILE_FLAG_FIRST_PIPE_INSTANCE;
     '' byte mode, blocking, PIPE_REJECT_REMOTE_CLIENTS (8); one instance

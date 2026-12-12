@@ -251,10 +251,11 @@ end function
 
 '' v7 state, one per process.  Under -mt it is guarded by a spin lock: the work
 '' inside is a few arithmetic steps, so a sleeping lock would cost more.
-#ifdef __FB_MT__
-    #include once "fbatomic.bi"
-    using FB
-#endif
+'' The '__tko_atomic_*' builtins' memory orders (RFC-0001's FB.MemoryOrder), spelled here so
+'' no header is needed: an older fbatomic.bi earlier on the -i path has no MemoryOrder.
+const UUID_AO_RELAXED = 0
+const UUID_AO_ACQUIRE = 1
+const UUID_AO_RELEASE = 2
 
 dim shared as long uuidLock
 dim shared as longint uuidLastMs = -1
@@ -262,14 +263,17 @@ dim shared as long uuidCounter
 
 sub UuidAcquire( )
 #ifdef __FB_MT__
-    while( AtomicCasLong( @uuidLock, 0, 1 ) <> 0 )
+    '' ACQUIRE when taken, RELEASE when let go (REPORT-0.2.1 H4).
+    dim as long unlocked = 0
+    while( __tko_atomic_cas( @uuidLock, @unlocked, 1, 1, UUID_AO_ACQUIRE, UUID_AO_RELAXED ) = FALSE )
+        unlocked = 0
     wend
 #endif
 end sub
 
 sub UuidRelease( )
 #ifdef __FB_MT__
-    AtomicCasLong( @uuidLock, 1, 0 )
+    __tko_atomic_store( @uuidLock, 0, UUID_AO_RELEASE )
 #endif
 end sub
 

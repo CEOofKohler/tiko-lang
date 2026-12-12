@@ -13,6 +13,10 @@ using outcome
 #ifdef __FB_UNIX__
 
 #include once "fbatomic.bi"
+'' The '__tko_atomic_*' builtins' memory orders (RFC-0001's FB.MemoryOrder), spelled here so
+'' no header is needed: an older fbatomic.bi earlier on the -i path has no MemoryOrder.
+const TKO_SSL_AO_ACQUIRE = 1
+const TKO_SSL_AO_RELEASE = 2
 
 type TkoFnV2P as function cdecl ( ) as any ptr
 type TkoFnP2P as function cdecl ( byval a as any ptr ) as any ptr
@@ -154,8 +158,22 @@ private function hLoadAll( ) as boolean
     return k
 end function
 
-'' Loads the libraries once per process, whichever thread gets there first.
+'' Loads the libraries once per process, whichever thread gets there first. RELEASE on the store
+'' of the outcome and ACQUIRE on each load, so a thread that finds 2 also finds every tko_*
+'' pointer hLoadAll wrote (REPORT-0.2.1 H4). The #else is for the pinned seed, which compiles
+'' std/tls and has no '__tko_atomic_*': it goes at the next bump.
 private function hLoad( ) as boolean
+#ifdef __TIKO_ATOMICS__
+    if( __tko_atomic_load( @tko_sslState, TKO_SSL_AO_ACQUIRE ) = 2 ) then return TRUE
+    dim as long expected = 0
+    if( __tko_atomic_cas( @tko_sslState, @expected, 1, 0, TKO_SSL_AO_ACQUIRE, TKO_SSL_AO_ACQUIRE ) ) then
+        __tko_atomic_store( @tko_sslState, iif( hLoadAll( ), 2, 3 ), TKO_SSL_AO_RELEASE )
+    end if
+    while( __tko_atomic_load( @tko_sslState, TKO_SSL_AO_ACQUIRE ) = 1 )
+        sleep 1
+    wend
+    return ( __tko_atomic_load( @tko_sslState, TKO_SSL_AO_ACQUIRE ) = 2 )
+#else
     if( FB.AtomicLoadLong( @tko_sslState ) = 2 ) then return TRUE
     if( FB.AtomicCasLong( @tko_sslState, 0, 1 ) = 0 ) then
         FB.AtomicCasLong( @tko_sslState, 1, iif( hLoadAll( ), 2, 3 ) )
@@ -164,6 +182,7 @@ private function hLoad( ) as boolean
         sleep 1
     wend
     return ( FB.AtomicLoadLong( @tko_sslState ) = 2 )
+#endif
 end function
 
 const TKO_SSL_ERROR_SSL = 1

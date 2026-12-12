@@ -1,0 +1,118 @@
+'' intratomic.tiko -- see intratomic.ti.
+
+#import "std/containers"
+#include once "symbols/intratomic.ti"
+
+namespace Tko.Atomics
+
+'' Is t an integer, a boolean or a pointer of 1, 2, 4 or 8 bytes?
+private function ValueType_( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as boolean
+    if t = Tko.TYPE_NONE then return false
+    select case types.Kind( t )
+    case Tko.TK_POINTER : return true
+    case Tko.TK_BUILTIN
+        select case types.BuiltinOf( t )
+        case Tko.TY_BYTE, Tko.TY_UBYTE, Tko.TY_SHORT, Tko.TY_USHORT, Tko.TY_LONG, Tko.TY_ULONG, _
+             Tko.TY_INTEGER, Tko.TY_UINTEGER, Tko.TY_LONGINT, Tko.TY_ULONGINT, Tko.TY_BOOLEAN
+            return true
+        end select
+    end select
+    return false
+end function
+
+'' Qualifiers and one reference looked through.
+private function Plain_( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as Tko.TypeId
+    t = types.Unqualify( t )
+    if types.Kind( t ) = Tko.TK_REFERENCE then t = types.Unqualify( types.Inner( t ) )
+    return t
+end function
+
+'' Argument i must be an order: an enum (FB.MemoryOrder) or an integer. TKO1381 when not.
+private function OrderArg_ _
+    ( byref types as Tko.TypeContext, byref diags as Tko.DiagnosticEngine, _
+      byval argTys as Tko.TypeId ptr, byval argLocs as Tko.SourceLoc ptr, byval i as int32 ) as boolean
+
+    dim as Tko.TypeId t = Plain_( types, argTys[i] )
+    if t = Tko.TYPE_NONE then return false
+    if types.Kind( t ) = Tko.TK_ENUM then return true
+    if types.Kind( t ) = Tko.TK_BUILTIN then
+        select case types.BuiltinOf( t )
+        case Tko.TY_BYTE, Tko.TY_UBYTE, Tko.TY_SHORT, Tko.TY_USHORT, Tko.TY_LONG, Tko.TY_ULONG, _
+             Tko.TY_INTEGER, Tko.TY_UINTEGER, Tko.TY_LONGINT, Tko.TY_ULONGINT
+            return true
+        end select
+    end if
+    diags.Report( TKO1381, PointRange( argLocs[i] ), types.Name( t ) )
+    return false
+end function
+
+function AtomicIntrType _
+    ( byref types as Tko.TypeContext, byref diags as Tko.DiagnosticEngine, byref ast as Tko.AstArena, _
+      byval cp as Tko.ListPayload ptr, byref nm as string, byval typeFn as AtomicTypeOfFn, _
+      byval ctx as any ptr ) as Tko.TypeId
+
+    '' The arguments' types and places, at most six.
+    dim as int32 argc = cp->count
+    dim as Tko.TypeId tys(0 to 5)
+    dim as Tko.SourceLoc locs(0 to 5)
+    for i as int32 = 0 to iif( argc < 6, argc, 6 ) - 1
+        dim as Tko.NodeId a = cast( Tko.NodeId, ast.ChildSlot( cp->first + i ) )
+        tys(i) = typeFn( ctx, a )
+        locs(i) = ast.Loc( a )
+    next
+    dim as Tko.TypeId ptr argTys = @tys(0)
+    dim as Tko.SourceLoc ptr argLocs = @locs(0)
+    dim as Tko.SourceLoc callLoc = ast.Loc( cp->target )
+
+    dim as string op = mid( nm, 14 )
+    dim as int32 want = -1
+    select case op
+    case "fence", "signalfence" : want = 1
+    case "load" : want = 2
+    case "store", "xchg", "fetchadd", "fetchsub", "fetchand", "fetchor", "fetchxor", "fetchmax", "fetchmin" : want = 3
+    case "cas" : want = 6
+    case else
+        '' undeclared.tiko lets the whole prefix through, so a misspelling is reported here.
+        diags.Report( TKO0743, PointRange( callLoc ), nm )
+        return Tko.TYPE_NONE
+    end select
+    if argc <> want then
+        diags.Report( TKO0801, PointRange( callLoc ), nm )
+        return Tko.TYPE_NONE
+    end if
+    if want = 1 then
+        if OrderArg_( types, diags, argTys, argLocs, 0 ) = false then return Tko.TYPE_NONE
+        return types.Builtin( Tko.TY_VOID )
+    end if
+
+    '' 'p', and what it points at.
+    dim as Tko.TypeId pt = Plain_( types, argTys[0] )
+    if pt = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    dim as Tko.TypeId vt = Tko.TYPE_NONE
+    if types.Kind( pt ) = Tko.TK_POINTER then vt = types.Unqualify( types.Inner( pt ) )
+    if ValueType_( types, vt ) = false then
+        dim as Tko.TypeId shown = iif( vt <> Tko.TYPE_NONE, vt, pt )
+        diags.Report( TKO1380, PointRange( argLocs[0] ), types.Name( shown ) )
+        '' ONCE PER Atomic( of T ): every member of the type says the same thing about the same T.
+        diags.MuteActiveInst( )
+        return Tko.TYPE_NONE
+    end if
+    if op = "cas" then
+        '' 'pexpected' points at the same T; 'weak' is a number; two orders.
+        dim as Tko.TypeId et = Plain_( types, argTys[1] )
+        dim as boolean ok = (types.Kind( et ) = Tko.TK_POINTER)
+        if ok then ok = (types.Unqualify( types.Inner( et ) ) = vt)
+        if ok = false then
+            diags.Report( TKO0801, PointRange( callLoc ), nm )
+            return Tko.TYPE_NONE
+        end if
+        if OrderArg_( types, diags, argTys, argLocs, 4 ) = false then return Tko.TYPE_NONE
+        if OrderArg_( types, diags, argTys, argLocs, 5 ) = false then return Tko.TYPE_NONE
+        return types.Builtin( Tko.TY_BOOLEAN )
+    end if
+    if OrderArg_( types, diags, argTys, argLocs, want - 1 ) = false then return Tko.TYPE_NONE
+    if op = "store" then return types.Builtin( Tko.TY_VOID )
+    return vt
+end function
+
+end namespace

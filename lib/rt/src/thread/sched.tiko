@@ -186,13 +186,8 @@ extern "c"   '' NON-FBCALL: kernel32 import.
 	declare sub w_Sleep stdcall alias "Sleep" ( byval ms as uint32 )
 end extern
 
-'' fb_AtomicCasLong RATHER THAN InterlockedCompareExchange -- the Interlocked
-'' family are compiler intrinsics on x86-64 MinGW with no symbol to import, so
-'' importing them links with `undefined reference`. See src/thread/claimlock.tiko.
-extern "rtlib"   '' FBCALL.
-	declare function tkrt_AtomicCasLong alias "fb_AtomicCasLong" _
-		( byval p as int32 ptr, byval expected as int32, byval desired as int32 ) as int32
-end extern
+'' The '__tko_atomic_*' builtins RATHER THAN InterlockedCompareExchange -- see
+'' src/thread/claimlock.tiko.
 
 dim shared as int32 tkort_hOnceLock
 
@@ -200,13 +195,16 @@ dim shared as int32 tkort_hOnceLock
 '' guards is an ordinary flag rather than a CRITICAL_SECTION that must not be
 '' initialised twice.
 private sub tkort_hLockOnce( )
-	while( tkrt_AtomicCasLong( @tkort_hOnceLock, 0, 1 ) <> 0 )
+	'' ACQUIRE when taken, RELEASE when let go (tkort_hUnlockOnce).
+	dim as int32 unlocked = 0
+	while( __tko_atomic_cas( @tkort_hOnceLock, @unlocked, 1, 1, 1, 0 ) = 0 )
+		unlocked = 0
 		w_Sleep( 0 )
 	wend
 end sub
 
 private sub tkort_hUnlockOnce( )
-	tkrt_AtomicCasLong( @tkort_hOnceLock, 1, 0 )
+	__tko_atomic_store( @tkort_hOnceLock, 0, 2 )
 end sub
 
 #elseif defined( __FB_UNIX__ )

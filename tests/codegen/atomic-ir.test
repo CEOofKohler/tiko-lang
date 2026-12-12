@@ -1,0 +1,31 @@
+'' ATOMICS (REPORT-0.2.1 H4, claude-docs docs/tiko-comparison/HIGH-0.2.1.md §3): each
+'' '__tko_atomic_*' builtin is one LLVM atomic at the order written -- monotonic is RFC-0001's
+'' Relaxed -- with the orders LLVM refuses clamped as clang clamps them (a load's release is
+'' monotonic, a store's acquire is monotonic, a cmpxchg's failure release is monotonic).
+'' fetchmax is max on a signed integer and umax on an unsigned one. A pointer's fetchadd goes
+'' through i64, its xchg does not. cmpxchg writes the value it found back into the pair. A
+'' variable order is one atomic per order, seq_cst the default arm. A relaxed fence is none.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 --emit-ir tests/codegen/src/atomic-ir.tiko
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: = load atomic i32, ptr %s1 acquire, align 4
+'' EXPECT-OUT: = load atomic i32, ptr %s3 monotonic, align 4
+'' EXPECT-OUT: store atomic i64 7, ptr %s4 release, align 8
+'' EXPECT-OUT: store atomic i64 8, ptr %s4 monotonic, align 8
+'' EXPECT-OUT: = atomicrmw add ptr %s1, i32 3 acq_rel, align 4
+'' EXPECT-OUT: = atomicrmw max ptr %s1, i32 9 seq_cst, align 4
+'' EXPECT-OUT: = atomicrmw umax ptr %s3, i32 9 monotonic, align 4
+'' EXPECT-OUT: = atomicrmw sub ptr %s5, i8 1 monotonic, align 1
+'' EXPECT-OUT: .r = atomicrmw add ptr %s6, i64 %t50.i seq_cst, align 8
+'' EXPECT-OUT: = atomicrmw xchg ptr %s6, ptr %t53 seq_cst, align 8
+'' EXPECT-OUT: .x = cmpxchg weak ptr %s1, i32 %t65.e, i32 %t65.d acq_rel monotonic, align 4
+'' EXPECT-OUT: store i32 %t65.o, ptr %s8, align 4
+'' EXPECT-OUT: %t65 = zext i1 %t65.f to i8
+'' EXPECT-OUT-SEQ: %t69 = load atomic i32, ptr %s1 monotonic
+'' EXPECT-OUT-SEQ: %t70 = load atomic i32, ptr %s1 acquire
+'' EXPECT-OUT-SEQ: %t71 = load atomic i32, ptr %s1 monotonic
+'' EXPECT-OUT-SEQ: %t72 = load atomic i32, ptr %s1 acquire
+'' EXPECT-OUT-SEQ: %t73 = load atomic i32, ptr %s1 seq_cst
+'' EXPECT-OUT: fence seq_cst
+'' EXPECT-OUT: fence syncscope("singlethread") acquire
+'' EXPECT-NOT: fence monotonic

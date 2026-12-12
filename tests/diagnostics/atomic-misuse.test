@@ -1,0 +1,19 @@
+'' THE ATOMIC BUILTINS' REFUSALS (REPORT-0.2.1 H4, symbols/intratomic.tiko): TKO1380 a pointee that
+'' is a float, a UDT, or no pointer at all; TKO0801 a wrong count; TKO1381 an order that is not
+'' an integer; TKO0743 a name under the prefix that is no builtin. Atomic( of float64 ) says
+'' TKO1380 ONCE, at its first member, with the instantiation's note -- the other twelve members
+'' are muted. An Atomic is not copyable (TKO0633). Atomic( of uint64 ) is fine.
+'' TEST: cli
+'' ARGS: tests/diagnostics/src/atomic-misuse.tiko
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: atomic-misuse.tiko(11,26): error TKO1380: an atomic operation needs a pointer to an integer, a boolean or a pointer of 1, 2, 4 or 8 bytes; 'float32' is not one
+'' EXPECT-OUT: atomic-misuse.tiko(12,26): error TKO1380:
+'' EXPECT-OUT: atomic-misuse.tiko(13,26): error TKO1380:
+'' EXPECT-OUT: atomic-misuse.tiko(14,7): error TKO0801: '__tko_atomic_load' does not take these arguments
+'' EXPECT-OUT: atomic-misuse.tiko(15,30): error TKO1381: a memory order is an integer or a MemoryOrder; 'string' is not one
+'' EXPECT-OUT: atomic-misuse.tiko(16,7): error TKO0743: '__tko_atomic_frobnicate' is not declared
+'' EXPECT-OUT: 'float64' is not one
+'' EXPECT-OUT: atomic-misuse.tiko(7,8): note: in instantiation of 'atomic( of float64 )'
+'' EXPECT-OUT: atomic-misuse.tiko(18,27): error TKO0633:
+'' EXPECT-MAX-DIAG: 9
+'' EXPECT-NOT: atomic-misuse.tiko(19,

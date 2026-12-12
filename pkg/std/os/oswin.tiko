@@ -9,7 +9,11 @@ using outcome
 
 #ifdef __FB_WIN32__
 
-#include once "fbatomic.bi"
+'' The '__tko_atomic_*' builtins' memory orders (RFC-0001's FB.MemoryOrder), spelled here so
+'' no header is needed: an older fbatomic.bi earlier on the -i path has no MemoryOrder.
+const TKOS_AO_RELAXED = 0
+const TKOS_AO_ACQUIRE = 1
+const TKOS_AO_RELEASE = 2
 
 type TkosCtrlHandler as function stdcall ( byval ctrl as ulong ) as long
 
@@ -338,11 +342,10 @@ end sub
 dim shared as long tkos_intKind, tkos_intCount, tkos_intForce, tkos_intOn
 dim shared as any ptr tkos_intEvent
 
+'' RELEASE-ADD on the count publishes the kind; ACQUIRE on the loads that read them back
+'' (REPORT-0.2.1 H4). Lock-free int32 atomics are async-signal-safe.
 private sub hStore( byval p as long ptr, byval v as long )
-    do
-        dim as long o = FB.AtomicLoadLong( p )
-        if( FB.AtomicCasLong( p, o, v ) = o ) then exit do
-    loop
+    __tko_atomic_store( p, v, TKOS_AO_RELEASE )
 end sub
 
 private function hCtrlHandler stdcall ( byval ctrl as ulong ) as long
@@ -353,9 +356,9 @@ private function hCtrlHandler stdcall ( byval ctrl as ulong ) as long
     case 2, 5, 6 : k = INT_TERMINATE         '' close, logoff, shutdown
     case else    : return 0                  '' not ours: the next handler decides
     end select
-    tkos_intKind = k
-    dim as long before = FB.AtomicFetchAddLong( @tkos_intCount, 1 )
-    if( ( before >= 1 ) andalso ( FB.AtomicLoadLong( @tkos_intForce ) <> 0 ) ) then
+    __tko_atomic_store( @tkos_intKind, k, TKOS_AO_RELAXED )
+    dim as long before = __tko_atomic_fetchadd( @tkos_intCount, 1, TKOS_AO_RELEASE )
+    if( ( before >= 1 ) andalso ( __tko_atomic_load( @tkos_intForce, TKOS_AO_ACQUIRE ) <> 0 ) ) then
         tkos_ExitProcess( 130 )
     end if
     tkos_SetEvent( tkos_intEvent )
@@ -379,7 +382,7 @@ public function CatchInterrupt( byval forceOnSecond as boolean = TRUE ) as OsRes
 end function
 
 public function InterruptCount( ) as long
-    return FB.AtomicLoadLong( @tkos_intCount )
+    return __tko_atomic_load( @tkos_intCount, TKOS_AO_ACQUIRE )
 end function
 
 public function Interrupted( ) as boolean
@@ -388,7 +391,7 @@ end function
 
 public function LastInterrupt( ) as InterruptKind
     if( Interrupted( ) = FALSE ) then return INT_NONE
-    return cast( InterruptKind, FB.AtomicLoadLong( @tkos_intKind ) )
+    return cast( InterruptKind, __tko_atomic_load( @tkos_intKind, TKOS_AO_RELAXED ) )
 end function
 
 '' -1 waits for ever.  Without CatchInterrupt nothing can arrive, so it reports at once.

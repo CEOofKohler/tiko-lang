@@ -1,8 +1,7 @@
 '' intrinsicname.tiko -- WHICH SPELLINGS ARE A BUILTIN, and which of the two runs when the
 '' program declares a procedure of the same name.
 ''
-'' Included from the end of intrinsics.tiko, inside the same namespace, after the table
-'' (IntrinsicTableType_) it guards.
+'' Included from the end of intrinsics.tiko, inside the same namespace, after the table it guards.
 
 '' THE SPELLINGS THE INTRINSIC TABLE TYPES -- every name IntrinsicTableType_ and
 '' ExprIntrinsicType_ answer for, and nothing else. ONE LIST, and every pass that has to
@@ -223,6 +222,7 @@ private function IntrinsicCallType_ _
     if c.info->RefOf( cp->target ) = Tko.SYMBOL_NONE then
         dim as Tko.TypeId et = EnumIntrType_( c, cp, nm )
         if et <> Tko.TYPE_NONE then return et
+        if left( nm, 13 ) = "__tko_atomic_" then return Tko.Atomics.AtomicIntrType( *c.types, *c.diags, *c.ast, cp, nm, cast( Tko.Atomics.AtomicTypeOfFn, @TypeOf_ ), @c )   '' REPORT-0.2.1 H4
     end if
     if IsTypedIntrinsicName( nm ) = false then return Tko.TYPE_NONE
 

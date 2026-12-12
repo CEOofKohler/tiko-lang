@@ -1,0 +1,21 @@
+'' FB.Atomic( of T ) (REPORT-0.2.1 H4, inc/fbatomic.bi): int64 add, variable-order load, signed
+'' max/min; uint8 wrap and unsigned max; int16 sub/or/and/xor; boolean exchange; a pointer's
+'' CompareExchange failing (the value found written back) then succeeding; and eight threads
+'' bumping one counter (relaxed) and a plain int64 under a CompareExchangeWeak spinlock
+'' (acquire/release), 800000 each. Each line checked by hand. x86-64 is TSO: this proves the
+'' operations atomic and the lowering sound, not the orders -- the IR test pins those.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/atomic-run.tiko -o tests/mir/atomicrun.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/atomicrun.exe
+'' RUN: tests/mir/atomicrun.exe
+'' EXPECT-RUN-OUT:  5              15
+'' EXPECT-RUN-OUT:  15
+'' EXPECT-RUN-OUT: -3             2            -9
+'' EXPECT-RUN-OUT:  250           4             4             200
+'' EXPECT-RUN-OUT:  0            -1            -1            -1             4080          4081
+'' EXPECT-RUN-OUT: false         true
+'' EXPECT-RUN-OUT: false          1
+'' EXPECT-RUN-OUT: true           2
+'' EXPECT-RUN-OUT:  800000        800000

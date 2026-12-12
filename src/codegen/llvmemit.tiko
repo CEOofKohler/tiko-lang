@@ -11,6 +11,7 @@
 #include once "codegen/irsink.ti"
 #include once "codegen/llvmfuse.ti"
 #include once "codegen/llvmprofile.ti"
+#include once "codegen/llvmatomic.ti"
 
 namespace Tko.Codegen
 
@@ -93,7 +94,6 @@ private sub Ice( byref e as EmitCtx, byref why as string )
 end sub
 
 '' ---------------------------------------------------------------- names
-''
 '' EVERY EMITTED NAME IS QUOTED. MIR names are frontend names -- '$str0', 'a$3',
 '' '_ZN1T2S1Ev' -- and LLVM's bare identifier syntax accepts only some of them. Quoting
 '' is uniform, does not change the symbol the linker sees, and removes a whole class of
@@ -278,7 +278,6 @@ private function Operand( byref e as EmitCtx, byref v as MirValue ) as string
 end function
 
 '' ---------------------------------------------------------------- alignment
-''
 '' STATED AT EVERY MEMORY OPERATION, because the byte-array aggregate type carries an
 '' alignment of 1 and a scalar's type carries the natural one only by convention. An
 '' over-statement is safe and an under-statement is a fault on some paths, so an
@@ -325,20 +324,18 @@ private function AggAccessAlign_ _
 end function
 
 '' ---------------------------------------------------------------- instructions
-''
 '' One MIR instruction in, one or two LLVM lines out. The second line appears only
 '' where LLVM's shape genuinely differs from MIR's -- a comparison yields i1 and MIR's
 '' yields an integer -- and never to work around something this file could have got
 '' right the first time.
 
+'' EVERY body line carries a location under '-g': the verifier refuses a call without one.
+private function LocSfx_( byref e as EmitCtx ) as string
+    if e.dbg <> nullptr then return DbgLocSuffix( *e.dbg, e.dbgLine )
+    return ""
+end function
 private sub Line( byref e as EmitCtx, byref t as string )
-    '' EVERY body line carries a location under '-g', because the verifier refuses a
-    '' call without one in a function that has a subprogram.
-    if e.dbg <> nullptr then
-        e.outp += "  " & t & DbgLocSuffix( *e.dbg, e.dbgLine ) & chr( 10 )
-        return
-    end if
-    e.outp += "  " & t & chr( 10 )
+    e.outp += "  " & t & LocSfx_( e ) & chr( 10 )
 end sub
 
 '' FLOAT TO INTEGER AS x86 CONVERTS IT. fptosi and fptoui are POISON for a value out of
@@ -912,8 +909,7 @@ private sub EmitInst( byref e as EmitCtx, byref ins as MirInst )
 
     '' llvm.va_start takes ONLY the list pointer. MIR carries the last named parameter
     '' as a second operand because fbc emits it; LLVM has nowhere to put it, so it is
-    '' dropped HERE rather than in lowering, where it is the only record of which
-    '' signature the cursor walks.
+    '' dropped HERE rather than in lowering, where it is the only record of which signature the cursor walks.
     ''
     '' THE UNSUFFIXED NAMES (T20). '@llvm.va_start.p0' is how LLVM 19 spells the
     '' overloaded intrinsic, and clang 18 -- Ubuntu 24.04's -- does not know it: it took
@@ -929,6 +925,11 @@ private sub EmitInst( byref e as EmitCtx, byref ins as MirInst )
                  ", ptr " & ValStr( e, ins.b ) & ")" )
     case M_VA_ARG
         EmitVaArg_( e, res, ins, ty )   '' llvmaggcopy.tiko: SysV's int128 is clang's sequence
+    case M_ATOMIC_LOAD, M_ATOMIC_STORE, M_ATOMIC_RMW, M_CMPXCHG, M_FENCE   '' llvmatomic.ti
+        dim as string sa, sb
+        if ins.a.kind <> MV_NONE then sa = ValStr( e, ins.a )
+        if ins.b.kind <> MV_NONE then sb = ValStr( e, ins.b )
+        e.outp += AtomicIr( ins, res, sa, sb, AlignOf( e, MT_PTR, 0 ), LocSfx_( e ) )
 
     case else
         Ice( e, "no emission for opcode '" & OpName( op ) & "'" )

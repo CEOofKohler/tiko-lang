@@ -1,0 +1,47 @@
+'' REPORT-0.2.1 H4: FB.Atomic( of T ) over each kind of T, and eight threads on one counter and
+'' one spinlock (tests/mir/atomic-run.test).
+#include once "fbatomic.bi"
+using FB
+
+dim as Atomic( of int64 ) a = 5
+print a.FetchAdd( 10 ), a.Load( )
+dim as MemoryOrder o = MemoryOrder.Acquire
+print a.Load( o )
+a.Store( -3, MemoryOrder.Release )
+print a.FetchMax( 2 ), a.FetchMin( -9 ), a.Load( )
+
+dim as Atomic( of uint8 ) b = 250
+print b.FetchAdd( 10 ), b.Load( ), b.FetchMax( 200 ), b.Load( )
+
+dim as Atomic( of int16 ) s
+print s.FetchSub( 1 ), s.Load( ), s.FetchOr( &h0F00 ), s.FetchAnd( &h0FF0 ), s.FetchXor( 1 ), s.Load( )
+
+dim as Atomic( of boolean ) f
+print f.Exchange( true ), f.Load( )
+
+dim as integer k1 = 1, k2 = 2
+dim as Atomic( of integer ptr ) p = @k1
+dim as integer ptr exp_ = @k2
+print p.CompareExchange( exp_, @k2 ), *exp_
+print p.CompareExchangeWeak( exp_, @k2 ), *p.Load( )
+AtomicFence( )
+AtomicSignalFence( MemoryOrder.Acquire )
+
+dim shared as Atomic( of int64 ) counter
+dim shared as Atomic( of int32 ) spin
+dim shared as int64 plain_
+sub Worker( byval arg as any ptr )
+    for i as int32 = 1 to 100000
+        counter.FetchAdd( 1, MemoryOrder.Relaxed )
+        dim as int32 e = 0
+        while spin.CompareExchangeWeak( e, 1, MemoryOrder.Acquire, MemoryOrder.Relaxed ) = false
+            e = 0
+        wend
+        plain_ += 1
+        spin.Store( 0, MemoryOrder.Release )
+    next
+end sub
+dim as any ptr t(0 to 7)
+for i as int32 = 0 to 7 : t(i) = threadcreate( @Worker ) : next
+for i as int32 = 0 to 7 : threadwait( t(i) ) : next
+print counter.Load( ), plain_

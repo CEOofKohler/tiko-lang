@@ -88,20 +88,10 @@ extern "c"   '' NON-FBCALL: kernel32 imports.
 	declare sub w_Sleep stdcall alias "Sleep" ( byval ms as uint32 )
 end extern
 
-'' THE ATOMIC COMES FROM THE RUNTIME, NOT FROM kernel32. InterlockedExchange and
-'' InterlockedCompareExchange are COMPILER INTRINSICS on x86-64 MinGW -- inlined
-'' out of winnt.h, with no exported symbol to import -- so declaring them
-'' compiles and then fails to link with `undefined reference to
-'' InterlockedExchange`. fb_AtomicCasLong is a real exported entry point and is
-'' what atomic.c exists to provide.
-''
-'' IT RETURNS THE **PREVIOUS** VALUE, so success is (result = expected). The
-'' unconditional store is expressed as a CAS from the value only this thread can
-'' be holding, which needs no separate exchange primitive.
-extern "rtlib"   '' FBCALL: fb_thread.h declares it with FBCALL.
-	declare function tkrt_AtomicCasLong alias "fb_AtomicCasLong" _
-		( byval p as int32 ptr, byval expected as int32, byval desired as int32 ) as int32
-end extern
+'' THE ATOMICS ARE THE COMPILER'S '__tko_atomic_*' BUILTINS (REPORT-0.2.1 H4), not kernel32's:
+'' InterlockedCompareExchange is a COMPILER INTRINSIC on x86-64 MinGW, inlined out of winnt.h
+'' with no exported symbol, so declaring it links with `undefined reference`. It was
+'' fb_AtomicCasLong, a call; each builtin is one instruction.
 
 '' File-local, and there is exactly one of each -- see the file header on why
 '' that is true in a .bas and would not be in a .bi.
@@ -111,11 +101,13 @@ dim shared as int32          tkort_claiminit
 '' 0 = untouched, 1 = initialising, 2 = ready. See the file header.
 private sub tkort_hEnsure( )
 	do
-		dim as int32 s = tkrt_AtomicCasLong( @tkort_claiminit, 0, 1 )
-		if( s = 0 ) then
+		'' A failed CAS leaves the state it found in s. ACQUIRE either way: a thread that finds 2
+		'' must find the critical section initialised.
+		dim as int32 s = 0
+		if( __tko_atomic_cas( @tkort_claiminit, @s, 1, 0, 1, 1 ) ) then
 			w_InitializeCriticalSection( @tkort_claimcs )
-			'' 1 -> 2. Only this thread can see 1 here, so the CAS cannot fail.
-			tkrt_AtomicCasLong( @tkort_claiminit, 1, 2 )
+			'' 1 -> 2, RELEASE: only this thread can see 1 here, so a store is enough.
+			__tko_atomic_store( @tkort_claiminit, 2, 2 )
 			exit sub
 		end if
 		if( s = 2 ) then exit sub

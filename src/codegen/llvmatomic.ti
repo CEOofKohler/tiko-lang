@@ -1,0 +1,30 @@
+'' llvmatomic.ti -- THE ATOMICS' LLVM (REPORT-0.2.1 H4; docs/concurrency RFC-0001, RFC-0002).
+''
+'' Each MIR atomic is one LLVM instruction, plus the extractvalue a cmpxchg needs:
+''
+''   atomic.load   %t = load atomic i32, ptr %p acquire, align 4
+''   atomic.store  store atomic i32 %v, ptr %p release, align 4
+''   atomic.rmw    %t = atomicrmw add ptr %p, i32 %v acq_rel, align 4
+''   cmpxchg       %t.x = cmpxchg [weak] ptr %p, i32 %e, i32 %d acq_rel acquire, align 4
+''   fence         fence [syncscope("singlethread")] seq_cst
+''
+'' LLVM then picks the instruction per target: 'lock xadd' on x86-64, LSE or LL/SC on arm64.
+
+#ifndef __TKO_LLVMATOMIC_BI__
+#define __TKO_LLVMATOMIC_BI__
+
+#include once "tko.ti"
+#include once "mir/mir.ti"
+
+namespace Tko.Codegen
+
+    '' The body lines for one atomic instruction, each indented and ended by 'sfx' and a
+    '' newline. 'res' is the result's name, 'a' and 'b' the operands as llvmemit spells them
+    '' ("" for an operand the opcode has none of), 'ptrBytes' the target's pointer width.
+    declare function AtomicIr _
+        ( byref ins as Tko.Mir.MirInst, byref res as string, byref a as string, byref b as string, _
+          byval ptrBytes as int32, byref sfx as string ) as string
+
+end namespace
+
+#endif

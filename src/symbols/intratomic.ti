@@ -1,0 +1,46 @@
+'' intratomic.ti -- THE TYPES OF THE '__tko_atomic_*' BUILTINS (REPORT-0.2.1 H4; claude-docs
+'' docs/tiko-comparison/HIGH-0.2.1.md §3), behind inc/fbatomic.bi's FB.Atomic( of T ).
+''
+'' Asked from intrinsicname.tiko's IntrinsicCallType_. Like 'hashvalue' they are builtins only
+'' while the name is unbound, and are not keywords; undeclared.tiko lets the prefix through,
+'' and mir/loweratomic.tiko lowers each to one MIR atomic.
+''
+''     __tko_atomic_load( p, order )                                   T
+''     __tko_atomic_store( p, v, order )                               (void)
+''     __tko_atomic_xchg, _fetchadd, _fetchsub, _fetchand, _fetchor,
+''         _fetchxor, _fetchmax, _fetchmin( p, v, order )              T, the value before
+''     __tko_atomic_cas( p, pexpected, desired, weak, success, failure ) boolean
+''     __tko_atomic_fence( order ), __tko_atomic_signalfence( order )  (void)
+''
+'' THEY ARE TYPE-GENERIC: T is what 'p' points at, so one Atomic( of T ) body serves every T
+'' without a cast. T is an integer of 1-8 bytes, a boolean or a pointer (RFC-0002 §2): no
+'' float -- no target has a float read-modify-write, and a CAS loop wearing the name is the
+'' surface RFC-0002 refuses -- no UDT, no int128. TKO1380 says which T, at the argument;
+'' inside Atomic( of T ) that is the member's line, with the instantiation's note.
+'' An order is an integer or an enum (TKO1381): FB.MemoryOrder, or a number.
+
+#ifndef __TKO_INTRATOMIC_BI__
+#define __TKO_INTRATOMIC_BI__
+
+#include once "tko.ti"
+#include once "ast/nodes.ti"
+#include once "types/type.ti"
+#include once "diag/engine.ti"
+#include once "source/location.ti"
+
+namespace Tko.Atomics
+
+    '' What Check knows of a node's type: its TypeOf_, whose 'byref c as Ctx' is the 'ctx' pointer
+    '' here -- a byref is an address on every target -- so this unit needs no Ctx of its own.
+    type AtomicTypeOfFn as function( byval ctx as any ptr, byval id as Tko.NodeId ) as Tko.TypeId
+
+    '' The result type of an unbound call to 'nm' (lower case, '__tko_atomic_' and the rest),
+    '' or TYPE_NONE: refused, and then reported here.
+    declare function AtomicIntrType _
+        ( byref types as Tko.TypeContext, byref diags as Tko.DiagnosticEngine, byref ast as Tko.AstArena, _
+          byval cp as Tko.ListPayload ptr, byref nm as string, byval typeFn as AtomicTypeOfFn, _
+          byval ctx as any ptr ) as Tko.TypeId
+
+end namespace
+
+#endif

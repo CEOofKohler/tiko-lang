@@ -1,0 +1,88 @@
+'' llvmatomic.tiko -- see llvmatomic.ti.
+''
+'' Alignment is the value's own width, always stated: an atomic narrower than its alignment
+'' is not atomic, and every tiko target is 64-bit, so an 8-byte value is naturally aligned
+'' wherever the language put it.
+''
+'' A POINTER IS AN i64 FOR ARITHMETIC. 'atomicrmw' takes a 'ptr' operand only for xchg, so the
+'' other operations go through ptrtoint/inttoptr -- what clang emits for '__atomic_fetch_add'
+'' on a pointer.
+
+#import "std/containers"
+#include once "codegen/llvmatomic.ti"
+#include once "codegen/llvmtype.ti"
+
+namespace Tko.Codegen
+
+using Tko.Mir
+
+private function Width_( byval t as MirType, byval ptrBytes as int32 ) as int32
+    select case t
+    case MT_I8  : return 1
+    case MT_I16 : return 2
+    case MT_I32 : return 4
+    case MT_PTR : return ptrBytes
+    end select
+    return 8
+end function
+
+function AtomicIr _
+    ( byref ins as MirInst, byref res as string, byref a as string, byref b as string, _
+      byval ptrBytes as int32, byref sfx as string ) as string
+
+    dim as string o
+    #define LINE_( t ) o += "  " & (t) & sfx & chr( 10 )
+    dim as MirOp op = cast( MirOp, ins.op )
+    dim as uint32 ao = ins.aord
+    dim as string ord = AtomicOrderName( TKO_AO_ORDER( ao ) )
+
+    select case op
+    case M_ATOMIC_LOAD
+        dim as MirType vt = cast( MirType, ins.ty )
+        LINE_( res & " = load atomic " & LlvmType( vt ) & ", ptr " & a & " " & ord & ", align " & Width_( vt, ptrBytes ) )
+
+    case M_ATOMIC_STORE
+        dim as MirType vt = cast( MirType, ins.b.ty )
+        LINE_( "store atomic " & LlvmType( vt ) & " " & b & ", ptr " & a & " " & ord & ", align " & Width_( vt, ptrBytes ) )
+
+    case M_ATOMIC_RMW
+        dim as MirType vt = cast( MirType, ins.ty )
+        dim as int32 k = cast( int32, ins.imm )
+        dim as string kn = AtomicRmwName( k )
+        if (vt = MT_PTR) andalso (k <> TKO_RMW_XCHG) then
+            LINE_( res & ".i = ptrtoint ptr " & b & " to i64" )
+            LINE_( res & ".r = atomicrmw " & kn & " ptr " & a & ", i64 " & res & ".i " & ord & ", align 8" )
+            LINE_( res & " = inttoptr i64 " & res & ".r to ptr" )
+        else
+            LINE_( res & " = atomicrmw " & kn & " ptr " & a & ", " & LlvmType( vt ) & " " & b & " " & ord & _
+                   ", align " & Width_( vt, ptrBytes ) )
+        end if
+
+    case M_CMPXCHG
+        '' The pair's two slots: the expected value at 0, the desired one at the width.
+        dim as MirType vt = cast( MirType, ins.imm )
+        dim as string lt = LlvmType( vt )
+        dim as int32 w = Width_( vt, ptrBytes )
+        dim as string al = ", align " & w
+        LINE_( res & ".e = load " & lt & ", ptr " & b & al )
+        LINE_( res & ".dp = getelementptr i8, ptr " & b & ", i64 " & w )
+        LINE_( res & ".d = load " & lt & ", ptr " & res & ".dp" & al )
+        dim as string weak = ""
+        if (ao and TKO_AO_WEAK) <> 0 then weak = "weak "
+        LINE_( res & ".x = cmpxchg " & weak & "ptr " & a & ", " & lt & " " & res & ".e, " & lt & " " & res & ".d " & _
+               ord & " " & AtomicOrderName( TKO_AO_FAIL( ao ) ) & al )
+        LINE_( res & ".o = extractvalue { " & lt & ", i1 } " & res & ".x, 0" )
+        LINE_( "store " & lt & " " & res & ".o, ptr " & b & al )
+        LINE_( res & ".f = extractvalue { " & lt & ", i1 } " & res & ".x, 1" )
+        LINE_( res & " = zext i1 " & res & ".f to " & LlvmType( cast( MirType, ins.ty ) ) )
+
+    case M_FENCE
+        dim as string scope_ = ""
+        if (ao and TKO_AO_SINGLE) <> 0 then scope_ = "syncscope(""singlethread"") "
+        LINE_( "fence " & scope_ & ord )
+    end select
+    #undef LINE_
+    return o
+end function
+
+end namespace

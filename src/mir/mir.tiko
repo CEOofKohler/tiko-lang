@@ -361,6 +361,34 @@ function OpName( byval o as MirOp ) as string
     return "?"
 end function
 
+'' LLVM'S SPELLING OF A MEMORY ORDER (TKO_AO_*), which the dump uses too, so a listing and the
+'' IR read alike. RFC-0001's Relaxed is LLVM's 'monotonic'.
+function AtomicOrderName( byval o as uint32 ) as string
+    select case o
+    case TKO_AO_RELAXED : return "monotonic"
+    case TKO_AO_ACQUIRE : return "acquire"
+    case TKO_AO_RELEASE : return "release"
+    case TKO_AO_ACQREL  : return "acq_rel"
+    end select
+    return "seq_cst"
+end function
+
+'' ...AND OF AN atomicrmw OPERATION (TKO_RMW_*).
+function AtomicRmwName( byval k as int32 ) as string
+    select case k
+    case TKO_RMW_ADD  : return "add"
+    case TKO_RMW_SUB  : return "sub"
+    case TKO_RMW_AND  : return "and"
+    case TKO_RMW_OR   : return "or"
+    case TKO_RMW_XOR  : return "xor"
+    case TKO_RMW_MAX  : return "max"
+    case TKO_RMW_MIN  : return "min"
+    case TKO_RMW_UMAX : return "umax"
+    case TKO_RMW_UMIN : return "umin"
+    end select
+    return "xchg"
+end function
+
 function OpArity( byval o as MirOp ) as int32
     select case o
     #define OP( o_id, o_name, o_args, o_res ) case o_id : return o_args

@@ -326,10 +326,24 @@ two threads or goroutines do touch the same variable, it needs a mutex — or, f
 {{#include ../examples/ch23/atomic.out}}
 ```
 
-`fbatomic.bi` provides three operations on a 32-bit `long`: `FB.AtomicFetchAddLong` adds and
-returns the old value in one indivisible step, `FB.AtomicCasLong` stores a value only if the
-current one is what you expected, and `FB.AtomicLoadLong` reads with the ordering a counter
-written by another thread needs. Each is a full barrier, and each is a call into the runtime.
+`FB.Atomic( of T )` from `fbatomic.bi` holds one value that every operation reads and changes in
+one indivisible step. `T` is an integer of 1, 2, 4 or 8 bytes, a `boolean` or a pointer:
+
+| Method | Does | Returns |
+|---|---|---|
+| `Load( )`, `Store( v )` | reads, writes | the value; nothing |
+| `Exchange( v )` | writes `v` | the value before |
+| `FetchAdd`, `FetchSub`, `FetchAnd`, `FetchOr`, `FetchXor`, `FetchMax`, `FetchMin( v )` | combines `v` into the value | the value before |
+| `CompareExchange( expected, desired )` | stores `desired` only if the value is `expected` | `true` if it did; if not, `expected` now holds what was there |
+
+Each takes a last, optional `FB.MemoryOrder`: `SeqCst` (the default, the strictest), `AcqRel`,
+`Acquire`, `Release` or `Relaxed`. A counter nobody reads until the threads are done needs no
+ordering, so `Bump` asks for `Relaxed`. A flag that *publishes* data does: store it with `Release`
+after writing the data, load it with `Acquire` before reading it, and the reader that sees the flag
+sees the data. `CompareExchangeWeak` may fail even when the value matched, and is the one to use in
+a retry loop. `FB.AtomicFence( order )` orders memory without touching a variable. An atomic cannot
+be copied, and each operation compiles to the processor's own instruction — `lock xadd` on x86-64 —
+not a call.
 
 Some state is not shared at all, and that can be a surprise too.
 

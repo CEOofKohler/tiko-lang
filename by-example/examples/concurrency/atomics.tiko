@@ -1,32 +1,30 @@
 #cmdline "-mt"
 #include once "fbatomic.bi"
+using FB
 
 '' Shared by four threads, with no mutex anywhere.
-type Race
-    as int32 hits                   '' counted by every thread
-    as int32 winner                 '' 0 until one thread claims it
-    as int32 claims                 '' how many claims succeeded
-end type
+dim shared as Atomic( of int32 ) hits       '' counted by every thread
+dim shared as Atomic( of int32 ) winner     '' 0 until one thread claims it
+dim shared as Atomic( of int32 ) claims     '' how many claims succeeded
 
 sub Runner( byval p as any ptr )
-    var r = cptr( Race ptr, p )
     for i as int32 = 1 to 100000
-        FB.AtomicFetchAddLong( @r->hits, 1 )      '' one indivisible add
+        hits.FetchAdd( 1, MemoryOrder.Relaxed )   '' one indivisible add
     next
-    '' Store 1 only if the value is still 0; the old value says who won.
-    if FB.AtomicCasLong( @r->winner, 0, 1 ) = 0 then
-        FB.AtomicFetchAddLong( @r->claims, 1 )
+    '' Store 1 only if the value is still 0.
+    dim as int32 expected = 0
+    if winner.CompareExchange( expected, 1 ) then
+        claims.FetchAdd( 1 )
     end if
 end sub
 
-dim r as Race
 dim runners( 0 to 3 ) as any ptr
 for each byref t in runners
-    t = threadcreate( @Runner, @r )
+    t = threadcreate( @Runner )
 next
 for each t in runners
     threadwait( t )
 next
 
-print "hits:"; FB.AtomicLoadLong( @r.hits )
-print "successful claims:"; FB.AtomicLoadLong( @r.claims )
+print "hits:"; hits.Load( )
+print "successful claims:"; claims.Load( )
