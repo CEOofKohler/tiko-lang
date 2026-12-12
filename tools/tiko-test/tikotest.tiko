@@ -634,17 +634,44 @@ function ColorFirst_( byval args as string ) as string
     return "--color=never " & args
 end function
 
-'' 'timeout -s KILL N ' off Windows, where the child is started through the shell.
+'' A TOOL BY ITS FULL PATH, found on the PATH the runner STARTED with. A test's 'ENV: PATH='
+'' is in force while its command runs, so the shell looked the tool up on THAT PATH:
+'' pkg-no-git's empty one gave 'sh: 1: timeout: not found' and exit -1. The bare name when
+'' it is not found, which fails as it did before.
+function OnStartPath_( byval tool as string ) as string
+    dim as string p = environ( "PATH" ) & ":"
+    dim as int32 s = 1
+    dim as int32 c = instr( p, ":" )
+    while c > 0
+        dim as string d = mid( p, s, c - s )
+        if len( d ) > 0 then
+            dim as int32 f = freefile
+            if open( d & "/" & tool for input as #f ) = 0 then
+                close #f
+                return NativePath( d & "/" & tool )
+            end if
+        end if
+        s = c + 1
+        c = instr( s, p, ":" )
+    wend
+    return tool
+end function
+
+'' 'timeout -s KILL N ' off Windows, where the child is started through the shell. The tool
+'' is resolved once; the main program calls this before the first test sets an ENV.
 function TimeoutPrefix_( ) as string
     dim as int32 limit = TestTimeoutSecs_( )
     if limit <= 0 then return ""
+    static as string tool_
     '' macOS HAS NO timeout(1): perl forks the child, KILLs it at the deadline and exits as
     '' the shell would -- 137 when killed, which is mapped to 124 below as on Linux.
     #ifdef __FB_DARWIN__
-        return "perl -e '$t = shift; $p = fork; if( !$p ) { exec @ARGV } $SIG{ALRM} = sub { kill 9, $p }; " & _
+        if len( tool_ ) = 0 then tool_ = OnStartPath_( "perl" )
+        return tool_ & " -e '$t = shift; $p = fork; if( !$p ) { exec @ARGV } $SIG{ALRM} = sub { kill 9, $p }; " & _
                "alarm $t; waitpid $p, 0; exit( ($? & 127) ? 128 + ($? & 127) : $? >> 8 )' " & limit & " "
     #endif
-    return "timeout -s KILL " & limit & " "
+    if len( tool_ ) = 0 then tool_ = OnStartPath_( "timeout" )
+    return tool_ & " -s KILL " & limit & " "
 end function
 
 function RunTko _
@@ -1332,6 +1359,11 @@ if opts.suites.IsEmpty( ) then opts.suites.Push( "tests" )
 '' THE MODULE CACHE THE SUITE BUILDS INTO, unless the caller named one. tiko's own default
 '' is the user's cache directory, one pool for every project, which a gate must not fill.
 if len( environ( "TIKO_MODCACHE" ) ) = 0 then SetEnv_( "TIKO_MODCACHE=build/.modcache" )
+
+'' RESOLVE THE TIMEOUT TOOL NOW, while PATH is still the runner's own (OnStartPath_).
+#ifndef __FB_WIN32__
+    TimeoutPrefix_( )
+#endif
 
 dim as int32 nWorkers = opts.jobs
 if nWorkers <= 0 then nWorkers = DefaultJobs_( )
