@@ -139,6 +139,7 @@ namespace Tko
     OPT( OPT_EOVERFLOW,   "-eoverflow",   OPTK_FLAG, OPTCAT_OUTPUT, "", "signed integer overflow is runtime error 20: + - * and negation, and an implicit narrowing into byte/short/long" )
     OPT( OPT_ETRACE,      "-etrace",      OPTK_FLAG, OPTCAT_OUTPUT, "", "a runtime error or a crash prints the chain of procedures that led to it, with each one's line" )
     OPT( OPT_FCLEANUP,    "-fcleanup-on-error", OPTK_FLAG, OPTCAT_OUTPUT, "", "a runtime error runs the destructors and defers of the procedures it leaves, before its handler or the abort" )
+    OPT( OPT_FNOCHECKS,   "-fno-checks",  OPTK_FLAG, OPTCAT_OUTPUT, "", "no default checks: an unoptimised build otherwise checks array bounds and null pointers, with the procedure's name in the message, in the .tiko and .ti files of the program's own package" )
     OPT( OPT_FSTRICT,     "-fstrict",     OPTK_FLAG, OPTCAT_OUTPUT, "", "every file of the program's own package is strict, as if it began with #strict ('#strict off' keeps one out); a manifest's [lang] strict = true does the same" )
     OPT( OPT_OPTLEVEL,  "-O",         OPTK_JOINED,OPTCAT_OUTPUT,  "level",    "optimisation level 0-3, or s for size" )
     OPT( OPT_MT,        "-mt",        OPTK_FLAG,  OPTCAT_OUTPUT,  "",         "link the thread-safe runtime" )
@@ -349,8 +350,10 @@ namespace Tko
         '' tiko's own checks, for the same reason not errFlags bits: 1 -eoverflow, 2 -etrace,
         '' 4 -fcleanup-on-error.
         as int32   tikoChecks
-        '' -fstrict: the root package's files are strict (driver/modresolve.tiko StrictRoots).
+        '' -fstrict: the root package's files are strict (driver/modresolve.tiko PackageRules).
         as boolean strict
+        '' -fno-checks: no default checks at -O0 (driver/modresolve.tiko PackageRules).
+        as boolean noChecks
         as boolean guiSubsystem  '' -s gui; console (false) is fbc's default too
         as int64   stackSize     '' -t, in BYTES: a Windows link's stack reserve and commit; 2 MB default
         as int32    optLevel

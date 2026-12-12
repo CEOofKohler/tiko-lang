@@ -85,11 +85,15 @@ private function StrictKey_( byref p as string ) as string
     return s
 end function
 
-sub SourceManager.AddStrictRoot( byref dir_ as string, byval bare as boolean )
+private function RootKey_( byref dir_ as string ) as string
     dim as fs.FsResultUStr abs_ = fs.AbsolutePath( dir_ )
     dim as string d = dir_
     if abs_.IsOk( ) then d = Tko.Text.UStringToUtf8( fs.PathNormalize( abs_.Value( ) ) )
-    if bare then this.strictBare = StrictKey_( d ) else this.strictRoots.Push( StrictKey_( d ) )
+    return StrictKey_( d )
+end function
+
+sub SourceManager.AddStrictRoot( byref dir_ as string, byval bare as boolean )
+    if bare then this.strictBare = RootKey_( dir_ ) else this.strictRoots.Push( RootKey_( dir_ ) )
     this.anyStrict = true
     for each f as SourceFile ptr in this.files
         if f->strictState < 3 then f->strictState = 0
@@ -116,27 +120,69 @@ private function PkgDirOf_( byref sm as SourceManager, byref dir_ as string ) as
     return hit
 end function
 
-'' BY ITS PACKAGE: strict when the nearest manifest above the file is a strict package's, or when
-'' there is none and the file is under the directory of a program without one.
-private function ByPackage_( byref sm as SourceManager, byval f as SourceFile ptr ) as boolean
-    if f->isVirtual then return false
-    dim as string p = StrictKey_( sm.names->Spelling( f->path ) )
-    dim as int32 sl = instrrev( p, "/" )
-    if sl <= 1 then return false
-    dim as string pkg = PkgDirOf_( sm, left( p, sl - 1 ) )
+'' BY ITS PACKAGE: true when the nearest manifest above the file is one of roots' packages, or
+'' when there is none and the file is under bare, the directory of a program without one.
+private function DirInRoots_( byref sm as SourceManager, byref d as string, byref roots as StrVec, byref bare as string ) as boolean
+    dim as string pkg = PkgDirOf_( sm, d )
     if len( pkg ) > 0 then
-        for each r as string in sm.strictRoots
+        for each r as string in roots
             if r = pkg then return true
         next
         return false
     end if
-    if len( sm.strictBare ) = 0 then return false
-    return left( p, len( sm.strictBare ) + 1 ) = sm.strictBare & "/"
+    if len( bare ) = 0 then return false
+    return (d = bare) orelse (left( d, len( bare ) + 1 ) = bare & "/")
+end function
+
+private function InRoots_( byref sm as SourceManager, byval f as SourceFile ptr, byref roots as StrVec, byref bare as string ) as boolean
+    if f->isVirtual then return false
+    dim as string p = StrictKey_( sm.names->Spelling( f->path ) )
+    dim as int32 sl = instrrev( p, "/" )
+    if sl <= 1 then return false
+    return DirInRoots_( sm, left( p, sl - 1 ), roots, bare )
+end function
+
+'' WHAT THE PACKAGE RULES SAY OF A DIRECTORY'S FILES, for a module's cache key: "strict" and
+'' "checks" (by package; a file's '#strict' and its extension are in the key already), "" for
+'' neither -- so std and the dependencies key as they did, and share one cache entry.
+function SourceManager.DirRules( byref dir_ as string ) as string
+    dim as string d = RootKey_( dir_ )
+    dim as string r
+    if DirInRoots_( this, d, this.strictRoots, this.strictBare ) then r = "strict"
+    if len( this.checkRoot ) > 0 then
+        dim as StrVec roots
+        dim as string bare
+        if this.checkBare then bare = this.checkRoot else roots.Push( this.checkRoot )
+        if DirInRoots_( this, d, roots, bare ) then r &= iif( len( r ) > 0, " checks", "checks" )
+    end if
+    return r
 end function
 
 private function StrictOf_( byref sm as SourceManager, byval f as SourceFile ptr ) as boolean
-    if f->strictState = 0 then f->strictState = iif( ByPackage_( sm, f ), 1, 2 )
+    if f->strictState = 0 then f->strictState = iif( InRoots_( sm, f, sm.strictRoots, sm.strictBare ), 1, 2 )
     return (f->strictState = 1) orelse (f->strictState = 3)
+end function
+
+sub SourceManager.SetCheckRoot( byref dir_ as string, byval bare as boolean )
+    this.checkRoot = RootKey_( dir_ )
+    this.checkBare = bare
+    for each f as SourceFile ptr in this.files
+        f->checkState = 0
+    next
+end sub
+
+'' A TIKO FILE OF THE ROOT PACKAGE: .tiko or .ti. A .bas or .bi file keeps fbc's rule, no checks
+'' unless asked; so does anything outside the package (std, dependencies, nested packages).
+private function CheckedOf_( byref sm as SourceManager, byval f as SourceFile ptr ) as boolean
+    if f->checkState = 0 then
+        dim as string p = lcase( sm.names->Spelling( f->path ) )
+        dim as boolean tk = (right( p, 5 ) = ".tiko") orelse (right( p, 3 ) = ".ti")
+        dim as StrVec roots
+        dim as string bare
+        if sm.checkBare then bare = sm.checkRoot else roots.Push( sm.checkRoot )
+        f->checkState = iif( tk andalso InRoots_( sm, f, roots, bare ), 1, 2 )
+    end if
+    return (f->checkState = 1)
 end function
 
 function SourceManager.IsStrictLoc( byval loc as SourceLoc ) as boolean
@@ -148,6 +194,17 @@ function SourceManager.IsStrictLoc( byval loc as SourceLoc ) as boolean
     if (f->originFile <> FILE_NONE) andalso (StrictOf_( this, f ) = false) then f = this.FileAt( f->originFile )
     if f = nullptr then return false
     return StrictOf_( this, f )
+end function
+
+function SourceManager.IsCheckedLoc( byval loc as SourceLoc ) as boolean
+    if (len( this.checkRoot ) = 0) orelse (loc = LOC_NONE) then return false
+    dim as FileId fid = FILE_NONE
+    this.LocOffset( loc, fid )
+    dim as SourceFile ptr f = this.FileAt( fid )
+    if f = nullptr then return false
+    if f->originFile <> FILE_NONE then f = this.FileAt( f->originFile )
+    if f = nullptr then return false
+    return CheckedOf_( this, f )
 end function
 
 function SourceManager.PathOf( byval id as FileId ) as string

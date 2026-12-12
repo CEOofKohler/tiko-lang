@@ -216,6 +216,11 @@ build_stage "$OUT/stage2/tiko$EXT" stage3 "$TARGET"
 
 # ------------------------------------------------------------- 2. fixpoint
 cmp -s "$OUT/stage2/tiko$EXT" "$OUT/stage3/tiko$EXT" || fail "stage2 and stage3 differ"
+# stage1 == stage2 needs a seed that compiles as this commit does. At -O0 that includes the
+# default checks (bounds, null, -elocation in the tree's .tiko files): a seed without them
+# builds an unchecked stage1, so this fails until the seed is refreshed -- and their runtime
+# symbol, tko_ErrorNameSlots, is not in an older seed's library (TIKO_BOOT_LIBDIRS=
+# build/obj/rtlib/<target> links the tree's own runtime instead).
 if [ -z "$STAGE1" ]; then
     cmp -s "$OUT/stage1/tiko$EXT" "$OUT/stage2/tiko$EXT" || fail "stage1 (the seed's build) and stage2 differ"
     say "fixpoint  stage1 == stage2 as well: the seed reproduces this commit's compiler"

@@ -59,6 +59,9 @@ namespace Tko
         '' 3 '#strict', 4 '#strict off'. Otherwise by its PACKAGE, decided on the first question
         '' (IsStrictLoc) and kept: 1 strict, 2 not, 0 not asked yet -- what AddStrictRoot resets.
         as uint8           strictState
+        '' DEFAULT CHECKS (bounds, null, -elocation in an unoptimised build; IsCheckedLoc): 1 a
+        '' .tiko or .ti file of the root package, 2 not, 0 not asked yet.
+        as uint8           checkState
     end type
 
     type FileVec as containers.Array( of SourceFile ptr )
@@ -72,13 +75,17 @@ namespace Tko
         as containers.Array( of int32 ) pathIndex
         as InternId   builtinName       '' "<builtin>", interned on first use by IsBuiltin
         as boolean    anyStrict         '' some file said '#strict', or a package is strict: the checks are worth running
-        '' PROJECT-WIDE STRICT (-fstrict, a manifest's '[lang] strict = true'; driver/strictroot.tiko):
+        '' PROJECT-WIDE STRICT (-fstrict, a manifest's '[lang] strict = true'; driver/modresolve.tiko):
         '' the package directories whose files are strict, and the one directory, when the program
         '' has no manifest, under which every file without a package is. Keys as StrictKey_ makes
         '' them. pkgDirOf: each directory asked about, to its nearest manifest's directory ("" none).
         as StrVec     strictRoots
         as string     strictBare
         as containers.Map( of string, string ) pkgDirOf
+        '' THE ROOT PACKAGE OF A BUILD WITH DEFAULT CHECKS (SetCheckRoot): its directory, or with
+        '' checkBare the directory a program without a manifest is under; "" for none.
+        as string     checkRoot
+        as boolean    checkBare
         as StrVec     overlayKey
         as StrVec     overlayText
 
@@ -167,6 +174,12 @@ namespace Tko
         '' A STRICT PACKAGE: its directory (bare = false), or the directory a program without a
         '' manifest is under (bare = true). Every file's answer is asked again after it.
         declare sub AddStrictRoot( byref dir_ as string, byval bare as boolean )
+        '' DEFAULT CHECKS: the root package (bare as for AddStrictRoot), and whether the procedure
+        '' at a location gets them -- written in a .tiko or .ti file of that package.
+        declare sub SetCheckRoot( byref dir_ as string, byval bare as boolean )
+        declare function IsCheckedLoc( byval loc as SourceLoc ) as boolean
+        '' "strict", "checks", both or "" for the files of a directory, by package (a module's key).
+        declare function DirRules( byref dir_ as string ) as string
         declare function TotalBytes( ) as int64
 
         private:

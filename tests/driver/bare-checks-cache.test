@@ -1,0 +1,13 @@
+'' THE MODULE CACHE KEEPS CHECKED AND UNCHECKED OBJECTS APART: util is built and cached with
+'' -fno-checks, then the same build without it stops in util -- the cached object was not reused.
+'' TEST: cli
+'' ENV: TIKO_MODCACHE=build/.bcc/cache
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.bcc
+'' COPY: tests/driver/src/bare-checks => build/.bcc/pkg
+'' STEP: -fno-checks -target windows-x86_64 build/.bcc/pkg/proj/main.tiko -o build/.bcc/app.exe
+'' ARGS: -target windows-x86_64 build/.bcc/pkg/proj/main.tiko -o build/.bcc/app.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.bcc/app.exe
+'' EXPECT-RUN-EXIT: 6
+'' EXPECT-RUN-OUT: util.tiko::FETCH()

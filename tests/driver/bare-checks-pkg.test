@@ -1,0 +1,14 @@
+'' DEFAULT CHECKS BY PACKAGE: a bare compile checks the program's own module (util) and not its
+'' path dependency (core), whose own manifest makes it another package.
+'' TEST: cli
+'' ENV: TIKO_MODCACHE=build/.bcp/cache
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.bcp
+'' COPY: tests/driver/src/bare-checks => build/.bcp/pkg
+'' ARGS: -target windows-x86_64 build/.bcp/pkg/proj/main.tiko -o build/.bcp/app.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.bcp/app.exe
+'' EXPECT-RUN-EXIT: 6
+'' EXPECT-RUN-OUT: dep past
+'' EXPECT-RUN-OUT: util.tiko::FETCH()
+'' EXPECT-RUN-NOT: util past

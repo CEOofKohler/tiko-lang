@@ -239,6 +239,7 @@ Every page in this wiki, A–Z. marks an tiko-lang addition.
 | [Compiler Option: -eoverflow](Compiler-Option-Eoverflow) | Stop on signed integer overflow. | Using the tiko compiler |
 | [Compiler Option: -etrace](Compiler-Option-Etrace) | Print the call chain under a runtime error. | Using the tiko compiler |
 | [Compiler Option: -fcleanup-on-error](Compiler-Option-Fcleanup-On-Error) | Run destructors and defers on the way to a runtime error's handler. | Using the tiko compiler |
+| [Compiler Option: -fno-checks](Compiler-Option-Fno-Checks) | Turn off the default bounds and null checks of an unoptimised build. | Using the tiko compiler |
 | [Compiler Option: -fstrict](Compiler-Option-Fstrict) | Make every file of the program's own package strict. | Using the tiko compiler |
 | [Compiler Option: -nodeflibs](Compiler-Option-Nodeflibs) | Do not include the default libraries. | Using the FreeBASIC compiler |
 | [Compiler Option: -noerrline](Compiler-Option-Noerrline) | Do not show source line where error occurred. | Using the FreeBASIC compiler |

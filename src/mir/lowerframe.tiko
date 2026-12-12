@@ -202,9 +202,13 @@ sub BeginProcFrame_ _
     '' -elocation, so the abort names the procedure ('x.tiko::GO()', not 'x.tiko()', which is
     '' what fbc prints for -earray alone). Per procedure, by the file it is written in, so a
     '' strict caller and a FreeBASIC callee each keep their own rules.
+    '' DEFAULT CHECKS: an unoptimised build checks bounds and null pointers, with -elocation, in
+    '' the procedures of the root package's .tiko and .ti files (source/manager.tiko CheckedOf_).
     if c.srcMgr <> nullptr then
         if c.srcMgr->IsStrictLoc( c.ast->Loc( loc ) ) then
             c.tikoChecks or= (1 or 4)
+            c.errFlags or= (8 or 16 or 256)
+        elseif c.srcMgr->IsCheckedLoc( c.ast->Loc( loc ) ) then
             c.errFlags or= (8 or 16 or 256)
         end if
     end if

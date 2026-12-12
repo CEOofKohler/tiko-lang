@@ -357,7 +357,7 @@ private function Register_ _
     dim as Manifest m
     if LoadManifest( ctx, root, m ) = false then return false
     ctx.pkgSelf[ctx.pkgSelf.Count - 1] = m.name
-    '' A DEPENDENCY'S OWN [lang] strict (the root's is StrictRoots'): a strict package is strict
+    '' A DEPENDENCY'S OWN [lang] strict (the root's is PackageRules'): a strict package is strict
     '' whoever builds it, and a strict project does not make its dependencies strict.
     if (isRoot = false) andalso m.langStrict then ctx.sources.AddStrictRoot( root, false )
     if (isRoot = false) andalso (node < 0) andalso (m.name <> n) then
@@ -485,8 +485,10 @@ end function
 '' the root package strict -- each file whose nearest manifest is the root's, or with no manifest,
 '' each file under the first root's directory (SourceManager.AddStrictRoot). Before anything is
 '' preprocessed, so no file is asked about first. A dependency's own [lang] is Register_'s.
-'' False when the root manifest is malformed (reported).
-function StrictRoots( byref ctx as Tko.CompilerContext ) as boolean
+'' DEFAULT CHECKS: an unoptimised build without -fno-checks checks array bounds and null pointers,
+'' with -elocation, in the root package's .tiko and .ti files (SourceManager.SetCheckRoot); a .bas
+'' file keeps fbc's rule. False when the root manifest is malformed (reported).
+function PackageRules( byref ctx as Tko.CompilerContext ) as boolean
     if ctx.sources.Count( ) = 0 then return true
     dim as boolean found
     dim as string absDir
@@ -498,6 +500,7 @@ function StrictRoots( byref ctx as Tko.CompilerContext ) as boolean
         if m.langStrict then on_ = true
     end if
     if on_ then ctx.sources.AddStrictRoot( dir_, found = false )
+    if (ctx.options.optLevel = 0) andalso (ctx.options.noChecks = false) then ctx.sources.SetCheckRoot( dir_, found = false )
     return true
 end function
 
