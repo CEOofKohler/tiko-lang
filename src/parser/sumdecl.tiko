@@ -179,8 +179,20 @@ private function SumHead_( byref p as ParserState, byval s0 as int32, byref e as
             e = q
             exit do
         end if
-        if NameTok_( p, q ) andalso (K_( p, q + 1 ) = Tko.TK_LPAREN) then payload = true
-        q = StmtEnd_( p, q ) + 1
+        '' EVERY member of the line, not only its first: 'Empty, Disk( r as float64 )' is a sum (it
+        '' was read as a plain enum, and Disk's call then TKO0994). A member starts the line or
+        '' follows a comma at depth 0, so 'A = Max( 1, Bar( 2 ) )' is no payload.
+        dim as int32 se = StmtEnd_( p, q )
+        dim as int32 depth = 0
+        for j as int32 = q to se - 1
+            dim as Tko.TokenKind kj = K_( p, j )
+            if (depth = 0) andalso ((j = q) orelse (K_( p, j - 1 ) = Tko.TK_COMMA)) then
+                if NameTok_( p, j ) andalso (K_( p, j + 1 ) = Tko.TK_LPAREN) then payload = true
+            end if
+            if Opens_( kj ) then depth += 1
+            if Closes_( kj ) then depth -= 1
+        next
+        q = se + 1
     loop
     if payload = false then return -1
     return i
