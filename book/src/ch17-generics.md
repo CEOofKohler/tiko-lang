@@ -203,7 +203,7 @@ fillnone.tiko(13,20): error TKO0843: 'c' cannot take an initializer list: its ty
 ## Saying what T must be
 
 A **constraint** after a type parameter states what the type argument must be, and an argument that
-is not is refused **at the call**, before the body is looked at. Six are built in, and each is a
+is not is refused **at the call**, before the body is looked at. Seven are built in, and each is a
 fact about the type itself rather than an interface it signs up to:
 
 | Constraint | Holds for |
@@ -214,6 +214,7 @@ fact about the type itself rather than an interface it signs up to:
 | `Equatable` | scalars, pointers, enums, strings, `boolean`, procedure pointers — or a UDT with an `operator =` |
 | `Ordered` | scalars and strings — or a UDT with an `operator <` |
 | `Plain` | copied bit for bit: no strings, and no constructor, destructor or `let` anywhere inside |
+| `Defaultable` | built from nothing: `dim as T x` compiles — no constructor needs an argument |
 
 ```tiko
 function Smaller( of T as Ordered )( byref a as T, byref b as T ) as T

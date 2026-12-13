@@ -1,0 +1,20 @@
+'' '-g' GIVES A SUM A VARIANT PART (HIGH-0.2.1 H3b): DW_TAG_variant_part discriminated by
+'' __tko_tag, one member per variant named as written, its payload at __tko_sv; a variant of no
+'' fields has an empty struct. Added beside the plain members: with a C99 compile unit gdb 14
+'' prints '{__tko_tag = 2, __tko_sv = {...}, __tko_tag = 2, Rect = {w = 3, h = 4}}', and lldb 23
+'' keeps printing the members -- given the variant part alone it printed '{}'.
+'' TEST: cli
+'' ARGS: -g --emit-ir tests/codegen/src/debug-sum-variants.tiko
+'' EXPECT-EXIT: 0
+
+'' The plain members stay.
+'' EXPECT-OUT: DW_TAG_member, name: "__tko_sv", scope:
+'' EXPECT-OUT: DW_TAG_variant_part, scope:
+'' EXPECT-OUT: DW_TAG_member, name: "__tko_tag", scope:
+'' Each variant, as written, with its tag.
+'' EXPECT-OUT: name: "Empty", scope:
+'' EXPECT-OUT: extraData: i8 0)
+'' EXPECT-OUT: DW_TAG_member, name: "Disk", scope:
+'' EXPECT-OUT: extraData: i8 1)
+'' EXPECT-OUT: DW_TAG_member, name: "Rect", scope:
+'' EXPECT-OUT: extraData: i8 2)

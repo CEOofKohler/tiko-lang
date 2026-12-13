@@ -10,7 +10,12 @@
 '' ptr or a static member; a UNION is 163, not this. fbc's generics/fail-result-nodefaultctor
 '' .bas -- Result( of long, NoDefaultCtor ) holds an E by value -- compiled: tiko checked
 '' only a variable. A generic's field is reported in the instance.
+'' A SUM'S PAYLOAD after its first variant is exempt (HIGH-0.2.1 H3a): the sum places those fields
+'' from a variant constructor's arguments (sumdecl.tiko), never builds them from nothing. Variant 0
+'' is the sum's default value, so its fields keep the rule: TKO0657 lands on the field written.
 sub CheckFieldDefaultCtor_( byref c as Ctx )
+    dim as containers.Map( of uint32, int32 ) payloads
+    Tko.SumPayloads( *c.syms, *c.names, *c.types, payloads )
     for i as int32 = 0 to c.syms->symbols.Count - 1
         dim as Symbol ptr s = @c.syms->symbols[i]
         if s->kind <> cast( uint8, SYM_FIELD ) then continue for
@@ -18,7 +23,7 @@ sub CheckFieldDefaultCtor_( byref c as Ctx )
         '' The inheritance BASE is a field too, and its own rule -- fbc's 186 and 188 -- is
         '' CheckBaseHasDefaultCtor_'s: 'extends NeedsArg' is not reported twice.
         if s->name = c.baseName then continue for
-        if left( c.names->Spelling( s->name ), 8 ) = "__tko_sv" then continue for   '' a sum's payload (sumdecl.tiko)
+        if Tko.IsSumStoreName( *c.names, s->name ) then continue for   '' a sum's storage (sumshape.ti)
         if s->type_ = TYPE_NONE then continue for
         '' A bitfield's payload is its WIDTH, not a node -- the kind check is what says so. A
         '' generic INSTANCE's field has none (payload 0) and is placed by its own loc; so do
@@ -40,8 +45,14 @@ sub CheckFieldDefaultCtor_( byref c as Ctx )
         dim as SymScope ptr ps = c.syms->ScopeAt( s->parent )
         if ps = nullptr then continue for
         dim as Symbol ptr os = c.syms->SymbolAt( ps->owner )
+        dim as boolean firstVariant = false
         if os <> nullptr then
             if (os->flags and SYMF_UNION_KIND) <> 0 then continue for
+            dim as int32 vk = 0
+            if (os->type_ <> TYPE_NONE) andalso payloads.TryGet( cast( uint32, c.types->Unqualify( os->type_ ) ), vk ) then
+                if vk > 0 then continue for
+                firstVariant = true
+            end if
         end if
         dim as TypeId u = c.types->Unqualify( s->type_ )
         dim as boolean isArray = false
@@ -54,6 +65,8 @@ sub CheckFieldDefaultCtor_( byref c as Ctx )
         if c.types->Kind( u ) <> TK_UDT then continue for
         if HasDefaultCtor_( c, u, false ) then continue for    '' a field array is not REDIM'd -- see HasDefaultCtor_
         c.diags->Report( TKO0657, PointRange( at ), c.names->Spelling( s->name ) )
+        if firstVariant then c.diags->AddNote( TKO0900, PointRange( at ), _
+            "a sum's first variant is its default value, so its fields need one; put a variant without them first" )
     next
 end sub
 

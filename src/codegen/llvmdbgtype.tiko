@@ -14,10 +14,10 @@
 '' The source spelling of a symbol's name: the identifier at its declaration, when that
 '' folds to the symbol's own name, and the folded name otherwise (a macro, a synthesised
 '' symbol). Names intern folded, so the source text is the only record of the case.
-private function SpellingOf_( byref d as DebugInfo, byval s as Tko.Symbol ptr ) as string
-    dim as string folded = d.fe->names->Spelling( s->name )
+private function SpellingAt_ _
+    ( byref d as DebugInfo, byval loc as Tko.SourceLoc, byref folded as string, byval lines as boolean ) as string
     if d.sm = nullptr then return folded
-    dim as Tko.DecodedLoc dl = d.sm->Decode( s->loc )
+    dim as Tko.DecodedLoc dl = d.sm->Decode( loc )
     dim as Tko.SourceFile ptr sf = d.sm->FileAt( dl.file )
     if sf = nullptr then return folded
     '' THE LOCATION IS THE DECLARATION'S, NOT ALWAYS THE NAME'S: a UDT's is its 'type',
@@ -30,10 +30,10 @@ private function SpellingOf_( byref d as DebugInfo, byval s as Tko.Symbol ptr ) 
     if (dl.physLine >= 1) andalso (dl.physLine <= sf->lineStarts.Count) then
         i = sf->lineStarts[dl.physLine - 1]
     end if
-    dim as int32 lim = i + 1024
+    dim as int32 lim = i + iif( lines, 65536, 1024 )
     while (i >= 0) andalso (i < sf->text.Count) andalso (i < lim)
         dim as uint8 ch = sf->text[i]
-        if (ch = 10) orelse (ch = 13) then exit while
+        if ((ch = 10) orelse (ch = 13)) andalso (lines = false) then exit while
         dim as boolean isId = ((ch >= 65) andalso (ch <= 90)) orelse _
                               ((ch >= 97) andalso (ch <= 122)) orelse _
                               ((ch >= 48) andalso (ch <= 57)) orelse (ch = 95)
@@ -47,6 +47,10 @@ private function SpellingOf_( byref d as DebugInfo, byval s as Tko.Symbol ptr ) 
     wend
     if (len( raw ) > 0) andalso (Tko.Text.LowerAscii( raw ) = folded) then return raw
     return folded
+end function
+
+private function SpellingOf_( byref d as DebugInfo, byval s as Tko.Symbol ptr ) as string
+    return SpellingAt_( d, s->loc, d.fe->names->Spelling( s->name ), false )
 end function
 
 private function PtrBits_( byref d as DebugInfo ) as int32
@@ -345,6 +349,72 @@ end function
 '' A UDT: its fields from the layout store, in declaration order with their offsets.
 '' An anonymous union's members arrive already flattened at their real offsets, so they
 '' are plain members; 'extends' is the field named 'base', and it is INHERITANCE.
+'' A SUM'S VARIANT PART (HIGH-0.2.1 H3b): DW_TAG_variant_part, discriminated by __tko_tag, one
+'' member per variant named as written -- 'Rect = {w = 3, h = 4}' -- its payload at __tko_sv.
+'' ADDED TO the plain members, not in their place: probed with a C99 CU, gdb 14 then prints the
+'' live variant beside them, and lldb 23 keeps printing the members; with the variant part
+'' alone lldb printed '{}'. The variants are the '__tko_is_<v>' members, declared in tag order
+'' (parser/sumdecl.tiko); a name is spelled as the enum's own text writes it, read from its line on.
+private function VariantPart_ _
+    ( byref d as DebugInfo, byval sid as int32, byval us as Tko.Symbol ptr, _
+      byval info as Tko.UdtInfo ptr, byval fl as int32, byval ln as int32 ) as int32
+    if info->count < 2 then return -1
+    dim as Tko.UdtField ptr tf = @d.fe->udts->fields[info->first]
+    dim as Tko.UdtField ptr vf = @d.fe->udts->fields[info->first + 1]
+    dim as int32 tagT = DbgType( d, tf->type_ )
+    if tagT < 0 then return -1
+    dim as int32 ui = d.fe->udts->Find( d.fe->types->Unqualify( vf->type_ ) )
+    if ui < 0 then return -1
+    dim as Tko.UdtInfo ptr uinfo = @d.fe->udts->udts[ui]
+    dim as Tko.SymScope ptr sc = d.fe->syms->ScopeAt( us->inner )
+    if sc = nullptr then return -1
+    dim as int32 vp = ReserveNode_( d )
+    dim as string ms = ""
+    dim as int32 k = 0
+    dim as Tko.SymbolId f = sc->firstSym
+    while f <> Tko.SYMBOL_NONE
+        dim as Tko.Symbol ptr fs = d.fe->syms->SymbolAt( f )
+        if fs = nullptr then exit while
+        f = fs->nextInScope
+        if fs->kind <> cast( uint8, Tko.SYM_PROC ) then continue while
+        dim as string isn = d.fe->names->Spelling( fs->name )
+        if lcase( left( isn, 9 ) ) <> "__tko_is_" then continue while
+        dim as string vn = SpellingAt_( d, us->loc, Tko.Text.LowerAscii( mid( isn, 10 ) ), true )
+        '' Its payload: the union's '__tko_sv<k>', or an empty struct for a variant of no fields.
+        dim as int32 pt = -1
+        dim as int32 bits = 0
+        for j as int32 = uinfo->first to uinfo->first + uinfo->count - 1
+            dim as Tko.UdtField ptr pf = @d.fe->udts->fields[j]
+            if lcase( d.fe->names->Spelling( pf->name ) ) = "__tko_sv" & str( k ) then
+                pt = DbgType( d, pf->type_ )
+                bits = SizeBytes_( d, pf->type_ ) * 8
+                exit for
+            end if
+        next
+        if pt < 0 then
+            pt = NewNode_( d, "!DICompositeType(tag: DW_TAG_structure_type, name: " & MetaStr_( vn ) & _
+                              ", scope: !" & str( sid ) & ", file: !" & str( fl ) & ", line: " & str( ln ) & _
+                              ", size: 0, elements: !{})" )
+            bits = 0
+        end if
+        dim as int32 mn = NewNode_( d, "!DIDerivedType(tag: DW_TAG_member, name: " & MetaStr_( vn ) & _
+                                       ", scope: !" & str( vp ) & ", file: !" & str( fl ) & ", line: " & str( ln ) & _
+                                       ", baseType: " & TypeRef_( pt ) & ", size: " & str( bits ) & _
+                                       ", offset: " & str( vf->offset * 8 ) & ", extraData: i" & _
+                                       str( SizeBytes_( d, tf->type_ ) * 8 ) & " " & str( k ) & ")" )
+        ms += iif( len( ms ) > 0, ", !", "!" ) & str( mn )
+        k += 1
+    wend
+    if k = 0 then return -1
+    dim as int32 disc = NewNode_( d, "!DIDerivedType(tag: DW_TAG_member, name: ""__tko_tag"", scope: !" & str( vp ) & _
+                                     ", baseType: " & TypeRef_( tagT ) & ", size: " & str( SizeBytes_( d, tf->type_ ) * 8 ) & _
+                                     ", offset: " & str( tf->offset * 8 ) & ", flags: DIFlagArtificial)" )
+    DefineNode_( d, vp, "!DICompositeType(tag: DW_TAG_variant_part, scope: !" & str( sid ) & ", file: !" & str( fl ) & _
+                        ", line: " & str( ln ) & ", size: " & str( info->size * 8 ) & ", discriminator: !" & str( disc ) & _
+                        ", elements: !{" & ms & "})" )
+    return vp
+end function
+
 private function Udt_( byref d as DebugInfo, byval id as int32, byval t as Tko.TypeId ) as int32
     dim as Tko.TypeContext ptr tc = d.fe->types
     dim as Tko.Symbol ptr us = NamedSym_( d, t )
@@ -406,6 +476,12 @@ private function Udt_( byref d as DebugInfo, byval id as int32, byval t as Tko.T
         end if
         ms += iif( len( ms ) > 0, ", !", "!" ) & str( mn )
     next
+    if us <> nullptr then
+        if Tko.IsSumUdt( *d.fe->syms, *d.fe->names, us ) then
+            dim as int32 vp = VariantPart_( d, id, us, info, fl, ln )
+            if vp >= 0 then ms += iif( len( ms ) > 0, ", !", "!" ) & str( vp )
+        end if
+    end if
     DefineNode_( d, id, "!DICompositeType(tag: " & tag & ", name: " & MetaStr_( nm ) & _
                         ", file: !" & str( fl ) & ", line: " & str( ln ) & _
                         ", size: " & str( info->size * 8 ) & ", elements: !{" & ms & "})" )

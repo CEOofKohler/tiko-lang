@@ -1,5 +1,5 @@
 '' structural.ti -- THE STRUCTURAL CONSTRAINTS (docs/tiko-comparison HIGH-0.2.1 H1b): what a type
-'' parameter may be asked to BE rather than to IMPLEMENT. Six names, none a type:
+'' parameter may be asked to BE rather than to IMPLEMENT. Seven names, none a type:
 ''
 ''     Equatable    '=' and '<>' apply: a number, a boolean, a string, a pointer, an enum, or a
 ''                  UDT with an 'operator =' over it
@@ -10,6 +10,8 @@
 ''     Floating     single or double
 ''     Plain        copied bit for bit and dropped without a destructor: no string or ustring,
 ''                  no constructor, destructor or 'let' anywhere inside
+''     Defaultable  built from nothing: 'dim as T x' compiles -- not a UDT, or one with a
+''                  constructor callable with no argument, or with none and Defaultable inside
 ''
 '' Written where an interface constraint is -- '( of T implements Ordered )' -- and asked by a
 '' 'when': 'when T is Integral'. A program's own type of one of these names wins: the name is
@@ -22,6 +24,7 @@
 #include once "symbols/symbol.ti"
 #include once "types/type.ti"
 #include once "support/intern.ti"
+#include once "ast/nodes.ti"
 
 namespace Tko
 
@@ -32,6 +35,7 @@ namespace Tko
     const STRUCT_INTEGRAL   as int32 = 4
     const STRUCT_FLOATING   as int32 = 5
     const STRUCT_PLAIN      as int32 = 6
+    const STRUCT_DEFAULTABLE as int32 = 7
 
     '' Which constraint the (folded or not) name spells, or STRUCT_NONE.
     declare function StructuralKindOf( byref names as Interner, byval nm as InternId ) as int32
@@ -42,7 +46,7 @@ namespace Tko
     const STRUCT_MARK       as uint32 = &h80000000
     declare function StructuralHolds _
         ( byref syms as SymbolTable, byref types as TypeContext, byref names as Interner, _
-          byval t as TypeId, byval k as int32, byref why as string ) as int32
+          byval t as TypeId, byval k as int32, byref why as string, byval ast as AstArena ptr = nullptr ) as int32
 
 end namespace
 

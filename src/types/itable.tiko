@@ -562,7 +562,7 @@ end function
 '' by symbols/genericiface.tiko: the argument is the interface, inherits it, or implements it.
 private sub CheckConstraints_ _
     ( byref syms as SymbolTable, byref types as TypeContext, byref names as Interner, _
-      byref diags as DiagnosticEngine )
+      byref diags as DiagnosticEngine, byval ast as AstArena ptr )
     dim as containers.Map( of uint32, int32 ) notIface                    '' constraint locations
     for i as int32 = 0 to syms.constraintChecks.Count - 7 step 7
         dim as SourceLoc cl = cast( SourceLoc, syms.constraintChecks[i] )
@@ -577,7 +577,7 @@ private sub CheckConstraints_ _
             '' A STRUCTURAL CONSTRAINT (structural.ti): what the argument IS, not what it implements.
             dim as int32 sk = cast( int32, cast( uint32, it ) and &hFF )
             dim as string why
-            if StructuralHolds( syms, types, names, at, sk, why ) <> 0 then continue for
+            if StructuralHolds( syms, types, names, at, sk, why, ast ) <> 0 then continue for
             if len( why ) > 0 then why = ": " & why
             diags.MuteInstAt( names.Spelling( cast( InternId, syms.constraintChecks[i + 4] ) ) & "( of ", _
                               cast( SourceLoc, syms.constraintChecks[i + 3] ) )
@@ -608,7 +608,7 @@ sub ComputeFrontInterfaces( byref u as FrontUnit )
     if ifs = nullptr then ifs = @own
     ComputeInterfaces( *u.ast, *u.syms, *u.types, *u.info, *u.names, *u.diags, *ifs )
     ComputeImplementations( *u.ast, *u.syms, *u.types, *u.info, *u.names, *u.diags, *ifs )
-    CheckConstraints_( *u.syms, *u.types, *u.names, *u.diags )
+    CheckConstraints_( *u.syms, *u.types, *u.names, *u.diags, u.ast )
 end sub
 
 function DumpInterfaces _

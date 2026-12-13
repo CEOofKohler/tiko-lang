@@ -33,9 +33,11 @@
 
 #pragma once
 
-const TKP_VERSION = 6        '' 4: TKP_OPTIONS.pkgDir; 5: unsaved overlays, TKP_FLAG_MODULE_ROOT;
+const TKP_VERSION = 7        '' 4: TKP_OPTIONS.pkgDir; 5: unsaved overlays, TKP_FLAG_MODULE_ROOT;
                              '' 6: the whole front end (Sem's diagnostics too), TKP_DIAG_EX,
                              ''    TKP_REF (TKP_FLAG_REFS), TIKOPARSER_FORMAT
+                             '' 7: TKP_KIND_SUM, TKP_KIND_VARIANT (a host asking for less gets
+                             ''    TYPE and FUNCTION for them, as before)
 const TKP_VERSION_MIN = 4    '' a host built against 4 still passes its shorter TKP_OPTIONS
 
 '' Return codes.
@@ -58,6 +60,9 @@ enum TKP_KIND
     TKP_KIND_TYPEDEF
     TKP_KIND_DEFINE
     TKP_KIND_NAMESPACE
+    TKP_KIND_SUM            '' v7: a sum type, at its name
+    TKP_KIND_VARIANT        '' v7: a variant, at its name; parent = its SUM; its payload's fields
+                            ''     are TKP_KIND_FIELD children; its type text is the sum
 end enum
 
 '' TKP_SYMBOL.flags

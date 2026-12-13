@@ -238,6 +238,11 @@ Add a fourth way to pay and every `match` that has not heard of it stops the bui
 point. Assigning a value of another variant, as `p = Payment.Transfer( ... )` does, destroys the
 card's `ustring` first; only the live variant's fields are ever built or destroyed.
 
+Each field is built from the value you give it, so its type needs no default constructor -- with one
+exception. A sum declared without a value, `dim as Payment p`, is its **first** variant, built from
+nothing, so the first variant's fields must have default constructors (`TKO0657` otherwise, with a
+note saying why). `Payment` puts `Cash`, which has no fields, first.
+
 ```admonish warning title="Status in this version"
 A `match` used as a value cannot yet mix a string literal with `ustring` text: `Cash => "cash"`
 beside `Card( last4 ) => "card ending " & last4` is refused with `TKO0946: iif cannot choose

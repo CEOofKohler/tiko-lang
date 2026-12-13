@@ -992,8 +992,14 @@ sub CheckExternInitAndDefaultCtor_( byref c as Ctx )
         '' A MODULE'S VARIABLE, READ IN FROM ITS INTERFACE, OR AN EXTERN: constructed where it
         '' is defined (ADR 0017; 'extern as T1 global1' is fbc's, structs/extern-class-test.bas).
         if (s->flags and (SYMF_IMPORTED or SYMF_EXTERN)) <> 0 then continue for
+        '' IN ITS INSTANTIATION'S FRAME (instframe.tiko): the chain as notes, and nothing at all
+        '' from an instance its constraints refused -- 'Fresh( of NDC )' under 'as Defaultable'
+        '' said TKO1384 and then TKO0657 at the body's 'dim as T x'.
+        dim as int32 ifr = c.info->InstFrameOf( item )
+        if ifr > 0 then c.diags->EnterInst( ifr )
         c.diags->Report( TKO0657, PointRange( c.ast->Loc( item ) ), _
                          c.names->Spelling( s->name ) )
+        if ifr > 0 then c.diags->LeaveInst( ifr )
     next
     CheckFieldDefaultCtor_( c )
 end sub

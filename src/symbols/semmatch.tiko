@@ -119,9 +119,7 @@ end function
 '' '__tko_is_<v>' members in declaration order -- the tag's values -- and variant k's fields are
 '' those of the payload type '__tko_sv<k>' in its storage union '__tko_sv'.
 private function SumShape_( byref c as Ctx, byref mc as MCtx_, byval me as int32, byval us as Symbol ptr ) as boolean
-    dim as Symbol ptr f0 = c.syms->SymbolAt( c.syms->ScopeAt( us->inner )->firstSym )
-    if f0 = nullptr then return false
-    if (f0->kind <> cast( uint8, SYM_FIELD )) orelse (c.names->Spelling( f0->name ) <> "__tko_tag") then return false
+    if Tko.IsSumUdt( *c.syms, *c.names, us ) = false then return false
     dim as Symbol ptr stf = FieldNamed_( c, us->inner, "__tko_sv" )
     dim as Symbol ptr ss = nullptr
     if stf <> nullptr then ss = TypeSym_( c, Core_( c, stf->type_ ) )

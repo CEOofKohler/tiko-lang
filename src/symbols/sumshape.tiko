@@ -1,0 +1,40 @@
+'' sumshape.tiko -- see sumshape.ti.
+
+#import "std/containers"
+#include once "symbols/sumshape.ti"
+
+namespace Tko
+
+function IsSumUdt( byref syms as SymbolTable, byref names as Interner, byval s as Symbol ptr ) as boolean
+    if (s = nullptr) orelse (s->inner = SCOPE_NONE) then return false
+    dim as SymScope ptr sc = syms.ScopeAt( s->inner )
+    if sc = nullptr then return false
+    dim as Symbol ptr f0 = syms.SymbolAt( sc->firstSym )
+    if (f0 = nullptr) orelse (f0->kind <> cast( uint8, SYM_FIELD )) then return false
+    return names.Spelling( f0->name ) = "__tko_tag"
+end function
+
+function IsSumStoreName( byref names as Interner, byval nm as InternId ) as boolean
+    return left( names.Spelling( nm ), 8 ) = "__tko_sv"
+end function
+
+'' A storage field '__tko_sv<k>' of a UNION: its type is variant k's payload. Generic templates and
+'' their instances alike -- an instance's union has its own fields, of its own payload instances.
+sub SumPayloads _
+    ( byref syms as SymbolTable, byref names as Interner, byref types as TypeContext, _
+      byref out_ as containers.Map( of uint32, int32 ) )
+    for i as int32 = 0 to syms.symbols.Count - 1
+        dim as Symbol ptr s = @syms.symbols[i]
+        if s->kind <> cast( uint8, SYM_FIELD ) then continue for
+        dim as string sp = names.Spelling( s->name )
+        if (len( sp ) <= 8) orelse (left( sp, 8 ) <> "__tko_sv") then continue for
+        dim as SymScope ptr ps = syms.ScopeAt( s->parent )
+        if ps = nullptr then continue for
+        dim as Symbol ptr ow = syms.SymbolAt( ps->owner )
+        if (ow = nullptr) orelse ((ow->flags and SYMF_UNION_KIND) = 0) then continue for
+        if s->type_ = TYPE_NONE then continue for
+        out_.Put( cast( uint32, types.Unqualify( s->type_ ) ), valint( mid( sp, 9 ) ) )
+    next
+end sub
+
+end namespace
