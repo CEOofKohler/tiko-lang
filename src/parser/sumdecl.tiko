@@ -29,6 +29,7 @@
 ''         declare constructor( )                  '' the FIRST variant, default fields
 ''         declare constructor( byref as const Shape ) / operator let / destructor
 ''         __tko_init( k ) / __tko_drop( ) / __tko_copy( r )   '' by the tag
+''         __tko_set_<v>( fields )                 '' drop, then variant v's fields placed
 ''         __tko_is_<v>( )                         '' the tag test 'match' emits
 ''         __tko_pos<j>_<v>( ) byref               '' field j of variant v, for 'match' bindings
 ''         static <V>( fields ) as Shape           '' Shape.Circle( 1.0 )
@@ -40,6 +41,12 @@
 '' field-constructor checks (symbols/unionmember.tiko, fieldctor.tiko) -- only the sum's own
 '' structors know which variant is live. A move is the bitwise move every UDT has, and leaves the
 '' source in its default state: the first variant.
+''
+'' PAYLOADS ARE BUILT IN PLACE (HIGH-0.2.1 H3a): every field copy-constructed from its source with
+'' 'new( @field ) T( src )' (Place_), never default-built and then assigned, so a field's type needs
+'' no default constructor -- except in variant 0, the sum's default value, which constructor( )
+'' builds from nothing. symbols/fieldctor.tiko holds variant 0's fields to TKO0657 and exempts the
+'' rest; symbols/sumshape.ti says which type is which variant's payload.
 ''
 '' The text is generated, lexed and spliced; the user's own tokens -- each field's type, each
 '' 'declare' line -- are spliced back in unchanged, so a diagnostic in them points at what was
@@ -53,6 +60,8 @@ namespace Tko.Parse
 
 type SumField_
     as string nm                '' the field's folded spelling
+    as int32 n0                 '' its name's token: spliced into the payload type, so a diagnostic
+                                '' on the field (TKO0657 for variant 0) points at what was written
     as int32 t0, t1             '' its type's tokens
 end type
 
@@ -73,6 +82,7 @@ type SumCtx_
     as containers.Array( of int32 ) decl0, decl1   '' the 'declare' lines, verbatim
     as containers.Array( of int32 ) impl0, impl1   '' the 'implements' lines, verbatim (REPORT-0.2.1 H6)
     as containers.Array( of int32 ) q0, q1         '' placeholder spans
+    as containers.Array( of uint32 ) ats           '' At_'s locations
     as Tko.SourceLoc at
     as boolean bad
 end type
@@ -211,6 +221,7 @@ private sub ParseFields_( byref p as ParserState, byref ctx as SumCtx_, byref v 
         end if
         dim as SumField_ f
         f.nm = NameText_( p, q )
+        f.n0 = q
         f.t0 = q + 2
         dim as int32 r = f.t0
         dim as int32 depth = 0
@@ -320,6 +331,14 @@ private function Q_( byref ctx as SumCtx_, byval s as int32, byval e as int32 ) 
     return " __tko_q" & str( ctx.q0.Count - 1 ) & " "
 end function
 
+'' ...AND A LOCATION: ' __tko_at<n> ' puts the rest of its generated line at 'at' -- a variant's
+'' constructors at the variant's name, so a debugger steps there and an editor (driver/scan.tiko,
+'' contract v7) lists and navigates to it. Every other generated token is at the 'enum'.
+private function At_( byref ctx as SumCtx_, byval at as Tko.SourceLoc ) as string
+    ctx.ats.Push( cast( uint32, at ) )
+    return " __tko_at" & str( ctx.ats.Count - 1 ) & " "
+end function
+
 private function PayloadT_( byref ctx as SumCtx_, byref v as SumVar_ ) as string
     return "__tko_" & ctx.nm & "_" & v.nm & ctx.gp
 end function
@@ -341,20 +360,38 @@ private function Params_( byref ctx as SumCtx_, byref v as SumVar_ ) as string
     return r
 end function
 
-'' A constructor's body: the variant 'k', its fields from the parameters, in order.
+'' 'f0, f1, ...': a variant's parameters, passed on.
+private function Args_( byval n as int32 ) as string
+    dim as string r
+    for i as int32 = 0 to n - 1
+        r &= iif( i > 0, ", ", "" ) & "__tko_f" & str( i )
+    next
+    return r
+end function
+
+'' A constructor's body: the default value, made variant 'k' by __tko_set_<v>.
 private function Build_( byref ctx as SumCtx_, byval k as int32 ) as string
     dim as SumVar_ v = ctx.vars[k]
     dim as string nl = chr( 10 )
     dim as string t = "    dim as " & SelfT_( ctx ) & " __tko_s" & nl
-    if k > 0 then
-        t &= "    __tko_s.__tko_drop( )" & nl
-        t &= "    __tko_s.__tko_init( " & str( k ) & " )" & nl
-    end if
-    for i as int32 = 0 to v.nf - 1
-        dim as string fn = ctx.fields[v.f0 + i].nm
-        t &= "    __tko_s.__tko_sv.__tko_sv" & str( k ) & "." & fn & " = __tko_f" & str( i ) & nl
-    next
+    t &= "    __tko_s.__tko_set_" & v.nm & "( " & Args_( v.nf ) & " )" & nl
     t &= "    return __tko_s" & nl
+    return t
+end function
+
+'' VARIANT k's FIELDS BUILT IN PLACE in raw storage (HIGH-0.2.1 H3a), each copy-constructed from
+'' 'src<field>' -- never built default and then assigned, so a field's type needs no default
+'' constructor. 'new( @x ) T( v )' takes every type a field may have: a UDT, a string, a scalar,
+'' a pointer, a procedure pointer (fixed-length strings are no parameter, so no field).
+private function Place_( byref ctx as SumCtx_, byval k as int32, byref dst as string, byref src as string ) as string
+    dim as SumVar_ v = ctx.vars[k]
+    dim as string t
+    for i as int32 = 0 to v.nf - 1
+        dim as SumField_ f = ctx.fields[v.f0 + i]
+        dim as string from_ = iif( len( src ) > 0, src & f.nm, "__tko_f" & str( i ) )
+        t &= "var __tko_p" & str( k ) & "_" & str( i ) & " = new( @" & dst & f.nm & " )" & _
+             Q_( ctx, f.t0, f.t1 ) & "( " & from_ & " ) : "
+    next
     return t
 end function
 
@@ -372,7 +409,7 @@ private function Text_( byref p as ParserState, byref ctx as SumCtx_ ) as string
         t &= ctx.vis & "type __tko_" & ctx.nm & "_" & v.nm & ctx.gp & nl
         for i as int32 = 0 to v.nf - 1
             dim as SumField_ f = ctx.fields[v.f0 + i]
-            t &= "    as" & Q_( ctx, f.t0, f.t1 ) & " " & f.nm & nl
+            t &= "    as" & Q_( ctx, f.t0, f.t1 ) & Q_( ctx, f.n0, f.n0 + 1 ) & nl
         next
         t &= "    declare destructor( )" & nl
         t &= "end type" & nl
@@ -411,7 +448,8 @@ private function Text_( byref p as ParserState, byref ctx as SumCtx_ ) as string
             dim as SumField_ f = ctx.fields[v.f0 + i]
             t &= "    declare function __tko_pos" & str( i + 1 ) & "_" & v.nm & "( ) byref as" & Q_( ctx, f.t0, f.t1 ) & nl
         next
-        t &= "    declare static function " & v.nm & "( " & Params_( ctx, v ) & " ) as " & self_ & nl
+        t &= At_( ctx, v.loc ) & "    declare static function " & v.nm & "( " & Params_( ctx, v ) & " ) as " & self_ & nl
+        t &= "    declare sub __tko_set_" & v.nm & "( " & Params_( ctx, v ) & " )" & nl
     next
     for i as int32 = 0 to ctx.decl0.Count - 1
         t &= "   " & Q_( ctx, ctx.decl0[i], ctx.decl1[i] ) & nl
@@ -419,15 +457,13 @@ private function Text_( byref p as ParserState, byref ctx as SumCtx_ ) as string
     t &= "end type" & nl
 
     '' Its structors, by the tag.
+    '' ONLY VARIANT 0 IS BUILT FROM NOTHING -- it is the default value. Another k sets the tag over
+    '' unbuilt storage: its caller places the fields (__tko_set_<v>, __tko_copy).
     t &= "sub " & mp & "__tko_init( byval __tko_k as long )" & nl
     t &= "    this.__tko_tag = __tko_k" & nl
-    t &= "    select case __tko_k" & nl
-    for k as int32 = 0 to ctx.vars.Count - 1
-        if ctx.vars[k].nf = 0 then continue for
-        t &= "    case " & str( k ) & " : var __tko_p = new( @this.__tko_sv.__tko_sv" & str( k ) & " ) " & _
-             PayloadT_( ctx, ctx.vars[k] ) & "( )" & nl
-    next
-    t &= "    end select" & nl
+    if ctx.vars[0].nf > 0 then
+        t &= "    if __tko_k = 0 then var __tko_p = new( @this.__tko_sv.__tko_sv0 ) " & PayloadT_( ctx, ctx.vars[0] ) & "( )" & nl
+    end if
     t &= "end sub" & nl
     t &= "sub " & mp & "__tko_drop( )" & nl
     t &= "    select case this.__tko_tag" & nl
@@ -438,11 +474,12 @@ private function Text_( byref p as ParserState, byref ctx as SumCtx_ ) as string
     t &= "    end select" & nl
     t &= "end sub" & nl
     t &= "sub " & mp & "__tko_copy( byref __tko_r as const " & self_ & " )" & nl
-    t &= "    this.__tko_init( __tko_r.__tko_tag )" & nl
+    t &= "    this.__tko_tag = __tko_r.__tko_tag" & nl
     t &= "    select case __tko_r.__tko_tag" & nl
     for k as int32 = 0 to ctx.vars.Count - 1
         if ctx.vars[k].nf = 0 then continue for
-        t &= "    case " & str( k ) & " : this.__tko_sv.__tko_sv" & str( k ) & " = __tko_r.__tko_sv.__tko_sv" & str( k ) & nl
+        dim as string sv = ".__tko_sv.__tko_sv" & str( k ) & "."
+        t &= "    case " & str( k ) & " : " & Place_( ctx, k, "this" & sv, "__tko_r" & sv ) & nl
     next
     t &= "    end select" & nl
     t &= "end sub" & nl
@@ -473,9 +510,16 @@ private function Text_( byref p as ParserState, byref ctx as SumCtx_ ) as string
             t &= "    return this.__tko_sv.__tko_sv" & str( k ) & "." & f.nm & nl
             t &= "end function" & nl
         next
-        t &= "function " & mp & v.nm & "( " & Params_( ctx, v ) & " ) as " & self_ & nl
+        t &= At_( ctx, v.loc ) & "function " & mp & v.nm & "( " & Params_( ctx, v ) & " ) as " & self_ & nl
         t &= Build_( ctx, k )
         t &= "end function" & nl
+        '' The live variant dropped, then this one's fields placed and its tag set: what assigning a
+        '' variant to an existing sum is, with no default-built payload in between.
+        t &= "sub " & mp & "__tko_set_" & v.nm & "( " & Params_( ctx, v ) & " )" & nl
+        t &= "    this.__tko_drop( )" & nl
+        t &= "    this.__tko_tag = " & str( k ) & nl
+        if v.nf > 0 then t &= "    " & Place_( ctx, k, "this.__tko_sv.__tko_sv" & str( k ) & ".", "" ) & nl
+        t &= "end sub" & nl
     next
 
     '' The unqualified constructors, as an FB enum's members are visible unqualified.
@@ -483,13 +527,9 @@ private function Text_( byref p as ParserState, byref ctx as SumCtx_ ) as string
         for k as int32 = 0 to ctx.vars.Count - 1
             dim as SumVar_ v = ctx.vars[k]
             if v.kwName then continue for
-            t &= ctx.vis & "function " & v.nm & ctx.gp & "( " & Params_( ctx, v ) & " ) as " & self_ & nl
-            dim as string args                     '' the storage is private: the static builds it
-            for i as int32 = 0 to v.nf - 1
-                args &= iif( i > 0, ", ", "" ) & "__tko_f" & str( i )
-            next
-            t &= "    dim as " & self_ & " __tko_s" & nl
-            t &= "    return __tko_s." & v.nm & "( " & args & " )" & nl
+            t &= At_( ctx, v.loc ) & ctx.vis & "function " & v.nm & ctx.gp & "( " & Params_( ctx, v ) & " ) as " & self_ & nl
+            t &= "    dim as " & self_ & " __tko_s" & nl         '' the storage is private: the static builds it
+            t &= "    return __tko_s." & v.nm & "( " & Args_( v.nf ) & " )" & nl
             t &= "end function" & nl
         next
     end if
@@ -526,6 +566,18 @@ end sub
 
 '' Lex 'text', move its literals into this unit's pool, and put the user's tokens back where the
 '' placeholders stand. False when there is nothing to lex with (a test harness's ParserState).
+'' A placeholder's number, or -1: the prefix and DIGITS ONLY. A prefix test alone read the payload
+'' type of 'enum Quad', '__tko_quad_sq', as placeholder 0 (TKO0600 at the enum, 0.2.1).
+private function MarkNo_( byref sp as string, byref pre as string ) as int32
+    dim as int32 n = len( pre )
+    if (len( sp ) <= n) orelse (left( sp, n ) <> pre) then return -1
+    for i as int32 = n + 1 to len( sp )
+        dim as int32 ch = asc( sp, i )
+        if (ch < 48) orelse (ch > 57) then return -1
+    next
+    return valint( mid( sp, n + 1 ) )
+end function
+
 private function Lex_( byref p as ParserState, byref ctx as SumCtx_, byref text as string, _
                        byref out_ as Tko.TokenVec ) as boolean
     if (p.kw = nullptr) orelse (p.src = nullptr) then return false
@@ -536,14 +588,19 @@ private function Lex_( byref p as ParserState, byref ctx as SumCtx_, byref text 
     for i as int32 = 0 to r.literals.Count - 1
         p.litPool->Push( r.literals[i] )
     next
+    dim as Tko.SourceLoc atNow = ctx.at
     for i as int32 = 0 to r.tokens.Count - 1
         dim as Tko.Token t = r.tokens[i]
         dim as Tko.TokenKind k = cast( Tko.TokenKind, t.kind )
         if k = Tko.TK_EOF then exit for
         if k = Tko.TK_IDENT then
             dim as string sp = p.names->Spelling( p.names->Fold( t.ident ) )
-            if left( sp, 7 ) = "__tko_q" then
-                dim as int32 n = valint( mid( sp, 8 ) )
+            if MarkNo_( sp, "__tko_at" ) >= 0 then
+                atNow = cast( Tko.SourceLoc, ctx.ats[MarkNo_( sp, "__tko_at" )] )
+                continue for
+            end if
+            if MarkNo_( sp, "__tko_q" ) >= 0 then
+                dim as int32 n = MarkNo_( sp, "__tko_q" )
                 for q as int32 = ctx.q0[n] to ctx.q1[n] - 1
                     out_.Push( p.toks->At( q ) )
                 next
@@ -555,10 +612,11 @@ private function Lex_( byref p as ParserState, byref ctx as SumCtx_, byref text 
         if (k = Tko.TK_INT_LIT) orelse (k = Tko.TK_FLOAT_LIT) orelse (k = Tko.TK_STRING_LIT) then
             t.literal = cast( uint32, cast( int32, t.literal ) + litBase )
         else
-            t.loc = ctx.at
+            t.loc = atNow
         end if
         t.flags or= Tko.TF_SYNTHESISED
         out_.Push( t )
+        if k = Tko.TK_EOL then atNow = ctx.at
     next
     return true
 end function

@@ -1,0 +1,15 @@
+'' HIGH-0.2.1 H3, what is still refused. A payload field of a type with no default constructor in a
+'' sum's FIRST variant (TKO0657 at the field, with a note why: that variant is the sum's default);
+'' any later variant is fine (tests/mir/sumplace-run.test). 'as Defaultable' not met (TKO1384), and
+'' nothing from the refused body -- latechecks.tiko's TKO0657 at 'dim as T x' said it again. A bare
+'' generic constructor passed to an OVERLOADED callee, where no one parameter is its target
+'' (TKO0809, naming the fix; TKO0994 "N_AMBIGUOUS was not compiled" before).
+'' TEST: cli
+'' ARGS: check tests/diagnostics/src/sumplace-refusals.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: sumplace-refusals.bas(8,12): error TKO0657: the type of 'n' has no constructor that takes no argument
+'' EXPECT-OUT: sumplace-refusals.bas(8,12): note: a sum's first variant is its default value, so its fields need one; put a variant without them first
+'' EXPECT-OUT: sumplace-refusals.bas(16,22): error TKO1384: type argument 'ndc' is not Defaultable, which 'fresh( of t )' requires: 'ndc' has no constructor that takes no argument
+'' EXPECT-OUT: sumplace-refusals.bas(12,25): note: Defaultable is required here
+'' EXPECT-OUT: sumplace-refusals.bas(24,7): error TKO0809: cannot infer the type arguments of 'none_'
+'' EXPECT-MAX-DIAG: 3

@@ -533,9 +533,10 @@ An assertion is for a mistake in the program — a caller passing 0 where the do
 
 ## What it costs
 
-- **An `Optional( of T )` is a `T` plus a flag**, and the `T` is default-constructed even when
-  there is no value. A `Result( of T, E )` holds both a `T` and an `E`. For small types this is
-  nothing; for a large one, return it through a parameter or a pointer instead.
+- **An `Optional( of T )` is a tag and room for one `T`**, built only while it holds one, so `T`
+  needs no default constructor. A `Result( of T, E )` is a tag and room for the larger of `T` and
+  `E`. For small types this is nothing; for a large one, return it through a parameter or a pointer
+  instead.
 - **Checking a `Result` is a branch** at every call. That is the point: the cost is paid where
   the decision is made.
 - **`on error goto` costs nothing until an error happens**, and then skips destructors on its way
@@ -549,7 +550,8 @@ An assertion is for a mistake in the program — a caller passing 0 where the do
 
 - A sentinel return value is ambiguous whenever it can also be a real answer.
 - `Optional( of T )` holds a value or nothing: `HasValue`, `Value` (raises when empty), `ValueOr`.
-  `Some( v )` and `None( of T )( )` build one; a new one is empty.
+  `Some( v )` and `None` build one, `None` taking `T` from where it goes or written as
+  `None( of T )( )`; a new one is empty.
 - `Result( of T, E )` holds a value or a reason: `IsOk`, `Value`, `Failure`, `ValueOr`. `Ok` and
   `Fail` need both type arguments, so name the type with `type … as`. **A new `Result` is a
   failure**, and `E` needs a default constructor.

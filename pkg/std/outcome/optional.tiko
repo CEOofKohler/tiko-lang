@@ -122,9 +122,13 @@ sub Optional( of T ).Assign( byref v as T )
         this.__tko_sv.__tko_sv1.value = v
         exit sub
     end if
+#ifdef __TIKO_SUMPLACE__
+    this.__tko_set_some( v )                    '' built in place: T needs no default constructor
+#else
     this.__tko_drop( )
     this.__tko_init( 1 )
     this.__tko_sv.__tko_sv1.value = v
+#endif
 end sub
 
 function Optional( of T ).HasValue( ) as boolean
@@ -135,15 +139,28 @@ end function
 '' with a resuming 'on error' handler control comes back here, and a BYREF result
 '' must refer to something.  An empty Optional holds no T, so it becomes Some( a
 '' default T ) and returns that -- never a static blank, which FreeBASIC builds
-'' lazily and never destroys.
+'' lazily and never destroys.  A T with no default constructor (H3a) has none to
+'' give, and a reference to nothing would be worse than stopping: the program ends.
+#ifdef __TIKO_SUMPLACE__
+#macro tkoOptionalDefault_( self_ )
+        when T is Defaultable
+            dim as T tkoDflt_
+            self_.__tko_set_some( tkoDflt_ )
+        else
+            end 1
+        end when
+#endmacro
+#else
+#define tkoOptionalDefault_( self_ ) self_.__tko_drop( ) : self_.__tko_init( 1 )
+#endif
+
 #ifdef __TIKO_CALLER_LOCATION__
 function Optional( of T ).Value( byval callerLine_ as long, byval callerFile_ as zstring ptr ) byref as T
     if( this.__tko_is_some( ) = FALSE ) then
         tkoOutcomeSetFuncName_( 0 )
         tkoOutcomeThrow_( FB.FB_RTERROR_ILLEGALFUNCTIONCALL, callerLine_, callerFile_, _
                           @"Value( ) of an empty Optional", 0, 0 )
-        this.__tko_drop( )
-        this.__tko_init( 1 )
+        tkoOptionalDefault_( this )
     end if
     return this.__tko_pos1_some( )
 end function
@@ -151,8 +168,7 @@ end function
 function Optional( of T ).Value( ) byref as T
     if( this.__tko_is_some( ) = FALSE ) then
         error( FB.FB_RTERROR_ILLEGALFUNCTIONCALL )  '' qualified: the body is replayed at the instantiation
-        this.__tko_drop( )
-        this.__tko_init( 1 )
+        tkoOptionalDefault_( this )
     end if
     return this.__tko_pos1_some( )
 end function
@@ -167,6 +183,8 @@ function Optional( of T ).ValueOr( byref dflt as T ) byref as T
     end if
     return this.__tko_pos1_some( )
 end function
+
+#undef tkoOptionalDefault_
 
 '' Drops the value -- a T holding a resource releases it now -- and becomes None.
 sub Optional( of T ).Clear( )

@@ -1,0 +1,30 @@
+'' sumshape.ti -- WHAT A SUM IS, once parser/sumdecl.tiko has rewritten it into ordinary types
+'' (docs/tiko-comparison HIGH-0.2.1 H3, step 0). One test each, so no later stage guesses:
+''
+''     a SUM          a UDT whose first field is '__tko_tag'
+''     its STORAGE    the union field '__tko_sv' and that union's '__tko_sv<k>' fields
+''     a PAYLOAD      the type of a storage field '__tko_sv<k>': variant k's fields
+''
+'' The symbol flags are full (symbol.ti), so these are shape tests, kept in one place.
+
+#ifndef __TKO_SUMSHAPE_TI__
+#define __TKO_SUMSHAPE_TI__
+
+#include once "tko.ti"
+#include once "symbols/symbol.ti"
+#include once "types/type.ti"
+#include once "support/intern.ti"
+
+namespace Tko
+
+    declare function IsSumUdt( byref syms as SymbolTable, byref names as Interner, byval s as Symbol ptr ) as boolean
+    '' '__tko_sv' or '__tko_sv<k>': storage only the sum's own structors touch.
+    declare function IsSumStoreName( byref names as Interner, byval nm as InternId ) as boolean
+    '' Every payload type in the program -> its variant's index k (the tag value).
+    declare sub SumPayloads _
+        ( byref syms as SymbolTable, byref names as Interner, byref types as TypeContext, _
+          byref out_ as containers.Map( of uint32, int32 ) )
+
+end namespace
+
+#endif

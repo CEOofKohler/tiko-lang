@@ -94,6 +94,16 @@ private function PoolAdd_( byref pool as U16Vec_, byref s as string ) as int32
     return at
 end function
 
+'' A KIND THE HOST KNOWS: one built against v6 or older has no SUM or VARIANT, and reads a sum as
+'' the type it lowers to and a variant as its static constructor -- what the scan said before v7.
+private function HostKind_( byref r as Tko.Scan.ScanResult, byval k as int32 ) as int32
+    if (r.hostVersion > 0) andalso (r.hostVersion < 7) then
+        if k = Tko.Scan.SK_SUM then return Tko.Scan.SK_TYPE
+        if k = Tko.Scan.SK_VARIANT then return Tko.Scan.SK_FUNCTION
+    end if
+    return k
+end function
+
 private function Marshal_( byref r as Tko.Scan.ScanResult ) as TKP_RESULT ptr
     dim as TKP_RESULT ptr res = callocate( sizeof( TKP_RESULT ) )
     res->version = TKP_VERSION
@@ -121,7 +131,7 @@ private function Marshal_( byref r as Tko.Scan.ScanResult ) as TKP_RESULT ptr
         for i as int32 = 0 to res->symbolCount - 1
             dim as Tko.Scan.ScanSym ptr s = @r.syms[i]
             dim as TKP_SYMBOL ptr d = @res->symbols[i]
-            d->kind = s->kind
+            d->kind = HostKind_( r, s->kind )
             d->flags = s->flags
             d->nameOffset = PoolAdd_( pool, s->name )
             d->typeOffset = -1
@@ -227,6 +237,7 @@ private function DoScan_ _
     r.hasRootText = hasText
     r.rootText = text
     if options <> nullptr then
+        r.hostVersion = options->version
         if options->version >= 5 then
             r.moduleRoot = (options->flags and TKP_FLAG_MODULE_ROOT) <> 0
             r.wantRefs = (options->version >= 6) andalso ((options->flags and TKP_FLAG_REFS) <> 0)

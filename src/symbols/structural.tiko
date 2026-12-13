@@ -5,6 +5,7 @@
 
 #import "std/containers"
 #include once "symbols/structural.ti"
+#include once "symbols/sumshape.ti"
 #include once "symbols/check.ti"
 
 namespace Tko
@@ -18,6 +19,7 @@ function StructuralKindOf( byref names as Interner, byval nm as InternId ) as in
     case "integral"   : return STRUCT_INTEGRAL
     case "floating"   : return STRUCT_FLOATING
     case "plain"      : return STRUCT_PLAIN
+    case "defaultable" : return STRUCT_DEFAULTABLE
     end select
     return STRUCT_NONE
 end function
@@ -30,6 +32,7 @@ function StructuralName( byval k as int32 ) as string
     case STRUCT_INTEGRAL   : return "Integral"
     case STRUCT_FLOATING   : return "Floating"
     case STRUCT_PLAIN      : return "Plain"
+    case STRUCT_DEFAULTABLE : return "Defaultable"
     end select
     return ""
 end function
@@ -142,9 +145,71 @@ private function PlainOf_ _
     return true
 end function
 
+'' A CONSTRUCTOR CALLABLE WITH NO ARGUMENT among the overloads starting at 'ct': every parameter
+'' defaulted. The defaults are in the AST; with none to read, a parameter counts as required.
+private function TakesNothing_ _
+    ( byref syms as SymbolTable, byref names as Interner, byval ast as AstArena ptr, byval ct as SymbolId ) as boolean
+    for guard as int32 = 0 to 255
+        dim as Symbol ptr cs = syms.SymbolAt( ct )
+        if (cs = nullptr) orelse (cs->kind <> cast( uint8, SYM_PROC )) then exit for
+        dim as int32 req = 0
+        dim as NodeId pn = cast( NodeId, cs->payload )
+        if (ast <> nullptr) andalso (pn <> NODE_NONE) andalso (cast( int32, pn ) <= ast->Count( )) then
+            if ast->Kind( pn ) = N_PROC then
+                dim as StmtPayload ptr sp = ast->StmtOf( pn )
+                for i as int32 = 0 to sp->count - 1
+                    dim as NodeId prm = ast->ChildAt( sp->first, i )
+                    if ast->Kind( prm ) <> N_PARAM then continue for
+                    if ast->StmtOf( prm )->b = NODE_NONE then req += 1
+                next
+            end if
+        elseif cs->inner <> SCOPE_NONE then
+            dim as SymbolId pid = syms.ScopeAt( cs->inner )->firstSym
+            while pid <> SYMBOL_NONE
+                dim as Symbol ptr ps = syms.SymbolAt( pid )
+                if (ps = nullptr) orelse (ps->kind <> cast( uint8, SYM_PARAMETER )) then exit while
+                if names.Spelling( ps->name ) <> "this" then req += 1
+                pid = ps->nextInScope
+            wend
+        end if
+        if req = 0 then return true
+        ct = cs->nextOverload
+    next
+    return false
+end function
+
+private function DefaultableOf_ _
+    ( byref syms as SymbolTable, byref types as TypeContext, byref names as Interner, _
+      byval ast as AstArena ptr, byval t as TypeId, byref why as string, byval depth as int32 ) as boolean
+    if depth > 32 then return true
+    dim as TypeId u = StripRef_( types, t )
+    if types.Kind( u ) = TK_ARRAY then return DefaultableOf_( syms, types, names, ast, types.Inner( u ), why, depth + 1 )
+    if types.Kind( u ) <> TK_UDT then return true
+    dim as SymbolId ct = Check.StructorNamed( syms, types, names, u, "__ctor" )
+    if ct <> SYMBOL_NONE then
+        if TakesNothing_( syms, names, ast, ct ) then return true
+        why = "'" & types.Name( u ) & "' has no constructor that takes no argument"
+        return false
+    end if
+    '' No constructor: the implicit one builds every field, and the base.
+    dim as Symbol ptr us = UdtSym_( syms, types, u )
+    if us = nullptr then return true
+    dim as SymbolId fid = syms.ScopeAt( us->inner )->firstSym
+    while fid <> SYMBOL_NONE
+        dim as Symbol ptr f = syms.SymbolAt( fid )
+        if f = nullptr then exit while
+        if (f->kind = cast( uint8, SYM_FIELD )) andalso ((f->flags and SYMF_STATIC) = 0) andalso _
+           (IsSumStoreName( names, f->name ) = false) then
+            if DefaultableOf_( syms, types, names, ast, f->type_, why, depth + 1 ) = false then return false
+        end if
+        fid = f->nextInScope
+    wend
+    return true
+end function
+
 function StructuralHolds _
     ( byref syms as SymbolTable, byref types as TypeContext, byref names as Interner, _
-      byval t as TypeId, byval k as int32, byref why as string ) as int32
+      byval t as TypeId, byval k as int32, byref why as string, byval ast as AstArena ptr = nullptr ) as int32
     why = ""
     dim as TypeId u = StripRef_( types, t )
     dim as TypeKind tk = types.Kind( u )
@@ -174,6 +239,8 @@ function StructuralHolds _
         end if
     case STRUCT_PLAIN
         ok = PlainOf_( syms, types, names, u, why, 0 )
+    case STRUCT_DEFAULTABLE
+        ok = DefaultableOf_( syms, types, names, ast, u, why, 0 )
     case else
         return 0
     end select

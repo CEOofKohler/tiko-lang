@@ -385,6 +385,51 @@ private sub DerivedTextRec_( byref h as Harvest_, byval s as Tko.Symbol ptr, byv
     h.r->syms[r].typeText = "ustring"
 end sub
 
+'' Whether 'folded' names a variant of the sum whose scope this is: the generator declares a
+'' '__tko_is_<v>' for each (parser/sumdecl.tiko).
+private function SumVariant_( byref h as Harvest_, byval scp as Tko.SymScope ptr, byref folded as string ) as boolean
+    dim as string want = "__tko_is_" & folded
+    dim as Tko.SymbolId f = scp->firstSym
+    while f <> Tko.SYMBOL_NONE
+        dim as Tko.Symbol ptr fs = h.syms->SymbolAt( f )
+        if fs = nullptr then exit while
+        if (cast( Tko.SymbolKind, fs->kind ) = Tko.SYM_PROC) andalso (Spell_( h, fs->name ) = want) then return true
+        f = fs->nextInScope
+    wend
+    return false
+end function
+
+'' A VARIANT'S PAYLOAD FIELDS, as its children: the fields of '__tko_<sum>_<v>', declared beside
+'' the sum, each at the name the user wrote (the generator splices those tokens in).
+private sub VariantFields_ _
+    ( byref h as Harvest_, byval sumSym as Tko.Symbol ptr, byval v as Tko.Symbol ptr, byval vr as int32 )
+    dim as Tko.SymScope ptr ps = h.syms->ScopeAt( sumSym->parent )
+    if ps = nullptr then exit sub
+    dim as string want = "__tko_" & Spell_( h, sumSym->name ) & "_" & Spell_( h, v->name )
+    dim as Tko.SymbolId f = ps->firstSym
+    while f <> Tko.SYMBOL_NONE
+        dim as Tko.Symbol ptr fs = h.syms->SymbolAt( f )
+        if fs = nullptr then exit while
+        if (cast( Tko.SymbolKind, fs->kind ) = Tko.SYM_UDT) andalso (Spell_( h, fs->name ) = want) then
+            dim as Tko.SymScope ptr is_ = h.syms->ScopeAt( fs->inner )
+            if is_ = nullptr then exit sub
+            dim as Tko.SymbolId g = is_->firstSym
+            while g <> Tko.SYMBOL_NONE
+                dim as Tko.Symbol ptr gs = h.syms->SymbolAt( g )
+                if gs = nullptr then exit while
+                if cast( Tko.SymbolKind, gs->kind ) = Tko.SYM_FIELD then
+                    dim as int32 ignore = 0
+                    dim as int32 r = AddRec_( h, SK_FIELD, "", vr, gs->loc, Spell_( h, gs->name ) )
+                    h.r->syms[r].typeText = TypeText_( h, gs->type_, ignore )
+                end if
+                g = gs->nextInScope
+            wend
+            exit sub
+        end if
+        f = fs->nextInScope
+    wend
+end sub
+
 private sub HarvestSymbol_ _
     ( byref h as Harvest_, byval sid as Tko.SymbolId, byval sc as int32 )
 
@@ -395,6 +440,24 @@ private sub HarvestSymbol_ _
     if kind = 0 then return
     dim as Tko.SymScope ptr scp = h.syms->ScopeAt( cast( Tko.ScopeId, sc ) )
     dim as Tko.SymbolKind sk = cast( Tko.SymbolKind, s->kind )
+
+    '' A SUM (contract v7): the type is SK_SUM, each static constructor its variant, and what
+    '' the generator made besides -- its structors, 'let' -- is not shown.
+    if (sk = Tko.SYM_UDT) andalso Tko.IsSumUdt( *h.syms, h.ctx->names, s ) then kind = SK_SUM
+    dim as Tko.Symbol ptr sumSym = nullptr
+    if (scp <> nullptr) andalso (sk = Tko.SYM_PROC) then
+        if scp->owner <> Tko.SYMBOL_NONE then
+            dim as Tko.Symbol ptr os = h.syms->SymbolAt( scp->owner )
+            if os <> nullptr then
+                if (cast( Tko.SymbolKind, os->kind ) = Tko.SYM_UDT) andalso Tko.IsSumUdt( *h.syms, h.ctx->names, os ) then sumSym = os
+            end if
+        end if
+    end if
+    if sumSym <> nullptr then
+        dim as string pf = Spell_( h, s->name )
+        if (pf = "__ctor") orelse (pf = "__dtor") orelse (pf = "let") then return
+        if SumVariant_( h, scp, pf ) then kind = SK_VARIANT
+    end if
 
     '' AN ENUM'S CONSTANT IS DECLARED TWICE: in the enum's own scope, and again in the
     '' enclosing one when the name is free. The enum's copy is the one with an owner.
@@ -427,6 +490,13 @@ private sub HarvestSymbol_ _
     '' A STATIC member has no THIS, although Collect declares one in its scope.
     if (sk = Tko.SYM_PARAMETER) andalso (Spell_( h, s->name ) = "this") then
         if scp->owner <> Tko.SYMBOL_NONE then
+            '' ...and a variant is one, though its definition is written without 'static'.
+            if cast( int32, scp->owner ) <= ubound( h.symRec ) then
+                dim as int32 orr = h.symRec( scp->owner ) - 1
+                if orr >= 0 then
+                    if h.r->syms[orr].kind = SK_VARIANT then return
+                end if
+            end if
             dim as Tko.NodeId on_ = ProcNode_( h, scp->owner, h.syms->SymbolAt( scp->owner ) )
             if on_ <> Tko.NODE_NONE then
                 if (StmtAt_( h, on_ )->extra and Tko.PF_STATIC) <> 0 then return
@@ -467,7 +537,7 @@ private sub HarvestSymbol_ _
     end select
 
     if (s->flags and Tko.SYMF_SHARED) <> 0 then fl or= SF_SHARED
-    if (s->flags and Tko.SYMF_STATIC) <> 0 then fl or= SF_STATIC
+    if ((s->flags and Tko.SYMF_STATIC) <> 0) orelse (kind = SK_VARIANT) then fl or= SF_STATIC
     if (s->flags and Tko.SYMF_BYREF) <> 0 then fl or= SF_BYREF
     if local_ andalso (sk <> Tko.SYM_PARAMETER) then fl or= SF_LOCAL
     if sk = Tko.SYM_PARAMETER then
@@ -510,7 +580,10 @@ private sub HarvestSymbol_ _
         else
             h.r->syms[ri].bodyEndLine = h.r->syms[ri].line
         end if
+        '' A variant's constructor is at the variant, its END at the 'enum' above it.
+        if h.r->syms[ri].bodyEndLine < h.r->syms[ri].bodyLine then h.r->syms[ri].bodyEndLine = h.r->syms[ri].bodyLine
     end if
+    if kind = SK_VARIANT then VariantFields_( h, sumSym, s, ri )
 
     '' A module-level symbol of an imported module, and whether the importer may see it.
     if h.r->importing andalso (parent < 0) then
@@ -1098,13 +1171,14 @@ function Dump( byref r as ScanResult ) as string
     for i as int32 = 0 to r.files.Count - 1
         o &= "  [" & i & "] " & BaseName_( r.files[i] ) & chr( 10 )
     next
-    dim as string kinds( 13 ) = { "?", "sub", "function", "param", "type", "union", "field", _
-                                  "enum", "enumval", "var", "const", "typedef", "define", "namespace" }
+    dim as string kinds( 15 ) = { "?", "sub", "function", "param", "type", "union", "field", _
+                                  "enum", "enumval", "var", "const", "typedef", "define", "namespace", _
+                                  "sum", "variant" }
     o &= "symbols: " & r.syms.Count & chr( 10 )
     for i as int32 = 0 to r.syms.Count - 1
         dim as ScanSym ptr s = @r.syms[i]
         dim as string k = "?"
-        if (s->kind >= 1) andalso (s->kind <= 13) then k = kinds( s->kind )
+        if (s->kind >= 1) andalso (s->kind <= 15) then k = kinds( s->kind )
         o &= "  [" & i & "] " & k & " " & s->name
         if len( s->typeText ) > 0 then o &= " as " & s->typeText
         o &= "  @" & s->file & ":" & s->line & ":" & s->col

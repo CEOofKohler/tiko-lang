@@ -493,6 +493,7 @@ function LowerNew_ _
     end if
 
     dim as Tko.SymbolId ctor = Tko.SYMBOL_NONE
+    dim as boolean selfArg = false
     if (argCount > 0) andalso (c.types->Kind( el ) = Tko.TK_UDT) then
         dim as containers.Array( of uint32 ) ctArgT
         dim as boolean ctTyped = true
@@ -506,8 +507,18 @@ function LowerNew_ _
             ctArgT.Push( cast( uint32, at3 ) )
         next
         if ctTyped then ctor = PickCtor( c, StructorOf( c, el, "__ctor" ), ctArgT )
+        '' ONE ARGUMENT THAT IS A T and no constructor of T's own takes it: the implicit copy below,
+        '' not CtorOf_'s first one-parameter constructor -- 'new( p ) NDC( k )' over a 'constructor(
+        '' byval as long )' picked that, could not pass k to it, and the statement went out as
+        '' TKO0994. fbc refuses the line (58, type mismatch); a sum's payloads are placed this way
+        '' (parser/sumdecl.tiko, HIGH-0.2.1 H3a), and C++'s 'new( p ) T( x )' copies too.
+        if ctTyped andalso (ctor = Tko.SYMBOL_NONE) andalso (argCount = 1) then
+            dim as Tko.TypeId cat_ = c.types->Unqualify( cast( Tko.TypeId, ctArgT[0] ) )
+            if c.types->Kind( cat_ ) = Tko.TK_REFERENCE then cat_ = c.types->Unqualify( c.types->Inner( cat_ ) )
+            selfArg = (c.types->BaseDistance( cat_, el ) >= 0)
+        end if
     end if
-    if ctor = Tko.SYMBOL_NONE then ctor = CtorOf_( c, el, argCount )
+    if (ctor = Tko.SYMBOL_NONE) andalso (selfArg = false) then ctor = CtorOf_( c, el, argCount )
     if noInit then ctor = Tko.SYMBOL_NONE
     dim as boolean implCtor = false
     dim as boolean implCand = (ctor = Tko.SYMBOL_NONE) andalso (argCount = 0)

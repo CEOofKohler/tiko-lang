@@ -409,13 +409,40 @@ private function HasPropertySetter_ _
     return false
 end function
 
+'' TARGET TYPING of an assignment's right side and of an argument (HIGH-0.2.1 H3c): the type is
+'' genericinfer.tiko's to find; here it is set for the one walk, then restored.
+sub AssignTarget_( byref c as Ctx, byval sp as Tko.StmtPayload ptr, byval scope_ as Tko.ScopeId )
+    dim as Tko.NodeId saveN = c.targetNode : dim as Tko.TypeId saveT = c.targetType
+    dim as Tko.TypeId lt = AssignTargetType_( c, sp, scope_ )
+    if lt <> Tko.TYPE_NONE then c.targetNode = sp->b : c.targetType = lt
+    WalkExpr( c, sp->b, scope_ )
+    c.targetNode = saveN : c.targetType = saveT
+    if cast( Tko.TokenKind, sp->op ) = Tko.TK_EQ then BareTemplateLeft_( c, sp->b )
+end sub
+
+sub ArgTarget_ _
+    ( byref c as Ctx, byval lp as Tko.ListPayload ptr, byval i as int32, byval arg as Tko.NodeId, _
+      byval scope_ as Tko.ScopeId )
+    dim as Tko.NodeId saveN = c.targetNode : dim as Tko.TypeId saveT = c.targetType
+    dim as Tko.TypeId pt = ArgTargetType_( c, lp, i, arg )
+    if pt <> Tko.TYPE_NONE then c.targetNode = arg : c.targetType = pt
+    WalkExpr( c, arg, scope_ )
+    c.targetNode = saveN : c.targetType = saveT
+    '' A CALL's argument only: a 'match' pattern is '( m ) = ( None )' until checkdecide.tiko makes it
+    '' the tag test, and an N_PAREN shares this walk.
+    dim as Tko.Symbol ptr cs = c.syms->SymbolAt( c.info->RefOf( lp->target ) )
+    if cs <> nullptr then
+        if cs->kind = cast( uint8, Tko.SYM_PROC ) then BareTemplateLeft_( c, arg )
+    end if
+end sub
+
 private sub ResolveAmbiguous _
     ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
 
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
     DiscardStmt_( c, id, sp, scope_ )   '' 'discard f( x )' is the call statement 'f( x )': mustuse.tiko
     WalkExpr( c, sp->a, scope_ )
-    WalkExpr( c, sp->b, scope_ )
+    AssignTarget_( c, sp, scope_ )      '' the right side, target-typed by the left -- genericinfer.tiko
     for i as int32 = 0 to sp->count - 1
         WalkExpr( c, c.ast->ChildAt( sp->first, i ), scope_ )
     next

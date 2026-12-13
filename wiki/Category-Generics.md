@@ -256,8 +256,9 @@ The argument may implement the interface itself, through its base class, or thro
 | `Equatable` | scalars, pointers, enums, strings, `boolean`, procedure pointers, or a UDT with an `operator =` (member or global) |
 | `Ordered` | scalars and strings, or a UDT with an `operator <` |
 | `Plain` | no string, and no constructor, destructor or `let`, in the type, its base or any field |
+| `Defaultable` | built from nothing -- `dim as T x` compiles: not a UDT, or a UDT with a constructor callable with no argument, or with no constructor and every field Defaultable |
 
-A type argument that falls short is TKO1384 at the call -- `type argument 'pt' is not Ordered, which 'smaller( of t )' requires: it has no 'operator <'` -- with a note at the constraint, and nothing from the body. A type of your own named `Ordered` (or any of the six) shadows the constraint. std/containers puts `Ordered` on its comparer-less sorts and searches and `Equatable` on `Dedup`.
+A type argument that falls short is TKO1384 at the call -- `type argument 'pt' is not Ordered, which 'smaller( of t )' requires: it has no 'operator <'` -- with a note at the constraint, and nothing from the body. A type of your own named `Ordered` (or any of the seven) shadows the constraint. std/containers puts `Ordered` on its comparer-less sorts and searches and `Equatable` on `Dedup`.
 
 **A constraint does not change how the body calls.** `Largest` is still compiled once per T, and `a( i ).CompareTo( … )` is an ordinary call to T's own `CompareTo`: no interface value, no indirect call. The call is resolved by name on the concrete type, so a method that implements `IComparable.CompareTo` under a different name satisfies the constraint but is not reachable as `.CompareTo` inside the body.
 
@@ -329,7 +330,7 @@ A diagnostic raised inside an instantiated body -- `IndexOf` over a type with no
 
 All measured, none blocking.
 
-- The structural constraints are the six built in; an operator other than `=` and `<` cannot be required. A container member that needs one on T without a `when` makes the whole type unusable for a T without it, and that diagnostic lands inside the container module at the instantiation site.
+- The structural constraints are the seven built in; an operator other than `=` and `<` cannot be required. A container member that needs one on T without a `when` makes the whole type unusable for a T without it, and that diagnostic lands inside the container module at the instantiation site.
 
 - `#if` does not see through a type parameter: the preprocessor runs before any instantiation. Branch with `when`. Map and Set hash a key through the compiler's hashvalue( k ).
 

@@ -160,6 +160,8 @@ private function MatchPosField_( byref c as Ctx, byval bt as Tko.TypeId, byval r
     if ts = Tko.SYMBOL_NONE then ts = c.syms->LookupTyped( ds, tn, true )
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( ts )
     if (s = nullptr) orelse (s->inner = Tko.SCOPE_NONE) then return Tko.SYMBOL_NONE
+    '' A sum's '__tko_pos<k>_<variant>' are its members; a miss names no variant (TKO1321).
+    if Tko.IsSumUdt( *c.syms, *c.names, s ) then return Tko.SYMBOL_NONE
     dim as Tko.InternId baseNm = c.names->Fold( c.names->GetString( "base" ) )
     dim as int32 n = 0
     dim as Tko.SymbolId fid = c.syms->ScopeAt( s->inner )->firstSym
@@ -168,8 +170,6 @@ private function MatchPosField_( byref c as Ctx, byval bt as Tko.TypeId, byval r
         if f = nullptr then exit while
         if (f->kind = cast( uint8, Tko.SYM_FIELD )) andalso ((f->flags and Tko.SYMF_STATIC) = 0) andalso _
            ((f->flags and Tko.SYMF_SUPERSEDED) = 0) andalso (f->name <> baseNm) then
-            '' A sum's '__tko_pos<k>_<variant>' are its members; a miss names no variant (TKO1321).
-            if (n = 0) andalso (c.names->Spelling( f->name ) = "__tko_tag") then return Tko.SYMBOL_NONE
             n += 1
             if n = want then
                 ip->name = f->name

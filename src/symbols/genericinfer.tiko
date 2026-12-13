@@ -783,3 +783,63 @@ sub TargetBareIdent_( byref c as Ctx, byval id as Tko.NodeId )
     end if
     c.info->SetRef( id, inst )
 end sub
+
+'' ...AND AN ASSIGNMENT'S RIGHT SIDE (HIGH-0.2.1 H3c, tier 1): 'x = None', 's.opt = Some( 3 )',
+'' 'a( i ) = None', 'function = None' -- the left side's declared type, which Resolve already knows
+'' for a variable, a parameter, a field or an element (InferArgType_). Only a plain '='. The walk
+'' that uses it is resolveamb.tiko's AssignTarget_.
+function AssignTargetType_( byref c as Ctx, byval sp as Tko.StmtPayload ptr, byval scope_ as Tko.ScopeId ) as Tko.TypeId
+    if (sp->b = Tko.NODE_NONE) orelse (cast( Tko.TokenKind, sp->op ) <> Tko.TK_EQ) orelse (sp->a = Tko.NODE_NONE) then return Tko.TYPE_NONE
+    if c.ast->Kind( sp->a ) = Tko.N_FUNCRESULT then
+        dim as Tko.Symbol ptr ps = c.syms->SymbolAt( c.currentProc )
+        if ps = nullptr then return Tko.TYPE_NONE
+        return ps->type_
+    end if
+    return InferArgType_( c, sp->a, scope_ )
+end function
+
+'' ...AND AN ARGUMENT (tier 2): 'Save( path, None )' -- the parameter's declared type, when the
+'' callee is ONE procedure: not overloaded, not generic, bound by name before its arguments are
+'' walked. An overloaded callee needs the overload picked first, which is Check's (TKO0809 then
+'' names the fix, 'None( of T )'); a member call is bound in Check too. resolveamb.tiko ArgTarget_.
+function ArgTargetType_( byref c as Ctx, byval lp as Tko.ListPayload ptr, byval i as int32, byval arg as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.NodeKind ak = c.ast->Kind( arg )
+    if (ak <> Tko.N_CALL) andalso (ak <> Tko.N_IDENT) then return Tko.TYPE_NONE
+    dim as Tko.SymbolId sid = c.info->RefOf( lp->target )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return Tko.TYPE_NONE
+    if (s->kind <> cast( uint8, Tko.SYM_PROC )) orelse (s->nextOverload <> Tko.SYMBOL_NONE) then return Tko.TYPE_NONE
+    if (s->flags and Tko.SYMF_GENERIC_INST) <> 0 then return Tko.TYPE_NONE
+    if c.syms->Lookup( s->parent, s->name ) <> sid then return Tko.TYPE_NONE
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return Tko.TYPE_NONE
+    if (StmtOf( c, pn )->extra and Tko.PF_GENERIC_PROC) <> 0 then return Tko.TYPE_NONE
+    if i >= StmtOf( c, pn )->count then return Tko.TYPE_NONE
+    dim as Tko.NodeId prm = c.ast->ChildAt( StmtOf( c, pn )->first, i )
+    if c.ast->Kind( prm ) <> Tko.N_PARAM then return Tko.TYPE_NONE
+    return ResolveTypeRef( c, StmtOf( c, prm )->a, s->parent )
+end function
+
+'' A BARE GENERIC NAME STILL BOUND TO ITS TEMPLATE after its walk -- 'Show( None )' with Show
+'' overloaded, where no single parameter gave a target: TKO0809, which names the fix. It reached
+'' lowering as an N_AMBIGUOUS nothing could compile (TKO0994) before.
+sub BareTemplateLeft_( byref c as Ctx, byval id as Tko.NodeId )
+    if c.ast->Kind( id ) <> Tko.N_IDENT then exit sub
+    dim as Tko.Symbol ptr gs = c.syms->SymbolAt( c.info->RefOf( id ) )
+    if (gs = nullptr) orelse (gs->kind <> cast( uint8, Tko.SYM_PROC )) then exit sub
+    if (gs->flags and Tko.SYMF_GENERIC_INST) <> 0 then exit sub
+    dim as Tko.NodeId gn = cast( Tko.NodeId, gs->payload )
+    if (gn = Tko.NODE_NONE) orelse (c.ast->Kind( gn ) <> Tko.N_PROC) then exit sub
+    if (StmtOf( c, gn )->extra and Tko.PF_GENERIC_PROC) = 0 then exit sub
+    if c.gparamName.Count > 0 then exit sub                 '' inside a template: its instances judge
+    if c.currentProc <> Tko.SYMBOL_NONE then
+        dim as Tko.Symbol ptr cp = c.syms->SymbolAt( c.currentProc )
+        if cp <> nullptr then
+            dim as Tko.NodeId cn = cast( Tko.NodeId, cp->payload )
+            if (cn <> Tko.NODE_NONE) andalso (c.ast->Kind( cn ) = Tko.N_PROC) then
+                if (StmtOf( c, cn )->extra and Tko.PF_GENERIC_PROC) <> 0 then exit sub
+            end if
+        end if
+    end if
+    c.diags->Report( Tko.TKO0809, Tko.PointRange( c.ast->Loc( id ) ), c.names->Spelling( gs->name ) )
+end sub
