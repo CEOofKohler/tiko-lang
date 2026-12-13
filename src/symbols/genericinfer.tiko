@@ -231,6 +231,12 @@ function InferArgType_ _
         end if
         if t = Tko.TYPE_NONE then return Tko.TYPE_NONE
         if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Inner( t )
+        '' 'THIS' IS THE OBJECT, though its slot holds the address (BindThis types it a pointer, as
+        '' the ABI passes it): 'Peek( this )' in a member of Bx( of T ) is a Bx( of T ), and inferred
+        '' nothing -- TKO0809 -- until it was read as its pointee.
+        if (sy->kind = cast( uint8, Tko.SYM_PARAMETER )) andalso (c.types->Kind( t ) = Tko.TK_POINTER) then
+            if sy->name = c.names->Fold( c.names->GetString( "this" ) ) then t = c.types->Inner( t )
+        end if
         return t
     case Tko.N_CALL
         '' 'Channel( of long )( 1 )' -- CONSTRUCTING A GENERIC, which Resolve has

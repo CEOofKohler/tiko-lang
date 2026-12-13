@@ -5,6 +5,7 @@
 #include once "types/vtable.ti"
 #include once "diag/diagids.ti"
 #include once "support/irtext.ti"
+#include once "symbols/structural.ti"
 
 namespace Tko
 
@@ -563,10 +564,28 @@ private sub CheckConstraints_ _
     ( byref syms as SymbolTable, byref types as TypeContext, byref names as Interner, _
       byref diags as DiagnosticEngine )
     dim as containers.Map( of uint32, int32 ) notIface                    '' constraint locations
-    for i as int32 = 0 to syms.constraintChecks.Count - 6 step 6
+    for i as int32 = 0 to syms.constraintChecks.Count - 7 step 7
         dim as SourceLoc cl = cast( SourceLoc, syms.constraintChecks[i] )
+        '' ASKED FOR INSIDE AN INSTANCE ALREADY REFUSED: the body of 'Sort( of NoLess )' calls
+        '' SortList( l ), whose own Ordered is broken by the same argument -- said once, at the call.
+        if diags.InstMuted( cast( int32, syms.constraintChecks[i + 6] ) ) then continue for
         dim as TypeId at = types.Unqualify( cast( TypeId, syms.constraintChecks[i + 1] ) )
         dim as TypeId it = cast( TypeId, syms.constraintChecks[i + 2] )
+        dim as string gwho = names.Spelling( cast( InternId, syms.constraintChecks[i + 4] ) ) & _
+                             "( of " & names.Spelling( cast( InternId, syms.constraintChecks[i + 5] ) ) & " )"
+        if (cast( uint32, it ) and STRUCT_MARK) <> 0 then
+            '' A STRUCTURAL CONSTRAINT (structural.ti): what the argument IS, not what it implements.
+            dim as int32 sk = cast( int32, cast( uint32, it ) and &hFF )
+            dim as string why
+            if StructuralHolds( syms, types, names, at, sk, why ) <> 0 then continue for
+            if len( why ) > 0 then why = ": " & why
+            diags.MuteInstAt( names.Spelling( cast( InternId, syms.constraintChecks[i + 4] ) ) & "( of ", _
+                              cast( SourceLoc, syms.constraintChecks[i + 3] ) )
+            diags.Report( TKO1384, PointRange( cast( SourceLoc, syms.constraintChecks[i + 3] ) ), types.Name( at ), _
+                          StructuralName( sk ), "'" & gwho & "' requires" & why )
+            diags.AddNote( TKO0900, PointRange( cl ), StructuralName( sk ) & " is required here" )
+            continue for
+        end if
         if types.IsInterface( it ) = false then
             if notIface.Contains( cast( uint32, cl ) ) then continue for
             notIface.Put( cast( uint32, cl ), 1 )
@@ -579,8 +598,7 @@ private sub CheckConstraints_ _
         diags.MuteInstAt( names.Spelling( cast( InternId, syms.constraintChecks[i + 4] ) ) & "( of ", _
                           cast( SourceLoc, syms.constraintChecks[i + 3] ) )
         diags.Report( TKO1022, PointRange( cast( SourceLoc, syms.constraintChecks[i + 3] ) ), types.Name( at ), _
-                      types.Name( it ), names.Spelling( cast( InternId, syms.constraintChecks[i + 4] ) ) & _
-                      "( of " & names.Spelling( cast( InternId, syms.constraintChecks[i + 5] ) ) & " )" )
+                      types.Name( it ), gwho )
     next
 end sub
 

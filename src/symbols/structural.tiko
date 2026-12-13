@@ -1,0 +1,183 @@
+'' structural.tiko -- the structural constraints judged: see structural.ti for what each means.
+''
+'' Over the symbol table and the types alone, so Resolve (a 'when' asking 'T is Ordered',
+'' resolvewhen.tiko) and Check (a constraint on an instantiation, itable.tiko) get one answer.
+
+#import "std/containers"
+#include once "symbols/structural.ti"
+#include once "symbols/check.ti"
+
+namespace Tko
+
+function StructuralKindOf( byref names as Interner, byval nm as InternId ) as int32
+    if nm = 0 then return STRUCT_NONE
+    select case lcase( names.Spelling( nm ) )
+    case "equatable"  : return STRUCT_EQUATABLE
+    case "ordered"    : return STRUCT_ORDERED
+    case "arithmetic" : return STRUCT_ARITHMETIC
+    case "integral"   : return STRUCT_INTEGRAL
+    case "floating"   : return STRUCT_FLOATING
+    case "plain"      : return STRUCT_PLAIN
+    end select
+    return STRUCT_NONE
+end function
+
+function StructuralName( byval k as int32 ) as string
+    select case k
+    case STRUCT_EQUATABLE  : return "Equatable"
+    case STRUCT_ORDERED    : return "Ordered"
+    case STRUCT_ARITHMETIC : return "Arithmetic"
+    case STRUCT_INTEGRAL   : return "Integral"
+    case STRUCT_FLOATING   : return "Floating"
+    case STRUCT_PLAIN      : return "Plain"
+    end select
+    return ""
+end function
+
+private function StripRef_( byref types as TypeContext, byval t as TypeId ) as TypeId
+    dim as TypeId u = types.Unqualify( t )
+    if types.Kind( u ) = TK_REFERENCE then u = types.Unqualify( types.Inner( u ) )
+    return u
+end function
+
+'' The UDT's own symbol: its scope holds its members.
+private function UdtSym_ _
+    ( byref syms as SymbolTable, byref types as TypeContext, byval u as TypeId ) as Symbol ptr
+    dim as InternId tn = types.NameOf( u )
+    if tn = 0 then return nullptr
+    dim as ScopeId ds = cast( ScopeId, types.DeclScopeOf( u ) )
+    dim as SymbolId ts = syms.LookupLocalTyped( ds, tn, true )
+    if ts = SYMBOL_NONE then ts = syms.LookupTyped( ds, tn, true )
+    dim as Symbol ptr sy = syms.SymbolAt( ts )
+    if sy = nullptr then return nullptr
+    if sy->inner = SCOPE_NONE then return nullptr
+    return sy
+end function
+
+'' An 'operator <op>' over the UDT: a member, or a global one whose first operand is it.
+private function UdtHasOperator_ _
+    ( byref syms as SymbolTable, byref types as TypeContext, byref names as Interner, _
+      byval u as TypeId, byref op as string ) as boolean
+    dim as InternId fold = names.Fold( names.GetString( op ) )
+    dim as Symbol ptr us = UdtSym_( syms, types, u )
+    if us <> nullptr then
+        if syms.LookupLocal( us->inner, fold ) <> SYMBOL_NONE then return true
+    end if
+    dim as ScopeId ds = cast( ScopeId, types.DeclScopeOf( u ) )
+    dim as SymbolId h = syms.Lookup( ds, fold )
+    for guard as int32 = 0 to 255
+        dim as Symbol ptr ps = syms.SymbolAt( h )
+        if ps = nullptr then exit for
+        '' A PROCEDURE'S SYMBOL CARRIES ITS RESULT TYPE; its parameters are the first symbols of
+        '' its own scope, in order.
+        if (ps->kind = cast( uint8, SYM_PROC )) andalso (ps->inner <> SCOPE_NONE) then
+            dim as SymScope ptr ss = syms.ScopeAt( ps->inner )
+            if ss <> nullptr then
+                dim as Symbol ptr p0 = syms.SymbolAt( ss->firstSym )
+                if p0 <> nullptr then
+                    if p0->kind = cast( uint8, SYM_PARAMETER ) then
+                        if StripRef_( types, p0->type_ ) = u then return true
+                    end if
+                end if
+            end if
+        end if
+        h = ps->nextOverload
+    next
+    return false
+end function
+
+private function PlainOf_ _
+    ( byref syms as SymbolTable, byref types as TypeContext, byref names as Interner, _
+      byval t as TypeId, byref why as string, byval depth as int32 ) as boolean
+    if depth > 16 then return true
+    dim as TypeId u = types.Unqualify( t )
+    select case types.Kind( u )
+    case TK_BUILTIN
+        select case types.BuiltinOf( u )
+        case TY_STRING, TY_USTRING
+            why = "a string owns its storage"
+            return false
+        end select
+        return true
+    case TK_POINTER, TK_ENUM, TK_PROC
+        return true
+    case TK_ARRAY
+        return PlainOf_( syms, types, names, types.Inner( u ), why, depth + 1 )
+    case TK_UDT
+        dim as string tn = names.Spelling( types.NameOf( u ) )
+        dim as string w
+        if Check.StructorNamed( syms, types, names, u, "__ctor" ) <> SYMBOL_NONE then
+            w = "a constructor"
+        elseif Check.StructorNamed( syms, types, names, u, "__dtor" ) <> SYMBOL_NONE then
+            w = "a destructor"
+        elseif Check.StructorNamed( syms, types, names, u, "let" ) <> SYMBOL_NONE then
+            w = "an 'operator let'"
+        end if
+        if len( w ) > 0 then
+            why = "'" & tn & "' has " & w
+            return false
+        end if
+        dim as TypeId b = types.BaseOf( u )
+        if b <> TYPE_NONE then
+            if PlainOf_( syms, types, names, b, why, depth + 1 ) = false then return false
+        end if
+        dim as Symbol ptr us = UdtSym_( syms, types, u )
+        if us = nullptr then return true
+        dim as SymScope ptr ss = syms.ScopeAt( us->inner )
+        if ss = nullptr then return true
+        dim as SymbolId m = ss->firstSym
+        for guard as int32 = 0 to 4095
+            dim as Symbol ptr ms = syms.SymbolAt( m )
+            if ms = nullptr then exit for
+            if ms->kind = cast( uint8, SYM_FIELD ) then
+                if PlainOf_( syms, types, names, ms->type_, why, depth + 1 ) = false then
+                    why = "field '" & names.Spelling( ms->name ) & "' of '" & tn & "': " & why
+                    return false
+                end if
+            end if
+            m = ms->nextInScope
+        next
+        return true
+    end select
+    return true
+end function
+
+function StructuralHolds _
+    ( byref syms as SymbolTable, byref types as TypeContext, byref names as Interner, _
+      byval t as TypeId, byval k as int32, byref why as string ) as int32
+    why = ""
+    dim as TypeId u = StripRef_( types, t )
+    dim as TypeKind tk = types.Kind( u )
+    dim as TypeClass cls = TC_VOID
+    if tk = TK_BUILTIN then cls = BuiltinClass( types.BuiltinOf( u ) )
+    dim as boolean isInt = (cls = TC_INT) orelse (cls = TC_INTPTR)
+    dim as boolean isFlt = (cls = TC_FLOAT)
+    dim as boolean isStr = (cls = TC_STRING) orelse (cls = TC_ZSTRING) orelse _
+                           (cls = TC_WSTRING) orelse (cls = TC_USTRING)
+    dim as boolean scalar = isInt orelse isFlt orelse (tk = TK_POINTER) orelse (tk = TK_ENUM)
+    dim as boolean ok
+    select case k
+    case STRUCT_INTEGRAL   : ok = isInt
+    case STRUCT_FLOATING   : ok = isFlt
+    case STRUCT_ARITHMETIC : ok = isInt orelse isFlt
+    case STRUCT_EQUATABLE
+        ok = scalar orelse isStr orelse (cls = TC_BOOL) orelse (tk = TK_PROC)
+        if (ok = false) andalso (tk = TK_UDT) then
+            ok = UdtHasOperator_( syms, types, names, u, "=" )
+            if ok = false then why = "it has no 'operator ='"
+        end if
+    case STRUCT_ORDERED
+        ok = scalar orelse isStr
+        if (ok = false) andalso (tk = TK_UDT) then
+            ok = UdtHasOperator_( syms, types, names, u, "<" )
+            if ok = false then why = "it has no 'operator <'"
+        end if
+    case STRUCT_PLAIN
+        ok = PlainOf_( syms, types, names, u, why, 0 )
+    case else
+        return 0
+    end select
+    return iif( ok, 1, 0 )
+end function
+
+end namespace

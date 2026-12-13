@@ -31,12 +31,9 @@ private function GenericMethodHead_ _
         bt = us->type_
     end if
     if bt = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
-    '' 'pb->Put_( of T )( r )' reaches through the pointer, and so does 'this.Put_( ... )':
-    '' THIS is a pointer that is written with a dot.
+    '' 'pb->Put_( of T )( r )' reaches through the pointer. 'this.Put_( ... )' needs nothing:
+    '' InferArgType_ gives THIS as the object, though its slot holds the address.
     dim as boolean viaPtr = ((c.ast->Flags( mn ) and Tko.NF_ARROW) <> 0)
-    if (viaPtr = false) andalso (c.ast->Kind( qbp->lhs ) = Tko.N_IDENT) then
-        viaPtr = (IdentNameOf( c, qbp->lhs ) = c.names->Fold( c.names->GetString( "this" ) ))
-    end if
     if viaPtr then
         bt = c.types->Unqualify( bt )
         if c.types->Kind( bt ) <> Tko.TK_POINTER then return Tko.SYMBOL_NONE

@@ -76,3 +76,25 @@ function PendingFrame_( byref frames as containers.Array( of uint32 ), byval k a
     if (k < 0) orelse (k >= frames.Count) then return 0
     return cast( int32, frames[k] )
 end function
+
+'' THE KEY AN INSTANTIATION'S LAMBDAS ARE NAMED BY (parser/lambda.tiko LambdaTag_): the generic's
+'' spelled name and its type arguments' names -- what is the same in every unit that makes this
+'' instance, where a TypeId or a node id is not.
+private function InstLambdaKey_ _
+    ( byref c as Ctx, byval gn as Tko.NodeId, byref args as containers.Array( of uint32 ), _
+      byval argFirst as int32, byval argCount as int32 ) as string
+    dim as string k = c.names->Spelling( StmtOf( c, gn )->name ) & "("
+    for i as int32 = 0 to argCount - 1
+        if i > 0 then k &= ","
+        k &= c.types->Name( cast( Tko.TypeId, args[argFirst + i] ) )
+    next
+    return k & ")"
+end function
+
+'' ...AND SUCH A LAMBDA IS EMITTED BY EVERY UNIT THAT MAKES THE INSTANCE, as the instance is: the
+'' same weak, foldable linkage (lowerproc.tiko). Without it 'Array( of string )' made in the
+'' containers module's cache and again in a program defined its member's lambda twice.
+private sub WeakLambda_( byref c as Ctx, byval lam as Tko.NodeId )
+    dim as Tko.Symbol ptr ls = c.syms->SymbolAt( c.info->RefOf( lam ) )
+    if ls <> nullptr then ls->flags or= Tko.SYMF_GENERIC_INST
+end sub

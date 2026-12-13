@@ -1,0 +1,49 @@
+'' structural.ti -- THE STRUCTURAL CONSTRAINTS (docs/tiko-comparison HIGH-0.2.1 H1b): what a type
+'' parameter may be asked to BE rather than to IMPLEMENT. Six names, none a type:
+''
+''     Equatable    '=' and '<>' apply: a number, a boolean, a string, a pointer, an enum, or a
+''                  UDT with an 'operator =' over it
+''     Ordered      '<' and its kin apply: a number, a string, a pointer, an enum, or a UDT with
+''                  an 'operator <' over it
+''     Arithmetic   a built-in number, integer or floating
+''     Integral     a built-in integer (not boolean)
+''     Floating     single or double
+''     Plain        copied bit for bit and dropped without a destructor: no string or ustring,
+''                  no constructor, destructor or 'let' anywhere inside
+''
+'' Written where an interface constraint is -- '( of T implements Ordered )' -- and asked by a
+'' 'when': 'when T is Integral'. A program's own type of one of these names wins: the name is
+'' only a constraint where it names no type.
+
+#ifndef __TKO_STRUCTURAL_TI__
+#define __TKO_STRUCTURAL_TI__
+
+#include once "tko.ti"
+#include once "symbols/symbol.ti"
+#include once "types/type.ti"
+#include once "support/intern.ti"
+
+namespace Tko
+
+    const STRUCT_NONE       as int32 = 0
+    const STRUCT_EQUATABLE  as int32 = 1
+    const STRUCT_ORDERED    as int32 = 2
+    const STRUCT_ARITHMETIC as int32 = 3
+    const STRUCT_INTEGRAL   as int32 = 4
+    const STRUCT_FLOATING   as int32 = 5
+    const STRUCT_PLAIN      as int32 = 6
+
+    '' Which constraint the (folded or not) name spells, or STRUCT_NONE.
+    declare function StructuralKindOf( byref names as Interner, byval nm as InternId ) as int32
+    declare function StructuralName( byval k as int32 ) as string
+    '' Does 't' meet constraint 'k'? 1 yes, 0 no. 'why' says what it lacks, for a refusal.
+    '' NoteConstraints_ records a structural constraint where an interface's TypeId would go: this
+    '' bit, and the kind in the low byte. No TypeId comes near it.
+    const STRUCT_MARK       as uint32 = &h80000000
+    declare function StructuralHolds _
+        ( byref syms as SymbolTable, byref types as TypeContext, byref names as Interner, _
+          byval t as TypeId, byval k as int32, byref why as string ) as int32
+
+end namespace
+
+#endif

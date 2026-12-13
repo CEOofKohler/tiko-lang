@@ -1,0 +1,142 @@
+'' whenblock.tiko -- 'when', the COMPILE-TIME BRANCH, and 'static_fail', for the parser
+'' (docs/tiko-comparison HIGH-0.2.1 H1a).
+''
+''     function Describe( of T )( byref x as T ) as ustring
+''         when typeof( T ) = typeof( ustring )
+''             return x
+''         elsewhen T is Arithmetic
+''             return str( x )
+''         else
+''             static_fail "Describe needs a ustring or a number"
+''         end when
+''     end function
+''
+'' One branch survives: the first whose condition holds, else the 'else'. The others are
+'' never resolved, checked or lowered -- in a generic, a branch may name what only some
+'' instantiations have, which is the point of writing it. Resolve judges the conditions
+'' (symbols/resolvewhen.tiko); this file only builds the node.
+''
+'' 'when', 'elsewhen' and 'static_fail' ARE CONTEXTUAL, as 'defer' and 'test' are: identifiers,
+'' recognised by spelling, and only at the start of a statement. 'when = 1', 'when( 2 )' over a
+'' declared procedure, 'when:' as a label and 'when.x' keep the meanings they always had, and
+'' a procedure named 'when' or 'static_fail' declared above is called as before.
+''
+'' THE NODE: N_WHEN, 'b' an N_BLOCK of N_IF_BRANCHes -- the 'else' last, with no condition.
+'' Node ids are handed out in parse order, so a branch's nodes are one contiguous range: its
+'' body's 'first' to the branch node. Each range start is recorded so Resolve can empty
+'' exactly the dead ones.
+
+#import "std/containers"
+#include once "parser/parser.ti"
+#include once "support/text.ti"
+
+namespace Tko.Parse
+
+declare function Block( byref p as Tko.ParserState ) as Tko.NodeId
+declare function StringLitText( byref p as Tko.ParserState ) as Tko.InternId
+
+'' Token i is an identifier spelled 'word' (lower case), in any case.
+private function WIdentIs_( byref p as Tko.ParserState, byval i as int32, byref word as string ) as boolean
+    if HasTok( p, i ) = false then return false
+    dim as Tko.Token t = p.toks->At( i )
+    if cast( Tko.TokenKind, t.kind ) <> Tko.TK_IDENT then return false
+    return Tko.Text.LowerAscii( p.names->Spelling( cast( Tko.InternId, t.literal ) ) ) = word
+end function
+
+private function KindAt_( byref p as Tko.ParserState, byval i as int32 ) as Tko.TokenKind
+    if HasTok( p, i ) = false then return Tko.TK_EOF
+    return cast( Tko.TokenKind, p.toks->At( i ).kind )
+end function
+
+function WhenHead( byref p as Tko.ParserState, byval k as Tko.TokenKind ) as boolean
+    if k <> Tko.TK_IDENT then return false
+    dim as Tko.TokenKind nk = KindAt_( p, p.pos + 1 )
+    if WIdentIs_( p, p.pos, "static_fail" ) then
+        if nk <> Tko.TK_STRING_LIT then return false
+    elseif WIdentIs_( p, p.pos, "when" ) then
+        '' What follows has to be able to START A CONDITION: not the end of the statement, an
+        '' assignment, a label's colon or a member access.
+        select case nk
+        case Tko.TK_EOL, Tko.TK_EOF, Tko.TK_EQ, Tko.TK_COLON, Tko.TK_DOT, Tko.TK_ARROW, Tko.TK_LBRACKET
+            return false
+        end select
+    else
+        return false
+    end if
+    return KnownProc_( p, false, cast( uint32, Cur( p ).literal ) ) = false
+end function
+
+'' 'elsewhen', or 'end when', closing the body of a 'when' -- IsBlockEnderAt and EndClosesOther_.
+function WhenEnderHere_( byref p as Tko.ParserState ) as boolean
+    if p.whenDepth <= 0 then return false
+    if WIdentIs_( p, p.pos, "elsewhen" ) then return true
+    if Peek( p ) <> Tko.KW_END then return false
+    return WIdentIs_( p, p.pos + 1, "when" )
+end function
+
+'' A condition: '#assert''s shape, so 'typeof( T )' may stand as an operand.
+private function WhenCond_( byref p as Tko.ParserState ) as Tko.NodeId
+    dim as boolean saved = p.typeofOk
+    p.typeofOk = true
+    dim as Tko.NodeId n = Expression( p )
+    p.typeofOk = saved
+    if Peek( p ) = Tko.KW_THEN then Advance( p )
+    return n
+end function
+
+private function WhenBranch_ _
+    ( byref p as Tko.ParserState, byval loc as Tko.SourceLoc, byval cond as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.StmtPayload br
+    br.a = cond
+    br.first = p.ast->Count( ) + 1
+    br.b = Block( p )
+    return MakeStmt( p, Tko.N_IF_BRANCH, loc, br )
+end function
+
+private function StaticFail_( byref p as Tko.ParserState ) as Tko.NodeId
+    dim as Tko.Token t = Cur( p )
+    Advance( p )                                   '' static_fail
+    dim as Tko.StmtPayload sp
+    sp.name = StringLitText( p )
+    Advance( p )                                   '' the text
+    sp.extra = Tko.ASSERT_STATIC_FAIL
+    if p.genericDepth > 0 then sp.extra or= Tko.ASSERT_IN_TEMPLATE
+    return MakeStmt( p, Tko.N_ASSERT, t.loc, sp )
+end function
+
+function WhenStmt( byref p as Tko.ParserState ) as Tko.NodeId
+    if WIdentIs_( p, p.pos, "static_fail" ) then return StaticFail_( p )
+    dim as Tko.Token t = Cur( p )
+    dim as int32 first_ = p.ast->Count( ) + 1
+    Advance( p )                                   '' when
+    dim as Tko.NodeIdVec branches
+    p.whenDepth += 1
+    dim as Tko.SourceLoc bl = t.loc
+    do
+        dim as Tko.NodeId cond = WhenCond_( p )
+        branches.Push( cast( uint32, WhenBranch_( p, bl, cond ) ) )
+        if WIdentIs_( p, p.pos, "elsewhen" ) = false then exit do
+        bl = Cur( p ).loc
+        Advance( p )                               '' elsewhen
+    loop
+    if Peek( p ) = Tko.KW_ELSE then
+        bl = Cur( p ).loc
+        Advance( p )
+        branches.Push( cast( uint32, WhenBranch_( p, bl, Tko.NODE_NONE ) ) )
+    end if
+    p.whenDepth -= 1
+    if (Peek( p ) = Tko.KW_END) andalso WIdentIs_( p, p.pos + 1, "when" ) then
+        Advance( p )
+        Advance( p )
+    else
+        ErrorNode( p, Tko.TKO0405, "when" )
+        p.diags->AddNote( Tko.TKO0905, Tko.PointRange( t.loc ), "when" )
+    end if
+    dim as Tko.StmtPayload sp
+    sp.b = MakeList( p, Tko.N_BLOCK, t.loc, Tko.NODE_NONE, branches )
+    sp.first = first_
+    if p.genericDepth > 0 then sp.extra = Tko.WHEN_IN_TEMPLATE
+    return MakeStmt( p, Tko.N_WHEN, t.loc, sp )
+end function
+
+end namespace

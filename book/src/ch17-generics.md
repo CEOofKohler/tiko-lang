@@ -134,7 +134,9 @@ see them, "`T` needs `>`" above the type, so the next person reaches line 17 fir
 ```
 
 The upside of the same rule is that a generic costs nothing to declare. `Stack( of T )` works for
-every type that can be copied, and you never had to enumerate what those are.
+every type that can be copied, and you never had to enumerate what those are. When you would
+rather say what `T` needs, a constraint does — see
+[Saying what T must be](#saying-what-t-must-be) below — and the error moves to line 17.
 
 ## Making your own type fit a generic's demands
 
@@ -198,20 +200,114 @@ fillnone.tiko(13,20): error TKO0843: 'c' cannot take an initializer list: its ty
      |                    ^
 ```
 
-## Overloading, and when a second generic is unreachable
+## Saying what T must be
 
-Two generic procedures may share a name when they take different numbers of arguments, and the
-call picks the right one — the usual overloading rules apply to the instantiations.
+A **constraint** after a type parameter states what the type argument must be, and an argument that
+is not is refused **at the call**, before the body is looked at. Six are built in, and each is a
+fact about the type itself rather than an interface it signs up to:
 
-Two limits are worth knowing before you lean on it:
+| Constraint | Holds for |
+|---|---|
+| `Integral` | the integer types, `integer` and the pointer-sized ones included |
+| `Floating` | `float32`, `float64` |
+| `Arithmetic` | either of those |
+| `Equatable` | scalars, pointers, enums, strings, `boolean`, procedure pointers — or a UDT with an `operator =` |
+| `Ordered` | scalars and strings — or a UDT with an `operator <` |
+| `Plain` | copied bit for bit: no strings, and no constructor, destructor or `let` anywhere inside |
 
-- **A second generic with a different number of *type* parameters does not resolve.** Declaring
-  both `Make( of T )( a as T )` and `Make( of K, V )( k as K, v as V )` compiles, but the
-  two-argument call fails with `TKO0632: no overload of 'make<8>' matches these arguments`.
-- **An unconstrained `of T` parameter matches everything**, so an overload that differs only in
-  parameter type is unreachable. Given `Widen( of T )( a as T )` and `Widen( of T )( a as T ptr )`,
-  a pointer argument still selects the first — `T` binds to the pointer type. Distinguish
-  overloads by arity, or give them different names.
+```tiko
+function Smaller( of T as Ordered )( byref a as T, byref b as T ) as T
+    if a < b then return a
+    return b
+end function
+
+type Pt
+    as int32 x, y
+end type
+
+dim as Pt p1, p2
+print Smaller( p1, p2 ).x
+```
+
+```text
+error TKO1384: type argument 'pt' is not Ordered, which 'smaller( of t )' requires: it has no 'operator <'
+note: Ordered is required here
+```
+
+The message names the call and the constraint, and nothing from inside `Smaller`. An interface is a
+constraint too — `of T as IShape` — and several are written in braces, `of T as { Ordered, Plain }`.
+`std/containers` puts `Ordered` on its comparer-less `Sort`, `IsSorted`, `LowerBound` and the rest,
+and `Equatable` on `Dedup`.
+
+## Choosing by type: when
+
+A constraint refuses a type. **`when`** branches on it: the conditions are answered while
+compiling, once per instantiation, and only the branch that holds is compiled. The others are never
+resolved, so a branch may use what only some types have:
+
+```tiko
+function Describe( of T )( byref v as T ) as ustring
+    when typeof( T ) = typeof( ustring )
+        return "text " & v
+    elsewhen T is Integral
+        return "integer of " & str( sizeof( T ) ) & " bytes"
+    elsewhen T is Ordered
+        return "something ordered"
+    else
+        static_fail "Describe has nothing to say about this type"
+    end when
+end function
+```
+
+A condition is a `typeof` comparison, `T is` a constraint, an interface or a base type, a `sizeof`,
+an integer constant, or those joined by `andalso`, `orelse` and `not`. Anything only known while
+the program runs is refused (`TKO1382`): `when` is not an `if`. **`static_fail "message"`** is an
+error with your message (`TKO1383`), reported only when the branch holding it is the one chosen,
+with a note naming the instantiation. Outside a generic `when` works over constants —
+`when sizeof( integer ) = 8` — and the dead branch is still never compiled.
+
+```admonish tip title="A member body is compiled for every T"
+Every method of a generic type is compiled for each instantiation, called or not. A `when` lets a
+method use `<` only where `T` has one — `Array( of T ).Sort( )` does exactly this — so
+`Array( of Opaque_ )` still builds. Do not put `static_fail` in such a method's `else`: it would
+fire for every `Array( of Opaque_ )`, sorted or not. `Array.Sort` raises a run-time error there
+instead, and the free `Sort( a )`, constrained by `Ordered`, is the one that refuses at compile time.
+```
+
+## Overloading generics
+
+Generic procedures overload like any others: by the number of arguments, by the number of type
+parameters, by the shape of their parameters and by their constraints. The call takes the
+candidate whose arguments convert most cheaply; on a tie an ordinary procedure beats a generic, and
+the more specialised generic — `T ptr` over `T` — beats the less:
+
+```tiko
+function Show( of T )( byref x as T ) as ustring : return "T" : end function
+function Show( of T )( byval x as T ptr ) as ustring : return "T ptr" : end function
+function Show( byval x as int32 ) as ustring : return "int32" : end function
+function Sum( of T as Integral )( byval a as T ) as ustring : return "integral" : end function
+function Sum( of T as Floating )( byval a as T ) as ustring : return "floating" : end function
+
+dim as int32 a = 1
+dim as int64 l = 5
+print Show( a ), Show( @a ), Show( l ), Sum( l ), Sum( 1.5 )
+```
+
+```text
+int32          T ptr         T             integral      floating
+```
+
+So `std/containers` has one `Sort` for an `Array` and a `LinkedList`, with or without a comparer;
+`SortBy`, `SortList` and the other old names remain for code that uses them. Two generics that
+differ only in their parameters' names are still the same procedure declared twice (`TKO0600`), and
+a call that two candidates fit equally well is refused as ambiguous (`TKO1385`) rather than decided
+by declaration order.
+
+```admonish note title="FreeBASIC"
+fbc-modern refuses a second generic procedure of the same name in any form (its error 4,
+"Duplicated definition"). tiko accepts the overloads above; a program that compiles under fbc has
+no generic overloads, so nothing it does changes meaning.
+```
 
 ## Instantiation has a depth limit
 
@@ -256,6 +352,12 @@ produces real diagnostics where a macro produces diagnostics about the expansion
 - **A brace list fills a container**: one `Add`, `PushBack` or `Push` per element, after
   construction, and `{ k, v }` supplies one call's arguments. Any type that needs constructing and
   has one of those methods takes part.
+- **A constraint** — `of T as Ordered`, `of T as IShape` — refuses a type at the call
+  (`TKO1384`), and `std/containers` uses them.
+- **`when`** compiles one branch per instantiation, chosen by `typeof`, `is`, `sizeof` or a
+  constant; `static_fail` is an error of your own in the branch chosen.
+- Generic procedures overload by arity, type-parameter count, parameter shape and constraint;
+  cheapest conversion wins, then ordinary over generic, then the more specialised.
 - Instantiation stops at 64 levels deep; `-maxinstdepth` raises it.
 
 ## Exercises

@@ -1,0 +1,36 @@
+'' lambdatag.tiko -- the distinguishing part of a hoisted lambda's name, for parser/lambda.tiko:
+'' '__tko_lambda_<tag>' and its closure type '__tko_closure_<tag>'.
+''
+'' Normally the file's content hash and a per-unit counter. Inside an instantiation's re-parse
+'' (ParserState.lambdaKey, set by symbols/generic.tiko) it is the hash, the lambda's byte offset
+'' in its file and a hash of the instance -- the generic's name and its type arguments' names --
+'' and the counter is left alone. The counter alone was per unit: two units instantiating
+'' Array( of string ) numbered its member's lambda however their own parses had gone, the same
+'' lambda under two names or, worse, two lambdas under one. An instantiation is emitted by every
+'' unit that uses it (weak, folded at the link), so its lambdas must be named alike in each:
+'' std/containers' module cache and a program both making Array( of string ).Sort( ) defined its
+'' lambda twice at the link (HIGH-0.2.1 H1).
+
+#import "std/containers"
+#include once "parser/parser.ti"
+
+namespace Tko.Parse
+
+function LambdaTag( byref p as Tko.ParserState, byval loc as Tko.SourceLoc ) as string
+    dim as uint32 lhash = 0
+    dim as Tko.DecodedLoc ld = p.src->Decode( loc )
+    dim as Tko.SourceFile ptr lf = p.src->FileAt( ld.file )
+    if lf <> nullptr then lhash = lf->contentHash
+    if len( p.lambdaKey ) = 0 then
+        dim as string tag = hex( lhash ) & "_" & trim( str( p.lambdaSeq ) )
+        p.lambdaSeq += 1
+        return tag
+    end if
+    dim as uint64 h = 2166136261ull                     '' FNV-1a, 32-bit
+    for i as int32 = 0 to len( p.lambdaKey ) - 1
+        h = ((h xor p.lambdaKey[i]) * 16777619ull) and &hFFFFFFFFull
+    next
+    return hex( lhash ) & "_o" & hex( ld.offset ) & "_i" & hex( h )
+end function
+
+end namespace
