@@ -1,0 +1,16 @@
+'' H5-0.2.1 STAGE 0: a SHARED dynamic array is sized where it is declared. 'dim shared t( g )' after
+'' 'g = 5' has ubound 5 (the bound read at the 'dim', as fbc-modern does, measured 2026-12-13), seen
+'' from a sub too; 'dim shared w( 1 to g, 2 ) as string'; a call as the bound, then a REDIM. tiko
+'' never sized one: ubound -1 everywhere. Output byte-identical to fbc's.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/shareddyn-run.bas -o tests/mir/shareddynrun.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/shareddynrun.exe
+'' RUN: tests/mir/shareddynrun.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  5
+'' EXPECT-RUN-OUT: P 5
+'' EXPECT-RUN-OUT:  1             5             2
+'' EXPECT-RUN-OUT:  4
+'' EXPECT-RUN-OUT:  3

@@ -108,7 +108,10 @@ sub CheckDeclShape_ ( byref c as Ctx, byval id as NodeId )
             '' dim x as Z' was one byte, room for the terminator alone. fbc passes it; the
             '' issue asks for the direct form's 28. A FIELD and an EXTERN keep the alias's
             '' one byte, which headers rely on -- winddk.bi's 'StackSize as CCHAR'.
-            if (op <> KW_EXTERN) andalso (ip->a <> NODE_NONE) then
+            '' ('zstring * g' is no alias: its N did not fold, and that is TKO0605's, CheckConstPosition_.)
+            dim as boolean lenGiven = false
+            if (ip->a <> NODE_NONE) andalso (c.ast->Kind( ip->a ) = N_TYPEREF) then lenGiven = (c.ast->StmtOf( ip->a )->c <> NODE_NONE)
+            if (op <> KW_EXTERN) andalso (ip->a <> NODE_NONE) andalso (lenGiven = false) then
                 dim as TypeId at = c.info->TypeOf_( ip->a )
                 if at <> TYPE_NONE then at = c.types->Unqualify( at )
                 if (at <> TYPE_NONE) andalso (c.types->Kind( at ) = TK_BUILTIN) then
@@ -706,7 +709,9 @@ private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth 
             return NODE_NONE
         end if
         select case Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
-        case "sizeof", "len", "offsetof", "lbound", "ubound"
+        '' None reads its operand's VALUE: 'typeof( x )', qb's '__typeof( a )' (qb/type-default-dim.bas)
+        '' and '#assert defined( i )' (pp/assert.bas) are constants over a variable.
+        case "sizeof", "__sizeof", "len", "offsetof", "lbound", "ubound", "typeof", "__typeof", "defined"
             return NODE_NONE
         end select
         for a as int32 = 0 to lp->count - 1
@@ -716,6 +721,33 @@ private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth 
     end select
     return NODE_NONE
 end function
+
+'' THREE MORE POSITIONS THAT NEED A CONSTANT: an enum member's value, the N of 'string * N' (and
+'' zstring, wstring, ustring), and '#assert'. Measured 2026-12-13 on fbc-modern, each with
+'' 'Sq( 2 )' over 'function Sq' and with 'g' over 'dim shared g': error 11 in all six. tiko
+'' folded nothing and went on -- the member took 0 (the running value), 'string * N' became a
+'' 24-byte string descriptor or a 0-length string, '#assert' passed unchecked. The same shapes as
+'' a 'const' (ConstInitBad_), so 'sizeof' and the rest still fold or stay silent.
+'' H5-0.2.1 stage 0.
+sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+    dim as NodeId e = NODE_NONE
+    select case k
+    case N_ASSERT
+        e = c.ast->StmtOf( id )->a
+    case N_ENUM_ITEM
+        e = c.ast->StmtOf( id )->b
+    case N_TYPEREF
+        select case cast( TokenKind, c.ast->StmtOf( id )->op )
+        case KW_ZSTRING, KW_WSTRING, KW_USTRING, KW_STRING
+            e = c.ast->StmtOf( id )->c
+        end select
+    end select
+    if e = NODE_NONE then return
+    dim as NodeId bad = ConstInitBad_( c, e, 0 )
+    if bad = NODE_NONE then return
+    if c.ast->Kind( bad ) = N_CALL then bad = c.ast->ListOf( bad )->target
+    c.diags->Report( TKO0605, PointRange( c.ast->Loc( bad ) ) )
+end sub
 
 sub CheckConstStrInit_ ( byref c as Ctx, byval id as NodeId )
     dim as StmtPayload ptr sp = c.ast->StmtOf( id )

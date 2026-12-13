@@ -116,7 +116,11 @@ sub LowerVarItem_ _
             if LowerStaticLocalInit_( c, sid, ip->b ) then return
         end if
         InitSharedGlobal( c, sid, ip->b )
-        if IsStaticLocal( c, sid ) then StaticDynBoundsOnce_( c, sid, ip )   '' 'static a( l to u )', sized once
+        if IsStaticLocal( c, sid ) then
+            StaticDynBoundsOnce_( c, sid, ip )   '' 'static a( l to u )', sized once
+        elseif memberDef = false then
+            SharedDynBounds_( c, sid, ip )       '' 'dim shared t( g )', sized here
+        end if
         return
     end if
 

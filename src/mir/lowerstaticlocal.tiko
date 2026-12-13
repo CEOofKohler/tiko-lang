@@ -158,6 +158,26 @@ function StaticDynBoundsOnce_( byref c as Ctx, byval sid as Tko.SymbolId, byval 
     return true
 end function
 
+'' ...AND A SHARED ONE IS SIZED WHERE IT IS WRITTEN, every time that line runs: 'dim shared t( g )'
+'' over a variable or a call. Measured 2026-12-13 on fbc-modern: 'dim shared g as long = 3 : g = 5 :
+'' dim shared t( g )' gives ubound 5 -- the bound read at the 'dim', not at start-up -- and
+'' 'dim shared w( 1 to g, 2 ) as string' gives 1, 5 and 2. tiko never sized one: ubound -1 and
+'' an empty array everywhere (H5-0.2.1 stage 0). fbc refuses 'dim shared' inside a block (error 96),
+'' so the line runs at most once per pass through the module's code.
+function SharedDynBounds_( byref c as Ctx, byval sid as Tko.SymbolId, byval ip as Tko.StmtPayload ptr ) as boolean
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s = nullptr) orelse (c.types->IsDynArray( s->type_ ) = false) then return false
+    if (ip->c = Tko.NODE_NONE) orelse (AnyDimCount( c, ip ) <> 0) then return false
+    dim as int32 g = GlobalFor( c, sid )
+    if g < 0 then return false
+    dim as MirValue ga
+    ga.kind = cast( uint8, MV_GLOBAL ) : ga.ty = cast( uint8, MT_PTR ) : ga.id = g
+    dim as int32 bmark = c.udtTemps.Count
+    if EmitArrayBounds( c, ga, s->type_, ip, false ) = false then SkipHere( c )
+    ReleaseUdtTemps_( c, bmark )
+    return true
+end function
+
 '' WHETHER A STATIC OF TYPE 't' NEEDS CODE RUN ON IT -- a constructor, or a destructor -- and so a
 '' run-once guard: the question LowerStaticLocalInit_ asks first, and a static member defined by
 '' its type alone asks it too (lowermodinit.tiko, ADR 0021).
