@@ -47,7 +47,7 @@ function MostCommon( byval text as ustring ) as (word as ustring, count as int32
 end function
 
 var (word, n) = MostCommon( "the quick brown fox jumps over the lazy dog the end" )
-print "'" & word & "' appears " & n & " times"
+print $"'{word}' appears {n} times"
 ```
 
 ```
