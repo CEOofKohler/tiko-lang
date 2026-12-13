@@ -112,23 +112,34 @@ public function TlsErrorMessage( byval c as TlsErrorCode ) as ustring
 end function
 
 public type TlsError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots.
     declare constructor( )
     declare constructor( byval c as TlsErrorCode, byval osc as long, byref op as const ustring, _
                          byref subj as const ustring, byref detail_ as const ustring = "" )
     declare const function Code( ) as TlsErrorCode
-    declare const function OsCode( ) as long          '' SECURITY_STATUS / chain policy error / OpenSSL verify or ERR code
+    declare const function OsCode( ) as long implements outcome.IError.OsCode          '' SECURITY_STATUS / chain policy error / OpenSSL verify or ERR code
     declare const function Operation( ) as ustring    '' "ConnectHost", "Connect", "Accept", "AddRootPem", ...
     declare const function Subject( ) as ustring      '' the host, or the file
     declare const function Detail( ) as ustring       '' the transport's or the library's own text; "" when none
-    declare const function Message( ) as ustring      '' "Connect 'example.com': certificate is not trusted"
+    declare const function Message( ) as ustring implements outcome.IError.Message      '' "Connect 'example.com': certificate is not trusted"
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
     as TlsErrorCode m_code
     as long m_os
     as ustring m_op
     as ustring m_subj
     as ustring m_detail
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function TlsError.Domain_( ) as ustring
+    return "tls"
+end function
+function TlsError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
 
 constructor TlsError( )
     this.m_code = TLS_UNKNOWN

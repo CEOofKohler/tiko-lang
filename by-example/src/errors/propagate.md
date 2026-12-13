@@ -52,8 +52,11 @@ with `x`'s failure as its own, or `None` for an `Optional`. It is an ordinary
 `return`, so `defer`s and destructors run.
 
 The value types may differ, as `int32` and `Endpoint` do here. The failure
-travels as it is: the same failure type, or one the function's failure type
-has a constructor for. `LoadSetting` keeps its four lines, because it adds the
+travels as it is: the same failure type, one the function's failure type
+has a constructor for, or one with an `operator cast` to it. Every `std` error
+implements `outcome.IError`, and `outcome.AnyError` has a constructor taking
+any `IError`, so a `Result( of T, AnyError )` takes them all. `LoadSetting`
+keeps its four lines, because it adds the
 key to the failure, and `?` adds nothing.
 
 | Refused | When |
@@ -61,7 +64,7 @@ key to the failure, and `?` adds nothing.
 | `TKO1330` | `?` on anything but an `Optional` or a `Result` |
 | `TKO1331` | `?` in a `sub`, a constructor, module-level code, or a function returning something else |
 | `TKO1332` | an `Optional`'s `?` in a function returning a `Result`, or the reverse |
-| `TKO1333` | a failure the function's failure type cannot be built from |
+| `TKO1333` | a failure the function's failure type cannot be built from, by a constructor or a cast |
 
 ### Activities
 

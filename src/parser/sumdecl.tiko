@@ -71,6 +71,7 @@ type SumCtx_
     as containers.Array( of SumField_ ) fields
     as containers.Array( of SumVar_ ) vars
     as containers.Array( of int32 ) decl0, decl1   '' the 'declare' lines, verbatim
+    as containers.Array( of int32 ) impl0, impl1   '' the 'implements' lines, verbatim (REPORT-0.2.1 H6)
     as containers.Array( of int32 ) q0, q1         '' placeholder spans
     as Tko.SourceLoc at
     as boolean bad
@@ -253,11 +254,18 @@ private sub ParseBody_( byref p as ParserState, byref ctx as SumCtx_, byval h as
             q = se + 1
             continue do
         end if
+        '' 'implements I' -- a sum is a type, and a sum error can be an outcome.IError.
+        if k = Tko.KW_IMPLEMENTS then
+            ctx.impl0.Push( q )
+            ctx.impl1.Push( se )
+            q = se + 1
+            continue do
+        end if
         '' One or more members, comma-separated: 'A', 'A, B', 'C( x as T )'.
         dim as int32 r = q
         do while r < se
             if NameTok_( p, r ) = false then
-                Err_( p, ctx, Loc_( p, r ), "expected a variant, a variant with fields or a 'declare' line" )
+                Err_( p, ctx, Loc_( p, r ), "expected a variant, a variant with fields, a 'declare' line or an 'implements' line" )
                 exit sub
             end if
             dim as SumVar_ v
@@ -382,6 +390,9 @@ private function Text_( byref p as ParserState, byref ctx as SumCtx_ ) as string
 
     '' The sum.
     t &= ctx.vis & "type " & self_ & nl
+    for i as int32 = 0 to ctx.impl0.Count - 1           '' the contracts first, as a type's body has them
+        t &= "   " & Q_( ctx, ctx.impl0[i], ctx.impl1[i] ) & nl
+    next
     t &= "  private:" & nl                              '' the storage is the sum's own business
     t &= "    as " & tagT & " __tko_tag" & nl
     t &= "    as __tko_" & ctx.nm & "_u" & ctx.gp & " __tko_sv" & nl

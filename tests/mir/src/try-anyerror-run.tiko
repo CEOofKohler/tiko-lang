@@ -1,0 +1,72 @@
+'' REPORT-0.2.1 H6 step 2 (tests/mir/try-anyerror-run.test): std/outcome's IError and AnyError.
+#import "std/outcome"
+#import "std/fs"
+#import "std/json"
+using outcome
+
+'' An application's error joins by implementing IError; its own Code( ) keeps its enum.
+enum AppCode
+    APP_OK, APP_EMPTY
+end enum
+type AppError
+    implements IError
+    declare constructor( )
+    declare constructor( byval c as AppCode, byref m as const ustring )
+    declare const function Code( ) as AppCode
+    declare const function Message( ) as ustring implements IError.Message
+private:
+    declare const function Domain_( ) as ustring implements IError.Domain
+    declare const function Code_( ) as int32 implements IError.Code
+    declare const function OsCode_( ) as int32 implements IError.OsCode
+    as AppCode m_code
+    as ustring m_msg
+end type
+constructor AppError( ) : end constructor
+constructor AppError( byval c as AppCode, byref m as const ustring ) : m_code = c : m_msg = m : end constructor
+function AppError.Code( ) as AppCode : return m_code : end function
+function AppError.Message( ) as ustring : return m_msg : end function
+function AppError.Domain_( ) as ustring : return "app" : end function
+function AppError.Code_( ) as int32 : return m_code : end function
+function AppError.OsCode_( ) as int32 : return 0 : end function
+
+'' A UDT for a byref interface parameter is { its address, its itable }: it used to pass the
+'' object's own address, and the callee crashed reading its first field as the object.
+sub Show( byref e as const IError )
+    print e.Domain( ); e.Code( ); e.OsCode( ); " "; e.Message( )
+end sub
+
+function Check( byref text as const ustring ) as Result( of int32, AppError )
+    if len( text ) = 0 then return Fail( of int32, AppError )( AppError( APP_EMPTY, "empty file" ) )
+    return Ok( of int32, AppError )( len( text ) )
+end function
+
+'' Three modules' errors, one failure type: '?' takes AnyError's IError constructor.
+function Load( byref p as const ustring ) as Result( of int32, AnyError )
+    dim as ustring t = fs.ReadAllText( p )?
+    dim as int32 n = Check( t )?
+    dim as json.JsonValue v = json.Parse( t )?
+    return Ok( of int32, AnyError )( n )
+end function
+
+dim as AppError a = AppError( APP_EMPTY, "direct" )
+Show( a )
+dim as AnyError b = a                       '' an initialiser through the same constructor
+Show( b )
+dim as fs.FsError fe
+Show( fe )
+dim as ustring dir_ = "tests/mir/trytmp"
+discard fs.CreateDirAll( dir_ )
+discard fs.WriteAllText( dir_ & "/empty.json", "" )
+discard fs.WriteAllText( dir_ & "/bad.json", "{ ""a"": 1, }" )
+discard fs.WriteAllText( dir_ & "/good.json", "{ ""a"": 1 }" )
+dim as ustring names( 0 to 3 ) = { "missing.json", "empty.json", "bad.json", "good.json" }
+for i as int32 = 0 to 3
+    dim as Result( of int32, AnyError ) r = Load( dir_ & "/" & names( i ) )
+    if r.IsOk( ) then
+        print names( i ); " ok"; r.Value( )
+    else
+        dim as AnyError f = r.Failure( )
+        print names( i ); " "; f.Domain( ); f.Code( ); " "; f.Message( )
+    end if
+next
+discard fs.RemoveDirAll( dir_ )

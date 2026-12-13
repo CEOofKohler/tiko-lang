@@ -1,0 +1,19 @@
+'' '?' THROUGH 'operator cast' (REPORT-0.2.1 H6 step 1, symbols/semtry.tiko, mir/lowertry.tiko): Bad
+'' casts to Small (a value result) and to Tracked (a ustring, so a hidden result pointer: the cast
+'' writes into the failure temporary itself -- copying the call's own temporary was a double free
+'' under ASan). Tracked's copy constructor is not "a constructor taking a Bad" although the resolver
+'' reaches it through the cast. Both has a constructor from Bad and a cast to it: the constructor
+'' wins, as in an initialiser. ToTracked's '?' sits inside the argument of the Ok( ) call that
+'' builds the result, whose temporary is not built yet on the failure path: destroying it there
+'' freed garbage (live -1, a crash at -O1) before H6. 'live' balances. Each line checked by hand.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -Wno-TKO1150 tests/mir/src/try-cast-run.tiko -o tests/mir/trycastrun.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/trycastrun.exe
+'' RUN: tests/mir/trycastrun.exe
+'' EXPECT-RUN-OUT:  42
+'' EXPECT-RUN-OUT: n=21 live 1
+'' EXPECT-RUN-OUT:  5 live 1
+'' EXPECT-RUN-OUT: live 0
+'' EXPECT-RUN-OUT: ctor

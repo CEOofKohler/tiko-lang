@@ -150,9 +150,9 @@ A profile is a named set of compiler options, and part of every cache key.
 
 | Profile | Options |
 |---|---|
-| `debug` | `-g -exx -O0 -eoverflow -etrace`, the default: [overflow checks](Compiler-Option-Eoverflow) and [stack traces](Compiler-Option-Etrace) on top of `-exx` |
+| `debug` | `-g -exx -O0 -eoverflow -etrace -fcleanup-on-error`, the default: [overflow checks](Compiler-Option-Eoverflow), [stack traces](Compiler-Option-Etrace) and [cleanup on a runtime error](Compiler-Option-Fcleanup-On-Error) on top of `-exx` |
 | `release` | `-O2` |
-| `asan` | `-g -exx -O1 -fsanitize=address -eoverflow -etrace`: [AddressSanitizer](Compiler-Option-Fsanitize) on top of the debug checks |
+| `asan` | `-g -exx -O1 -fsanitize=address -eoverflow -etrace -fcleanup-on-error`: [AddressSanitizer](Compiler-Option-Fsanitize) on top of the debug checks |
 | `none` | nothing: `--options` alone says how the build is made (what tkEdit builds with). Without `-O` in them, the package's `.tiko` files get the [default checks](Compiler-Option-Fno-Checks). Accepted, not listed by `tiko metadata` |
 
 `[profile.<name>]` changes a built-in or declares another:
@@ -165,6 +165,7 @@ A profile is a named set of compiler options, and part of every cache key.
 | `debug` | boolean | whether `-g` is given |
 | `overflow` | boolean | whether [`-eoverflow`](Compiler-Option-Eoverflow) is given |
 | `trace` | boolean | whether [`-etrace`](Compiler-Option-Etrace) is given |
+| `cleanup` | boolean | whether [`-fcleanup-on-error`](Compiler-Option-Fcleanup-On-Error) is given |
 | `options` | array | further flags, after the above |
 
 An unknown profile is `TKO0163`. Each profile writes to its own `out/<profile>/`, so a debug and a release build of one project sit side by side.
@@ -246,12 +247,12 @@ end	<errors>	<warnings>	<exitcode>
 ```json
 {"format":1,
  "package":{"name":"greeter","manifest":"tiko.toml","root":"."},
- "profiles":[{"name":"debug","flags":["-g","-exx","-O0","-eoverflow","-etrace"]},
+ "profiles":[{"name":"debug","flags":["-g","-exx","-O0","-eoverflow","-etrace","-fcleanup-on-error"]},
              {"name":"release","flags":["-O2"]},
-             {"name":"asan","flags":["-g","-exx","-O1","-fsanitize=address","-eoverflow","-etrace"]}],
+             {"name":"asan","flags":["-g","-exx","-O1","-fsanitize=address","-eoverflow","-etrace","-fcleanup-on-error"]}],
  "targets":[{"name":"greeter","kind":"exe","implicit":false,"main":"main.tiko",
              "roots":["main.tiko"],"resources":[],"defines":["TIMES=2"],
-             "flags":["-g","-exx","-O0","-eoverflow","-etrace"],
+             "flags":["-g","-exx","-O0","-eoverflow","-etrace","-fcleanup-on-error"],
              "outputs":{"debug":"out/debug/greeter.exe","release":"out/release/greeter.exe",
                         "asan":"out/asan/greeter.exe"}}],
  "modules":[{"chain":"greeter.text","package":"greeter","dir":"text",

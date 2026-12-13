@@ -122,20 +122,31 @@ public function NetErrorMessage( byval c as NetErrorCode ) as ustring
 end function
 
 public type NetError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots.
     declare constructor( )
     declare constructor( byval c as NetErrorCode, byval osc as long, byref op as const ustring, byref subj as const ustring )
     declare const function Code( ) as NetErrorCode
-    declare const function OsCode( ) as long          '' WSAGetLastError / errno / EAI_*; 0 when none
+    declare const function OsCode( ) as long implements outcome.IError.OsCode          '' WSAGetLastError / errno / EAI_*; 0 when none
     declare const function Operation( ) as ustring    '' "Connect", "Resolve", "ParseUrl", ...
     declare const function Subject( ) as ustring      '' the address, host or text
-    declare const function Message( ) as ustring      '' "Connect '127.0.0.1:9': connection refused"
+    declare const function Message( ) as ustring implements outcome.IError.Message      '' "Connect '127.0.0.1:9': connection refused"
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
     as NetErrorCode m_code
     as long m_os
     as ustring m_op
     as ustring m_subj
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function NetError.Domain_( ) as ustring
+    return "net"
+end function
+function NetError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
 
 constructor NetError( )
     this.m_code = NET_UNKNOWN

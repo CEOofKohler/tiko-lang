@@ -1,0 +1,51 @@
+'' REPORT-0.2.1 H6 step 3 (tests/mir/sum-implements-run.test): a sum type's 'implements' line.
+#import "std/outcome"
+using outcome
+enum ParseError
+    implements IError
+    Empty
+    BadChar( at_ as int32, ch as ustring )
+    declare const function Message( ) as ustring implements IError.Message
+    declare const function Domain( ) as ustring implements IError.Domain
+    declare const function Code( ) as int32 implements IError.Code
+    declare const function OsCode( ) as int32 implements IError.OsCode
+end enum
+function ParseError.Message( ) as ustring
+    match this
+        case Empty : return "empty input"
+        case BadChar( a, c ) : return "bad character '" & c & "' at" & str( a )
+    end match
+    return ""
+end function
+function ParseError.Domain( ) as ustring : return "parse" : end function
+function ParseError.Code( ) as int32
+    match this
+        case Empty : return 1
+        case BadChar( a, c ) : return 2
+    end match
+    return 0
+end function
+function ParseError.OsCode( ) as int32 : return 0 : end function
+
+function Digits( byref s as const ustring ) as Result( of int32, ParseError )
+    if len( s ) = 0 then return Fail( of int32, ParseError )( ParseError.Empty( ) )
+    for i as int32 = 1 to len( s )
+        dim as ustring ch = mid( s, i, 1 )
+        if ch < "0" orelse ch > "9" then return Fail( of int32, ParseError )( ParseError.BadChar( i, ch ) )
+    next
+    return Ok( of int32, ParseError )( valint( s ) )
+end function
+function Run2( byref s as const ustring ) as Result( of int32, AnyError )
+    dim as int32 n = Digits( s )?
+    return Ok( of int32, AnyError )( n * 2 )
+end function
+dim as ustring ins( 0 to 2 ) = { "21", "", "4x" }
+for i as int32 = 0 to 2
+    dim as Result( of int32, AnyError ) r = Run2( ins( i ) )
+    if r.IsOk( ) then
+        print "ok"; r.Value( )
+    else
+        dim as AnyError f = r.Failure( )
+        print f.Domain( ); f.Code( ); " "; f.Message( )
+    end if
+next

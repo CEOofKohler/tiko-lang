@@ -63,18 +63,33 @@ public function ArchiveErrorMessage( byval c as ArchiveErrorCode ) as ustring
 end function
 
 public type ArchiveError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots (std/outcome).
     declare constructor( )
     declare constructor( byval c as ArchiveErrorCode, byref entry_ as const ustring, byref det as const ustring )
     declare const function Code( ) as ArchiveErrorCode
     declare const function Entry( ) as ustring        '' the archive member's name; "" when none
     declare const function Detail( ) as ustring       '' what exactly: "distance too far back"
-    declare const function Message( ) as ustring      '' "unsafe path: 'a/../b': '..' ..."
+    declare const function Message( ) as ustring implements outcome.IError.Message      '' "unsafe path: 'a/../b': '..' ..."
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
+    declare const function OsCode_( ) as int32 implements outcome.IError.OsCode
     as ArchiveErrorCode m_code
     as ustring m_entry
     as ustring m_det
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function ArchiveError.Domain_( ) as ustring
+    return "archive"
+end function
+function ArchiveError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
+function ArchiveError.OsCode_( ) as int32
+    return 0
+end function
 
 constructor ArchiveError( )
     this.m_code = ARC_CORRUPT

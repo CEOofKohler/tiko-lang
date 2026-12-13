@@ -114,6 +114,7 @@ end extern
 '' borrow the caller's path. That is why it is a few hundred bytes rather than a
 '' word, and why the directory walk (fsdir) returns its element BYREF.
 public type FsError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots
     '' (std/outcome). A default FsError is not meaningful; it is FS_UNKNOWN.
     declare constructor( )
@@ -121,19 +122,29 @@ public type FsError
                          byref op as const ustring, byref p as const ustring )
 
     declare const function Code      ( ) as FsErrorCode
-    declare const function OsCode    ( ) as long
+    declare const function OsCode    ( ) as long implements outcome.IError.OsCode
     declare const function Path      ( ) as ustring
     declare const function Path2     ( ) as ustring
     declare const function Operation ( ) as ustring
-    declare const function Message   ( ) as ustring
+    declare const function Message   ( ) as ustring implements outcome.IError.Message
 
     declare sub SetPath2( byref p as const ustring )
 
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
     as FsErrorCode m_code
     as long        m_oscode
     as ustring     m_op, m_path, m_path2
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function FsError.Domain_( ) as ustring
+    return "fs"
+end function
+function FsError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
 
 constructor FsError( )
     this.m_code   = FS_UNKNOWN

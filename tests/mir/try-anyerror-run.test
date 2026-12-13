@@ -1,0 +1,21 @@
+'' outcome.IError AND outcome.AnyError (REPORT-0.2.1 H6 step 2, pkg/std/outcome/anyerror.tiko):
+'' '?' carries an FsError, an application's own IError and a JsonError into one
+'' Result( of int32, AnyError ) through AnyError's 'byref e as const IError' constructor
+'' (symbols/semtry.tiko accepts a constructor whose parameter is an interface E implements;
+'' mir/lowertry.tiko hands it { E's address, E's itable }). Show( a ) is a UDT for a byref
+'' interface parameter, which passed the object's own address before H6 and crashed in the
+'' callee (mir/lowerbyref.tiko ByrefIfaceArg_); 'dim as AnyError b = a' is the same argument in
+'' an initialiser. Each line checked by hand.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -Wno-TKO1150 tests/mir/src/try-anyerror-run.tiko -o tests/mir/tryanyerr.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/tryanyerr.exe
+'' RUN: tests/mir/tryanyerr.exe
+'' EXPECT-RUN-OUT: app 1 0 direct
+'' EXPECT-RUN-OUT: app 1 0 direct
+'' EXPECT-RUN-OUT: fs 16 0 unknown error
+'' EXPECT-RUN-OUT: missing.json fs 1 no such file or directory
+'' EXPECT-RUN-OUT: empty.json app 1 empty file
+'' EXPECT-RUN-OUT: bad.json json 1 line 1, column 11: syntax error: expected a string key
+'' EXPECT-RUN-OUT: good.json ok 10

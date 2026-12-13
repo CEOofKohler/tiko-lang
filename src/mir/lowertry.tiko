@@ -24,6 +24,7 @@
 #include once "mir/lowerstr.ti"
 #include once "mir/lowerexpr.ti"
 #include once "mir/lowerstore.ti"
+#include once "mir/lowerstruct.ti"
 #include once "symbols/check.ti"
 
 namespace Tko.Mir
@@ -36,10 +37,41 @@ end function
 
 '' The statement's temporaries destroyed in place, the lists left as they were: this edge is one
 '' of two, and the other destroys them at the end of the statement.
+'' Has anything but its alloca used local 'slot' yet? A call's result temporary is registered
+'' for destruction BEFORE its arguments are lowered (LowerCallParts' SretResultSlot_), so a '?'
+'' inside an argument -- 'return Ok( of T, E )( F( )? )' -- runs while it is still raw storage.
+'' Destroying it there freed garbage: a Tracked count of -1, a crash at -O1 (REPORT-0.2.1 H6).
+private function SlotTouched_( byref c as Ctx, byval slot as int32 ) as boolean
+    for bi as int32 = 0 to c.f->blocks.Count - 1
+        for ii as int32 = 0 to c.f->blocks[bi].insts.Count - 1
+            dim as MirInst ptr ins = @c.f->blocks[bi].insts[ii]
+            if ins->op = cast( uint16, M_ALLOCA ) then continue for
+            if (ins->a.kind = cast( uint8, MV_LOCAL )) andalso (ins->a.id = slot) then return true
+            if (ins->b.kind = cast( uint8, MV_LOCAL )) andalso (ins->b.id = slot) then return true
+            select case cast( MirOp, ins->op )
+            case M_CALL, M_CALL_IND, M_CALL_RTL
+                for k as int32 = 0 to ins->count - 1
+                    dim as int32 at = (ins->first + k) * 2
+                    if (c.m->argPool[at] = MV_LOCAL) andalso (c.m->argPool[at + 1] = cast( uint32, slot )) then return true
+                next
+            end select
+        next
+    next
+    return false
+end function
+
 private sub ReleaseStmtTempsHere_( byref c as Ctx )
     dim as containers.Array( of uint32 ) u = c.udtTemps, ut = c.udtTempTypes
     dim as containers.Array( of uint32 ) s = c.strTemps, w = c.wstrTemps
     dim as containers.Array( of uint32 ) bn = c.strBackNode, bs = c.strBackSlot
+    '' ...ONLY THE ONES BUILT: a temporary no instruction has written is left out (SlotTouched_).
+    dim as containers.Array( of uint32 ) bu, but
+    for i as int32 = 0 to c.udtTemps.Count - 1
+        if (i < c.stmtUdtMark) orelse SlotTouched_( c, cast( int32, c.udtTemps[i] ) ) then
+            bu.Push( c.udtTemps[i] ) : but.Push( c.udtTempTypes[i] )
+        end if
+    next
+    c.udtTemps = bu : c.udtTempTypes = but
     ReleaseUdtTemps_( c, c.stmtUdtMark ) : ReleaseStrTemps_( c, c.stmtStrMark ) : ReleaseWstrTemps_( c, c.stmtWstrMark )
     c.udtTemps = u : c.udtTempTypes = ut : c.strTemps = s : c.wstrTemps = w
     c.strBackNode = bn : c.strBackSlot = bs
@@ -64,13 +96,41 @@ private function TryFailReturn_( byref c as Ctx, byval id as Tko.NodeId, byval o
         dim as Tko.SymbolId via = c.info->CoercionViaOf( id )
         if via <> Tko.SYMBOL_NONE then
             '' ANOTHER FAILURE TYPE: built from the operand's by the constructor Sem chose, and
-            '' destroyed once Fail( ) has copied it.
+            '' destroyed once Fail( ) has copied it...
             e2T = Tko.Check.TryErrType( *c.syms, *c.types, *c.names, rT )
             e2slot = NewTempLocal( c, LowerType( e2T, *c.types ), SizeOfType( c, e2T ) )
             dim as MirValue e2a = TryVal_( MV_LOCAL, MT_PTR, e2slot )
-            dim as containers.Array( of uint32 ) cargs
-            cargs.Push( cast( uint32, ep.kind ) ) : cargs.Push( cast( uint32, ep.id ) )
-            EmitStructorCall( c, via, -1, @e2a, @cargs )
+            dim as Tko.TypeId e1T = c.types->Unqualify( Tko.Check.TryErrType( *c.syms, *c.types, *c.names, opT ) )
+            if Tko.Check.UdtCastSymTo( *c.syms, *c.types, *c.names, e1T, e2T ) = via then
+                '' ...OR BY THE OPERAND'S 'operator cast' (REPORT-0.2.1 H6). A result through a hidden
+                '' pointer is offered the temporary itself, as 'dim as E2 x = e' offers x
+                '' (SretResultSlot_): copying the call's own temporary would leave two owners of one
+                '' ustring -- a double free, measured under ASan. A small result comes back as a value.
+                dim as boolean wasOn = c.stmt.sretIntoOn, wasTaken = c.stmt.sretIntoTaken
+                dim as int32 wasSlot = c.stmt.sretIntoSlot
+                dim as Tko.TypeId wasType = c.stmt.sretIntoType
+                dim as Tko.SymbolId wasSym = c.stmt.sretIntoSym
+                c.stmt.sretIntoSlot = e2slot : c.stmt.sretIntoType = c.types->Unqualify( e2T )
+                c.stmt.sretIntoSym = via : c.stmt.sretIntoTaken = false : c.stmt.sretIntoOn = true
+                dim as MirValue cv = EmitMemberCall( c, via, ep, MT_AGG )
+                dim as boolean landed = c.stmt.sretIntoTaken
+                c.stmt.sretIntoOn = wasOn : c.stmt.sretIntoTaken = wasTaken : c.stmt.sretIntoSlot = wasSlot
+                c.stmt.sretIntoType = wasType : c.stmt.sretIntoSym = wasSym
+                if cv.kind = cast( uint8, MV_NONE ) then return false
+                if landed = false then StoreThrough( c, e2a, cv )
+            else
+                '' A constructor taking an INTERFACE E implements (AnyError's 'byref as const IError')
+                '' is handed { E's address, E's itable }, not E (loweritab.tiko).
+                dim as Tko.TypeId cpt = c.types->Unqualify( ParamTypeAt( c, via, 0 ) )
+                if c.types->Kind( cpt ) = Tko.TK_REFERENCE then cpt = c.types->Unqualify( c.types->Inner( cpt ) )
+                if c.types->IsInterface( cpt ) andalso (c.types->IsInterface( e1T ) = false) then
+                    ep = IfaceRefAt_( c, ep, e1T, cpt )
+                    if ep.kind = cast( uint8, MV_NONE ) then return false
+                end if
+                dim as containers.Array( of uint32 ) cargs
+                cargs.Push( cast( uint32, ep.kind ) ) : cargs.Push( cast( uint32, ep.id ) )
+                EmitStructorCall( c, via, -1, @e2a, @cargs )
+            end if
             ep = e2a
         end if
         args.Push( cast( uint32, ep.kind ) ) : args.Push( cast( uint32, ep.id ) )

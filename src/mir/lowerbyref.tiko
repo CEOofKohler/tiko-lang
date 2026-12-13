@@ -187,10 +187,47 @@ end function
 '' but expected ptr'. fbc materialises one -- 'TMP$ = 2.0; _ZN4UDT2C1ERd( &U, &TMP$ )'.
 '' Three corpus files fbc accepts turned on it: structs/temp-var-dtors.bas,
 '' structs/obj_global_with_temp2.bas and functions/paraminit.bas.
+'' A UDT FOR A BYREF INTERFACE PARAMETER binds { its address, its itable } (loweritab.tiko),
+'' as a byval one is given through Sem's 'cast( I, x )'. Its own address went through bare,
+'' and the callee read the object's first field as an object pointer: 'sub Show( byref e
+'' as const IError )' called with a std error crashed (REPORT-0.2.1 H6, AnyError's
+'' constructor). False, emitting nothing, for anything else.
+function ByrefIfaceArg_ _
+    ( byref c as Ctx, byval argNode as Tko.NodeId, byval pty as Tko.TypeId, _
+      byref outv as MirValue ) as boolean
+
+    if (argNode = Tko.NODE_NONE) orelse (pty = Tko.TYPE_NONE) then return false
+    dim as Tko.TypeId pu = c.types->Unqualify( pty )
+    if c.types->Kind( pu ) = Tko.TK_REFERENCE then pu = c.types->Unqualify( c.types->Inner( pu ) )
+    if c.types->IsInterface( pu ) = false then return false
+    '' Sem's 'cast( I, x )' around the argument, whose address LowerAddr answers with x's own.
+    dim as Tko.NodeId an = argNode
+    if c.ast->Kind( an ) = Tko.N_CALL then
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( an )
+        if (lp->count = 2) andalso (c.ast->Kind( lp->target ) = Tko.N_IDENT) then
+            if c.names->Spelling( c.names->Fold( c.ast->IdentOf( lp->target )->name ) ) = "cast" then
+                an = c.ast->ChildAt( lp->first, 1 )
+            end if
+        end if
+    end if
+    dim as Tko.TypeId au = c.info->TypeOf_( an )
+    if au = Tko.TYPE_NONE then return false
+    au = c.types->Unqualify( au )
+    if c.types->Kind( au ) = Tko.TK_REFERENCE then au = c.types->Unqualify( c.types->Inner( au ) )
+    if (c.types->Kind( au ) <> Tko.TK_UDT) orelse c.types->IsInterface( au ) then return false
+    if c.types->IfaceConvLinks( au, pu ) < 0 then return false
+    dim as MirValue oa = LowerAddr( c, an )
+    if oa.kind = cast( uint8, MV_NONE ) then oa = ByrefTemp_( c, an, au )
+    if oa.kind = cast( uint8, MV_NONE ) then return false
+    outv = IfaceRefAt_( c, oa, au, pu )
+    return (outv.kind <> cast( uint8, MV_NONE ))
+end function
+
 function CtorByrefArgAddr_ _
     ( byref c as Ctx, byval argNode as Tko.NodeId, byval pty as Tko.TypeId, _
       byref outv as MirValue ) as boolean
 
+    if ByrefIfaceArg_( c, argNode, pty, outv ) then return true
     outv = LowerAddr( c, argNode )
     if outv.kind <> cast( uint8, MV_NONE ) then return true
 
@@ -559,6 +596,7 @@ function ByrefConvArg_ _
             return true
         end if
     end scope
+    if ByrefIfaceArg_( c, argNode, pt, outa ) then return true   '' a UDT for an interface
     if ByrefConvNeeded_( c, argNode, pt ) = false then return false
     dim as Tko.TypeId pu = c.types->Unqualify( pt )
     if c.types->Kind( pu ) = Tko.TK_REFERENCE then pu = c.types->Unqualify( c.types->Inner( pu ) )

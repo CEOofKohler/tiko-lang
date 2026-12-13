@@ -87,6 +87,7 @@ public function CliErrorMessage( byval c as CliErrorCode ) as ustring
 end function
 
 public type CliError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs its failure.
     declare constructor( )
     declare constructor( byval c as CliErrorCode, byref subj as const ustring, byref given as const ustring, _
@@ -97,11 +98,25 @@ public type CliError
     declare const function Detail( ) as ustring       '' "expected an integer", ...; "" when none
     declare const function Suggestion( ) as ustring   '' "--verbose" for "--verbos"; "" when none is near
     declare const function CommandPath( ) as ustring  '' "pack" or "pack add": the parser that refused it
-    declare const function Message( ) as ustring      '' "unknown option '--verbos' (did you mean '--verbose'?)"
+    declare const function Message( ) as ustring implements outcome.IError.Message      '' "unknown option '--verbos' (did you mean '--verbose'?)"
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
+    declare const function OsCode_( ) as int32 implements outcome.IError.OsCode
     as CliErrorCode m_code
     as ustring m_subj, m_value, m_detail, m_suggest, m_path
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function CliError.Domain_( ) as ustring
+    return "cli"
+end function
+function CliError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
+function CliError.OsCode_( ) as int32
+    return 0
+end function
 
 constructor CliError( )
     this.m_code = CLI_INVALID_VALUE

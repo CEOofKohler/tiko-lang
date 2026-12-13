@@ -93,19 +93,22 @@ public function HttpErrorMessage( byval c as HttpErrorCode ) as ustring
 end function
 
 public type HttpError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots.
     declare constructor( )
     declare constructor( byval c as HttpErrorCode, byval osc as long, byref op as const ustring, _
                          byref subj as const ustring, byref detail_ as const ustring = "", _
                          byval tlsc as tls.TlsErrorCode = tls.TLS_OK )
     declare const function Code( ) as HttpErrorCode
-    declare const function OsCode( ) as long                 '' the socket's, the TLS library's, or 0
+    declare const function OsCode( ) as long implements outcome.IError.OsCode                 '' the socket's, the TLS library's, or 0
     declare const function TlsCode( ) as tls.TlsErrorCode    '' HTTP_TLS_FAILED's reason; TLS_OK otherwise
     declare const function Operation( ) as ustring           '' "Send", "Open", ...
     declare const function Subject( ) as ustring             '' the URL, its password written xxxxx
     declare const function Detail( ) as ustring              '' the lower layer's message; "" when none
-    declare const function Message( ) as ustring
+    declare const function Message( ) as ustring implements outcome.IError.Message
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
     as HttpErrorCode m_code
     as long m_os
     as tls.TlsErrorCode m_tls
@@ -113,6 +116,14 @@ private:
     as ustring m_subj
     as ustring m_detail
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function HttpError.Domain_( ) as ustring
+    return "http"
+end function
+function HttpError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
 
 constructor HttpError( )
     this.m_code = HTTP_UNKNOWN

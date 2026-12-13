@@ -62,20 +62,31 @@ public function OsErrorMessage( byval c as OsErrorCode ) as ustring
 end function
 
 public type OsError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots.
     declare constructor( )
     declare constructor( byval c as OsErrorCode, byval osc as long, byref op as const ustring, byref subj as const ustring )
     declare const function Code( ) as OsErrorCode
-    declare const function OsCode( ) as long          '' GetLastError / errno; 0 when none
+    declare const function OsCode( ) as long implements outcome.IError.OsCode          '' GetLastError / errno; 0 when none
     declare const function Operation( ) as ustring    '' "SetEnv", ...
     declare const function Subject( ) as ustring      '' the name it was about, or ""
-    declare const function Message( ) as ustring      '' "SetEnv 'A=B': invalid argument"
+    declare const function Message( ) as ustring implements outcome.IError.Message      '' "SetEnv 'A=B': invalid argument"
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
     as OsErrorCode m_code
     as long m_os
     as ustring m_op
     as ustring m_subj
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function OsError.Domain_( ) as ustring
+    return "os"
+end function
+function OsError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
 
 constructor OsError( )
     this.m_code = OS_SYSTEM

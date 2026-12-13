@@ -232,10 +232,30 @@ public enum FormatErrorCode
 end enum
 
 public type FormatError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     as long code          '' FormatErrorCode
     as integer offset     '' 0-based, in UTF-16 code units of the format string
     as ustring message
+private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
+    declare const function OsCode_( ) as int32 implements outcome.IError.OsCode
+    declare const function Message_( ) as ustring implements outcome.IError.Message
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function FormatError.Domain_( ) as ustring
+    return "strings"
+end function
+function FormatError.Code_( ) as int32
+    return cast( int32, code )
+end function
+function FormatError.OsCode_( ) as int32
+    return 0
+end function
+function FormatError.Message_( ) as ustring
+    return message
+end function
 
 '' ---------------------------------------------------------------------------
 '' The public entry points

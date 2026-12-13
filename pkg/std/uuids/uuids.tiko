@@ -62,15 +62,30 @@ public function UuidErrorMessage( byval c as UuidErrorCode ) as ustring
 end function
 
 public type UuidError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     declare constructor( )
     declare constructor( byval c as UuidErrorCode, byval pos_ as long )
     declare const function Code( ) as UuidErrorCode
     declare const function Position( ) as long        '' 1-based; 0 when not about one character
-    declare const function Message( ) as ustring
+    declare const function Message( ) as ustring implements outcome.IError.Message
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
+    declare const function OsCode_( ) as int32 implements outcome.IError.OsCode
     as UuidErrorCode m_code
     as long m_pos
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function UuidError.Domain_( ) as ustring
+    return "uuids"
+end function
+function UuidError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
+function UuidError.OsCode_( ) as int32
+    return 0
+end function
 
 constructor UuidError( )
     this.m_code = UUID_INVALID_FORMAT

@@ -193,18 +193,58 @@ failed: division by zero
 a `Result`'s failure is returned as `Average`'s own, and an `Optional` with no value returns
 `None`. It is an ordinary `return`, so every `defer` and destructor on the way out runs. The value
 types may differ — `Divide` and `Average` could return `Result( of int32, ... )` and
-`Result( of float64, ... )` — but the failure must travel as it is: the same failure type, or one
-the function's failure type has a constructor for. Where the caller needs more than the failure
-says, as `"no average: "` did, test it and build your own, as before.
+`Result( of float64, ... )` — but the failure must travel as it is: the same failure type, one
+the function's failure type has a constructor for, or one with an `operator cast` to it. A
+constructor is asked first, as it is for `dim as E2 x = e`. Where the caller needs more than the
+failure says, as `"no average: "` did, test it and build your own, as before.
 
 | The compiler refuses | |
 |---|---|
 | `TKO1330` | `?` on anything but an `Optional` or a `Result` |
 | `TKO1331` | `?` in a `sub`, a constructor, module-level code, or a function that returns something else |
 | `TKO1332` | an `Optional`'s `?` in a function returning a `Result`, or the reverse |
-| `TKO1333` | a failure type the function's failure type cannot be built from |
+| `TKO1333` | a failure type the function's failure type cannot be built from, by a constructor or a cast |
 
 At the start of a statement `?` is still `print`.
+
+### One failure type for many
+
+A function that reads a file and then parses it can fail in `std/fs` or in `std/json`, and each
+module has its own error type. Every error type in `std` implements the interface
+**`outcome.IError`** — `Domain( )`, `Code( )`, `OsCode( )` and `Message( )` — and
+**`outcome.AnyError`** has a constructor that takes any `IError`, so `?` carries both failures
+into one type:
+
+```tiko
+#import "std/outcome"
+#import "std/fs"
+#import "std/json"
+using outcome
+
+'' Reads a JSON file: fs's failure, or json's, comes back as one AnyError.
+function LoadConfig( byref path as const ustring ) as Result( of json.JsonValue, AnyError )
+    dim as ustring text = fs.ReadAllText( path )?
+    dim as json.JsonValue doc = json.Parse( text )?
+    return Ok( of json.JsonValue, AnyError )( doc )
+end function
+
+var r = LoadConfig( "missing.json" )
+if r.IsOk( ) = false then
+    dim as AnyError e = r.Failure( )
+    print e.Domain( ); ": "; e.Message( )
+end if
+```
+
+```text
+fs: no such file or directory
+```
+
+`Domain( )` is the module's name and `Code( )` is that module's own error code as an `int32`, so
+the two together say what went wrong. An `AnyError` is a copy of the four answers, not a
+reference to the original error, which is gone once the `Result` that held it is: it can be
+stored and returned like any value, and the original type cannot be recovered from it. Your own
+error type joins in by implementing `IError` (Chapter 14), and a sum type can too, with an
+`implements` line in its body.
 
 ### A result nobody checks
 
@@ -330,9 +370,11 @@ handled error 5
 
 That is a `Transfer` that opens a `Connection`, schedules `print "transfer done"` and raises error
 5, under a handler at module level; without the option the middle two lines are missing. Each
-procedure that has something to clean up pays about 5 ns a call for it, so the option is a choice
-for the program, not a default: FreeBASIC's rule, and fbc's own tests, expect the error path to
-skip them. A strict file (below) turns it on for its own procedures.
+procedure that has something to clean up pays about 5 ns a call for it, so it is not on for every
+compile: FreeBASIC's rule, and fbc's own tests, expect the error path to skip them, and a plain
+`tiko file.tiko` keeps that. `tiko build`'s `debug` and `asan` profiles turn it on, `release`
+leaves it off, and `cleanup = false` in a `[profile]` table turns it off (Chapter 31). A strict
+file (below) turns it on for its own procedures.
 
 ```admonish tip title="Coming from FreeBASIC"
 tiko has no `resume`. In a handler you can inspect the error, clean up and leave; you cannot jump
@@ -514,6 +556,7 @@ An assertion is for a mistake in the program — a caller passing 0 where the do
 - Pass failures up by returning them; give the error a code to branch on, as `fs.FsError` does.
 - `x?` passes a failure up in one character; a dropped `Result` is warning `TKO1151` unless the
   call says `discard`.
+- Every `std` error implements `outcome.IError`; `?` turns any of them into an `outcome.AnyError`.
 - `open( … )` and `close( … )` used as functions return an error number instead of raising.
 - `error n` raises a runtime error; `on [local] error goto` handles it; `err`, `erl`, `erfn`,
   `ermn` describe it. Copy `err` first.
@@ -522,7 +565,8 @@ An assertion is for a mistake in the program — a caller passing 0 where the do
 - `-e`, `-ex` and `-exx` add runtime checks; `__FB_ERR__` says which were used.
 - `-eoverflow` stops signed integer overflow (runtime error 20); `-etrace` prints the calls that led
   to a runtime error. Neither changes `__FB_ERR__`.
-- `-fcleanup-on-error` runs the destructors and `defer`s an error leaves behind.
+- `-fcleanup-on-error` runs the destructors and `defer`s an error leaves behind; `tiko build`'s
+  `debug` and `asan` profiles turn it on.
 - `#strict` makes a file's lossy conversions errors and its runtime checks permanent.
 - `#assert` checks constants at compile time (`TKO0604`); `assert` checks at run time under `-g`.
 
