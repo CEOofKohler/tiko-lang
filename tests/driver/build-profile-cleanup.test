@@ -1,0 +1,14 @@
+'' THE DEBUG PROFILE RUNS CLEANUP ON A RUNTIME ERROR (REPORT-0.2.1 H6): 'debug' (and 'asan')
+'' compile with -fcleanup-on-error, so Work's Guard is destroyed before the abort. A bare file
+'' compile and 'release' keep fbc's behaviour, no cleanup (build-profile-cleanup-off.test).
+'' TEST: cli
+'' ENV: TIKO_MODCACHE=build/.bpcl/cache
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.bpcl
+'' COPY: tests/driver/src/build-cleanup => build/.bpcl/pkg
+'' ARGS: build -target windows-x86_64 --manifest build/.bpcl/pkg --profile debug
+'' EXPECT-EXIT: 0
+'' RUN: build/.bpcl/pkg/out/debug/app.exe
+'' EXPECT-RUN-EXIT: 6
+'' EXPECT-RUN-OUT: ~Guard 7
+'' EXPECT-RUN-OUT: Aborting due to runtime error 6 (out of bounds array access) at line 12

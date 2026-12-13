@@ -37,7 +37,7 @@ previously allocated by thread T0 here:
   `allocate`d block or of a local array, and the **address of a local used
   after its procedure returned**.
 - **`tiko build --profile asan`** builds a project this way: the built-in
-  profile is `-g -exx -O1 -fsanitize=address -eoverflow -etrace`, into `out/asan/`.
+  profile is `-g -exx -O1 -fsanitize=address -eoverflow -etrace -fcleanup-on-error`, into `out/asan/`.
 - `__TIKO_ASAN__` is defined, as `1`, in a checked build.
 - A checked program is slower and uses more memory. It is a build for finding
   bugs, not one to ship.

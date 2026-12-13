@@ -74,7 +74,8 @@ the resources they protect, or report failures with a [Result](result.md),
 which returns like any other value.
 ````
 
-A program that wants those cleanups on the error path can ask for them. Built
+A program that wants those cleanups on the error path can ask for them, and
+`tiko build`'s `debug` and `asan` profiles do. Built
 with `-fcleanup-on-error`, a procedure with destructible locals or `defer`s
 runs them, newest first, before the error reaches its handler, or before the
 program aborts when there is none. `escape.tiko` then prints:
@@ -87,8 +88,8 @@ transfer:
 handler: error 5
 ```
 
-Each procedure with something to clean up pays about 5 ns a call for it, so
-the option is the program's choice, not a default: FreeBASIC's rule is that
+Each procedure with something to clean up pays about 5 ns a call for it, so a
+plain compile and the `release` profile leave it off: FreeBASIC's rule is that
 the error path skips them. A [strict file](../building/strict.md) turns it on
 for its own procedures.
 

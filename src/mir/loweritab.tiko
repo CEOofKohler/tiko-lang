@@ -341,6 +341,20 @@ private function MakeRef_( byref c as Ctx, byref obj as MirValue, byref itab as 
     return LowerExprLoad( c, addr, MT_AGG )
 end function
 
+'' { obj, itab } for the object at 'objAddr' as 'iface', in a temporary: its address. '?' passes
+'' it to a constructor that takes the interface by reference (REPORT-0.2.1 H6: AnyError's IError).
+function IfaceRefAt_ _
+    ( byref c as Ctx, byref objAddr as MirValue, byval cls as Tko.TypeId, byval iface as Tko.TypeId ) as MirValue
+    dim as MirValue itab = ItabValue_( c, c.types->Unqualify( cls ), c.types->Unqualify( iface ) )
+    if itab.kind = cast( uint8, MV_NONE ) then return itab
+    dim as int32 slot = NewTempLocal( c, MT_AGG, 2 * PtrBytes_( c ) )
+    if slot < 0 then return NoVal( )
+    dim as MirValue addr = MirVal_( MV_LOCAL, MT_PTR, slot )
+    StoreThrough( c, addr, objAddr )
+    StoreThrough( c, AddrPlus_( c, addr, PtrBytes_( c ) ), itab )
+    return addr
+end function
+
 '' The address of an interface value: its own, or a temporary's for one that has none.
 private function RefAddr_( byref c as Ctx, byval n as Tko.NodeId ) as MirValue
     '' A CALL IS NO STORED REFERENCE: 'cast( IShape, t )' has an "address", t's own, and

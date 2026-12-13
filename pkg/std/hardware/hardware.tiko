@@ -64,20 +64,31 @@ public function HwErrorMessage( byval c as HwErrorCode ) as ustring
 end function
 
 public type HwError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots.
     declare constructor( )
     declare constructor( byval c as HwErrorCode, byval osc as int32, byref op as const ustring, byref subj as const ustring )
     declare const function Code( ) as HwErrorCode
-    declare const function OsCode( ) as int32          '' GetLastError / errno; 0 when none
+    declare const function OsCode( ) as int32 implements outcome.IError.OsCode          '' GetLastError / errno; 0 when none
     declare const function Operation( ) as ustring     '' "GetSmbios", ...
     declare const function Subject( ) as ustring       '' the file or table it was about, or ""
-    declare const function Message( ) as ustring       '' "GetSmbios '/sys/firmware/dmi/tables/DMI': access denied (os error 13)"
+    declare const function Message( ) as ustring implements outcome.IError.Message       '' "GetSmbios '/sys/firmware/dmi/tables/DMI': access denied (os error 13)"
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
     as HwErrorCode m_code
     as int32 m_os
     as ustring m_op
     as ustring m_subj
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function HwError.Domain_( ) as ustring
+    return "hardware"
+end function
+function HwError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
 
 constructor HwError( )
     this.m_code = HW_SYSTEM

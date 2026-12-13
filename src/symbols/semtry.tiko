@@ -8,7 +8,8 @@
 '' a std/outcome Optional or Result, told apart by the members std/outcome gives them --
 '' '__tko_try_value' both, '__tko_try_err' a Result only. On a failure the enclosing function
 '' returns: None out of a function returning an Optional, Fail( reason ) out of one returning a
-'' Result, whose failure type is the operand's or has a constructor taking it. 'T' may differ.
+'' Result, whose failure type is the operand's, has a constructor taking it, or is what the
+'' operand's failure type has an 'operator cast' to (REPORT-0.2.1 H6). 'T' may differ.
 
 #import "std/containers"
 #include once "symbols/sem.ti"
@@ -111,6 +112,30 @@ sub CheckTry_( byref c as Ctx, byval id as NodeId, byval innerResult as TypeId )
                     dim as containers.Array( of uint32 ) argT
                     argT.Push( cast( uint32, e1 ) )
                     via = Tko.Check.PickStructor( *c.ast, *c.syms, *c.types, *c.names, *c.info, first_, argT )
+                    '' A CONSTRUCTOR REACHED THROUGH A CAST IS NOT ONE: the resolver costs E2's own copy
+                    '' constructor as taking an E that casts to E2, but lowering hands it the E itself
+                    '' (EmitStructorCall). Only a parameter E binds to -- E, a base of it, or an interface it
+                    '' implements -- counts, as lowering's HasUdtConvCtor_ has it; otherwise the cast below
+                    '' runs.
+                    if via <> SYMBOL_NONE then
+                        dim as Symbol ptr vs = c.syms->SymbolAt( via )
+                        dim as int32 rank = 0
+                        dim as TypeId cpt = TYPE_NONE
+                        if vs <> nullptr then cpt = ParamTypeAt_( c, cast( NodeId, vs->payload ), 0, rank )
+                        cpt = c.types->Unqualify( cpt )
+                        if c.types->Kind( cpt ) = TK_REFERENCE then cpt = c.types->Unqualify( c.types->Inner( cpt ) )
+                        '' ...an interface E implements binds too (AnyError's 'byref e as const IError').
+                        if (c.types->Kind( cpt ) = TK_UDT) andalso (c.types->IsInterface( cpt ) = false) then
+                            if c.types->BaseDistance( c.types->Unqualify( e1 ), cpt ) < 0 then via = SYMBOL_NONE
+                        end if
+                    end if
+                end if
+                '' ...OR THE OPERAND'S OWN 'operator cast' to it, as an initialiser takes one when no
+                '' constructor does (checkcoerce.tiko's DecideUdtCoercion_; REPORT-0.2.1 H6): an
+                '' application's error type can say "I convert to yours". Lowering tells the two apart
+                '' by the symbol (mir/lowertry.tiko).
+                if (via = SYMBOL_NONE) andalso (c.types->Kind( c.types->Unqualify( e1 ) ) = TK_UDT) then
+                    via = Tko.Check.UdtCastSymTo( *c.syms, *c.types, *c.names, c.types->Unqualify( e1 ), e2 )
                 end if
             end if
             if via = SYMBOL_NONE then

@@ -1,0 +1,64 @@
+'' REPORT-0.2.1 H6 step 1 (tests/mir/try-cast-run.test): '?' carries a failure into the function's
+'' failure type through the operand failure type's 'operator cast' when no constructor takes it.
+#import "std/outcome"
+using outcome
+dim shared as int32 live
+
+type Small                       '' no destructor: the cast's result comes back as a value
+    as int32 code
+end type
+type Tracked                     '' counts itself; a ustring field, so the cast's result is a hidden pointer
+    as ustring what
+    declare constructor( )
+    declare constructor( byref o as const Tracked )
+    declare destructor( )
+end type
+constructor Tracked( ) : live += 1 : end constructor
+constructor Tracked( byref o as const Tracked ) : live += 1 : this.what = o.what : end constructor
+destructor Tracked( ) : live -= 1 : end destructor
+
+type Bad
+    as int32 n
+    declare operator cast( ) as Small
+    declare operator cast( ) as Tracked
+end type
+operator Bad.cast( ) as Small : dim as Small s : s.code = this.n * 2 : return s : end operator
+operator Bad.cast( ) as Tracked : dim as Tracked t : t.what = "n=" & this.n : return t : end operator
+
+type Both                        '' a constructor from Bad AND a Bad cast to it: the constructor wins
+    as ustring how
+    declare constructor( )
+    declare constructor( byref e as const Bad )
+end type
+constructor Both( ) : end constructor
+constructor Both( byref e as const Bad ) : this.how = "ctor" : end constructor
+
+function Src( byval fail_ as boolean ) as Result( of int32, Bad )
+    dim as Bad b : b.n = 21
+    if fail_ then return Fail( of int32, Bad )( b )
+    return Ok( of int32, Bad )( 5 )
+end function
+
+function ToSmall( ) as Result( of int32, Small )
+    dim as int32 v = Src( true )?
+    return Ok( of int32, Small )( v )
+end function
+'' The '?' inside the argument of the call that builds the result: that call's result temporary
+'' is not built yet when the failure returns, and must not be destroyed.
+function ToTracked( byval fail_ as boolean ) as Result( of int32, Tracked )
+    return Ok( of int32, Tracked )( Src( fail_ )? )
+end function
+function ToBoth( ) as Result( of int32, Both )
+    dim as int32 v = Src( true )?
+    return Ok( of int32, Both )( v )
+end function
+
+print ToSmall( ).Failure( ).code
+scope
+    dim as Result( of int32, Tracked ) r = ToTracked( true )
+    print r.Failure( ).what; " live"; live
+    dim as Result( of int32, Tracked ) k = ToTracked( false )
+    print k.Value( ); " live"; live
+end scope
+print "live"; live
+print ToBoth( ).Failure( ).how

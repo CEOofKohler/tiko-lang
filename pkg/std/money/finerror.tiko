@@ -122,6 +122,7 @@ end function
 '' ===========================================================================
 
 public type FinanceError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs BOTH slots
     '' (std/outcome).  A default FinanceError is not meaningful; it is
     '' FIN_UNKNOWN, and a default-constructed Result is a failure carrying it.
@@ -137,7 +138,7 @@ public type FinanceError
                          byval resid as double, byval guess as double )
 
     declare const function Code      ( ) as FinanceErrorCode
-    declare const function Message   ( ) as string
+    declare const function Message   ( ) as ustring implements outcome.IError.Message
 
     '' Filled by the solver only; zero elsewhere.  BestGuess( ) is NaN when no
     '' iterate was ever produced -- which is the honest answer for a failure
@@ -147,11 +148,25 @@ public type FinanceError
     declare const function BestGuess ( ) as double
 
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
+    declare const function OsCode_( ) as int32 implements outcome.IError.OsCode
     as FinanceErrorCode m_code
     as long             m_iters
     as double           m_residual
     as double           m_best
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function FinanceError.Domain_( ) as ustring
+    return "money"
+end function
+function FinanceError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
+function FinanceError.OsCode_( ) as int32
+    return 0
+end function
 
 constructor FinanceError( )
     this.m_code     = FIN_UNKNOWN
@@ -188,7 +203,7 @@ const function FinanceError.Code( ) as FinanceErrorCode
     return this.m_code
 end function
 
-const function FinanceError.Message( ) as string
+const function FinanceError.Message( ) as ustring
     return FinanceErrorMessage( this.m_code )
 end function
 

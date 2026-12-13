@@ -80,20 +80,31 @@ public function ProcErrorMessage( byval c as ProcErrorCode ) as ustring
 end function
 
 public type ProcError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots.
     declare constructor( )
     declare constructor( byval c as ProcErrorCode, byval osc as long, byref op as const ustring, byref subj as const ustring )
     declare const function Code( ) as ProcErrorCode
-    declare const function OsCode( ) as long          '' GetLastError / errno; 0 when none
+    declare const function OsCode( ) as long implements outcome.IError.OsCode          '' GetLastError / errno; 0 when none
     declare const function Operation( ) as ustring    '' "Spawn", "Wait", ...
     declare const function Subject( ) as ustring      '' the program, argument or directory
-    declare const function Message( ) as ustring      '' "Spawn 'nope': program not found"
+    declare const function Message( ) as ustring implements outcome.IError.Message      '' "Spawn 'nope': program not found"
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
     as ProcErrorCode m_code
     as long m_os
     as ustring m_op
     as ustring m_subj
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function ProcError.Domain_( ) as ustring
+    return "process"
+end function
+function ProcError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
 
 constructor ProcError( )
     this.m_code = PROC_UNKNOWN

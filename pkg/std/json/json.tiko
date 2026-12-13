@@ -101,6 +101,7 @@ public function JsonErrorMessage( byval c as JsonErrorCode ) as ustring
 end function
 
 public type JsonError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots.
     declare constructor( )
     declare constructor( byval c as JsonErrorCode, byval ln as int32, byval col as int32, byval ofs as int32, _
@@ -110,18 +111,28 @@ public type JsonError
     declare const function Column( ) as int32        '' 1-based, in code points; 0 when none
     declare const function Offset( ) as int32        '' 0-based UTF-16 index (bytes for JSON_INVALID_UTF8); -1 when none
     declare const function Detail( ) as ustring      '' "expected ':'", the key, the field's path
-    declare const function OsCode( ) as int32        '' JSON_IO: the fs.FsErrorCode; else 0
-    declare const function Message( ) as ustring     '' "line 3, column 7: duplicate key: 'name'"
+    declare const function OsCode( ) as int32 implements outcome.IError.OsCode        '' JSON_IO: the fs.FsErrorCode; else 0
+    declare const function Message( ) as ustring implements outcome.IError.Message     '' "line 3, column 7: duplicate key: 'name'"
 
     '' Internal: set by ParseFile and WriteFile.
     as int32 hOs
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
     as JsonErrorCode m_code
     as int32 m_line
     as int32 m_col
     as int32 m_ofs
     as ustring m_det
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function JsonError.Domain_( ) as ustring
+    return "json"
+end function
+function JsonError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
 
 constructor JsonError( )
     this.m_code = JSON_SYNTAX

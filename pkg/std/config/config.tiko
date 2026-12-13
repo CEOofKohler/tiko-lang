@@ -74,6 +74,7 @@ public function ConfigErrorMessage( byval c as ConfigErrorCode ) as ustring
 end function
 
 public type ConfigError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots.
     declare constructor( )
     declare constructor( byval c as ConfigErrorCode, byval ln as long, byval col as long, byref det as const ustring )
@@ -81,17 +82,27 @@ public type ConfigError
     declare const function Line( ) as long            '' 1-based; 0 when there is no position
     declare const function Column( ) as long          '' 1-based UTF-16 column; 0 when none
     declare const function Detail( ) as ustring       '' "expected '='", the key, the path
-    declare const function OsCode( ) as long          '' CFG_IO: the fs.FsErrorCode; else 0
-    declare const function Message( ) as ustring      '' "line 3, column 7: duplicate key: 'name'"
+    declare const function OsCode( ) as long implements outcome.IError.OsCode          '' CFG_IO: the fs.FsErrorCode; else 0
+    declare const function Message( ) as ustring implements outcome.IError.Message      '' "line 3, column 7: duplicate key: 'name'"
 
     '' Internal: set by LoadIni/LoadToml.
     as long hOs
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
     as ConfigErrorCode m_code
     as long m_line
     as long m_col
     as ustring m_det
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function ConfigError.Domain_( ) as ustring
+    return "config"
+end function
+function ConfigError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
 
 constructor ConfigError( )
     this.m_code = CFG_SYNTAX

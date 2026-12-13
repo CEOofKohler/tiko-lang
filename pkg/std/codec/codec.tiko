@@ -74,18 +74,33 @@ public function EncodingErrorMessage( byval c as EncodingErrorCode ) as ustring
 end function
 
 public type EncodingError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     '' Default-constructible because Result default-constructs both slots.
     declare constructor( )
     declare constructor( byval c as EncodingErrorCode, byval pos_ as long, byref op as const ustring )
     declare const function Code( ) as EncodingErrorCode
     declare const function Position( ) as long        '' 1-based; 0 when it is not about one character
     declare const function Operation( ) as ustring    '' "Base64Decode", ...
-    declare const function Message( ) as ustring      '' "Base64Decode: invalid character at 5"
+    declare const function Message( ) as ustring implements outcome.IError.Message      '' "Base64Decode: invalid character at 5"
 private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
+    declare const function OsCode_( ) as int32 implements outcome.IError.OsCode
     as EncodingErrorCode m_code
     as long m_pos
     as ustring m_op
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function EncodingError.Domain_( ) as ustring
+    return "codec"
+end function
+function EncodingError.Code_( ) as int32
+    return cast( int32, Code( ) )
+end function
+function EncodingError.OsCode_( ) as int32
+    return 0
+end function
 
 constructor EncodingError( )
     this.m_code = ENC_INVALID_CHAR

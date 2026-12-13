@@ -65,14 +65,30 @@ public enum TuiErrorCode
 end enum
 
 public type TuiError
+    implements outcome.IError   '' std/outcome/anyerror.tiko (REPORT-0.2.1 H6)
     as long code
     as long oscode          '' GetLastError( ) or errno
     as string detail
 
     declare constructor( )
     declare constructor( byval c as TuiErrorCode, byref d as string, byval os as long = 0 )
-    declare function Message( ) as string
+    declare const function Message( ) as ustring implements outcome.IError.Message
+private:
+    declare const function Domain_( ) as ustring implements outcome.IError.Domain
+    declare const function Code_( ) as int32 implements outcome.IError.Code
+    declare const function OsCode_( ) as int32 implements outcome.IError.OsCode
 end type
+
+'' outcome.IError (std/outcome/anyerror.tiko): the module's name, the code as an int32.
+function TuiError.Domain_( ) as ustring
+    return "tui"
+end function
+function TuiError.Code_( ) as int32
+    return cast( int32, code )
+end function
+function TuiError.OsCode_( ) as int32
+    return oscode
+end function
 
 constructor TuiError( )
     code = TUIERR_NONE
@@ -85,7 +101,7 @@ constructor TuiError( byval c as TuiErrorCode, byref d as string, byval os as lo
     detail = d
 end constructor
 
-function TuiError.Message( ) as string
+function TuiError.Message( ) as ustring
     dim as string s
     select case code
     case TUIERR_NONE        : return "no error"

@@ -1,0 +1,13 @@
+'' A PROFILE'S cleanup = false (REPORT-0.2.1 H6): [profile.nocleanup] inherits 'debug' but drops
+'' -fcleanup-on-error; the abort leaves Guard undestroyed, as fbc's does.
+'' TEST: cli
+'' ENV: TIKO_MODCACHE=build/.bpcn/cache
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.bpcn
+'' COPY: tests/driver/src/build-cleanup => build/.bpcn/pkg
+'' ARGS: build -target windows-x86_64 --manifest build/.bpcn/pkg --profile nocleanup
+'' EXPECT-EXIT: 0
+'' RUN: build/.bpcn/pkg/out/nocleanup/app.exe
+'' EXPECT-RUN-EXIT: 6
+'' EXPECT-RUN-NOT: ~Guard
+'' EXPECT-RUN-OUT: Aborting due to runtime error 6 (out of bounds array access) at line 12

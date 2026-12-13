@@ -1,0 +1,90 @@
+#module "outcome"
+'' std/outcome: anyerror -- outcome.IError, what every std error answers, and outcome.AnyError,
+'' an owned copy of any of them
+''
+'' REPORT-0.2.1 H6.  Each std module has its own error type -- FsError, NetError, HttpError,
+'' JsonError, ... -- with its own code enum, so a function that reads a file, parses it and
+'' sends it somewhere had no one type to fail with.  Every std error now implements IError,
+'' and AnyError takes any IError, so '?' carries each of them into one failure type:
+''
+''     function Upload( byref path as const ustring ) as Result( of int32, AnyError )
+''         dim as ustring text = fs.ReadText( path )?        '' an FsError becomes an AnyError
+''         dim as json.JsonValue doc = json.Parse( text )?   '' and so does a JsonError
+''         ...
+''     end function
+''
+''     dim as Result( of int32, AnyError ) r = Upload( "a.json" )
+''     if r.IsOk( ) = false then print r.Failure( ).Domain( ); ": "; r.Failure( ).Message( )
+''
+'' An application's own error type joins in by implementing IError, or by an 'operator cast'
+'' to AnyError, or to whatever error type its caller uses: '?' takes a constructor of the
+'' caller's failure type first and the operand's cast second, as an initialiser does.
+''
+'' A COPY, NOT A REFERENCE.  An IError value is the address of the error and its table, and
+'' the error it points at is gone once the Result that held it is.  AnyError copies the four
+'' answers out instead, so it can be stored and returned like any value.  The price: the
+'' original type is not recoverable from it -- Domain( ) and Code( ) say which module and
+'' which of that module's codes.
+''
+'' DOMAIN is the module's name in lower case ("fs", "net", "json"); CODE is the module's own
+'' *ErrorCode value as an int32, meaningful only together with the domain; OSCODE is the
+'' operating system's or library's code, 0 when there is none; MESSAGE is the text the module's
+'' own Message( ) gives.
+
+public interface IError
+    const function Domain( ) as ustring
+    const function Code( ) as int32
+    const function OsCode( ) as int32
+    const function Message( ) as ustring
+end interface
+
+public type AnyError
+    implements IError
+    declare constructor( )
+    declare constructor( byref e as const IError )
+    declare constructor( byref domain_ as const ustring, byval code_ as int32, byval osCode_ as int32, _
+                         byref message_ as const ustring )
+    declare const function Domain( ) as ustring implements IError.Domain
+    declare const function Code( ) as int32 implements IError.Code
+    declare const function OsCode( ) as int32 implements IError.OsCode
+    declare const function Message( ) as ustring implements IError.Message
+private:
+    as ustring m_domain
+    as ustring m_message
+    as int32 m_code
+    as int32 m_os
+end type
+
+constructor AnyError( )
+end constructor
+
+constructor AnyError( byref e as const IError )
+    m_domain = e.Domain( )
+    m_code = e.Code( )
+    m_os = e.OsCode( )
+    m_message = e.Message( )
+end constructor
+
+constructor AnyError( byref domain_ as const ustring, byval code_ as int32, byval osCode_ as int32, _
+                      byref message_ as const ustring )
+    m_domain = domain_
+    m_code = code_
+    m_os = osCode_
+    m_message = message_
+end constructor
+
+function AnyError.Domain( ) as ustring
+    return m_domain
+end function
+
+function AnyError.Code( ) as int32
+    return m_code
+end function
+
+function AnyError.OsCode( ) as int32
+    return m_os
+end function
+
+function AnyError.Message( ) as ustring
+    return m_message
+end function
