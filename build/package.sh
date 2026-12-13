@@ -901,8 +901,7 @@ print win.UpperCase( "tiko" ); " "; hex( gdiplus.GDIP_ARGB( &hFF, 1, 2, 3 ) )
 ' > "$_tmp/syswin.tiko"
         ( cd "$OUT" && TIKO_MODCACHE=".verifysyswin.$_t/cache" "./${BINSUB}tiko$EXT" -target "$_t" \
             ".verifysyswin.$_t/syswin.tiko" -o ".verifysyswin.$_t/syswin$EXT" ) >"$_tmp/log" 2>&1 || true
-        if [ -f "$_tmp/syswin$EXT" ] && [ "$( "$_tmp/syswin$EXT" 2>/dev/null | tr -d '
-' )" = "TIKO FF010203" ]; then
+        if [ -f "$_tmp/syswin$EXT" ] && [ "$( "$_tmp/syswin$EXT" 2>/dev/null | tr -d '\r\n' )" = "TIKO FF010203" ]; then
             VERIFY_LINES="$VERIFY_LINES
   $_t  sys/win PASS -- all eight modules imported, compiled, linked and ran"
         else
