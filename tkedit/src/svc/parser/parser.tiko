@@ -24,7 +24,7 @@ using containers
 using outcome
 using tasks
 
-public const TKP_VERSION = 6        ' v6 only appends: the records here are its first fields
+public const TKP_VERSION = 7        ' v6 and v7 only append: the records here are its first fields
 
 public type TKP_SYMBOL
     kind         as long
@@ -182,6 +182,15 @@ end type
 ' the link each std module is one copy. The table is filled from its symbols, and the version
 ' check stays -- a stale archive is the one way the contract can still disagree.
 #foreignlib TKPARSER static "../../../../bin/parser"
+' The archive's own system dependencies: the compiler's package fetcher (std/net) and its TLS sit
+' inside it, and a static archive carries no #inclib of its own.
+#if defined( TIKO_OS_WINDOWS )
+    #inclib "secur32"
+    #inclib "crypt32"
+    #inclib "ncrypt"
+    #inclib "iphlpapi"
+    #inclib "ws2_32"
+#endif
 extern "C"
     declare function TikoParserVersion cdecl alias "TIKOPARSER_VERSION" ( ) as long
     declare function TikoParserScan cdecl alias "TIKOPARSER_SCAN" ( byval file as ushort ptr, _
@@ -282,7 +291,12 @@ function Library.Scan( byref path as const ustring, byref text as const ustring,
     for i as long = 0 to r->symbolCount - 1
         dim as TKP_SYMBOL ptr p = @r->symbols[i]
         dim as symboldb.Sym y
-        y.Kind = cast( symboldb.SymKind, p->kind )
+        ' v7's sum (14) and variant (15) are shown as the enum and enum member they are written as
+        select case p->kind
+        case 14 : y.Kind = symboldb.SymKind.EnumDef
+        case 15 : y.Kind = symboldb.SymKind.EnumValue
+        case else : y.Kind = cast( symboldb.SymKind, p->kind )
+        end select
         y.Flags = p->flags
         y.Name = PoolText( r, p->nameOffset )
         y.TypeText = PoolText( r, p->typeOffset )
