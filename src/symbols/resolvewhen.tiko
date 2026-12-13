@@ -1,0 +1,396 @@
+'' resolvewhen.tiko -- 'when', the COMPILE-TIME BRANCH, judged (docs/tiko-comparison HIGH-0.2.1
+'' H1a), and 'static_fail', reported where it is reached. The parser's half is
+'' parser/whenblock.tiko.
+''
+'' JUDGED HERE, IN RESOLVE, BEFORE EITHER BRANCH IS: a generic's parameters are bound now
+'' (c.gparamType), and nothing below the statement has been looked up yet -- so a dead branch
+'' that names what this instantiation lacks is never asked about it. A condition asks one of:
+''
+''     typeof( a ) = typeof( b )   '<>' too: the TYPE ITSELF, const and all, as '#assert' has it
+''     T is X                      X a type: the same type, const aside
+''     sizeof( T ) = 8             any integer comparison, over constants, sizeof and len
+''     not / andalso / orelse      ('and' / 'or' too) -- andalso and orelse short-circuit, so
+''                                 'T is Arithmetic andalso sizeof( T ) = 8' asks the second
+''                                 only of a number
+''
+'' and anything else is TKO1382: a condition that cannot be answered while compiling. A plain
+'' integer constant is the last resort -- 'when DEBUG_LEVEL > 1' over a 'const'.
+''
+'' THE LIVE BRANCH becomes an N_SCOPE in place, and the statement another round it -- Collect
+'' gave each its own scope, which is where the branch's declarations already are. EVERY OTHER
+'' NODE of the statement -- conditions, dead branches -- is emptied into an N_BLOCK with no
+'' children, as visitfields.tiko empties the call it rewrites: Check types every node in the
+'' arena and Sem and lowering walk statements, and none of them may meet a dead branch.
+''
+'' INSIDE A GENERIC'S TEMPLATE (WHEN_IN_TEMPLATE, nothing bound) the whole statement is emptied
+'' unjudged. The template is never lowered, its parameters stand for nothing, and each
+'' instantiation re-parses the body and judges its own copy.
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+#include once "symbols/check.ti"
+#include once "types/udtlayout.ti"
+#include once "lexer/keywords.ti"
+#include once "symbols/structural.ti"
+
+namespace Tko.Resolve
+
+const WV_FALSE   as int32 = 0
+const WV_TRUE    as int32 = 1
+const WV_UNKNOWN as int32 = -1
+
+private function WUnparen_( byref c as Ctx, byval n as Tko.NodeId ) as Tko.NodeId
+    for guard as int32 = 0 to 15
+        if n = Tko.NODE_NONE then return n
+        if c.ast->Kind( n ) <> Tko.N_PAREN then return n
+        dim as Tko.ListPayload ptr pp = c.ast->ListOf( n )
+        if pp->count <> 1 then return n
+        n = cast( Tko.NodeId, c.ast->ChildSlot( pp->first ) )
+    next
+    return n
+end function
+
+'' The call 'nm( x )' to the intrinsic, or NODE_NONE: its one argument.
+private function IntrinsicArg_ _
+    ( byref c as Ctx, byval n as Tko.NodeId, byref nm as string ) as Tko.NodeId
+    n = WUnparen_( c, n )
+    if (n = Tko.NODE_NONE) orelse (c.ast->Kind( n ) <> Tko.N_CALL) then return Tko.NODE_NONE
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+    if (lp->count <> 1) orelse (lp->target = Tko.NODE_NONE) then return Tko.NODE_NONE
+    if c.ast->Kind( lp->target ) <> Tko.N_IDENT then return Tko.NODE_NONE
+    nm = lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
+    return cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
+end function
+
+'' What a type operand names: a type written as one, a type's or a type parameter's name, or a
+'' variable -- its declared type.
+private function OperandType_ _
+    ( byref c as Ctx, byval a as Tko.NodeId, byval here as Tko.ScopeId ) as Tko.TypeId
+    a = WUnparen_( c, a )
+    if a = Tko.NODE_NONE then return Tko.TYPE_NONE
+    if c.ast->Kind( a ) = Tko.N_TYPEREF then return ResolveTypeRef( c, a, here )
+    select case c.ast->Kind( a )
+    case Tko.N_IDENT, Tko.N_MEMBER
+    case else
+        return Tko.TYPE_NONE
+    end select
+    BindExpr_( c, a, here )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( a ) )
+    if s <> nullptr then
+        if s->type_ <> Tko.TYPE_NONE then return s->type_
+    end if
+    return c.info->TypeOf_( a )      '' a type parameter: TypeNamedInExpr_ typed it
+end function
+
+'' 'typeof( x )'.
+private function TypeofOf_ _
+    ( byref c as Ctx, byval n as Tko.NodeId, byval here as Tko.ScopeId ) as Tko.TypeId
+    dim as string nm
+    dim as Tko.NodeId a = IntrinsicArg_( c, n, nm )
+    if (a = Tko.NODE_NONE) orelse (nm <> "typeof") then return Tko.TYPE_NONE
+    return OperandType_( c, a, here )
+end function
+
+private function SizeOfType_( byref c as Ctx, byval t as Tko.TypeId ) as int64
+    dim as Tko.TypeId u = c.types->Unqualify( t )
+    if c.types->Kind( u ) = Tko.TK_REFERENCE then u = c.types->Unqualify( c.types->Inner( u ) )
+    if c.types->Kind( u ) = Tko.TK_UDT then
+        dim as Tko.UdtLayouts ls
+        Tko.ComputeUdtLayouts( *c.syms, *c.types, ls )
+        dim as int32 ix = ls.Find( u )
+        if ix < 0 then return -1
+        if ls.udts[ix].size <= 0 then return -1
+        return ls.udts[ix].size
+    end if
+    dim as int32 sz = c.types->Layout( u ).size
+    if sz <= 0 then return -1
+    return sz
+end function
+
+'' An integer the condition compares, or false.
+private function IntOf_ _
+    ( byref c as Ctx, byval n as Tko.NodeId, byval here as Tko.ScopeId, byref v as int64 ) as boolean
+    n = WUnparen_( c, n )
+    if n = Tko.NODE_NONE then return false
+    dim as string nm
+    dim as Tko.NodeId a = IntrinsicArg_( c, n, nm )
+    if (a <> Tko.NODE_NONE) andalso ((nm = "sizeof") orelse (nm = "len")) then
+        dim as Tko.TypeId t = OperandType_( c, a, here )
+        if t = Tko.TYPE_NONE then return false
+        v = SizeOfType_( c, t )
+        return (v >= 0)
+    end if
+    select case c.ast->Kind( n )
+    case Tko.N_UNARY
+        dim as Tko.UnaryPayload ptr up = c.ast->UnaryOf( n )
+        if cast( Tko.TokenKind, up->op ) = Tko.TK_MINUS then
+            if IntOf_( c, up->operand, here, v ) = false then return false
+            v = -v
+            return true
+        end if
+    case Tko.N_BINARY
+        dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( n )
+        dim as Tko.TokenKind op = cast( Tko.TokenKind, bp->op )
+        dim as Tko.NodeId l = bp->lhs, r = bp->rhs
+        select case op
+        case Tko.TK_PLUS, Tko.TK_MINUS, Tko.TK_STAR, Tko.TK_BACKSLASH
+            dim as int64 lv, rv
+            if IntOf_( c, l, here, lv ) = false then return false
+            if IntOf_( c, r, here, rv ) = false then return false
+            select case op
+            case Tko.TK_PLUS  : v = lv + rv
+            case Tko.TK_MINUS : v = lv - rv
+            case Tko.TK_STAR  : v = lv * rv
+            case else
+                if rv = 0 then return false
+                v = lv \ rv
+            end select
+            return true
+        end select
+    end select
+    '' THE LAST RESORT: a constant expression, 'const' names and all.
+    BindExpr_( c, n, here )
+    dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf( _
+        *c.ast, n, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, here )
+    if cv.known = false then return false
+    v = cv.value
+    return true
+end function
+
+'' A TYPE'S BASES AND INTERFACES, read from its declaration: the type table learns them only in
+'' Check (checkbase.tiko, itable.tiko), after this has to answer. 'base' is a field of the type's
+'' scope; the interfaces are the type's 'implements' lines, and an interface's own are what it
+'' inherits.
+private function IsA_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval x as Tko.TypeId, byval depth as int32 ) as boolean
+    if depth > 16 then return false
+    t = c.types->Unqualify( t )
+    if t = x then return true
+    select case c.types->Kind( t )
+    case Tko.TK_UDT
+    case else
+        return false
+    end select
+    dim as Tko.InternId tn = c.types->NameOf( t )
+    if tn = 0 then return false
+    dim as Tko.ScopeId ds = cast( Tko.ScopeId, c.types->DeclScopeOf( t ) )
+    dim as Tko.SymbolId ts = c.syms->LookupLocalTyped( ds, tn, true )
+    if ts = Tko.SYMBOL_NONE then ts = c.syms->LookupTyped( ds, tn, true )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( ts )
+    if s = nullptr then return false
+    if s->inner <> Tko.SCOPE_NONE then
+        dim as Tko.Symbol ptr b = c.syms->SymbolAt( c.syms->LookupLocal( s->inner, c.names->GetString( "base" ) ) )
+        if b <> nullptr then
+            if (b->kind = cast( uint8, Tko.SYM_FIELD )) andalso (b->type_ <> Tko.TYPE_NONE) then
+                if IsA_( c, b->type_, x, depth + 1 ) then return true
+            end if
+        end if
+    end if
+    dim as Tko.NodeId dn = cast( Tko.NodeId, s->payload )
+    if (dn = Tko.NODE_NONE) orelse (cast( int32, dn ) > c.ast->Count( )) then return false
+    dim as Tko.NodeId lst = Tko.NODE_NONE
+    select case c.ast->Kind( dn )
+    case Tko.N_TYPE      : lst = Tko.ImplementsOf( *c.ast, dn )
+    case Tko.N_INTERFACE : lst = StmtOf( c, dn )->c
+    end select
+    if (lst = Tko.NODE_NONE) orelse (c.ast->Kind( lst ) <> Tko.N_BLOCK) then return false
+    dim as int32 n = ListOf( c, lst )->count
+    for i as int32 = 0 to n - 1
+        dim as Tko.NodeId r = c.ast->ChildAt( ListOf( c, lst )->first, i )
+        if (r = Tko.NODE_NONE) orelse (c.ast->Kind( r ) <> Tko.N_TYPEREF) then continue for
+        dim as Tko.TypeId it = c.info->TypeOf_( r )
+        if it = Tko.TYPE_NONE then it = ResolveTypeRef( c, r, ds )
+        if it = Tko.TYPE_NONE then continue for
+        if IsA_( c, it, x, depth + 1 ) then return true
+    next
+    return false
+end function
+
+function WhenIsA_( byref c as Ctx, byval t as Tko.TypeId, byval x as Tko.TypeId ) as boolean
+    return IsA_( c, t, c.types->Unqualify( x ), 0 )
+end function
+
+'' 'T is X'.
+private function IsOf_ _
+    ( byref c as Ctx, byval lhs as Tko.NodeId, byval rhs as Tko.NodeId, byval here as Tko.ScopeId ) as int32
+    dim as Tko.TypeId t = TypeofOf_( c, lhs, here )
+    if t = Tko.TYPE_NONE then t = OperandType_( c, lhs, here )
+    if (t = Tko.TYPE_NONE) orelse (rhs = Tko.NODE_NONE) then return WV_UNKNOWN
+    if c.ast->Kind( rhs ) <> Tko.N_TYPEREF then return WV_UNKNOWN
+    dim as int32 k = StructuralConstraintOf_( c, rhs, here )
+    if k > 0 then
+        dim as string why
+        return Tko.StructuralHolds( *c.syms, *c.types, *c.names, t, k, why )
+    end if
+    dim as Tko.TypeId x = c.types->Unqualify( ResolveTypeRef( c, rhs, here ) )
+    if x = Tko.TYPE_NONE then return WV_UNKNOWN
+    t = c.types->Unqualify( t )
+    if t = x then return WV_TRUE
+    return iif( IsA_( c, t, x, 0 ), WV_TRUE, WV_FALSE )
+end function
+
+private function CondOf_ _
+    ( byref c as Ctx, byval n as Tko.NodeId, byval here as Tko.ScopeId ) as int32
+    n = WUnparen_( c, n )
+    if n = Tko.NODE_NONE then return WV_UNKNOWN
+    select case c.ast->Kind( n )
+    case Tko.N_UNARY
+        dim as Tko.UnaryPayload ptr up = c.ast->UnaryOf( n )
+        if cast( Tko.TokenKind, up->op ) = Tko.KW_NOT then
+            dim as int32 x = CondOf_( c, up->operand, here )
+            if x = WV_UNKNOWN then return x
+            return 1 - x
+        end if
+    case Tko.N_BINARY
+        dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( n )
+        dim as Tko.TokenKind op = cast( Tko.TokenKind, bp->op )
+        dim as Tko.NodeId l = bp->lhs, r = bp->rhs
+        select case op
+        case Tko.KW_ANDALSO, Tko.KW_AND
+            dim as int32 x = CondOf_( c, l, here )
+            if x <> WV_TRUE then return x
+            return CondOf_( c, r, here )
+        case Tko.KW_ORELSE, Tko.KW_OR
+            dim as int32 x = CondOf_( c, l, here )
+            if x <> WV_FALSE then return x
+            return CondOf_( c, r, here )
+        case Tko.KW_IS
+            return IsOf_( c, l, r, here )
+        case Tko.TK_EQ, Tko.TK_NE, Tko.TK_LT, Tko.TK_LE, Tko.TK_GT, Tko.TK_GE
+            dim as Tko.TypeId lt = TypeofOf_( c, l, here )
+            dim as Tko.TypeId rt = TypeofOf_( c, r, here )
+            if (lt <> Tko.TYPE_NONE) orelse (rt <> Tko.TYPE_NONE) then
+                '' Type identity: both sides typeof, '=' or '<>' only.
+                if (lt = Tko.TYPE_NONE) orelse (rt = Tko.TYPE_NONE) then return WV_UNKNOWN
+                if op = Tko.TK_EQ then return iif( lt = rt, WV_TRUE, WV_FALSE )
+                if op = Tko.TK_NE then return iif( lt <> rt, WV_TRUE, WV_FALSE )
+                return WV_UNKNOWN
+            end if
+            dim as int64 lv, rv
+            if IntOf_( c, l, here, lv ) = false then return WV_UNKNOWN
+            if IntOf_( c, r, here, rv ) = false then return WV_UNKNOWN
+            dim as boolean b
+            select case op
+            case Tko.TK_EQ : b = (lv = rv)
+            case Tko.TK_NE : b = (lv <> rv)
+            case Tko.TK_LT : b = (lv < rv)
+            case Tko.TK_LE : b = (lv <= rv)
+            case Tko.TK_GT : b = (lv > rv)
+            case else      : b = (lv >= rv)
+            end select
+            return iif( b, WV_TRUE, WV_FALSE )
+        end select
+    end select
+    dim as int64 v
+    if IntOf_( c, n, here, v ) = false then return WV_UNKNOWN
+    return iif( v <> 0, WV_TRUE, WV_FALSE )
+end function
+
+'' Nodes lo..hi, all but keep0..keep1, emptied into childless N_BLOCKs.
+private sub EmptyRange_ _
+    ( byref c as Ctx, byval lo as int32, byval hi as int32, byval keep0 as int32, byval keep1 as int32 )
+    if hi < lo then return
+    dim as Tko.ListPayload lp
+    lp.target = Tko.NODE_NONE
+    lp.first = 0
+    lp.count = 0
+    c.ast->PushList( lp )
+    dim as uint32 empty = cast( uint32, c.ast->ListPoolCount( ) - 1 )
+    for i as int32 = lo to hi
+        if (i >= keep0) andalso (i <= keep1) then continue for
+        dim as Tko.NodeId n = cast( Tko.NodeId, i )
+        c.ast->SetKind( n, cast( uint16, Tko.N_BLOCK ) )
+        c.ast->SetData( n, empty )
+        c.ast->NodeAt( n )->flags = 0
+    next
+end sub
+
+sub ResolveWhen_( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.ScopeId )
+    if c.ast->Kind( id ) <> Tko.N_WHEN then return
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    if (sp->extra and Tko.WHEN_UNANSWERED) <> 0 then
+        c.diags->Report( Tko.TKO1382, Tko.PointRange( c.ast->Loc( sp->a ) ) )
+        return
+    end if
+    dim as int32 first_ = sp->first
+    dim as Tko.NodeId blist = sp->b
+    dim as boolean template_ = ((sp->extra and Tko.WHEN_IN_TEMPLATE) <> 0) andalso (c.gparamName.Count = 0)
+    dim as Tko.NodeId live = Tko.NODE_NONE
+    dim as Tko.NodeId failed = Tko.NODE_NONE
+    if (template_ = false) andalso (blist <> Tko.NODE_NONE) then
+        dim as int32 bcount = ListOf( c, blist )->count
+        for i as int32 = 0 to bcount - 1
+            '' RE-FETCHED each time: judging a condition may instantiate a generic, which
+            '' re-parses and moves every payload vector.
+            dim as Tko.ListPayload ptr bl = ListOf( c, blist )
+            dim as Tko.NodeId br = c.ast->ChildAt( bl->first, i )
+            dim as Tko.NodeId cond = StmtOf( c, br )->a
+            if cond = Tko.NODE_NONE then
+                live = br
+                exit for
+            end if
+            dim as int32 v = CondOf_( c, cond, here )
+            if v = WV_UNKNOWN then
+                c.diags->Report( Tko.TKO1382, Tko.PointRange( c.ast->Loc( cond ) ) )
+                failed = cond
+                exit for
+            end if
+            if v = WV_TRUE then
+                live = br
+                exit for
+            end if
+        next
+    end if
+    if failed <> Tko.NODE_NONE then
+        EmptyRange_( c, first_, cast( int32, id ) - 1, 0, -1 )
+        sp = StmtOf( c, id )
+        sp->a = failed
+        sp->b = Tko.NODE_NONE
+        sp->first = 0
+        sp->extra = Tko.WHEN_UNANSWERED
+        return
+    end if
+    dim as int32 keep0 = 0, keep1 = -1
+    if live <> Tko.NODE_NONE then
+        dim as Tko.StmtPayload ptr lp = StmtOf( c, live )
+        keep0 = lp->first
+        keep1 = cast( int32, live )
+        lp->a = Tko.NODE_NONE
+        lp->first = 0
+        lp->count = 0
+        c.ast->SetKind( live, cast( uint16, Tko.N_SCOPE ) )
+    end if
+    EmptyRange_( c, first_, cast( int32, id ) - 1, keep0, keep1 )
+    sp = StmtOf( c, id )
+    sp->a = Tko.NODE_NONE
+    sp->b = live
+    sp->c = Tko.NODE_NONE
+    sp->first = 0
+    sp->count = 0
+    sp->extra = 0
+    c.ast->SetKind( id, cast( uint16, Tko.N_SCOPE ) )
+end sub
+
+'' A NAME THAT IS A STRUCTURAL CONSTRAINT -- 'Ordered' -- and no type: written bare, with no
+'' 'ptr', and no type of the name in view from here.
+function StructuralConstraintOf_( byref c as Ctx, byval ref_ as Tko.NodeId, byval here as Tko.ScopeId ) as int32
+    if (ref_ = Tko.NODE_NONE) orelse (c.ast->Kind( ref_ ) <> Tko.N_TYPEREF) then return 0
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, ref_ )
+    if (sp->name = 0) orelse (sp->a <> Tko.NODE_NONE) then return 0
+    dim as int32 k = Tko.StructuralKindOf( *c.names, sp->name )
+    if k = 0 then return 0
+    if c.syms->LookupTyped( here, c.names->Fold( sp->name ), true ) <> Tko.SYMBOL_NONE then return 0
+    return k
+end function
+
+'' 'static_fail "text"': reached, so reported -- unless this is a generic's template, walked
+'' with nothing bound, where each instantiation answers for itself.
+sub StaticFail_( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.ScopeId )
+    if c.ast->Kind( id ) <> Tko.N_ASSERT then return
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    if (sp->extra and Tko.ASSERT_STATIC_FAIL) = 0 then return
+    if ((sp->extra and Tko.ASSERT_IN_TEMPLATE) <> 0) andalso (c.gparamName.Count = 0) then return
+    c.diags->Report( Tko.TKO1383, Tko.PointRange( c.ast->Loc( id ) ), c.names->Spelling( sp->name ) )
+end sub
+
+end namespace

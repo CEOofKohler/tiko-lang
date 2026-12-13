@@ -33,7 +33,7 @@ end function
 '' chain's generic, or none. tiko took whichever was the HEAD, which is the opposite:
 '' an ordinary head ignored the generic, and a call only it could take reached lowering
 '' untyped (TKO0994) or as a body with no return (the MIR verifier).
-private function GenericOfSet_( byref c as Ctx, byval head as Tko.SymbolId ) as Tko.SymbolId
+private function GenericOfSetByOrder_( byref c as Ctx, byval head as Tko.SymbolId ) as Tko.SymbolId
     dim as Tko.SymbolId found = Tko.SYMBOL_NONE
     dim as boolean ordinary = false
     dim as Tko.SymbolId cur = head
@@ -54,8 +54,233 @@ private function GenericOfSet_( byref c as Ctx, byval head as Tko.SymbolId ) as 
     return found
 end function
 
-'' THE FIRST ORDINARY PROCEDURE of the chain that starts at 'head', or SYMBOL_NONE.
-private function FirstOrdinaryOf_( byref c as Ctx, byval head as Tko.SymbolId ) as Tko.SymbolId
+'' A GENERIC OVERLOAD SET -- two or more generics of one name (docs/tiko-comparison HIGH-0.2.1
+'' H1c). fbc-modern refuses the second generic body (error 4: collectproc.tiko GenericRedefined_),
+'' so nothing here can change a program fbc compiles; a set of ONE generic keeps fbc's order rule
+'' above. In a set of several, the call picks by COST:
+''
+''   1. FILTER: the arity fits; the type arguments are written in the right number or can be
+''      inferred; every constraint (an interface or a structural one) holds.
+''   2. RANK the survivors over their SIGNATURES alone -- the parameter types with the inferred
+''      arguments bound, never the body -- each argument costed by ConversionCost as an ordinary
+''      overload's is. Then ties: an ORDINARY procedure beats a generic (fbc RFC-0001 §8), and the
+''      MORE SPECIALISED generic beats the less ('T ptr' or 'Array( of T )' beats a bare 'T').
+''      Still tied is TKO1385.
+''
+'' Only the winner is instantiated, so a loser's body never produces an error.
+private function GenericCountOf_( byref c as Ctx, byval head as Tko.SymbolId ) as int32
+    dim as int32 n = 0
+    dim as Tko.SymbolId cur = head
+    for guard as int32 = 0 to 4095
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( cur )
+        if s = nullptr then exit for
+        if s->kind <> cast( uint8, Tko.SYM_PROC ) then exit for
+        if IsGenericProcSym_( c, cur ) then n += 1
+        cur = s->nextOverload
+    next
+    return n
+end function
+
+'' Is the parameter's type written as nothing but one of the type parameters?
+private function BareTypeParam_( byref c as Ctx, byval ref_ as Tko.NodeId, byval gl as Tko.NodeId ) as boolean
+    if (ref_ = Tko.NODE_NONE) orelse (c.ast->Kind( ref_ ) <> Tko.N_TYPEREF) then return false
+    if (c.ast->Flags( ref_ ) and (Tko.NF_PTR or Tko.NF_PROC_TYPE or Tko.NF_ARRAY)) <> 0 then return false
+    dim as Tko.StmtPayload ptr tp = StmtOf( c, ref_ )
+    if (tp->name = 0) orelse (tp->count > 0) then return false
+    dim as Tko.ListPayload ptr gp = ListOf( c, gl )
+    for i as int32 = 0 to gp->count - 1
+        if IdentNameOf( c, c.ast->ChildAt( gp->first, i ) ) = tp->name then return true
+    next
+    return false
+end function
+
+'' Do the inferred arguments meet the generic's constraints? Judged here as itable.tiko judges
+'' them after the fact, so a candidate that would be refused is not picked.
+private function SetConstraintsHold_ _
+    ( byref c as Ctx, byval gl as Tko.NodeId, byval home as Tko.ScopeId, _
+      byref argTypes as containers.Array( of uint32 ) ) as boolean
+    dim as int32 n = ListOf( c, gl )->count
+    for i as int32 = 0 to n - 1
+        if i >= argTypes.Count then exit for
+        dim as Tko.NodeId cl = Tko.ImplementsOf( *c.ast, c.ast->ChildAt( ListOf( c, gl )->first, i ) )
+        if cl = Tko.NODE_NONE then continue for
+        dim as int32 cn = ListOf( c, cl )->count
+        for j as int32 = 0 to cn - 1
+            dim as Tko.NodeId ctr = cast( Tko.NodeId, c.ast->ChildSlot( ListOf( c, cl )->first + j ) )
+            dim as int32 sk = StructuralConstraintOf_( c, ctr, home )
+            if sk > 0 then
+                dim as string why
+                if Tko.StructuralHolds( *c.syms, *c.types, *c.names, cast( Tko.TypeId, argTypes[i] ), sk, why ) = 0 then return false
+            else
+                dim as Tko.TypeId it = c.types->Unqualify( ResolveTypeRef( c, ctr, home ) )
+                if it = Tko.TYPE_NONE then continue for
+                if WhenIsA_( c, cast( Tko.TypeId, argTypes[i] ), it ) = false then return false
+            end if
+        next
+    next
+    return true
+end function
+
+'' What the call costs through one member of the set, or -1 when it cannot take the call.
+'' 'spec' counts the parameters written as more than a bare type parameter.
+private function SetCandidateCost_ _
+    ( byref c as Ctx, byval callId as Tko.NodeId, byval scope_ as Tko.ScopeId, byval sid as Tko.SymbolId, _
+      byval written as boolean, byval taFirst as int32, byval taCount as int32, byref spec as int32 ) as int32
+    spec = 0
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return -1
+    dim as Tko.NodeId gn = cast( Tko.NodeId, s->payload )
+    if (gn = Tko.NODE_NONE) orelse (c.ast->Kind( gn ) <> Tko.N_PROC) then return -1
+    dim as Tko.ScopeId home = s->parent
+    dim as boolean isGen = IsGenericProcSym_( c, sid )
+    if (isGen = false) andalso written then return -1
+    dim as int32 argc = ListOf( c, callId )->count
+    dim as int32 pc = StmtOf( c, gn )->count, req = 0
+    for k as int32 = 0 to pc - 1
+        dim as Tko.NodeId prm = c.ast->ChildAt( StmtOf( c, gn )->first, k )
+        if c.ast->Kind( prm ) <> Tko.N_PARAM then return -1          '' '...': not costed here
+        if StmtOf( c, prm )->b = Tko.NODE_NONE then req = k + 1
+    next
+    if (argc > pc) orelse (argc < req) then return -1
+    dim as Tko.NodeId gl = StmtOf( c, gn )->c
+    dim as int32 gmark = c.gparamName.Count
+    if isGen then
+        if (gl = Tko.NODE_NONE) orelse (c.ast->Kind( gl ) <> Tko.N_BLOCK) then return -1
+        dim as int32 gcount = ListOf( c, gl )->count
+        dim as containers.Array( of uint32 ) argTypes
+        if written then
+            if taCount <> gcount then return -1
+            for i as int32 = 0 to taCount - 1
+                dim as Tko.TypeId at = ResolveTypeRef( c, cast( Tko.NodeId, c.ast->ChildSlot( taFirst + i ) ), scope_ )
+                if at = Tko.TYPE_NONE then return -1
+                argTypes.Push( cast( uint32, at ) )
+            next
+        else
+            if (TargetTypeArgs_( c, callId, gn, argTypes ) = false) andalso _
+               (InferProcTypeArgs_( c, callId, gn, scope_, argTypes ) = false) then return -1
+            if argTypes.Count <> gcount then return -1
+        end if
+        '' -2, not -1: its type arguments were found and only a constraint refuses them -- the
+        '' candidate whose refusal (TKO1384) is the one to report when nothing takes the call.
+        if SetConstraintsHold_( c, StmtOf( c, gn )->c, home, argTypes ) = false then return -2
+        for i as int32 = 0 to gcount - 1
+            c.gparamName.Push( cast( uint32, IdentNameOf( c, c.ast->ChildAt( ListOf( c, StmtOf( c, gn )->c )->first, i ) ) ) )
+            c.gparamType.Push( argTypes[i] )
+        next
+    end if
+    dim as int32 total = 0
+    for k as int32 = 0 to argc - 1
+        '' RE-FETCHED: resolving a parameter's type may instantiate a generic, which moves payloads.
+        dim as Tko.NodeId prm = c.ast->ChildAt( StmtOf( c, gn )->first, k )
+        dim as Tko.NodeId ref_ = StmtOf( c, prm )->a
+        if isGen then
+            if BareTypeParam_( c, ref_, StmtOf( c, gn )->c ) = false then spec += 1
+        end if
+        dim as Tko.TypeId pt = ResolveTypeRef( c, ref_, home )
+        dim as Tko.TypeId at = InferArgType_( c, c.ast->ChildAt( ListOf( c, callId )->first, k ), scope_ )
+        if pt = Tko.TYPE_NONE then
+            total = -1
+            exit for
+        end if
+        if at <> Tko.TYPE_NONE then
+            dim as int32 ck = Tko.Check.ConversionCost( at, pt, *c.types, true )
+            if ck >= Tko.Check.CONV_NONE then
+                total = -1
+                exit for
+            end if
+            total += ck
+        end if
+    next
+    while c.gparamName.Count > gmark
+        c.gparamName.Pop( )
+        c.gparamType.Pop( )
+    wend
+    return total
+end function
+
+'' The set's pick for this call: a generic, or SYMBOL_NONE with an ordinary winner recorded in
+'' genSetOrd for FirstOrdinaryOf_.
+private function PickFromGenericSet_ _
+    ( byref c as Ctx, byval head as Tko.SymbolId, byval callId as Tko.NodeId, byval scope_ as Tko.ScopeId, _
+      byval written as boolean, byval taFirst as int32, byval taCount as int32 ) as Tko.SymbolId
+    dim as Tko.SymbolId best = Tko.SYMBOL_NONE, firstGen = Tko.SYMBOL_NONE, nearGen = Tko.SYMBOL_NONE
+    dim as int32 bestCost = -1, bestSpec = 0, ties = 0
+    dim as boolean bestGen = false, anyOrd = false
+    dim as Tko.SymbolId cur = head
+    for guard as int32 = 0 to 4095
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( cur )
+        if s = nullptr then exit for
+        if s->kind <> cast( uint8, Tko.SYM_PROC ) then exit for
+        dim as Tko.SymbolId nxt = s->nextOverload
+        dim as boolean isGen = IsGenericProcSym_( c, cur )
+        if (isGen = false) andalso ((s->flags and Tko.SYMF_GENERIC_INST) <> 0) then
+            cur = nxt
+            continue for
+        end if
+        if isGen andalso (firstGen = Tko.SYMBOL_NONE) then firstGen = cur
+        if isGen = false then anyOrd = true
+        dim as int32 spec
+        dim as int32 cost = SetCandidateCost_( c, callId, scope_, cur, written, taFirst, taCount, spec )
+        if (cost = -2) andalso (nearGen = Tko.SYMBOL_NONE) then nearGen = cur
+        if cost >= 0 then
+            dim as int32 better = 0             '' 1 this wins, -1 it loses, 0 a tie
+            if best = Tko.SYMBOL_NONE then
+                better = 1
+            elseif cost <> bestCost then
+                better = iif( cost < bestCost, 1, -1 )
+            elseif isGen <> bestGen then
+                better = iif( isGen, -1, 1 )
+            elseif isGen andalso (spec <> bestSpec) then
+                better = iif( spec > bestSpec, 1, -1 )
+            end if
+            if better > 0 then
+                best = cur : bestCost = cost : bestSpec = spec : bestGen = isGen : ties = 0
+            elseif better = 0 then
+                ties += 1
+            end if
+        end if
+        cur = nxt
+    next
+    if best = Tko.SYMBOL_NONE then
+        '' NOTHING TAKES IT: the ordinary procedures' refusal if there are any; else the generic that
+        '' failed only a constraint, whose instantiation reports it (TKO1384: 'Sort( q )' over a
+        '' LinkedList( of NoLess ) is the list form's refusal, not the Array form's TKO0809); else
+        '' the first generic's own inference failure.
+        if anyOrd then return Tko.SYMBOL_NONE
+        if nearGen <> Tko.SYMBOL_NONE then return nearGen
+        return firstGen
+    end if
+    if ties > 0 then
+        dim as uint32 at = cast( uint32, c.ast->Loc( callId ) )
+        if c.genArgSeen.Contains( at ) = false then
+            c.genArgSeen.Put( at, 1 )
+            c.diags->Report( Tko.TKO1385, Tko.PointRange( c.ast->Loc( callId ) ), _
+                             c.names->Spelling( c.syms->SymbolAt( best )->name ), str( ties + 1 ) )
+        end if
+    end if
+    if bestGen then return best
+    c.genSetOrd.Put( cast( uint32, callId ), cast( int32, best ) )
+    return Tko.SYMBOL_NONE
+end function
+
+private function GenericOfSet_ _
+    ( byref c as Ctx, byval head as Tko.SymbolId, byval callId as Tko.NodeId = Tko.NODE_NONE, _
+      byval scope_ as Tko.ScopeId = Tko.SCOPE_NONE, byval written as boolean = false, _
+      byval taFirst as int32 = 0, byval taCount as int32 = 0 ) as Tko.SymbolId
+    if (callId <> Tko.NODE_NONE) andalso (GenericCountOf_( c, head ) >= 2) then
+        return PickFromGenericSet_( c, head, callId, scope_, written, taFirst, taCount )
+    end if
+    return GenericOfSetByOrder_( c, head )
+end function
+
+'' THE FIRST ORDINARY PROCEDURE of the chain that starts at 'head', or SYMBOL_NONE -- or, for a
+'' call a generic overload set gave to an ordinary member, that member.
+private function FirstOrdinaryOf_ _
+    ( byref c as Ctx, byval head as Tko.SymbolId, byval callId as Tko.NodeId = Tko.NODE_NONE ) as Tko.SymbolId
+    if callId <> Tko.NODE_NONE then
+        dim as int32 won = 0
+        if c.genSetOrd.TryGet( cast( uint32, callId ), won ) then return cast( Tko.SymbolId, won )
+    end if
     dim as Tko.SymbolId cur = head
     dim as int32 guard = 0
     while (cur <> Tko.SYMBOL_NONE) andalso (guard < 4096)

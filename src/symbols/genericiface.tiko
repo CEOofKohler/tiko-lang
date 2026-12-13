@@ -11,6 +11,7 @@
 '' ComputeInterfaces reads it off the symbol's payload as it reads any other.
 
 #import "std/containers"
+#include once "symbols/structural.ti"
 #include once "symbols/resolvectx.ti"
 #include once "symbols/collect.ti"
 #include once "parser/parser.ti"
@@ -269,14 +270,23 @@ sub NoteConstraints_ _
         dim as int32 cFirst = c.ast->ListOf( cl )->first, cCount = c.ast->ListOf( cl )->count
         for j as int32 = 0 to cCount - 1
             dim as Tko.NodeId ctr = cast( Tko.NodeId, c.ast->ChildSlot( cFirst + j ) )
-            dim as Tko.TypeId it = ResolveTypeRef( c, ctr, home )
+            '' A STRUCTURAL CONSTRAINT -- 'implements Ordered' -- is no type: recorded by kind
+            '' (structural.ti), and judged with the interfaces, in itable.tiko.
+            dim as int32 sk = StructuralConstraintOf_( c, ctr, home )
+            dim as Tko.TypeId it
+            if sk > 0 then
+                it = cast( Tko.TypeId, Tko.STRUCT_MARK or cast( uint32, sk ) )
+            else
+                it = c.types->Unqualify( ResolveTypeRef( c, ctr, home ) )
+            end if
             if it = Tko.TYPE_NONE then continue for                    '' Resolve said why
             c.syms->constraintChecks.Push( cast( uint32, c.ast->Loc( ctr ) ) )
             c.syms->constraintChecks.Push( argTypes[i] )
-            c.syms->constraintChecks.Push( cast( uint32, c.types->Unqualify( it ) ) )
+            c.syms->constraintChecks.Push( cast( uint32, it ) )
             c.syms->constraintChecks.Push( cast( uint32, c.ast->Loc( at_ ) ) )
             c.syms->constraintChecks.Push( cast( uint32, gname ) )
             c.syms->constraintChecks.Push( cast( uint32, c.ast->IdentOf( pn )->name ) )
+            c.syms->constraintChecks.Push( cast( uint32, c.diags->ActiveInst( ) ) )
         next
     next
     while c.gparamName.Count > gmark

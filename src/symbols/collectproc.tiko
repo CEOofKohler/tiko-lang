@@ -261,6 +261,61 @@ end function
 '' two DIFFERENT namespaces is not. tiko chained the second one and every call reached the
 '' first. Only module and namespace scope: fbc-modern has no generic methods to measure.
 '' A generic beside an ORDINARY procedure is GenericOfSet_'s (genericset.tiko), and silent.
+''
+'' ...UNLESS THE TWO DIFFER IN SHAPE (docs/tiko-comparison HIGH-0.2.1 H1c): a tiko GENERIC
+'' OVERLOAD SET, which fbc refuses and tiko accepts, the call picking by cost (genericset.tiko).
+'' The SHAPE is the arity, the type-parameter count and each parameter's type written with the
+'' type parameters by position -- 'F( of T )( byref a as T )' and 'F( of U )( byref b as U )' are
+'' one shape and stay error 4; 'byref a as T ptr' or a second parameter is another.
+private function TypeShape_ _
+    ( byref w as Walker, byval r as Tko.NodeId, byval gl as Tko.NodeId, byval depth as int32 ) as string
+    if (r = Tko.NODE_NONE) orelse (depth > 8) then return "-"
+    if w.ast->Kind( r ) <> Tko.N_TYPEREF then return "?"
+    dim as Tko.StmtPayload ptr tp = StmtOf( w, r )
+    dim as string out_ = "[" & hex( w.ast->Flags( r ) ) & ":" & str( tp->op ) & ":"
+    dim as string nm = w.names->Spelling( w.names->Fold( tp->name ) )
+    if (gl <> Tko.NODE_NONE) andalso (tp->name <> 0) then
+        dim as Tko.ListPayload ptr gp = w.ast->ListOf( gl )
+        for i as int32 = 0 to gp->count - 1
+            dim as Tko.NodeId g = w.ast->ChildAt( gp->first, i )
+            if w.ast->Kind( g ) <> Tko.N_IDENT then continue for
+            if w.names->Fold( w.ast->IdentOf( g )->name ) = w.names->Fold( tp->name ) then nm = "#" & str( i )
+        next
+    end if
+    out_ &= nm & ":" & TypeShape_( w, tp->a, gl, depth + 1 )
+    for j as int32 = 0 to tp->count - 1
+        out_ &= "," & TypeShape_( w, w.ast->ChildAt( tp->first, j ), gl, depth + 1 )
+    next
+    return out_ & "]"
+end function
+
+private function ProcShape_( byref w as Walker, byval sp as Tko.StmtPayload ptr ) as string
+    dim as Tko.NodeId gl = sp->c
+    dim as string out_ = "g"
+    if (gl <> Tko.NODE_NONE) andalso (w.ast->Kind( gl ) = Tko.N_BLOCK) then
+        out_ &= str( w.ast->ListOf( gl )->count )
+        '' ...AND EACH PARAMETER'S CONSTRAINTS: 'Sum( of T as Integral )' and 'Sum( of T as Floating )'
+        '' are two members of a set, not one procedure twice.
+        for i as int32 = 0 to w.ast->ListOf( gl )->count - 1
+            dim as Tko.NodeId cl = Tko.ImplementsOf( *w.ast, w.ast->ChildAt( w.ast->ListOf( gl )->first, i ) )
+            if (cl = Tko.NODE_NONE) orelse (w.ast->Kind( cl ) <> Tko.N_BLOCK) then continue for
+            out_ &= "c" & str( i )
+            for j as int32 = 0 to w.ast->ListOf( cl )->count - 1
+                out_ &= TypeShape_( w, w.ast->ChildAt( w.ast->ListOf( cl )->first, j ), gl, 0 )
+            next
+        next
+    else
+        gl = Tko.NODE_NONE
+    end if
+    out_ &= "p" & str( sp->count )
+    for k as int32 = 0 to sp->count - 1
+        dim as Tko.NodeId prm = w.ast->ChildAt( sp->first, k )
+        if w.ast->Kind( prm ) <> Tko.N_PARAM then continue for
+        out_ &= "/" & TypeShape_( w, StmtOf( w, prm )->a, gl, 0 )
+    next
+    return out_
+end function
+
 private function GenericRedefined_ _
     ( byref w as Walker, byval scope_ as Tko.ScopeId, byval nm as Tko.InternId, _
       byval sp as Tko.StmtPayload ptr ) as Tko.SymbolId
@@ -288,7 +343,10 @@ private function GenericRedefined_ _
         if live then live = (w.ast->Kind( pn ) = Tko.N_PROC) andalso (w.src->IsBuiltin( s->loc ) = false)
         if live then
             dim as Tko.StmtPayload ptr dp = StmtOf( w, pn )
-            if ((dp->extra and Tko.PF_GENERIC_PROC) <> 0) andalso (dp->b <> Tko.NODE_NONE) then return cur
+            if ((dp->extra and Tko.PF_GENERIC_PROC) <> 0) andalso (dp->b <> Tko.NODE_NONE) then
+                '' Recomputed per earlier body: a set is small, and Collect runs once.
+                if ProcShape_( w, dp ) = ProcShape_( w, sp ) then return cur
+            end if
         end if
         cur = s->nextOverload
     wend

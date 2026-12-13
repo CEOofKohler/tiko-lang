@@ -124,6 +124,11 @@ namespace Tko
         '' '#print typeof( x )' / '#error typeof( x )' (fbc's): 'a' the TYPEREF, 'extra' 1 for #error.
         '' The type's text is Check's to say -- symbols/pptypeof.tiko. Last, so no kind number moves.
         NODE( N_PP_TYPEOF,    NCAT_STMT )
+        '' 'when cond ... elsewhen cond ... else ... end when' -- a COMPILE-TIME branch (parser/whenblock.tiko):
+        '' 'b' an N_BLOCK of N_IF_BRANCHes, the ELSE one last with no condition; 'first' the id of the
+        '' statement's first node, each branch's 'first' that of its body's; 'extra' WHEN_IN_TEMPLATE.
+        '' Resolve keeps the live branch and empties the rest (symbols/resolvewhen.tiko). Last, so no kind moves.
+        NODE( N_WHEN,         NCAT_STMT )
     #endmacro
 
     enum NodeCategory
@@ -884,6 +889,18 @@ namespace Tko
     ''
     '' Here rather than beside either user because the parser packs these bits and
     '' lowering unpacks them, and two spellings of the same field would drift.
+    '' N_WHEN's 'extra' (parser/whenblock.tiko). IN_TEMPLATE: parsed inside a generic's '( of T )',
+    '' where the template itself is walked with T unbound -- Resolve empties the whole statement there
+    '' rather than judge a condition it cannot answer; each instantiation re-parses and judges its own.
+    '' N_ASSERT's 'extra' STATIC_FAIL: 'static_fail "text"', the text in 'name', reported when reached.
+    const WHEN_IN_TEMPLATE   as uint32 = &h0001
+    '' ...UNANSWERED: a condition could not be judged (TKO1382). The branches are emptied, 'a' keeps
+    '' the condition's node for its location, and every later walk reports it again -- the first
+    '' walk of a unit declaring a generic is discovery, and its diagnostics are rolled back.
+    const WHEN_UNANSWERED    as uint32 = &h0002
+    const ASSERT_STATIC_FAIL as uint32 = &h0001
+    const ASSERT_IN_TEMPLATE as uint32 = &h0002
+
     const OPEN_MODE_MASK     as uint16 = &h0007
     const OPEN_ACCESS_SHIFT  as int32   = 3
     const OPEN_ACCESS_MASK   as uint16 = &h0018

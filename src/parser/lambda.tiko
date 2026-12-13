@@ -123,12 +123,7 @@ private function MakeClosure_ _
     ( byref p as Tko.ParserState, byref t as Tko.Token, byref sp as Tko.StmtPayload, _
       byval byrefRet as boolean, byref capIdents as Tko.NodeIdVec ) as Tko.NodeId
 
-    dim as uint32 lhash = 0
-    dim as Tko.DecodedLoc ld = p.src->Decode( t.loc )
-    dim as Tko.SourceFile ptr lf = p.src->FileAt( ld.file )
-    if lf <> nullptr then lhash = lf->contentHash
-    dim as string tag = hex( lhash ) & "_" & trim( str( p.lambdaSeq ) )
-    p.lambdaSeq += 1
+    dim as string tag = LambdaTag( p, t.loc )
     dim as Tko.InternId clsNm = _
         p.names->Fold( p.names->GetString( "__tko_closure_" & tag ) )
     dim as Tko.InternId invNm = _
@@ -339,13 +334,8 @@ private function LambdaExpr( byref p as Tko.ParserState ) as Tko.NodeId
     '' that wrote it gets '@name' -- which is what fbc emits and what every later pass
     '' already understands. FreeBASIC lambdas CAPTURE NOTHING (the body may name an
     '' enclosing local's TYPE but not its value), so there is no closure to build.
-    dim as uint32 lhash = 0
     dim as Tko.DecodedLoc ld = p.src->Decode( t.loc )
-    dim as Tko.SourceFile ptr lf = p.src->FileAt( ld.file )
-    if lf <> nullptr then lhash = lf->contentHash
-    sp.name = p.names->GetString( "__tko_lambda_" & hex( lhash ) & "_" & _
-                                  trim( str( p.lambdaSeq ) ) )
-    p.lambdaSeq += 1
+    sp.name = p.names->GetString( "__tko_lambda_" & LambdaTag( p, t.loc ) )
 
     '' A LAMBDA INSIDE A GENERIC BODY IS A TEMPLATE TOO. Hoisted at module level its
     '' body names type parameters that stand for nothing there, so it lowered to

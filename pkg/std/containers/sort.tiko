@@ -13,7 +13,14 @@
 ''     StableSort( v )                                  '' equal elements keep order
 ''
 ''     dim q as LinkedList( of string )
-''     SortList( q )
+''     Sort( q )                                        '' a list: stable, relinked
+''
+'' ONE NAME (tiko generic overload sets, docs/tiko-comparison HIGH-0.2.1 H1c): Sort, StableSort
+'' and IsSorted take an Array or a LinkedList, with or without a comparer, and the call picks.
+'' The comparer-less forms require 'Ordered' on T, so a T without '<' is refused AT THE CALL
+'' (TKO1384), not deep in the body. SortBy, StableSortBy, IsSortedBy, SortList and SortListBy
+'' are the old names, DEPRECATED -- kept, and what the overloads call, so code written against
+'' them builds unchanged. Array( of T ).Sort( ) is the member form (array.tiko).
 ''
 '' TWO SORTS, and the difference is the one C++ draws between std::sort and
 '' std::stable_sort:
@@ -81,11 +88,11 @@
 '' only where it is called, so the requirement lands on the call site that
 '' actually sorts.
 ''
-'' WHY THE NAMES ARE ALL DIFFERENT.  There is no overloading of generic
-'' procedures -- a second 'Sort' of any signature is error 4, Duplicated
-'' definition.  So the comparer form is SortBy rather than another Sort, and the
-'' list form is SortList rather than a Sort taking a LinkedList.  Measured, not
-'' assumed.
+'' WHY THE OLD NAMES ARE ALL DIFFERENT.  fbc-modern has no overloading of generic
+'' procedures -- a second 'Sort' of any signature is its error 4, Duplicated
+'' definition, measured.  So the comparer form was SortBy rather than another Sort,
+'' and the list form SortList.  tiko accepts the overloads (see above); the old
+'' names stay for the seed and for code that uses them.
 ''
 '' MAP AND SET ARE NOT SORTABLE and never will be: both are open-addressed hash
 '' tables whose element order is a function of the hash, and permuting their
@@ -95,6 +102,14 @@
 
 
 
+
+'' 'as Ordered' on the comparer-less forms, where the compiler knows the constraint; the pinned
+'' seed builds this file too, and does not.
+#ifdef __TIKO_WHEN__
+#define TKO_SORT_ORDERED as Ordered
+#else
+#define TKO_SORT_ORDERED
+#endif
 
 '' Ranges of this size or smaller are insertion-sorted rather than partitioned.
 '' Sixteen is libstdc++'s number and the measurements behind it are theirs; it
@@ -362,7 +377,7 @@ end sub
 
 '' Introsort, ascending, by T's own '<'.  Requires '<' on T; that requirement
 '' lands here, at the call site, and not on Array itself.
-public sub Sort( of T )( byref a as Array( of T ) )
+public sub Sort( of T TKO_SORT_ORDERED )( byref a as Array( of T ) )
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -422,7 +437,7 @@ public sub StableSortBy( of T, TCmp )( byref a as Array( of T ), byref less as T
 end sub
 
 '' Stable merge sort, ascending, by T's own '<'.
-public sub StableSort( of T )( byref a as Array( of T ) )
+public sub StableSort( of T TKO_SORT_ORDERED )( byref a as Array( of T ) )
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -445,7 +460,7 @@ public function IsSortedBy( of T, TCmp )( byref a as Array( of T ), byref less a
     return true
 end function
 
-public function IsSorted( of T )( byref a as Array( of T ) ) as boolean
+public function IsSorted( of T TKO_SORT_ORDERED )( byref a as Array( of T ) ) as boolean
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -551,7 +566,7 @@ public sub SortListBy( of T, TCmp )( byref l as LinkedList( of T ), byref less a
 end sub
 
 '' Stable merge sort of a LinkedList, ascending, by T's own '<'.
-public sub SortList( of T )( byref l as LinkedList( of T ) )
+public sub SortList( of T TKO_SORT_ORDERED )( byref l as LinkedList( of T ) )
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -559,3 +574,38 @@ public sub SortList( of T )( byref l as LinkedList( of T ) )
     SortListBy( l, less )
 end sub
 
+'' ------------------------------------------------- one name, every shape
+
+#ifdef __TIKO_WHEN__
+'' The overloads (HIGH-0.2.1 H1c). Each forwards to the old name, which does the work.
+public sub Sort( of T, TCmp )( byref a as Array( of T ), byref less as TCmp )
+    SortBy( a, less )
+end sub
+
+public sub StableSort( of T, TCmp )( byref a as Array( of T ), byref less as TCmp )
+    StableSortBy( a, less )
+end sub
+
+public function IsSorted( of T, TCmp )( byref a as Array( of T ), byref less as TCmp ) as boolean
+    return IsSortedBy( a, less )
+end function
+
+'' A LinkedList: always the stable merge sort -- the list has only the one.
+public sub Sort( of T as Ordered )( byref l as LinkedList( of T ) )
+    SortList( l )
+end sub
+
+public sub Sort( of T, TCmp )( byref l as LinkedList( of T ), byref less as TCmp )
+    SortListBy( l, less )
+end sub
+
+public sub StableSort( of T as Ordered )( byref l as LinkedList( of T ) )
+    SortList( l )
+end sub
+
+public sub StableSort( of T, TCmp )( byref l as LinkedList( of T ), byref less as TCmp )
+    SortListBy( l, less )
+end sub
+#endif
+
+#undef TKO_SORT_ORDERED

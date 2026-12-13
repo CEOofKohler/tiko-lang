@@ -100,6 +100,11 @@ public type Array( of T )
     declare sub Reserve( byval n as long )
     declare sub Shrink( )
     declare function GetIterator( ) as ArrayIterator( of T )
+#ifdef __TIKO_WHEN__
+    '' Introsort, ascending, by T's '<' -- the free Sort( a ) as a member. See the body for what
+    '' happens over a T without '<'.
+    declare sub Sort( )
+#endif
 end type
 
 function ArrayIterator( of T ).IsValid( ) as boolean
@@ -339,6 +344,27 @@ end function
 '' concern of their own and a good deal longer than this file, so they live in
 '' their own file.  Both are std/containers, so '#import "std/containers"'
 '' gets them together.
+
+#ifdef __TIKO_WHEN__
+'' ...AND THE MEMBER FORM, which a member body could not be until 'when' (HIGH-0.2.1 H1a):
+'' every member of a generic is replayed for every T, called or not, so a '<' written here
+'' plainly would break Array( of T ) for each T without one. The branch is judged per T and
+'' the dead one never resolved. For the same reason the 'else' cannot be a 'static_fail' --
+'' it would fire for every Array( of NoLess ) whether Sort is called or not -- so it is
+'' runtime error 1, illegal function call. Call the free Sort( a ) to be refused at compile
+'' time instead (TKO1384), or Sort( a, less ) with a comparer.
+sub Array( of T ).Sort( )
+    when T is Ordered
+        dim as function( byref as T, byref as T ) as boolean less = _
+            function( byref x as T, byref y as T ) as boolean
+                return x < y
+            end function
+        SortBy( this, less )
+    else
+        error( FB.FB_RTERROR_ILLEGALFUNCTIONCALL )
+    end when
+end sub
+#endif
 
 '' Apply f to every element, in order, passing each BYREF so it can be modified
 '' in place.

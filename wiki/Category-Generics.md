@@ -148,6 +148,38 @@ When two arguments would bind the same parameter to different types, inference d
 
 A generic procedure may call another generic procedure, and a generic type's member may call a generic procedure.
 
+**Generic procedures overload.** Several of one name in one scope form a set, and they may differ in arity, in type-parameter count, in parameter shape (`T` and `T ptr`) or in constraint alone (`of T as Integral` and `of T as Floating`). The call takes the candidate whose arguments convert most cheaply; on a tie an ordinary procedure beats a generic, and the more specialised generic -- more parameters that are not a bare type parameter -- beats the less. A call two candidates fit equally well is TKO1385; two generics of the same shape, parameter names aside, are TKO0600. Written type arguments choose by type-parameter count.
+
+```freebasic
+function Show( of T )( byref x as T ) as ustring          '' Show( l )  -> T
+function Show( of T )( byval x as T ptr ) as ustring      '' Show( @a ) -> T ptr
+function Show( byval x as int32 ) as ustring              '' Show( a )  -> int32
+function Sum( of T as Integral )( byval a as T ) as ustring
+function Sum( of T as Floating )( byval a as T ) as ustring
+```
+
+fbc-modern refuses every such set (its error 4, "Duplicated definition"), so no fbc program changes meaning. `std/containers` uses one: `Sort`, `StableSort` and `IsSorted` take an Array or a LinkedList, with or without a comparer, and `LowerBound`, `BinarySearch` and the rest take an optional comparer; the old `SortBy`, `SortList`, `...By` names remain, deprecated.
+
+## WHEN AND static_fail
+
+`when` branches on a type, while compiling, once per instantiation. Only the branch that holds is resolved, checked and compiled, so a branch may use what only some type arguments have:
+
+```freebasic
+function Describe( of T )( byref v as T ) as ustring
+    when typeof( T ) = typeof( ustring )
+        return "text " & v
+    elsewhen T is Integral
+        return "integer of " & str( sizeof( T ) ) & " bytes"
+    elsewhen T is IShape
+        return "area " & str( v.Area( ) )
+    else
+        static_fail "Describe has nothing to say about this type"
+    end when
+end function
+```
+
+A condition is a `typeof` comparison (`=`, `<>`), `T is X` -- X a structural constraint, an interface or a base type --, `sizeof`, an integer constant or a `const`, joined by `andalso`, `orelse`, `and`, `or` and `not`. Anything else is TKO1382. `static_fail "text"` is TKO1383 with that text, reported only in the branch chosen, with the instantiation note; the generic's template is never judged. Outside a generic `when` works over constants and at module level, and the dead branch is still never resolved. `when`, `elsewhen` and `static_fail` are contextual: as a variable, a label, or a procedure declared above, they keep their old meaning. An unclosed `when` is TKO0405. A member body of a generic type is compiled for every instantiation, called or not, so a `when` there lets a member use `<` only where T has one -- `Array( of T ).Sort( )` -- and its `else` should not be a `static_fail`, which would fire for every instance.
+
 ## Generic Global Operators
 
 ```freebasic
@@ -213,6 +245,19 @@ print Largest( counts( ) )      '' TKO1022: type argument 'long' does not implem
 ```
 
 The argument may implement the interface itself, through its base class, or through an interface that inherits it, or be the interface. A constraint that names a type that is no interface is TKO1002.
+
+**Structural constraints** say what the type IS rather than what it implements, and need no declaration on the type:
+
+| Constraint | Holds for |
+| --- | --- |
+| `Integral` | integer types, pointer-sized included |
+| `Floating` | `float32`, `float64` |
+| `Arithmetic` | either |
+| `Equatable` | scalars, pointers, enums, strings, `boolean`, procedure pointers, or a UDT with an `operator =` (member or global) |
+| `Ordered` | scalars and strings, or a UDT with an `operator <` |
+| `Plain` | no string, and no constructor, destructor or `let`, in the type, its base or any field |
+
+A type argument that falls short is TKO1384 at the call -- `type argument 'pt' is not Ordered, which 'smaller( of t )' requires: it has no 'operator <'` -- with a note at the constraint, and nothing from the body. A type of your own named `Ordered` (or any of the six) shadows the constraint. std/containers puts `Ordered` on its comparer-less sorts and searches and `Equatable` on `Dedup`.
 
 **A constraint does not change how the body calls.** `Largest` is still compiled once per T, and `a( i ).CompareTo( … )` is an ordinary call to T's own `CompareTo`: no interface value, no indirect call. The call is resolved by name on the concrete type, so a method that implements `IComparable.CompareTo` under a different name satisfies the constraint but is not reachable as `.CompareTo` inside the body.
 
@@ -284,11 +329,9 @@ A diagnostic raised inside an instantiated body -- `IndexOf` over a type with no
 
 All measured, none blocking.
 
-- Constraints name interfaces, and nothing else. `of T as IComparable( of T )` can be required; an operator such as '=' cannot. A container member that needs '=' on T makes the whole type unusable for a T without one -- which is why Array's Sort, IndexOf and Contains are free procedures rather than members -- and that diagnostic lands inside the container module at the instantiation site.
+- The structural constraints are the six built in; an operator other than `=` and `<` cannot be required. A container member that needs one on T without a `when` makes the whole type unusable for a T without it, and that diagnostic lands inside the container module at the instantiation site.
 
-- Generic procedures cannot be overloaded. One name, one generic procedure. A second generic procedure of the same name in the same scope, whether it differs in arity, in type-parameter count or in parameter type, is TKO0600 ("'f' is already declared in this scope"). The same name in two different namespaces is fine. This is why the sort library spells its variants SortBy, StableSort and SortList rather than overloading Sort.
-
-- typeof( T ) does not see through a type parameter. An ordinary TYPEDEF is transparent to typeof; the one an instantiation binds is not, so a generic body cannot branch on what T is bound to. This is why Map and Set hash a key through the compiler's hashvalue( k ) rather than an #if dispatch.
+- `#if` does not see through a type parameter: the preprocessor runs before any instantiation. Branch with `when`. Map and Set hash a key through the compiler's hashvalue( k ).
 
 - Debug names. Under -g a debugger shows an instantiation's fields, parameters and locals with their types, but names the instantiated type by an internal number rather than by its argument list: `Box( of long )` appears as `box<6>`, and its method's frame as `box<6>.SetV`.
 
@@ -321,7 +364,7 @@ differential stress against the hash versions
 
 sizeof-instantiation.bas    layout member-mangling.bas         mangled names are distinct and stable capture-boundary.bas        deferral to the statement boundary multimodule/                two modules instantiating the same generics fail-\*.bas                  one diagnostic per file, with golden output
 
-The fail-*.bas results are under DIAGNOSTICS. tiko's own suite: 25 `tests/mir/generic-*.test` files, `tests/parser/generic-instantiation.test`, `tests/types/generic-union-layout.test`, `tests/types/generic-virtual-slots.test`, and three in `tests/diagnostics/`: `generic-member-missing.test`, `generic-infer.test` (the inference case) and `override-unused-generic.test`.
+The fail-*.bas results are under DIAGNOSTICS. tiko's own suite: 25 `tests/mir/generic-*.test` files, `tests/parser/generic-instantiation.test`, `tests/types/generic-union-layout.test`, `tests/types/generic-virtual-slots.test`, and three in `tests/diagnostics/`: `generic-member-missing.test`, `generic-infer.test` (the inference case) and `override-unused-generic.test`. `when`, constraints and sets: `tests/mir/when-run`, `when-member-lambda-run`, `constraint-structural-run`, `generic-set-run`, `std-sort-overloads`, `generic-this-infer`; `tests/diagnostics/when-static-fail`, `when-unclosed`, `constraint-structural`, `generic-set-ambiguous`, `sort-unordered`, `generic-redefined`.
 
 See also: [For Each](Category-For-Each), for the iterator protocol and FOR EACH; [Array](Category-Array), [Map](Category-Map), [Set](Category-Set) and [LinkedList](Category-LinkedList), the containers.
 

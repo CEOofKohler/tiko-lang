@@ -1,16 +1,16 @@
 '' A SECOND GENERIC PROCEDURE OF THE SAME NAME IN THE SAME SCOPE -- fbc-modern's error 4,
-'' "Duplicated definition", whatever its arity or type-parameter count. Each was chained in
-'' silence and every call reached the first.
+'' "Duplicated definition", whatever its arity or type-parameter count. tiko refuses it only
+'' when the two have the same SHAPE (line 22); F and K differ, and are generic overload sets.
 function F( of T )( byval a as T ) as long
     return 1
 end function
-function F( of T )( byval a as T, byval b as T ) as long      '' 4
+function F( of T )( byval a as T, byval b as T ) as long      '' 4; a tiko set
     return 2
 end function
 function K( of T )( byval a as T ) as long
     return 1
 end function
-function K( of T, U )( byval a as T, byval b as U ) as long   '' 4
+function K( of T, U )( byval a as T, byval b as U ) as long   '' 4; a tiko set
     return 2
 end function
 namespace NS

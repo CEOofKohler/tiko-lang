@@ -79,6 +79,8 @@ type Ctx
     '' generic has one or two parameters and instantiation nests at most a few deep.
     as containers.Array( of uint32 )  gparamName
     as containers.Array( of uint32 )  gparamType
+    '' A CALL A GENERIC OVERLOAD SET GAVE TO AN ORDINARY MEMBER: call node -> that member (genericset.tiko).
+    as containers.Map( of uint32, int32 ) genSetOrd
     '' THE PARSER, still holding the token buffer the unit was parsed from. Kept as an
     '' 'any ptr' so this header does not have to include the parser's -- generic.tiko
     '' casts it back. Zero when the caller has no parser to give, in which case a
@@ -276,5 +278,14 @@ declare sub NoteConstraints_ _
       byref argTypes as containers.Array( of uint32 ), byval at_ as Tko.NodeId, byval gname as Tko.InternId )
 '' resolvedefer.tiko -- generic.tiko empties the lists after its discovery pass.
 declare sub DeferCrossingReset_ ( byref c as Ctx )
+'' 'when' judged, its live branch kept and the rest emptied; 'static_fail' reported -- resolvewhen.tiko.
+declare sub ResolveWhen_( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.ScopeId )
+declare sub StaticFail_( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.ScopeId )
+'' Which structural constraint (symbols/structural.ti) a type reference names here, or 0 --
+'' resolvewhen.tiko.
+declare function StructuralConstraintOf_( byref c as Ctx, byval ref_ as Tko.NodeId, byval here as Tko.ScopeId ) as int32
+'' Is 't' the type 'x', derived from it, or an implementer of it -- read from declarations, as
+'' Check has not filled the type table's bases yet (resolvewhen.tiko).
+declare function WhenIsA_( byref c as Ctx, byval t as Tko.TypeId, byval x as Tko.TypeId ) as boolean
 
 end namespace

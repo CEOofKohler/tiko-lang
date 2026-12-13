@@ -7,6 +7,7 @@
 #include once "parser/parser.ti"
 #include once "symbols/mangle.ti"
 #include once "symbols/modsym.ti"
+#include once "symbols/structural.ti"
 
 namespace Tko.Resolve
 
@@ -675,13 +676,13 @@ function InstantiateGenericProc_ _
     if gs->kind <> cast( uint8, Tko.SYM_PROC ) then return Tko.SYMBOL_NONE
     '' A NAME BOTH GENERIC AND NOT: the set's generic, or none -- GenericOfSet_.
     dim as Tko.SymbolId headSid = gsid
-    gsid = GenericOfSet_( c, gsid )
+    gsid = GenericOfSet_( c, gsid, callId, scope_, written, taFirst, taCount )   '' a generic SET: by cost
     if gsid = Tko.SYMBOL_NONE then
         '' NO GENERIC TO REACH -- none, or one an ordinary overload hides. The call is the
         '' ordinary procedures', bound to the first so overload resolution never meets the
         '' hidden generic; and type arguments written on one are fbc's 42 (TKO0816 here):
         '' 'H( of long )( 3 )' compiled, its type arguments ignored.
-        dim as Tko.SymbolId ord = FirstOrdinaryOf_( c, headSid )
+        dim as Tko.SymbolId ord = FirstOrdinaryOf_( c, headSid, callId )
         if (ord <> Tko.SYMBOL_NONE) andalso (ord <> headSid) then
             c.info->SetRef( tgt, ord )
             c.info->SetRef( lp->target, ord )
@@ -907,12 +908,12 @@ sub InstantiatePendingProcs_( byref c as Ctx )
         '' instantiation of the same generic can produce. The re-parse is a fresh
         '' ParserState whose counter would otherwise start at zero every time, and
         '' every instantiation would hoist a procedure called __tko_lambda_<hash>_0.
-        q.lambdaSeq = p0->lambdaSeq
+        q.lambdaSeq = p0->lambdaSeq : q.lambdaKey = InstLambdaKey_( c, gn, c.pendProcArgs, argFirst, argCount )
         q.procNames = p0->procNames       '' 'name :' is a label only if no procedure
         q.memberProcNames = p0->memberProcNames
 
         dim as Tko.NodeId fresh = Tko.Parse.Statement( q )
-        p0->lambdaSeq = q.lambdaSeq
+        p0->lambdaSeq = q.lambdaSeq   '' unchanged by a keyed re-parse's lambdas -- lambda.tiko LambdaTag_
         if (fresh <> Tko.NODE_NONE) andalso (c.ast->Kind( fresh ) = Tko.N_PROC) then
             dim as Tko.StmtPayload ptr fp = StmtOf( c, fresh )
             '' THE NAME IS THE STRUCTURAL KEY, and the generic flag comes OFF -- this
@@ -948,7 +949,7 @@ sub InstantiatePendingProcs_( byref c as Ctx )
                 c.ast->extraTopLevel.Push( cast( uint32, lam ) )
                 c.info->Resize( c.ast->Count( ) )
                 Tko.Collect.One( *c.ast, lam, home, *c.syms, *c.names, *c.types, _
-                                 *c.diags, *c.info )
+                                 *c.diags, *c.info ) : WeakLambda_( c, lam )
             next
 
             c.ast->extraTopLevel.Push( cast( uint32, fresh ) )
@@ -1375,12 +1376,12 @@ private sub InstantiateMembers_ _
         q.diags = c.diags
         q.pos = cast( int32, c.ast->tokenRanges[i + 1] )
         q.silent = true
-        q.lambdaSeq = p0->lambdaSeq
+        q.lambdaSeq = p0->lambdaSeq : q.lambdaKey = InstLambdaKey_( c, gnode, c.pendInstArgs, argFirst, argCount )
         q.procNames = p0->procNames       '' 'name :' is a label only if no procedure
         q.memberProcNames = p0->memberProcNames
 
         dim as Tko.NodeId fresh = Tko.Parse.Statement( q )
-        p0->lambdaSeq = q.lambdaSeq
+        p0->lambdaSeq = q.lambdaSeq   '' unchanged by a keyed re-parse's lambdas -- lambda.tiko LambdaTag_
         if fresh = Tko.NODE_NONE then continue for
         if c.ast->Kind( fresh ) <> Tko.N_PROC then continue for
 
@@ -1472,7 +1473,7 @@ private sub InstantiateMembers_ _
             c.ast->extraTopLevel.Push( cast( uint32, lam ) )
             c.info->Resize( c.ast->Count( ) )
             Tko.Collect.One( *c.ast, lam, scope_, *c.syms, *c.names, *c.types, _
-                             *c.diags, *c.info )
+                             *c.diags, *c.info ) : WeakLambda_( c, lam )
         next
 
         c.ast->extraTopLevel.Push( cast( uint32, fresh ) )

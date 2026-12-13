@@ -1,0 +1,17 @@
+'' Generic overload sets (H1c, symbols/genericset.tiko): the call picks by conversion cost,
+'' then ordinary over generic (int32), then the more specialised ('T ptr' over 'T'); by arity
+'' and by constraint (Integral / Floating, with a defaulted parameter); written type arguments
+'' choose by type-parameter count (K2_); Kd by constraint alone. fbc-modern refuses every set (its error 4). Run at -O0;
+'' -O2 measured the same by hand.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/generic-set-run.bas -o tests/mir/generic-set-run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/generic-set-run.exe
+'' RUN: tests/mir/generic-set-run.exe
+'' EXPECT-RUN-OUT: int32 | T ptr | T,T | T | T ptr
+'' EXPECT-RUN-OUT: integral | floating
+'' EXPECT-RUN-OUT: T
+'' EXPECT-RUN-OUT: one 5 | two 10
+'' EXPECT-RUN-OUT: K1 | K2 2
+'' EXPECT-RUN-OUT: kd integral | kd floating

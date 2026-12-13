@@ -7,8 +7,11 @@
 ''
 '' Free generic procedures, like the sorts and for the same two reasons (see
 '' sort.tiko): a requirement on T ('<' or '=') lands on the call that needs it,
-'' not on Array, and generic procedures cannot be overloaded, so every comparer
-'' form is a separate '...By' name.
+'' not on Array.  fbc-modern cannot overload a generic procedure, so every
+'' comparer form was a separate '...By' name; tiko can (HIGH-0.2.1 H1c), and the
+'' comparer is now an optional last argument of the one name -- 'LowerBound( v, 3,
+'' less )'.  The '...By' names stay, deprecated.  The comparer-less forms require
+'' 'Ordered' on T ('Equatable' for Dedup), refused at the call (TKO1384).
 ''
 '' A comparer 'less( x, y )' is the strict '<' the sorts take: TRUE when x must
 '' come BEFORE y.  An equality predicate 'same( x, y )' (DedupBy) is TRUE when
@@ -18,6 +21,14 @@
 ''
 '' SEARCHES REQUIRE A SORTED ARRAY -- sorted by the same '<' the search uses.
 '' On an unsorted array they return some index without complaint.
+
+#ifdef __TIKO_WHEN__
+#define TKO_ALGO_ORDERED as Ordered
+#define TKO_ALGO_EQUATABLE as Equatable
+#else
+#define TKO_ALGO_ORDERED
+#define TKO_ALGO_EQUATABLE
+#endif
 
 '' -------------------------------------------------------------- searching
 
@@ -36,7 +47,7 @@ public function LowerBoundBy( of T, TCmp )( byref a as Array( of T ), byref v as
     return lo
 end function
 
-public function LowerBound( of T )( byref a as Array( of T ), byref v as T ) as long
+public function LowerBound( of T TKO_ALGO_ORDERED )( byref a as Array( of T ), byref v as T ) as long
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -58,7 +69,7 @@ public function UpperBoundBy( of T, TCmp )( byref a as Array( of T ), byref v as
     return lo
 end function
 
-public function UpperBound( of T )( byref a as Array( of T ), byref v as T ) as long
+public function UpperBound( of T TKO_ALGO_ORDERED )( byref a as Array( of T ), byref v as T ) as long
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -80,7 +91,7 @@ public function BinarySearchBy( of T, TCmp )( byref a as Array( of T ), byref v 
     return -i - 1
 end function
 
-public function BinarySearch( of T )( byref a as Array( of T ), byref v as T ) as long
+public function BinarySearch( of T TKO_ALGO_ORDERED )( byref a as Array( of T ), byref v as T ) as long
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -120,7 +131,7 @@ public function MinIndexBy( of T, TCmp )( byref a as Array( of T ), byref less a
     return b
 end function
 
-public function MinIndex( of T )( byref a as Array( of T ) ) as long
+public function MinIndex( of T TKO_ALGO_ORDERED )( byref a as Array( of T ) ) as long
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -142,7 +153,7 @@ public function MaxIndexBy( of T, TCmp )( byref a as Array( of T ), byref less a
     return b
 end function
 
-public function MaxIndex( of T )( byref a as Array( of T ) ) as long
+public function MaxIndex( of T TKO_ALGO_ORDERED )( byref a as Array( of T ) ) as long
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -217,7 +228,7 @@ public function DedupBy( of T, TEq )( byref a as Array( of T ), byref same as TE
     return removed
 end function
 
-public function Dedup( of T )( byref a as Array( of T ) ) as long
+public function Dedup( of T TKO_ALGO_EQUATABLE )( byref a as Array( of T ) ) as long
     dim as function( byref as T, byref as T ) as boolean same = _
         function( byref x as T, byref y as T ) as boolean
             return x = y
@@ -260,7 +271,7 @@ public function NextPermutationBy( of T, TCmp )( byref a as Array( of T ), byref
     return TRUE
 end function
 
-public function NextPermutation( of T )( byref a as Array( of T ) ) as boolean
+public function NextPermutation( of T TKO_ALGO_ORDERED )( byref a as Array( of T ) ) as boolean
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -327,7 +338,7 @@ public sub NthElementBy( of T, TCmp )( byref a as Array( of T ), byval k as long
     wend
 end sub
 
-public sub NthElement( of T )( byref a as Array( of T ), byval k as long )
+public sub NthElement( of T TKO_ALGO_ORDERED )( byref a as Array( of T ), byval k as long )
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
@@ -388,10 +399,54 @@ public sub PartialSortBy( of T, TCmp )( byref a as Array( of T ), byval k as lon
     next
 end sub
 
-public sub PartialSort( of T )( byref a as Array( of T ), byval k as long )
+public sub PartialSort( of T TKO_ALGO_ORDERED )( byref a as Array( of T ), byval k as long )
     dim as function( byref as T, byref as T ) as boolean less = _
         function( byref x as T, byref y as T ) as boolean
             return x < y
         end function
     PartialSortBy( a, k, less )
 end sub
+
+'' ------------------------------------------------- one name, every shape
+
+#ifdef __TIKO_WHEN__
+'' The comparer forms under the plain names (HIGH-0.2.1 H1c), each forwarding to its '...By'.
+public function LowerBound( of T, TCmp )( byref a as Array( of T ), byref v as T, byref less as TCmp ) as long
+    return LowerBoundBy( a, v, less )
+end function
+
+public function UpperBound( of T, TCmp )( byref a as Array( of T ), byref v as T, byref less as TCmp ) as long
+    return UpperBoundBy( a, v, less )
+end function
+
+public function BinarySearch( of T, TCmp )( byref a as Array( of T ), byref v as T, byref less as TCmp ) as long
+    return BinarySearchBy( a, v, less )
+end function
+
+public function MinIndex( of T, TCmp )( byref a as Array( of T ), byref less as TCmp ) as long
+    return MinIndexBy( a, less )
+end function
+
+public function MaxIndex( of T, TCmp )( byref a as Array( of T ), byref less as TCmp ) as long
+    return MaxIndexBy( a, less )
+end function
+
+public function Dedup( of T, TEq )( byref a as Array( of T ), byref same as TEq ) as long
+    return DedupBy( a, same )
+end function
+
+public function NextPermutation( of T, TCmp )( byref a as Array( of T ), byref less as TCmp ) as boolean
+    return NextPermutationBy( a, less )
+end function
+
+public sub NthElement( of T, TCmp )( byref a as Array( of T ), byval k as long, byref less as TCmp )
+    NthElementBy( a, k, less )
+end sub
+
+public sub PartialSort( of T, TCmp )( byref a as Array( of T ), byval k as long, byref less as TCmp )
+    PartialSortBy( a, k, less )
+end sub
+#endif
+
+#undef TKO_ALGO_ORDERED
+#undef TKO_ALGO_EQUATABLE
