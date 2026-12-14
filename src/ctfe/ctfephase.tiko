@@ -63,32 +63,77 @@ end function
 '' THE VALUE INTO THE TABLE, as ConstOf128 hands a constant out: an integer at 32, 64 or 128
 '' bits, ZERO-extended from its own width when its type is unsigned ('const B as ubyte' is 255,
 '' not -1), sign-extended otherwise; a float as it is.
+'' A VALUE A PREVIOUS PASS COMPUTED (stage 4, ctfecarry.tiko) is already in the table, and
+'' Resolve read it: computed the same again, nothing changes; computed differently -- the value
+'' depends on a layout the value itself decided -- the new one replaces it and 'ctfeChanged' asks
+'' for another pass.
 private sub Record_( byref fu as Tko.FrontUnit, byval init as Tko.NodeId, byval dt as Tko.TypeId, byref r as CtfeVal )
     dim byref as Tko.SemanticInfo info = *fu.info
-    info.ctfeNode.Push( cast( uint32, init ) )
-    info.ctfeFlt.Push( r.f )
     dim as int32 w = TypeBits( cast( MirType, r.ty ) )
     dim as boolean uns = IsUnsigned_( fu, dt )
     dim as uint64 lo = r.lo, hi = r.hi
     '' Kind 4: a string constant's text, in ctfeBytes (stage 2).
     dim as boolean isText = (r.kind = CK_PTR) andalso (len( r.tags ) > 0)
+    dim as uint8 kind
     if isText then
-        info.ctfeKind.Push( 4 )
+        kind = 4
     elseif r.kind = CK_INT then
         if uns andalso (w < 64) then lo = lo and ((1ull shl w) - 1) : hi = 0
         if uns andalso (w = 64) then hi = 0
-        info.ctfeKind.Push( 1 )
+        kind = 1
     elseif r.kind = CK_AGG then
-        info.ctfeKind.Push( 3 )
+        kind = 3
     else
-        info.ctfeKind.Push( 2 )
+        kind = 2
     end if
-    info.ctfeBytes.Push( iif( (r.kind = CK_AGG) orelse isText, r.bytes, "" ) )
+    dim as string bytes = iif( (r.kind = CK_AGG) orelse isText, r.bytes, "" )
+    dim as int32 bits = iif( w > 64, 128, iif( w > 32, 64, 32 ) )
+    dim as int32 k = info.CtfeIndex( init )
+    if k >= 0 then
+        dim as boolean same = (info.ctfeKind[k] = kind) andalso (info.ctfeLo[k] = cast( int64, lo )) andalso _
+                              (info.ctfeHi[k] = cast( int64, hi )) andalso (info.ctfeBytes[k] = bytes)
+        if same andalso (kind = 2) then same = (info.ctfeFlt[k] = r.f)
+        if same then return
+        if info.ctfeChanged = false then info.ctfeChangedAt = init
+        info.ctfeChanged = true
+        info.ctfeKind[k] = kind : info.ctfeFlt[k] = r.f : info.ctfeBytes[k] = bytes
+        info.ctfeUns[k] = iif( uns, 1, 0 ) : info.ctfeBits[k] = bits
+        info.ctfeLo[k] = cast( int64, lo ) : info.ctfeHi[k] = cast( int64, hi )
+        return
+    end if
+    info.ctfeNode.Push( cast( uint32, init ) )
+    info.ctfeFlt.Push( r.f )
+    info.ctfeKind.Push( kind )
+    info.ctfeBytes.Push( bytes )
     info.ctfeUns.Push( iif( uns, 1, 0 ) )
-    info.ctfeBits.Push( iif( w > 64, 128, iif( w > 32, 64, 32 ) ) )
+    info.ctfeBits.Push( bits )
     info.ctfeLo.Push( cast( int64, lo ) )
     info.ctfeHi.Push( cast( int64, hi ) )
 end sub
+
+'' The name of the first procedure an expression calls.
+private function CallName_( byref fu as Tko.FrontUnit, byval e as Tko.NodeId, byval depth as int32 ) as string
+    if (e = Tko.NODE_NONE) orelse (depth > 4096) then return ""
+    select case fu.ast->Kind( e )
+    case Tko.N_CALL
+        dim as Tko.NodeId tn = fu.ast->ListOf( e )->target
+        if fu.ast->Kind( tn ) = Tko.N_IDENT then return fu.names->Spelling( fu.ast->IdentOf( tn )->name )
+        return "?"
+    case Tko.N_PAREN
+        dim as Tko.ListPayload ptr pl = fu.ast->ListOf( e )
+        for a as int32 = 0 to pl->count - 1
+            dim as string r = CallName_( fu, cast( Tko.NodeId, fu.ast->ChildSlot( pl->first + a ) ), depth + 1 )
+            if len( r ) then return r
+        next
+    case Tko.N_BINARY
+        dim as string r = CallName_( fu, fu.ast->BinaryOf( e )->lhs, depth + 1 )
+        if len( r ) then return r
+        return CallName_( fu, fu.ast->BinaryOf( e )->rhs, depth + 1 )
+    case Tko.N_UNARY
+        return CallName_( fu, fu.ast->UnaryOf( e )->operand, depth + 1 )
+    end select
+    return ""
+end function
 
 sub RunPhase _
     ( byref fu as Tko.FrontUnit, byval udts as Tko.UdtLayouts ptr, byval vts as Tko.VTables ptr )
@@ -119,12 +164,23 @@ sub RunPhase _
     it.wcharBytes = fu.types->target.wcharBytes
     for i as int32 = 0 to items.Count - 1
         dim as Tko.NodeId item = cast( Tko.NodeId, items[i] )
-        dim as Tko.Symbol ptr s = fu.syms->SymbolAt( CtfeSymOf( *fu.syms, item ) )
-        dim as Tko.NodeId init = fu.ast->StmtOf( item )->b
+        '' A POSITION'S OWN EXPRESSION (stage 4: 'string * F( 3 )') is its own key and type; it is
+        '' named by the procedure it calls.
+        dim as boolean isExpr = (fu.ast->Kind( item ) <> Tko.N_VAR_ITEM)
+        dim as Tko.Symbol ptr s = nullptr
+        dim as Tko.NodeId init = item
+        dim as Tko.TypeId dt = Tko.TYPE_NONE
         dim as string nm = "?"
-        if s <> nullptr then nm = fu.names->Spelling( s->name )
+        if isExpr then
+            dt = fu.info->TypeOf_( item )
+            nm = CallName_( fu, item, 0 )
+        else
+            s = fu.syms->SymbolAt( CtfeSymOf( *fu.syms, item ) )
+            init = fu.ast->StmtOf( item )->b
+            if s <> nullptr then nm = fu.names->Spelling( s->name ) : dt = s->type_
+        end if
         dim as Tko.SourceRange at_ = Tko.PointRange( fu.ast->Loc( init ) )
-        if (s = nullptr) orelse (thunks[i] < 0) then
+        if ((s = nullptr) andalso (isExpr = false)) orelse (thunks[i] < 0) then
             fu.diags->Report( Tko.TKO1386, at_, nm, "a value of its type is not computed while compiling yet" )
             continue for
         end if
@@ -150,7 +206,7 @@ sub RunPhase _
             '' relocation to the program's own data is not built (stage 3 refuses it).
             fu.diags->Report( Tko.TKO1386, at_, nm, "it holds an address (at byte " & str( at_addr ) & ")" )
         elseif it.failKind = CF_NONE then
-            Record_( fu, init, s->type_, r )
+            Record_( fu, init, dt, r )
         else
             dim as string why = it.failText & Where_( it )
             fu.diags->Report( Tko.TKO1386, at_, nm, why )

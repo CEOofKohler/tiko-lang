@@ -1,0 +1,146 @@
+'' ctfecarry.tiko -- the values one pass of a unit computed, carried into the next (H5 stage 4).
+''
+'' RESOLVE READS SOME CONSTANTS BEFORE THE CTFE PHASE CAN COMPUTE THEM: the N of 'string * N', an
+'' enum value, '#assert', a field's array bound. The phase lowers the program, so it needs Check,
+'' Sem, the layouts and the vtables -- everything Resolve comes before. So such a unit is compiled
+'' TWICE: the first pass leaves those positions unanswered (a zero, a dynamic field -- harmless,
+'' since nothing of that pass is kept: no diagnostic, no object), its phase computes the values,
+'' and the driver restarts with them in the table from the start (CarryIn), where ConstOf128
+'' finds them in Resolve. The second pass computes everything again; a value computed differently
+'' -- it depended on a layout a carried value decides -- is carried into a third, and so on, until
+'' nothing changes or MAX_PASSES_ says the value depends on itself.
+''
+'' Only a unit fbc refuses ever restarts (every request is fbc's error 11), so no other program
+'' pays anything. The restart is the '#cmdline' one: a fresh Run, a fresh context, every unit
+'' compiled again (driver.tiko RestartWith_). The values travel in its arguments, '--ctfe-carry',
+'' as text: the unit's path and content hash, the pass count, then per value its node and the
+'' node's location -- checked against the new pass's node -- and the table's columns, in hex.
+
+#import "std/containers"
+#include once "ctfe/ctfephase.ti"
+
+namespace Tko.Ctfe
+
+const MAX_PASSES_ as int32 = 6
+
+private function Hex_( byref b as string ) as string
+    dim as string r = ""
+    for i as int32 = 0 to len( b ) - 1
+        r += right( "0" & hex( b[i] ), 2 )
+    next
+    return r
+end function
+
+private function Unhex_( byref h as string ) as string
+    dim as string r = space( len( h ) \ 2 )
+    for i as int32 = 0 to len( r ) - 1
+        r[i] = cast( uint8, valint( "&h" & mid( h, i * 2 + 1, 2 ) ) )
+    next
+    return r
+end function
+
+private function H64_( byval v as int64 ) as string
+    return hex( v )
+end function
+
+private function U64_( byref h as string ) as int64
+    return cast( int64, valulng( "&h" & h ) )
+end function
+
+'' The fields of 'text' between 'sep's.
+private sub Split_( byref text as string, byval sep as string, byref out_ as containers.Array( of string ) )
+    dim as int32 at_ = 1
+    do
+        dim as int32 q = instr( at_, text, sep )
+        if q = 0 then out_.Push( mid( text, at_ ) ) : exit do
+        out_.Push( mid( text, at_, q - at_ ) )
+        at_ = q + len( sep )
+    loop
+end sub
+
+private function Key_( byref fu as Tko.FrontUnit, byval unitFile as int32 ) as string
+    dim as Tko.SourceFile ptr f = fu.src->FileAt( cast( Tko.FileId, unitFile ) )
+    if f = nullptr then return ""
+    return Hex_( fu.names->Spelling( f->path ) ) & ":" & hex( f->contentHash )
+end function
+
+'' The previous pass's values, when they are this unit's: its pass count, or -1.
+private function Parse_( byref fu as Tko.FrontUnit, byval unitFile as int32, byref text as string, _
+                         byref recs as containers.Array( of string ) ) as int32
+    if len( text ) = 0 then return -1
+    dim as containers.Array( of string ) parts
+    Split_( text, ";", parts )
+    dim as containers.Array( of string ) hd
+    Split_( parts[0], ":", hd )
+    if hd.Count <> 3 then return -1
+    if hd[0] & ":" & hd[1] <> Key_( fu, unitFile ) then return -1
+    for k as int32 = 1 to parts.Count - 1
+        recs.Push( parts[k] )
+    next
+    return valint( hd[2] )
+end function
+
+sub CarryIn( byref fu as Tko.FrontUnit, byval unitFile as int32, byval canRerun as boolean, _
+             byref prevText as string )
+    fu.info->ctfeRerun = canRerun
+    dim as containers.Array( of string ) recs
+    if Parse_( fu, unitFile, prevText, recs ) < 0 then return
+    dim byref as Tko.SemanticInfo info = *fu.info
+    for k as int32 = 0 to recs.Count - 1
+        dim as containers.Array( of string ) f
+        Split_( recs[k], ",", f )
+        if f.Count <> 9 then continue for
+        dim as Tko.NodeId n = cast( Tko.NodeId, valint( f[0] ) )
+        if (n <= 0) orelse (n >= fu.ast->Count( )) then continue for
+        if cast( uint32, fu.ast->Loc( n ) ) <> cast( uint32, valulng( f[1] ) ) then continue for
+        info.ctfeNode.Push( cast( uint32, n ) ) : info.ctfeKind.Push( cast( uint8, valint( f[2] ) ) )
+        info.ctfeUns.Push( cast( uint8, valint( f[3] ) ) ) : info.ctfeBits.Push( valint( f[4] ) )
+        info.ctfeLo.Push( U64_( f[5] ) ) : info.ctfeHi.Push( U64_( f[6] ) )
+        dim as int64 fb = U64_( f[7] )
+        info.ctfeFlt.Push( *cast( float64 ptr, @fb ) ) : info.ctfeBytes.Push( Unhex_( f[8] ) )
+    next
+end sub
+
+'' THE CONSTANT A CHANGED VALUE BELONGS TO, for the message: the declaration whose initialiser it
+'' is, or else the position's own expression.
+private function NameOf_( byref fu as Tko.FrontUnit, byval init as Tko.NodeId ) as string
+    for i as int32 = 1 to fu.syms->symbols.Count - 1
+        dim byref as Tko.Symbol s = fu.syms->symbols[i]
+        if (s.kind <> cast( uint8, Tko.SYM_CONSTANT )) orelse (s.payload = 0) orelse ((s.flags and Tko.SYMF_BUILTIN) <> 0) then continue for
+        dim as Tko.NodeId item = cast( Tko.NodeId, s.payload )
+        if fu.ast->Kind( item ) <> Tko.N_VAR_ITEM then continue for
+        if fu.ast->StmtOf( item )->b = init then return fu.names->Spelling( s.name )
+    next
+    return "this expression"
+end function
+
+function CarryOut( byref fu as Tko.FrontUnit, byval unitFile as int32, _
+                   byref prevText as string, byref nextText as string ) as boolean
+    dim byref as Tko.SemanticInfo info = *fu.info
+    dim as boolean wanted = info.ctfeRerun andalso (info.ctfeLate orelse info.ctfeChanged) andalso _
+                            (fu.diags->ErrorCount( ) = 0)
+    if wanted = false then return false
+    dim as containers.Array( of string ) recs
+    dim as int32 passes = Parse_( fu, unitFile, prevText, recs )
+    if passes < 0 then passes = 0
+    if passes + 1 >= MAX_PASSES_ then
+        if info.ctfeChanged then
+            fu.diags->Report( Tko.TKO1386, Tko.PointRange( fu.ast->Loc( info.ctfeChangedAt ) ), _
+                              NameOf_( fu, info.ctfeChangedAt ), _
+                              "its value changes with the sizes it decides: it depends on itself" )
+        end if
+        return false
+    end if
+    nextText = Key_( fu, unitFile ) & ":" & str( passes + 1 )
+    for k as int32 = 0 to info.ctfeNode.Count - 1
+        dim as Tko.NodeId n = cast( Tko.NodeId, info.ctfeNode[k] )
+        dim as float64 fv = info.ctfeFlt[k]
+        nextText += ";" & str( info.ctfeNode[k] ) & "," & str( cast( uint32, fu.ast->Loc( n ) ) ) & "," & _
+                    str( info.ctfeKind[k] ) & "," & str( info.ctfeUns[k] ) & "," & str( info.ctfeBits[k] ) & "," & _
+                    H64_( info.ctfeLo[k] ) & "," & H64_( info.ctfeHi[k] ) & "," & _
+                    H64_( *cast( int64 ptr, @fv ) ) & "," & Hex_( info.ctfeBytes[k] )
+    next
+    return true
+end function
+
+end namespace

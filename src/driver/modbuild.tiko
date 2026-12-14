@@ -281,8 +281,9 @@ function BuildImports _
         dim as int32 files0 = ctx.link.pragmaLibFiles.Count
         dim as int32 objs0 = linkObjs.Count
         dim as Tko.StrVec restartArgs
-        '' A module cannot '#cmdline' (TKO0366), so this never asks for a restart.
-        Tko.Driver.CompileUnit( ctx, cast( int32, ctx.unit.modFiles[0] ), 1, 1, true, _
+        '' A module cannot '#cmdline' (TKO0366), and is not restarted for a compile-time value
+        '' either (restartDepth -1, H5 stage 4): so this never asks for a restart.
+        Tko.Driver.CompileUnit( ctx, cast( int32, ctx.unit.modFiles[0] ), 1, -1, true, _
                                 linkObjs, tempObjs, toolExit, restartArgs )
         if (toolExit <> Tko.EXIT_OK) orelse Tko.Driver.FrontendFailed_( ctx ) then exit for
         Tko.Build.OnUnit( ctx.build, "module", ctx.unit.modChain, "miss" )
