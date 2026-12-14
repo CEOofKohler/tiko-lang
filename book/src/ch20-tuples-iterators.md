@@ -317,6 +317,33 @@ each `MoveNext( )` computes the next. Nothing is stored, so a sequence bounded o
 `exit for` ends it, and the rest are never computed. This is a **lazy sequence**: the work is done
 when an element is asked for, and only for the elements that are.
 
+### Adaptors
+
+`std/containers` builds lazy sequences out of other sequences. `FilterIter`, `MapIter`,
+`TakeIter`, `SkipIter`, `TakeWhileIter` and `SkipWhileIter` each take anything iterable — a
+container, a channel, a type like `Fibonacci`, or another adaptor — and return an iterable that
+does its work only as it is walked. The functions they take are lambdas, which Chapter 21 covers:
+
+```tiko
+#import "std/containers"
+dim as containers.Array( of int32 ) xs = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }
+var evens = containers.FilterIter( xs, function( byref x as int32 ) as boolean : return ( x and 1 ) = 0 : end function )
+var sq = containers.MapIter( evens, function( byref x as int32 ) as int32 : return x * x : end function )
+for each v as int32 in containers.TakeIter( sq, 3 )
+    print v;
+next
+```
+
+```text
+ 4 16 36
+```
+
+Making `evens` and `sq` runs nothing. The loop asks `TakeIter` for three elements, it asks `MapIter`,
+which asks `FilterIter`, which walks `xs` only as far as 6: 7 to 10 are never looked at, and
+nothing is copied into a new array on the way. Each adaptor holds its source's *iterator*, so the
+container must outlive it, as it must outlive any loop over it. `ToArray`, `ReduceIter` and
+`CountIter` walk a sequence to the end and give back an array, a single value or a count.
+
 ### What invalidates a loop
 
 A loop and the collection it walks share the collection's memory, and changing the collection's
@@ -371,6 +398,8 @@ in a second collection and apply them after the loop.
   name. A new iterator is on the first element; a `byref` `Value( )` permits `byref` loops.
   `TKO0606` and `TKO0607` name the missing member.
 - An iterator can compute its elements: a lazy sequence.
+- `std/containers`' `MapIter`, `FilterIter`, `TakeIter` and the rest chain lazy sequences over
+  any iterable; `ToArray`, `ReduceIter` and `CountIter` walk one.
 - Bounds are read once; changing a collection's structure invalidates its iterators.
 
 ## Exercises

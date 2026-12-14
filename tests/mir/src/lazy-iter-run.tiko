@@ -1,0 +1,64 @@
+'' std/containers' lazy adaptors (pkg/std/containers/lazy.tiko): MapIter, FilterIter, TakeIter,
+'' SkipIter, TakeWhileIter, SkipWhileIter, ToArray, ReduceIter, CountIter -- over an Array, a
+'' Map, a LinkedList, an OrderedSet, a Channel and each other; nothing runs until walked.
+#import "std/containers"
+#import "std/tasks"
+using containers
+
+type Scale
+    as int32 k
+    declare function Apply( byref x as int32 ) as int32
+end type
+function Scale.Apply( byref x as int32 ) as int32 : return x * k : end function
+
+dim as int32 calls = 0
+dim as Array( of int32 ) xs = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }
+
+'' Lazy: building the chain runs nothing; walking three elements runs the square three times.
+var evens = FilterIter( xs, function( byref x as int32 ) as boolean : return ( x and 1 ) = 0 : end function )
+var sq = MapIter( evens, function[ byref calls ]( byref x as int32 ) as int32 : calls += 1 : return x * x : end function )
+print "built"; calls
+for each v as int32 in TakeIter( sq, 3 ) : print v; : next : print
+print "calls"; calls
+'' An adaptor is its own iterator: walked again, it starts again.
+for each v as int32 in TakeIter( sq, 2 ) : print v; : next : print
+
+'' Skip, TakeWhile, SkipWhile; one chain written as one expression.
+for each v as int32 in SkipIter( xs, 7 ) : print v; : next : print
+for each v as int32 in TakeWhileIter( xs, function( byref x as int32 ) as boolean : return x < 4 : end function ) : print v; : next : print
+for each v as int32 in SkipWhileIter( xs, function( byref x as int32 ) as boolean : return x < 8 : end function ) : print v; : next : print
+for each v as int32 in TakeIter( MapIter( FilterIter( xs, function( byref x as int32 ) as boolean : return x > 5 : end function ), function( byref x as int32 ) as int32 : return x + 100 : end function ), 2 ) : print v; : next : print
+
+'' A bound method through a delegate variable (passed to a generic's delegate parameter directly it
+'' is TKO1310 in 0.2.1 too; inference reads only a lambda's types, so they are written); a change of
+'' element type.
+dim as Scale tens
+tens.k = 10
+dim as delegate function( byref x as int32 ) as int32 byTen = @tens.Apply
+for each v as int32 in TakeIter( MapIter( of Array( of int32 ), int32, int32 )( xs, byTen ), 3 ) : print v; : next : print
+var words = ToArray( MapIter( TakeIter( xs, 3 ), function( byref x as int32 ) as string : return "w" & x : end function ) )
+print words.Count( ), words[ 0 ], words[ 2 ]
+
+'' Terminals.
+print ReduceIter( evens, 0, function( byval acc as int32, byref x as int32 ) as int32 : return acc + x : end function )
+print CountIter( evens ), CountIter( SkipIter( xs, 20 ) ), CountIter( TakeIter( xs, 0 ) )
+
+'' Other sources: a Map's pairs, a LinkedList, an OrderedSet, a Channel.
+dim as Map( of string, int32 ) ages
+ages[ "ann" ] = 30 : ages[ "bob" ] = 12
+for each p in FilterIter( ages, function( byref kv as KeyValuePair( of string, int32 ) ) as boolean : return kv.value >= 18 : end function )
+    print p.key
+next
+dim as LinkedList( of string ) names
+names.PushBack( "x" ) : names.PushBack( "yy" ) : names.PushBack( "zzz" )
+print ReduceIter( names, 0, function( byval acc as int32, byref s as string ) as int32 : return acc + len( s ) : end function )
+dim as OrderedSet( of int32 ) os
+os.Add( 30 ) : os.Add( 10 ) : os.Add( 20 )
+for each v as int32 in SkipIter( os, 1 ) : print v; : next : print
+dim as tasks.Channel( of int32 ) ch = tasks.Channel( of int32 )( 8 )
+ch.Send( 1 ) : ch.Send( 2 ) : ch.Send( 3 ) : ch.Send( 4 ) : ch.Close( )
+for each v as int32 in TakeIter( ch, 2 ) : print v; : next : print
+
+'' An empty source.
+dim as Array( of int32 ) none
+print CountIter( FilterIter( none, function( byref x as int32 ) as boolean : return TRUE : end function ) ), ToArray( MapIter( none, function( byref x as int32 ) as int32 : return x : end function ) ).Count( )

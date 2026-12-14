@@ -124,6 +124,19 @@ var total  = containers.ReduceArray( orders, 0.0, function( byval acc as float64
 
 `Map` is the hash map's name, hence the `-Array` suffix. In a hot loop the generic `...By` forms (`SortBy`, `LowerBoundBy`) take any callable as a type parameter and allocate nothing.
 
+The `-Iter` forms are **lazy** and take any iterable — an `Array`, `Map`, `Set`, `LinkedList`, `Channel`, your own type with a `GetIterator( )`, or another adaptor. They build nothing: each returns a small value holding the source's iterator and the delegate, and the work happens as a `for each` or a terminal walks it.
+
+```freebasic
+var evens = containers.FilterIter( xs, function( byref x as int32 ) as boolean : return ( x and 1 ) = 0 : end function )
+var sq    = containers.MapIter( evens, function( byref x as int32 ) as int32 : return x * x : end function )
+for each v as int32 in containers.TakeIter( sq, 3 )    ' squares three numbers, and stops
+    print v;
+next
+print containers.ReduceIter( evens, 0, function( byval acc as int32, byref x as int32 ) as int32 : return acc + x : end function )
+```
+
+`MapIter`, `FilterIter`, `TakeIter`, `SkipIter`, `TakeWhileIter` and `SkipWhileIter` adapt; `ToArray`, `ReduceIter` and `CountIter` walk. A container must outlive an adaptor over it, as it must outlive any iterator. Built-in arrays, strings and spans have no `GetIterator( )` and are not sources. (`pkg/std/containers/lazy.tiko`)
+
 `std/events` keeps lists of handlers:
 
 ```freebasic

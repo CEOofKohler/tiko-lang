@@ -167,6 +167,119 @@ function DelegateAnswer_ _
     return got
 end function
 
+declare function TemplateResult_( byref c as Ctx, byval decl as Tko.NodeId, byval plist as Tko.NodeId, byref args as containers.Array( of uint32 ), byval first as int32, byval here as Tko.ScopeId ) as Tko.TypeId
+'' AN INSTANCE'S METHOD RESULT BEFORE ITS MEMBERS ARE BUILT. They are built after the walk
+'' (Ctx.pendInst says why), so 'f.GetIterator( )' over an instance made on this statement's own
+'' line found no 'GetIterator' and answered nothing -- 'MapIter( FilterIter( xs, k ), f )' was
+'' TKO0632, S's iterator type unknown in MapIter's result (std/containers lazy.tiko). Answered as
+'' a field is in InstantiateGeneric_: the generic's one DECLARATION of the name, its result
+'' resolved with the instance's arguments bound. An overloaded name is Check's to choose.
+private function InstMethodResult_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byref mnm as string ) as Tko.TypeId
+
+    dim as Tko.InternId tn = c.types->NameOf( t )
+    if tn = 0 then return Tko.TYPE_NONE
+    dim as Tko.ScopeId ds = cast( Tko.ScopeId, c.types->DeclScopeOf( t ) )
+    dim as Tko.SymbolId ts = c.syms->LookupLocalTyped( ds, tn, true )
+    if ts = Tko.SYMBOL_NONE then ts = c.syms->LookupTyped( ds, tn, true )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( ts )
+    if (s = nullptr) orelse (s->inner = Tko.SCOPE_NONE) then return Tko.TYPE_NONE
+    dim as Tko.ScopeId iin = s->inner
+    dim as Tko.NodeId gn = cast( Tko.NodeId, s->payload )
+    if (gn = Tko.NODE_NONE) orelse (c.ast->Kind( gn ) <> Tko.N_TYPE) then return Tko.TYPE_NONE
+    dim as Tko.StmtPayload ptr gp = StmtOf( c, gn )
+    if (gp->b = Tko.NODE_NONE) orelse (gp->name = tn) then return Tko.TYPE_NONE    '' not an instance
+    if c.ast->Kind( gp->b ) <> Tko.N_BLOCK then return Tko.TYPE_NONE
+    dim as containers.Array( of uint32 ) argv
+    if InstArgsOf_( c, t, argv ) = false then return Tko.TYPE_NONE
+    dim as Tko.ListPayload ptr pl = c.ast->ListOf( gp->b )
+    if pl->count <> argv.Count then return Tko.TYPE_NONE
+    dim as Tko.InternId want = c.names->Fold( c.names->GetString( mnm ) )
+    dim as Tko.NodeId decl = Tko.NODE_NONE
+    for i as int32 = 0 to gp->count - 1
+        dim as Tko.NodeId m = c.ast->ChildAt( gp->first, i )
+        if c.ast->Kind( m ) <> Tko.N_PROC then continue for
+        if StmtOf( c, m )->name <> want then continue for
+        if decl <> Tko.NODE_NONE then return Tko.TYPE_NONE    '' overloaded
+        decl = m
+    next
+    if decl = Tko.NODE_NONE then return Tko.TYPE_NONE
+    return TemplateResult_( c, decl, gp->b, argv, 0, iin )
+end function
+
+'' ...AND AN INSTANTIATED GENERIC PROCEDURE'S, whose signature waits in pendProc as an instance's
+'' members wait in pendInst: 'var evens = FilterIter( xs, k )' then 'MapIter( evens, f )' inferred
+'' S from the TEMPLATE's result, an instance nobody else names, and the call was TKO0632.
+private function PendingProcResult_ _
+    ( byref c as Ctx, byval isid as Tko.SymbolId ) as Tko.TypeId
+    for i as int32 = 0 to c.pendProc.Count - 6 step 6
+        if cast( Tko.SymbolId, c.pendProc[i + 1] ) <> isid then continue for
+        dim as Tko.NodeId gn = cast( Tko.NodeId, c.pendProc[i] )
+        return TemplateResult_( c, gn, StmtOf( c, gn )->c, c.pendProcArgs, _
+                                cast( int32, c.pendProc[i + 4] ), cast( Tko.ScopeId, c.pendProc[i + 3] ) )
+    next
+    return Tko.TYPE_NONE
+end function
+
+'' A TEMPLATE DECLARATION'S RESULT TYPE with its type parameters ('plist', an N_BLOCK of names)
+'' bound to args[first ...], resolved in 'here' -- the binding InstantiateGeneric_ makes for a field.
+function TemplateResult_ _
+    ( byref c as Ctx, byval decl as Tko.NodeId, byval plist as Tko.NodeId, _
+      byref args as containers.Array( of uint32 ), byval first as int32, _
+      byval here as Tko.ScopeId ) as Tko.TypeId
+    if (decl = Tko.NODE_NONE) orelse (plist = Tko.NODE_NONE) then return Tko.TYPE_NONE
+    if c.ast->Kind( plist ) <> Tko.N_BLOCK then return Tko.TYPE_NONE
+    dim as Tko.NodeId rtn = StmtOf( c, decl )->a
+    if rtn = Tko.NODE_NONE then return Tko.TYPE_NONE
+    dim as Tko.ListPayload ptr pl = c.ast->ListOf( plist )
+    dim as int32 plFirst = pl->first, plCount = pl->count, gmark = c.gparamName.Count
+    for i as int32 = 0 to plCount - 1
+        if first + i >= args.Count then exit for
+        dim as Tko.NodeId pn = c.ast->ChildAt( plFirst, i )
+        if c.ast->Kind( pn ) <> Tko.N_IDENT then continue for
+        c.gparamName.Push( cast( uint32, c.ast->IdentOf( pn )->name ) )
+        c.gparamType.Push( args[first + i] )
+    next
+    dim as Tko.TypeId was = c.info->TypeOf_( rtn )
+    dim as Tko.TypeId rt = ResolveTypeRef( c, rtn, here )
+    c.info->SetType( rtn, was )
+    while c.gparamName.Count > gmark
+        c.gparamName.Pop( ) : c.gparamType.Pop( )
+    wend
+    if rt = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    if c.types->Kind( rt ) = Tko.TK_REFERENCE then rt = c.types->Inner( rt )
+    return rt
+end function
+
+'' A GENERIC'S TYPE ARGUMENT, as ResolveTypeRef gives it -- or, for 'typeof( EXPR )' over
+'' anything but a bare name, the expression's type as the call-argument inference above gives
+'' it. Resolve types only the bare-name form (resolvetype.tiko's KW_TYPEOF arm), and Check
+'' types the rest too late for an instantiation, which is made here: 'Box( of typeof( 1.5 ),
+'' long )' and 'Box( of typeof( s.GetIterator( ) ), T )' had an argument of no type, the
+'' instance was never built, and the reference stayed bound to the TEMPLATE. Its plain fields
+'' still compiled; a delegate field's signature had '<none>' where the parameter was, so
+'' assigning a lambda to it was TKO1009 -- the shape a lazy iterator adaptor needs (M12).
+'' A sized string is not answered: typeof gives 'zstring * N' where inference gives STRING.
+function GenericArgType_ _
+    ( byref c as Ctx, byval an as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
+
+    dim as Tko.TypeId t = ResolveTypeRef( c, an, scope_ )
+    if t <> Tko.TYPE_NONE then return t
+    if (an = Tko.NODE_NONE) orelse (c.ast->Kind( an ) <> Tko.N_TYPEREF) then return Tko.TYPE_NONE
+    dim as Tko.StmtPayload ptr tp = StmtOf( c, an )
+    if cast( Tko.TokenKind, tp->op ) <> Tko.KW_TYPEOF then return Tko.TYPE_NONE
+    if (tp->b = Tko.NODE_NONE) orelse (c.ast->Kind( tp->b ) = Tko.N_TYPEREF) then return Tko.TYPE_NONE
+    t = InferArgType_( c, tp->b, scope_ )
+    if t = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Inner( t )    '' transparent, as in an expression
+    if c.types->Kind( c.types->Unqualify( t ) ) = Tko.TK_BUILTIN then
+        select case c.types->BuiltinOf( c.types->Unqualify( t ) )
+        case Tko.TY_ZSTRING, Tko.TY_WSTRING, Tko.TY_FIXSTR : return Tko.TYPE_NONE
+        end select
+    end if
+    return t
+end function
+
 function InferArgType_ _
     ( byref c as Ctx, byval a as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
 
@@ -257,6 +370,17 @@ function InferArgType_ _
         '' arithmetic family is a cast.
         dim as Tko.ListPayload ptr cp = ListOf( c, a )
         if cp->target = Tko.NODE_NONE then return Tko.TYPE_NONE
+        scope    '' a generic procedure Resolve instantiated at this call: PendingProcResult_
+            dim as Tko.SymbolId gis = c.info->RefOf( a )
+            dim as Tko.Symbol ptr gisy = c.syms->SymbolAt( gis )
+            if gisy <> nullptr then
+                if (gisy->kind = cast( uint8, Tko.SYM_PROC )) andalso ((gisy->flags and Tko.SYMF_GENERIC_INST) <> 0) then
+                    if gisy->type_ <> Tko.TYPE_NONE then return iif( c.types->Kind( gisy->type_ ) = Tko.TK_REFERENCE, c.types->Inner( gisy->type_ ), gisy->type_ )
+                    dim as Tko.TypeId gpr = PendingProcResult_( c, gis )
+                    if gpr <> Tko.TYPE_NONE then return gpr
+                end if
+            end if
+        end scope
 
         '' A QUALIFIED CALLEE IS STILL A CALLEE, here as in InstantiateGenericProc_:
         '' 'Some( FB.CurrencyFromRaw( r ) )' names the inner procedure through its
@@ -307,11 +431,11 @@ function InferArgType_ _
                     mob = c.types->Unqualify( mbs->type_ )
                     mps = c.syms->SymbolAt( TypeMemberNamed_( c, mob, mnm ) )
                 wend
-                if mps = nullptr then return Tko.TYPE_NONE
+                if mps = nullptr then return InstMethodResult_( c, mob, mnm )
                 if mps->kind <> cast( uint8, Tko.SYM_PROC ) then return Tko.TYPE_NONE
                 if mps->nextOverload <> Tko.SYMBOL_NONE then return Tko.TYPE_NONE
                 dim as Tko.TypeId mrt = mps->type_
-                if mrt = Tko.TYPE_NONE then return Tko.TYPE_NONE
+                if mrt = Tko.TYPE_NONE then return InstMethodResult_( c, mob, mnm )    '' declared, signature not yet resolved
                 if c.types->Kind( mrt ) = Tko.TK_REFERENCE then mrt = c.types->Inner( mrt )
                 return mrt
             end if
@@ -378,7 +502,10 @@ function InferArgType_ _
             if cb <> Tko.TY_NONE then return c.types->Builtin( cb )
         end if
 
-        if (cnm <> "cast") orelse (cp->count < 1) then
+        '' ...AND 'cptr( T ptr, e )' IS 'T ptr' the same way: 'typeof( cptr( S ptr, 0 )->GetIterator( ) )'
+        '' names an iterable's iterator type in a generic's result, where a parameter cannot be named
+        '' (fbc error 42); fbc-modern 1.20 accepts it, measured 2026-12-14 (std/containers lazy.tiko).
+        if ((cnm <> "cast") andalso (cnm <> "cptr")) orelse (cp->count < 1) then
             '' AN ORDINARY CALL IS ITS CALLEE'S RESULT TYPE, which the symbol table
             '' already knows -- 'function = Some( CurrencyFromRaw( r ) )' is how
             '' fb/currency.bi and fb/decimal.bi return every Option they build, and
