@@ -1,0 +1,34 @@
+'' A payment is exactly one of three kinds, each with its own fields.
+
+type Account
+    as ustring iban
+    '' Only this constructor: an Account is never built empty.
+    declare constructor( byval iban as ustring )
+end type
+
+constructor Account( byval iban as ustring )
+    this.iban = iban
+end constructor
+
+enum Payment
+    Cash
+    Card( last4 as ustring, expiry as ustring )
+    Transfer( dest as Account, reference as ustring )
+end enum
+
+function Describe( byref p as Payment ) as ustring
+    return match p
+        Cash               => "cash"
+        Card( n, any )     => "card ending " & n
+        Transfer( a, ref ) => "transfer to " & a.iban & " (" & ref & ")"
+    end match
+end function
+
+dim as Payment a = Card( "4242", "09/28" )
+dim as Payment b = Transfer( Account( "DE44 5001 0517" ), "invoice 17" )
+dim as Payment c                       '' the first variant: Cash
+
+print Describe( a )
+print Describe( b )
+print Describe( c )
+print "is cash: "; c = Cash; "  is card: "; a = Card

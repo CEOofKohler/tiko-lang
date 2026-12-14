@@ -20,7 +20,8 @@ A `const` without a type takes the type of its value, by the same rules as a
 one-byte `uint8` and `Ratio` a `float32`.
 
 A constant's value can be an expression over other constants, worked out by
-the compiler. That makes constants usable where the compiler needs a fixed
+the compiler; it can even call your own functions, as
+[Computed Constants](computed.md) shows. That makes constants usable where the compiler needs a fixed
 number, such as the bounds of a fixed-size array: `board( 1 to Cells )`.
 
 A constant declared inside a block, as `Greeting` is inside `scope`, exists

@@ -31,6 +31,9 @@ This section covers:
   naming an instantiation with `type ... as`.
 - [What a type parameter asks for](constraints.md): the error you get when a
   type lacks an operator the generic uses.
+- [Saying what T must be](constrained.md): constraints such as `of T as Ordered`.
+- [Choosing by type: when](when.md): a different body for each kind of type.
+- [Overloading generics](overloads.md): several generics with one name.
 - [Library demands: Hashable keys](hashable.md): making your own type a `Map`
   key.
 - [Generics and lambdas](lambdas.md): passing any callable to a generic.

@@ -9,6 +9,7 @@ Looking for a function by what it does? The [Function Finder](Function-Finder) g
 ## The tiko language
 
 - [Generics](Category-Generics) — 1 pages
+- [Compile-Time Execution](Category-Compile-Time-Execution) — 1 pages
 - [Interfaces](Category-Interfaces) — 5 pages
 - [For Each](Category-For-Each) — 5 pages
 - [Iterators](Category-Iterators) — 1 pages
@@ -73,6 +74,7 @@ Looking for a function by what it does? The [Function Finder](Function-Finder) g
 - [tkControls](Category-tkControls) — 38 pages
 - [sys/win](Category-Sys-Win) — 111 pages
 - [Goroutines and Channels](Category-Goroutines-and-Channels) — 13 pages
+- [Atomics](Category-Atomics) — 1 pages
 - [LLVM Backend](Category-LLVM-Backend) — 1 pages
 - [tiko build](Category-Tiko-Build) — 1 pages
 - [tiko test](Category-Tiko-Test) — 1 pages

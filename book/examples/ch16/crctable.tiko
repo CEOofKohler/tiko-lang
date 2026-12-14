@@ -1,0 +1,31 @@
+'' A CRC-32 lookup table, filled in while the program compiles.
+
+type CrcTable
+    entry( 0 to 255 ) as uint32
+end type
+
+function MakeCrcTable( ) as CrcTable
+    dim as CrcTable t
+    for n as int32 = 0 to 255
+        dim as uint32 c = n
+        for k as int32 = 1 to 8
+            if c and 1 then c = &hEDB88320 xor ( c shr 1 ) else c = c shr 1
+        next
+        t.entry( n ) = c
+    next
+    return t
+end function
+
+'' The table is in the executable already filled; no code builds it at start-up.
+dim shared as CrcTable crc = MakeCrcTable( )
+
+function Crc32( byref s as const ustring ) as uint32
+    dim as uint32 c = &hFFFFFFFF
+    for i as int32 = 0 to len( s ) - 1
+        c = crc.entry( ( c xor s[ i ] ) and 255 ) xor ( c shr 8 )
+    next
+    return c xor &hFFFFFFFF
+end function
+
+print hex( crc.entry( 1 ), 8 ), hex( crc.entry( 255 ), 8 )
+print hex( Crc32( "The quick brown fox jumps over the lazy dog" ), 8 )

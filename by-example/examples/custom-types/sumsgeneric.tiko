@@ -1,0 +1,26 @@
+'' A generic sum: a value of any type, or nothing.
+enum Maybe( of T )
+    Nothing
+    Just( value as T )
+end enum
+
+'' 'Nothing' and 'Just' take their type from where the value goes.
+function Lookup( byval id as int32 ) as Maybe( of ustring )
+    if id = 7 then return Just( "ada" )
+    return Nothing
+end function
+
+sub Report( byval id as int32, byref m as Maybe( of ustring ) )
+    match m
+        case Just( who )  : print id; ": "; who
+        case Nothing      : print id; ": nobody"
+    end match
+end sub
+
+Report( 7, Lookup( 7 ) )
+Report( 8, Lookup( 8 ) )
+
+dim as Maybe( of ustring ) last = Lookup( 7 )
+last = Nothing                         '' an assignment is a target too
+Report( 9, last )
+Report( 10, Just( "grace" ) )          '' so is an argument
