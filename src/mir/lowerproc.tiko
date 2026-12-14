@@ -1332,6 +1332,12 @@ private sub WalkTop( byref c as Ctx, byval id as Tko.NodeId )
             WalkTop( c, c.ast->ChildAt( sp->first, i ) )
         next
     case Tko.N_PROC
+        '' A MODULE'S '#ctfe' PROCEDURE, read from its interface (H5 stage 5): the body is here only
+        '' for the CTFE phase (lowerctfe.tiko walks on its own); the module's object defines it.
+        dim as Tko.Symbol ptr ps = c.syms->SymbolAt( c.info->RefOf( id ) )
+        if ps <> nullptr then
+            if (ps->flags and Tko.SYMF_IMPORTED) <> 0 then return
+        end if
         LowerProc( c, id )
     end select
 end sub

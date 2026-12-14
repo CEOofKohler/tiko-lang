@@ -292,6 +292,13 @@ function DeclIndexFor_ _
         decl->retClass = ClassifyEightbytes( c, cs->type_ )
     end if
     decl->isDefinition = false
+    '' In the CTFE scratch lowering the declaration names its symbol, for the interpreter's refusal
+    '' (H5 stage 5: a module's procedure not marked '#ctfe').
+    if c.ctfeScratch andalso (cs <> nullptr) then
+        for k as int32 = 1 to c.syms->symbols.Count - 1
+            if @c.syms->symbols[k] = cs then decl->procSym = cast( uint32, k ) : exit for
+        next
+    end if
     '' THE SIGNATURE, from the procedure this call resolved to. The two hidden
     '' parameters are reported rather than re-derived: whether a hidden result
     '' pointer and a receiver were passed was decided by the CALL, and the

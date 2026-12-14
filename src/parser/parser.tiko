@@ -1156,6 +1156,8 @@ function Statement( byref p as Tko.ParserState ) as Tko.NodeId
             sp.a = TypeRef( p ) : n = MakeStmt( p, Tko.N_PP_TYPEOF, t.loc, sp )
         elseif (hw = "undef") andalso NextTokIs_( p, Tko.TK_IDENT ) then
             n = UndefStmt_( p, t )
+        elseif hw = "ctfe" then
+            n = CtfeMark( p, t ) : consumesLine = false    '' ctfemark.tiko
         else
             p.pos = save
             n = ErrorNode( p, Tko.TKO0408 )
