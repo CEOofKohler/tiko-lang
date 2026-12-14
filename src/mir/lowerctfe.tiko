@@ -59,17 +59,42 @@ function CtfeSymOf( byref syms as Tko.SymbolTable, byval item as Tko.NodeId ) as
     return Tko.SYMBOL_NONE
 end function
 
-'' ONE REQUEST AS A FUNCTION: 'return <initialiser>', converted to the declaration's type as
-'' 'dim x as T = <initialiser>' converts it. -1 for a type stage 1 does not compute (a string, a
-'' UDT, a pointer); a thunk that did not lower whole is a declaration, which the interpreter
-'' refuses.
+'' lowervarinit.tiko's: one declarator of a 'dim', its storage and its initialiser.
+declare sub LowerVarItem_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval item as Tko.NodeId, _
+      byval isByrefLocal as boolean )
+
+'' THE 'dim' A DECLARATOR BELONGS TO -- the AST has no parent links, so a scan; once per aggregate
+'' request, and only in a unit that has one.
+private function VarStmtOf_( byref c as Ctx, byval item as Tko.NodeId ) as Tko.NodeId
+    for n as int32 = 1 to c.ast->Count( ) - 1
+        if c.ast->Kind( cast( Tko.NodeId, n ) ) <> Tko.N_VAR then continue for
+        dim as Tko.StmtPayload ptr sp = StmtOf( c, cast( Tko.NodeId, n ) )
+        for i as int32 = 0 to sp->count - 1
+            if c.ast->ChildAt( sp->first, i ) = item then return cast( Tko.NodeId, n )
+        next
+    next
+    return Tko.NODE_NONE
+end function
+
+'' ONE REQUEST AS A FUNCTION. A number: 'return <initialiser>', converted to the declaration's
+'' type as 'dim x as T = <initialiser>' converts it. A UDT or fixed array (stage 3): the variable
+'' built AS A LOCAL by the ordinary 'dim' lowering (Ctx.ctfeLocalSym), its storage then returned
+'' whole, so every initialiser form -- a call, a field list, a { } list -- is lowered once, the
+'' way the program's own local would be. -1 for a type not computed yet (a string, a pointer); a
+'' thunk that did not lower whole is a declaration, which the interpreter refuses.
 private function CtfeThunk_( byref c as Ctx, byval item as Tko.NodeId, byval k as int32 ) as int32
-    dim as Tko.Symbol ptr s = c.syms->SymbolAt( CtfeSymOf( *c.syms, item ) )
+    dim as Tko.SymbolId sid = CtfeSymOf( *c.syms, item )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
     if s = nullptr then return -1
     dim as Tko.TypeId dt = s->type_
     dim as MirType mt = LowerType( dt, *c.types )
+    dim as Tko.NodeId vstmt = Tko.NODE_NONE
     select case mt
     case MT_I8, MT_I16, MT_I32, MT_I64, MT_I128, MT_F32, MT_F64
+    case MT_AGG
+        vstmt = VarStmtOf_( c, item )
+        if vstmt = Tko.NODE_NONE then return -1
     case else
         return -1
     end select
@@ -92,11 +117,27 @@ private function CtfeThunk_( byref c as Ctx, byval item as Tko.NodeId, byval k a
     end if
     c.curBlock = NewBlock( c, "entry" )
     dim as int32 sk = c.st->skipped, ne = cast( Tko.DiagnosticEngine ptr, c.diags )->ErrorCount( )
-    dim as MirValue v = LowerExpr( c, ip->b )
-    dim as boolean ok = (v.kind <> cast( uint8, MV_NONE ))
-    if ok then
-        v = CoerceTy( c, v, mt, c.info->TypeOf_( ip->b ), dt )
+    dim as MirValue v
+    dim as boolean ok
+    if mt = MT_AGG then
+        c.ctfeLocalSym = sid
+        LowerVarItem_( c, vstmt, item, false )
+        c.ctfeLocalSym = Tko.SYMBOL_NONE
+        dim as int32 slot = c.f->localBySym.Find( cast( uint32, sid ) )
+        ok = (slot >= 0)
+        if ok then
+            dim as MirValue addr
+            addr.kind = cast( uint8, MV_LOCAL ) : addr.ty = cast( uint8, MT_PTR ) : addr.id = slot
+            v = LowerExprLoad( c, addr, MT_AGG, c.f->locals[slot].size )
+            ok = (v.kind <> cast( uint8, MV_NONE ))
+        end if
+    else
+        v = LowerExpr( c, ip->b )
         ok = (v.kind <> cast( uint8, MV_NONE ))
+        if ok then
+            v = CoerceTy( c, v, mt, c.info->TypeOf_( ip->b ), dt )
+            ok = (v.kind <> cast( uint8, MV_NONE ))
+        end if
     end if
     if ok then Terminate( c, MTERM_RET, -1, -1, v )
     if (ok = false) orelse (c.st->skipped <> sk) orelse (cast( Tko.DiagnosticEngine ptr, c.diags )->ErrorCount( ) <> ne) then f->isDefinition = false
@@ -144,6 +185,16 @@ function CtfeFloatOf( byref c as Ctx, byval init as Tko.NodeId, byref fd as floa
     if k < 0 then return false
     if c.info->ctfeKind[k] <> 2 then return false
     fd = c.info->ctfeFlt[k]
+    return true
+end function
+
+function CtfeBytesOf( byref c as Ctx, byval init as Tko.NodeId, byref img as string, byval size as int32 ) as boolean
+    if c.info->ctfeNode.Count = 0 then return false
+    dim as int32 k = c.info->CtfeIndex( init )
+    if k < 0 then return false
+    if c.info->ctfeKind[k] <> 3 then return false
+    if len( c.info->ctfeBytes[k] ) <> size then return false
+    img = c.info->ctfeBytes[k]
     return true
 end function
 

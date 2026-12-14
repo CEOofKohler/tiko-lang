@@ -16,6 +16,7 @@
 function IsStaticLocal( byref c as Ctx, byval sid as Tko.SymbolId ) as boolean
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
     if s = nullptr then return false
+    if (sid = c.ctfeLocalSym) andalso (sid <> Tko.SYMBOL_NONE) then return false    '' see Ctx.ctfeLocalSym
     if (s->flags and Tko.SYMF_SHARED) <> 0 then return false
     return ((s->flags and Tko.SYMF_STATIC) <> 0)
 end function

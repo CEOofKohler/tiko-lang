@@ -160,6 +160,7 @@ end function
 function IsSharedVar( byref c as Ctx, byval sid as Tko.SymbolId ) as boolean
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
     if s = nullptr then return false
+    if (sid = c.ctfeLocalSym) andalso (sid <> Tko.SYMBOL_NONE) then return false    '' see Ctx.ctfeLocalSym
     '' EXTERN AND COMMON ARE MODULE STORAGE TOO. SYMF_SHARED alone made an 'extern X
     '' as T' a FRAME SLOT -- a zeroed local, with no reference to the real symbol
     '' emitted, so it LINKED. See HANDOFF 7c.
@@ -956,6 +957,10 @@ sub InitSharedGlobal _
     ( byref c as Ctx, byval sid as Tko.SymbolId, byval init as Tko.NodeId )
 
     dim as int32 g = GlobalFor( c, sid )
+    '' A UDT OR FIXED ARRAY COMPUTED WHILE COMPILING (H5 stage 3) is its image, and nothing else runs.
+    if (g >= 0) andalso (init <> Tko.NODE_NONE) then
+        if CtfeBytesOf( c, init, c.m->globals[g].initBytes, c.m->globals[g].size ) then c.m->globals[g].hasInit = true : return
+    end if
 
     '' A DYNAMIC ARRAY'S DESCRIPTOR IS DATA -- element size, rank, flags -- for a shared, a
     '' static and a static member alike. Measured: 'dim shared sh( any ) as integer' reads
@@ -1056,9 +1061,8 @@ sub InitSharedGlobal _
         if LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( init )->name ) = "any" then return
     end if
 
-    '' A FLOATING initialiser first, because the integer folder cannot carry one:
-    '' ConstVal holds a longint, so 'dim shared as double d = 1.5' had no value at all
-    '' and declined. The MIR global has had a float slot all along.
+    '' A FLOATING initialiser first, because the integer folder (ConstVal, a longint) cannot carry
+    '' one: 'dim shared as double d = 1.5' declined. The MIR global has had a float slot all along.
     dim as MirType gt = cast( MirType, c.m->globals[g].ty )
     if (gt = MT_F32) orelse (gt = MT_F64) then
         dim as float64 fd
@@ -1208,18 +1212,15 @@ sub InitSharedGlobal _
         return
     end if
 
-    '' AN ADDRESS IS NOT A CONSTANT, and it is what a static POINTER is usually given:
-    '' 'static pi as integer ptr = @i' and 'static pf as function( ) as integer = @foo'
-    '' are RELOCATIONS -- fbc emits 'static int32* PI$1 = (int32*)&I$1;' -- and ConstOf
-    '' cannot answer for one, so every such declaration declined. Seven of the thirteen
-    '' in functions/return-byref.bas are this shape.
+    '' AN ADDRESS IS NOT A CONSTANT, and it is what a static POINTER is usually given: 'static pi as
+    '' integer ptr = @i' and 'static pf as function( ) as integer = @foo' are RELOCATIONS -- fbc
+    '' emits 'static int32* PI$1 = (int32*)&I$1;' -- and ConstOf cannot answer for one, so every
+    '' such declaration declined (seven of the thirteen in functions/return-byref.bas).
     if GlobalRelocInit_( c, g, init ) then return
 
-    '' WITH THE SYMBOL TABLE, so a NAMED constant folds. Without it an identifier
-    '' was simply not constant here, and 'dim shared b as boolean = true' got NO
-    '' initialiser at all -- the global then read FALSE, which is not a decline but
-    '' a wrong VALUE, and it verified. fbc emits 'static boolean B$ = (boolean)1'.
-    '' fbcunit.bas declares three of its own flags that way.
+    '' WITH THE SYMBOL TABLE, so a NAMED constant folds. Without it 'dim shared b as boolean = true'
+    '' got NO initialiser at all -- the global read FALSE, a wrong VALUE that verified. fbc emits
+    '' 'static boolean B$ = (boolean)1'; fbcunit.bas declares three of its own flags that way.
     dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf128( _
         *c.ast, init, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, _
         VarScopeOf_( c, sid ), 0, c.types, c.info )   '' the types: a cast narrows, and folds a float
@@ -1273,9 +1274,8 @@ end sub
 '' How many parameters the callee declares. A call may write fewer -- every one after
 '' the last written must take its DEFAULT, and a call that writes none at all to a
 '' procedure with five is still a five-argument call.
-'' The result variable's value, or nothing when the procedure has no slot -- a SUB, or
-'' a result type the slot does not cover. Callers pass it straight to Terminate, which
-'' treats MV_NONE as 'return no value'.
+'' The result variable's value, or nothing when the procedure has no slot (a SUB, or a result type
+'' the slot does not cover). Callers pass it straight to Terminate: MV_NONE is 'return no value'.
 function LoadResult( byref c as Ctx ) as MirValue
     if c.resultSlot < 0 then return NoVal( )
     dim as MirValue addr

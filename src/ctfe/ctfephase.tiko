@@ -74,9 +74,12 @@ private sub Record_( byref fu as Tko.FrontUnit, byval init as Tko.NodeId, byval 
         if uns andalso (w < 64) then lo = lo and ((1ull shl w) - 1) : hi = 0
         if uns andalso (w = 64) then hi = 0
         info.ctfeKind.Push( 1 )
+    elseif r.kind = CK_AGG then
+        info.ctfeKind.Push( 3 )
     else
         info.ctfeKind.Push( 2 )
     end if
+    info.ctfeBytes.Push( iif( r.kind = CK_AGG, r.bytes, "" ) )
     info.ctfeUns.Push( iif( uns, 1, 0 ) )
     info.ctfeBits.Push( iif( w > 64, 128, iif( w > 32, 64, 32 ) ) )
     info.ctfeLo.Push( cast( int64, lo ) )
@@ -122,7 +125,17 @@ sub RunPhase _
         end if
         dim as containers.Array( of CtfeVal ) none_
         dim as CtfeVal r
-        if it.Run( thunks[i], none_, r ) then
+        dim as int32 at_addr = -1
+        if it.Run( thunks[i], none_, r ) andalso (r.kind = CK_AGG) then
+            for b as int32 = 0 to len( r.tags ) - 1
+                if r.tags[b] <> 0 then at_addr = b : exit for
+            next
+        end if
+        if at_addr >= 0 then
+            '' AN ADDRESS IN THE VALUE is the sandbox's, which no object file can hold: a
+            '' relocation to the program's own data is not built (stage 3 refuses it).
+            fu.diags->Report( Tko.TKO1386, at_, nm, "it holds an address (at byte " & str( at_addr ) & ")" )
+        elseif it.failKind = CF_NONE then
             Record_( fu, init, s->type_, r )
         else
             dim as string why = it.failText & Where_( it )

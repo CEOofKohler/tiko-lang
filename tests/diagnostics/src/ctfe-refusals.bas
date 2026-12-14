@@ -55,3 +55,25 @@ sub P( )
     static ss as double = Sn( 2 )                   '' TKO1386: and a static
 end sub
 print R1, R2, R3, R4, R5, R6, R7, R8, R9, R10
+'' Stage 3: a UDT whose value holds an address -- a local's, from the sandbox -- or that reads one
+'' of the program's variables to make it.
+type WithPtr
+    as integer ptr p
+    as long n
+end type
+function MkLocalAddr( ) as WithPtr
+    dim as integer y
+    dim as WithPtr w
+    w.p = @y
+    return w
+end function
+function MkStaticAddr( ) as WithPtr
+    static as integer x
+    dim as WithPtr w
+    w.p = @x
+    return w
+end function
+dim shared wl as WithPtr = MkLocalAddr( )           '' TKO1386: an address in the value
+dim shared ws as WithPtr = MkStaticAddr( )          '' TKO1386: a variable
+dim shared wt( 1 ) as long = { Div( 0 ), 1 }        '' TKO1386: a { } list too
+print wl.n, ws.n, wt( 0 )
