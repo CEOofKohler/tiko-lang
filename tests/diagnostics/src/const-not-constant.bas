@@ -10,7 +10,7 @@ end type
 dim shared g as integer = 3
 dim shared uu as U
 dim shared arr( 0 to 3 ) as integer
-const KA = f( 4 )                                   '' 11: the program's own function
+const KA = f( 4 )                                   '' 11, but H5 computes it: the program's own
 const KB = ext( 4 ) + 1                             '' 11: a declared one
 const KC = 1 + g * 2                                '' 11: a variable
 const KD = ( -g )                                   '' 11

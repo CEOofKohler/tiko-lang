@@ -1,0 +1,225 @@
+'' memory.tiko -- the interpreter's memory: blocks, and loads and stores into them.
+''
+'' EVERY ACCESS IS CHECKED. A block is one local slot of one call (or, later, one heap
+'' allocation); an address is (block, offset), and a load or store must land wholly inside a
+'' block that is still alive. A program that reads past an array's end or through a pointer
+'' to a local that has returned would read whatever the target's memory held -- there is no
+'' value to give it that is guaranteed to be the program's, so the evaluation stops instead.
+''
+'' ADDRESSES ARE TAGGED (interp.ti, CtfeBlock). A pointer stored to memory is written as
+'' (offset, block), which is not the number the program would see, so a load that would read
+'' any of its bytes as an integer or a float is refused rather than handed those bytes.
+
+#import "std/containers"
+#include once "ctfe/interp.ti"
+
+namespace Tko.Ctfe
+
+using Tko.Mir
+
+function NewBlock( byref it as Interp, byval size as int64, byref why as string ) as uint32
+    if size < 0 then size = 0
+    if it.memUsed + size > it.memLimit then
+        why = "more than " & str( it.memLimit \ (1024 * 1024) ) & " MB of memory"
+        return 0
+    end if
+    it.memUsed += size
+    dim as CtfeBlock b
+    b.bytes = string( cast( int32, size ), 0 )
+    b.tags = string( cast( int32, size ), 0 )
+    b.alive = true
+    it.blocks.Push( b )
+    return cast( uint32, it.blocks.Count )
+end function
+
+'' WHERE AN ACCESS OF 'n' BYTES AT 'addr' LANDS: the block's index, or -1 and why not.
+private function Locate_( byref it as Interp, byref addr as CtfeVal, byval n as int32, byref off as int32, byref why as string ) as int32
+    if addr.kind <> CK_PTR then
+        why = "memory accessed through a value that is not an address"
+        return -1
+    end if
+    if addr.hi = 0 then
+        if addr.lo = 0 then why = "a null pointer dereferenced" else why = "memory at a fixed address"
+        return -1
+    end if
+    if addr.hi >= CTFE_FN_BASE then
+        why = "a procedure read or written as data"
+        return -1
+    end if
+    dim as int32 bi = cast( int32, addr.hi ) - 1
+    if bi >= it.blocks.Count then
+        why = "an address that is not from this evaluation"
+        return -1
+    end if
+    if it.blocks[bi].alive = false then
+        why = "a local variable used after its procedure returned"
+        return -1
+    end if
+    dim as int64 o = cast( int64, addr.lo )
+    if (o < 0) orelse (o + n > len( it.blocks[bi].bytes )) then
+        why = "an access outside the variable it points into (offset " & str( o ) & ", " & str( n ) & _
+              " bytes, of " & str( len( it.blocks[bi].bytes ) ) & ")"
+        return -1
+    end if
+    off = cast( int32, o )
+    return bi
+end function
+
+private sub CopyBytes_( byval dst as ubyte ptr, byval src as const ubyte ptr, byval n as int32 )
+    for i as int32 = 0 to n - 1
+        dst[i] = src[i]
+    next
+end sub
+
+function MemLoad _
+    ( byref it as Interp, byref addr as CtfeVal, byval t as MirType, _
+      byval aggSize as int32, byref r as CtfeVal, byref why as string ) as boolean
+
+    dim as int32 n = iif( t = MT_AGG, aggSize, TypeBytes( t ) )
+    if n <= 0 then
+        why = "a load of " & TypeName( t ) & " of unknown size"
+        return false
+    end if
+    dim as int32 off
+    dim as int32 bi = Locate_( it, addr, n, off, why )
+    if bi < 0 then return false
+    dim as ubyte ptr p = cast( ubyte ptr, strptr( it.blocks[bi].bytes ) ) + off
+    dim as ubyte ptr tg = cast( ubyte ptr, strptr( it.blocks[bi].tags ) ) + off
+
+    if t = MT_AGG then
+        r.kind = CK_AGG : r.ty = cast( uint8, MT_AGG )
+        r.bytes = string( n, 0 ) : r.tags = string( n, 0 )
+        CopyBytes_( cast( ubyte ptr, strptr( r.bytes ) ), p, n )
+        CopyBytes_( cast( ubyte ptr, strptr( r.tags ) ), tg, n )
+        return true
+    end if
+
+    if t = MT_PTR then
+        '' An address stored whole, or no address at all: anything between is part of one.
+        dim as boolean whole = (tg[0] = 1), none = (tg[0] = 0)
+        for i as int32 = 1 to 7
+            if tg[i] <> 2 then whole = false
+            if tg[i] <> 0 then none = false
+        next
+        r = PtrNull( )
+        if whole then
+            r.lo = cast( uint64, cast( int64, *cast( int32 ptr, p ) ) )
+            r.hi = *cast( uint32 ptr, p + 4 )
+            return true
+        end if
+        if none then
+            r.lo = *cast( uint64 ptr, p )
+            return true
+        end if
+        why = "part of an address read as an address"
+        return false
+    end if
+
+    for i as int32 = 0 to n - 1
+        if tg[i] <> 0 then
+            why = "an address read as a number"
+            return false
+        end if
+    next
+    select case t
+    case MT_F64 : r = FltVal( *cast( float64 ptr, p ), t )
+    case MT_F32 : r = FltVal( *cast( float32 ptr, p ), t )
+    case MT_I8  : r = IntVal( *cast( byte ptr, p ), t )
+    case MT_I16 : r = IntVal( *cast( short ptr, p ), t )
+    case MT_I32 : r = IntVal( *cast( int32 ptr, p ), t )
+    case MT_I64 : r = IntVal( *cast( int64 ptr, p ), t )
+    case MT_I128 : r = Int128Val( *cast( uint64 ptr, p ), *cast( uint64 ptr, p + 8 ), t )
+    case else
+        why = "a load of " & TypeName( t )
+        return false
+    end select
+    return true
+end function
+
+function MemStore _
+    ( byref it as Interp, byref addr as CtfeVal, byref v as CtfeVal, byref why as string ) as boolean
+
+    dim as MirType t = cast( MirType, v.ty )
+    dim as int32 n = iif( v.kind = CK_AGG, len( v.bytes ), TypeBytes( t ) )
+    if n <= 0 then
+        why = "a store of " & TypeName( t )
+        return false
+    end if
+    dim as int32 off
+    dim as int32 bi = Locate_( it, addr, n, off, why )
+    if (bi >= 0) andalso it.blocks[bi].readOnly then why = "a string literal written" : return false
+    if bi < 0 then return false
+    dim as ubyte ptr p = cast( ubyte ptr, strptr( it.blocks[bi].bytes ) ) + off
+    dim as ubyte ptr tg = cast( ubyte ptr, strptr( it.blocks[bi].tags ) ) + off
+
+    select case v.kind
+    case CK_AGG
+        CopyBytes_( p, cast( ubyte ptr, strptr( v.bytes ) ), n )
+        CopyBytes_( tg, cast( ubyte ptr, strptr( v.tags ) ), n )
+        return true
+    case CK_PTR
+        if v.hi = 0 then
+            *cast( uint64 ptr, p ) = v.lo
+            for i as int32 = 0 to 7 : tg[i] = 0 : next
+        else
+            *cast( int32 ptr, p ) = cast( int32, cast( int64, v.lo ) )
+            *cast( uint32 ptr, p + 4 ) = cast( uint32, v.hi )
+            tg[0] = 1
+            for i as int32 = 1 to 7 : tg[i] = 2 : next
+        end if
+        return true
+    case CK_FLT
+        if t = MT_F32 then *cast( float32 ptr, p ) = cast( float32, v.f ) else *cast( float64 ptr, p ) = v.f
+    case CK_INT
+        select case n
+        case 1  : *p = cast( ubyte, v.lo and &hFF )
+        case 2  : *cast( ushort ptr, p ) = cast( ushort, v.lo and &hFFFF )
+        case 4  : *cast( uint32 ptr, p ) = cast( uint32, v.lo and &hFFFFFFFFull )
+        case 8  : *cast( uint64 ptr, p ) = v.lo
+        case 16 : *cast( uint64 ptr, p ) = v.lo : *cast( uint64 ptr, p + 8 ) = v.hi
+        end select
+    case else
+        why = "a store of a value with no type"
+        return false
+    end select
+    for i as int32 = 0 to n - 1 : tg[i] = 0 : next
+    return true
+end function
+
+'' MEMSET: the bytes become numbers, so any address they held is gone with its tags.
+function MemFill _
+    ( byref it as Interp, byref addr as CtfeVal, byval b as ubyte, byval n as int64, byref why as string ) as boolean
+    if n = 0 then return true
+    if (n < 0) orelse (n > &h7FFFFFFF) then why = "a memory fill of " & str( n ) & " bytes" : return false
+    dim as int32 off
+    dim as int32 bi = Locate_( it, addr, cast( int32, n ), off, why )
+    if bi < 0 then return false
+    if it.blocks[bi].readOnly then why = "a string literal written" : return false
+    dim as ubyte ptr d = cast( ubyte ptr, strptr( it.blocks[bi].bytes ) ) + off
+    dim as ubyte ptr t = cast( ubyte ptr, strptr( it.blocks[bi].tags ) ) + off
+    for i as int32 = 0 to cast( int32, n ) - 1
+        d[i] = b : t[i] = 0
+    next
+    return true
+end function
+
+'' MEMCPY/MEMMOVE: bytes and tags together, so a copied address is still one.
+function MemCopy _
+    ( byref it as Interp, byref dst as CtfeVal, byref src as CtfeVal, byval n as int64, byref why as string ) as boolean
+    if n = 0 then return true
+    if (n < 0) orelse (n > &h7FFFFFFF) then why = "a memory copy of " & str( n ) & " bytes" : return false
+    dim as int32 so, doff
+    dim as int32 sb = Locate_( it, src, cast( int32, n ), so, why )
+    if sb < 0 then return false
+    dim as int32 db = Locate_( it, dst, cast( int32, n ), doff, why )
+    if db < 0 then return false
+    if it.blocks[db].readOnly then why = "a string literal written" : return false
+    '' Through a copy, so an overlap reads the source as it was.
+    dim as string bs = mid( it.blocks[sb].bytes, so + 1, cast( int32, n ) )
+    dim as string ts = mid( it.blocks[sb].tags, so + 1, cast( int32, n ) )
+    CopyBytes_( cast( ubyte ptr, strptr( it.blocks[db].bytes ) ) + doff, cast( ubyte ptr, strptr( bs ) ), cast( int32, n ) )
+    CopyBytes_( cast( ubyte ptr, strptr( it.blocks[db].tags ) ) + doff, cast( ubyte ptr, strptr( ts ) ), cast( int32, n ) )
+    return true
+end function
+
+end namespace

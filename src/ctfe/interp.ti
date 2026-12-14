@@ -1,0 +1,168 @@
+'' interp.ti -- the MIR interpreter that compile-time function execution runs on (H5).
+''
+'' WHY MIR AND NOT THE SYNTAX TREE: lowering is the one place that decides what a FreeBASIC
+'' expression means -- its conversions, its promotions, its wrap-around. Running the MIR
+'' lowering produced means a constant is computed by the same code that compiles the call at
+'' run time, so the two cannot drift apart. An interpreter of the AST would be a third copy
+'' of those rules (claude-docs docs/tiko-comparison/H5-0.2.1.md, section 3.2).
+''
+'' WHAT IT REFUSES, IT REFUSES; IT NEVER GUESSES. Anything it cannot execute exactly as the
+'' target would -- a runtime call, a shared variable, an address read as a number, a libm
+'' function not yet shown to agree with every target -- stops the evaluation with a reason.
+'' The constant then stays an error, which is what fbc says about it today; a wrong value
+'' would be the one bug this must never have.
+''
+'' THE MACHINE IS THE TARGET'S, and every tiko target is 64-bit and little-endian: pointers
+'' are 8 bytes, integers wrap at their own width exactly as LLVM's do, a float32 is rounded
+'' after every operation as SSE and NEON round it.
+
+#ifndef __TKO_CTFE_INTERP_BI__
+#define __TKO_CTFE_INTERP_BI__
+
+#include once "mir/mir.ti"
+#include once "symbols/symbol.ti"
+
+namespace Tko.Ctfe
+
+    '' A VALUE. Integers of every width are held at 128 bits, truncated to their own width
+    '' and SIGN-EXTENDED from it (the canonical form), so one set of operations serves i8
+    '' to i128. A pointer is (block, offset): block 0 is a plain number that was cast to a
+    '' pointer -- null among them -- and anything else names memory of this evaluation.
+    enum CtfeKind
+        CK_NONE = 0
+        CK_INT
+        CK_FLT
+        CK_PTR
+        CK_AGG
+    end enum
+
+    type CtfeVal
+        as uint8   kind         '' CtfeKind
+        as uint8   ty           '' MirType
+        as uint64  lo           '' CK_INT: low half; CK_PTR: the offset, or the number
+        as uint64  hi           '' CK_INT: high half; CK_PTR: the block, 0 for a number
+        as float64 f            '' CK_FLT, a float32 already rounded to one
+        as string  bytes        '' CK_AGG: the aggregate's bytes...
+        as string  tags         '' ...and which of them hold an address (CtfeBlock.tags)
+    end type
+
+    '' A BLOCK OF MEMORY: one local slot of one call, one heap allocation. 'tags' has a byte
+    '' per byte of memory: 1 where a stored ADDRESS starts, 2 on its other seven bytes, 0
+    '' elsewhere. An address is stored as its offset (low 4 bytes) and block (high 4), which
+    '' is not what the program would see, so reading any tagged byte as a number is refused.
+    type CtfeBlock
+        as string  bytes
+        as string  tags
+        as boolean alive        '' false once the call that owned it has returned
+        as boolean readOnly     '' a string literal's copy: a store into it is refused
+    end type
+
+    '' Functions' addresses are blocks from here up, so a procedure pointer is a CK_PTR
+    '' like any other and survives being stored and loaded.
+    const CTFE_FN_BASE as uint64 = &h40000000ull
+
+    '' Why an evaluation stopped.
+    enum CtfeFail
+        CF_NONE = 0
+        CF_REFUSED      '' something it does not execute: the reason says what
+        CF_TRAP         '' the program itself would fail here: division by zero, overflow
+        CF_LIMIT        '' the step, depth or memory limit
+    end enum
+
+    '' One call of the chain a failure reports, innermost first: the procedure and the line
+    '' (in its own file, 0 when unknown) where it was when the evaluation stopped.
+    type CtfeWhere
+        as int32 fidx
+        as int32 line_
+    end type
+
+    type CtfeFrame
+        as int32  fidx
+        as int32  blk           '' the block being executed...
+        as int32  ip            '' ...and the next instruction in it
+        as int32  line_         '' the source line of the instruction being executed
+        as uint32 retTemp       '' the CALLER's temp that takes the result, 0 for none
+        as int32  firstBlock    '' the first memory block of this call's local slots
+        as containers.Array( of CtfeVal ) temps
+        as containers.Array( of CtfeVal ) args
+        as containers.Array( of uint32 )  locals    '' memory block per local slot
+    end type
+
+    type Interp
+        as Tko.Mir.MirModule ptr m
+        as Tko.Interner ptr names
+        '' Optional: with it, a procedure or a variable is named as the program spells it,
+        '' not by its mangled name.
+        as Tko.SymbolTable ptr syms
+
+        '' THE LIMITS. A constant that loops forever must still let the compile finish.
+        as int64 stepLimit = 10000000
+        as int32 depthLimit = 1000
+        as int64 memLimit = 64 * 1024 * 1024
+
+        '' THE OUTCOME of the last Run.
+        as int32 failKind           '' CtfeFail
+        as string failText
+        as containers.Array( of CtfeWhere ) chain
+        as int64 steps
+
+        as containers.Array( of CtfeBlock ) blocks
+        as int64 memUsed
+        as containers.Array( of CtfeFrame ) frames
+        '' A string literal's read-only copy, per global (block, 0 until first used), and the
+        '' block tko_ErrorNameSlots hands out: the error-location slots a .tiko procedure saves,
+        '' sets and restores at entry and exit (mir/lowerframe.tiko), which only the run-time abort
+        '' reads -- here they are written and never read.
+        as containers.Array( of uint32 ) litBlocks
+        as uint32 slotsBlock
+
+        '' Call function 'fidx' of m with 'args'; true and the value in 'result', or false and
+        '' the reason in failKind / failText / chain. Each Run starts from empty memory.
+        declare function Run _
+            ( byval fidx as int32, byref args as containers.Array( of CtfeVal ), _
+              byref result as CtfeVal ) as boolean
+    end type
+
+    '' VALUES, made and read (interpops.tiko).
+    declare function IntVal( byval v as int64, byval t as Tko.Mir.MirType ) as CtfeVal
+    declare function Int128Val( byval lo as uint64, byval hi as uint64, byval t as Tko.Mir.MirType ) as CtfeVal
+    declare function FltVal( byval v as float64, byval t as Tko.Mir.MirType ) as CtfeVal
+    declare function PtrNull( ) as CtfeVal
+    declare function TypeBits( byval t as Tko.Mir.MirType ) as int32
+    declare function TypeBytes( byval t as Tko.Mir.MirType ) as int32
+    declare function IsIntTy( byval t as Tko.Mir.MirType ) as boolean
+    declare function IsFltTy( byval t as Tko.Mir.MirType ) as boolean
+    '' A value as text, for the self-test and for diagnostics: '42', '-1.5', 'null'.
+    declare function ValText( byref v as CtfeVal ) as string
+
+    '' THE OPERATIONS. Each returns false with a reason in 'why' (and 'trap' set when the
+    '' program itself would fail) rather than produce a value that could differ from the
+    '' target's.
+    declare function EvalBinary _
+        ( byval op as Tko.Mir.MirOp, byval rt as Tko.Mir.MirType, byref a as CtfeVal, _
+          byref b as CtfeVal, byref r as CtfeVal, byref why as string, byref trap as boolean ) as boolean
+    declare function EvalUnary _
+        ( byval op as Tko.Mir.MirOp, byval rt as Tko.Mir.MirType, byref a as CtfeVal, _
+          byref r as CtfeVal, byref why as string, byref trap as boolean ) as boolean
+
+    '' MEMORY (memory.tiko). 'Load' and 'Store' check the block is alive and the access in
+    '' bounds; a failure is a reason in 'why'.
+    declare function NewBlock( byref it as Interp, byval size as int64, byref why as string ) as uint32
+    declare function MemLoad _
+        ( byref it as Interp, byref addr as CtfeVal, byval t as Tko.Mir.MirType, _
+          byval aggSize as int32, byref r as CtfeVal, byref why as string ) as boolean
+    declare function MemStore _
+        ( byref it as Interp, byref addr as CtfeVal, byref v as CtfeVal, byref why as string ) as boolean
+    '' libc's memset and memcpy/memmove (the two are one here: an overlap copies as memmove does).
+    declare function MemFill _
+        ( byref it as Interp, byref addr as CtfeVal, byval b as ubyte, byval n as int64, byref why as string ) as boolean
+    declare function MemCopy _
+        ( byref it as Interp, byref dst as CtfeVal, byref src as CtfeVal, byval n as int64, byref why as string ) as boolean
+
+    '' Hand-built MIR run against expected values; the report 'tiko --ctfe-selftest' prints.
+    '' ctfe/interptest.tiko.
+    declare function CtfeSelfTest( byref names as Tko.Interner ) as string
+
+end namespace
+
+#endif

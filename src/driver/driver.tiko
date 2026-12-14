@@ -20,6 +20,7 @@
 #include once "mir/lower.ti"
 #include once "mir/dump.ti"
 #include once "mir/verify.ti"
+#include once "ctfe/interp.ti"
 #include once "codegen/abi.ti"
 #include once "codegen/toolchain.ti"
 #include once "codegen/objinfo.ti"
@@ -222,7 +223,7 @@ end function
 '' emitting objects and linking them.
 private function AnotherModeWasAsked_( byref o as Tko.DriverOptions ) as boolean
     if o.dumpTypes orelse o.dumpSource orelse o.lexOnly orelse o.dumpRtl then return true
-    if o.verifySelfTest then return true
+    if o.verifySelfTest orelse o.ctfeSelfTest then return true
     if o.dumpSymbols orelse o.resolveOnly orelse o.dumpMangle orelse o.checkOnly then return true
     if o.dumpScan then return true
     if o.dumpIr orelse o.emitIr orelse o.emitAsm orelse o.dumpUdt then return true
@@ -375,7 +376,6 @@ end function
 '' and the toolchain as another. Every failure here is a LOCATION-LESS diagnostic through
 '' ToolFail_ -- none of them is about the program being compiled, so none has a line to
 '' point at, but an editor reading --diagnostics-file still has to see it.
-''
 '' RETURNS AN EXIT CODE, not a boolean. The distinction the codes make is the one a
 '' caller acts on: EXIT_NO_TOOLCHAIN means this machine is not set up, and rerunning
 '' will fail the same way, while EXIT_TOOL_FAILED means clang or the linker rejected
@@ -840,9 +840,9 @@ function Run _
         return Tko.DiagOut.Finish( ctx, Tko.CImportDriver.Run( ctx, ptl.clangExe ) )
     end if
 
-    '' THE VERIFIER'S FIXTURES take no input (mir/verifytest.tiko): EXIT_ICE unless all are as expected.
-    if ctx.options.verifySelfTest then
-        dim as string vst = Tko.Mir.VerifySelfTest( ctx.names )
+    '' FIXTURES, NO INPUT (mir/verifytest.tiko, ctfe/interptest.tiko): EXIT_ICE unless all are as expected.
+    if ctx.options.verifySelfTest orelse ctx.options.ctfeSelfTest then
+        dim as string vst = iif( ctx.options.verifySelfTest, Tko.Mir.VerifySelfTest( ctx.names ), Tko.Ctfe.CtfeSelfTest( ctx.names ) )
         print vst;
         return iif( instr( vst, "all as expected" ) > 0, Tko.EXIT_OK, Tko.EXIT_ICE )
     end if

@@ -1293,9 +1293,8 @@ private function StaticStorage_ ( byref c as Ctx, byval s as Symbol ptr ) as boo
     return flagged
 end function
 
-'' The first sub-expression POSITIVELY computed at run time, or NODE_NONE. Walked through
-'' operators, parentheses, tuples and { } lists only -- never into an address, a builtin
-'' call's arguments ('len( f( ) )' folds) or anything else.
+'' The first sub-expression POSITIVELY computed at run time, or NODE_NONE. Walked through operators,
+'' parentheses, tuples and { } lists only -- never into an address or a builtin's ('len( f( ) )').
 private function RunTimeLeaf_ _
     ( byref c as Ctx, byval n as NodeId, byval ptrTarget as boolean, _
       byval depth as int32 ) as NodeId
@@ -1491,6 +1490,7 @@ private sub CheckStaticInitConst_( byref c as Ctx )
         dim as boolean ptrTarget = (c.types->Kind( vt ) = TK_POINTER)
         dim as NodeId leaf = RunTimeLeaf_( c, ip->b, ptrTarget, 0 )
         if leaf = NODE_NONE then continue for
+        if CtfeStaticInit_( c, item, vt ) then continue for     '' H5: a call computed while compiling
         c.diags->Report( TKO0778, PointRange( c.ast->Loc( leaf ) ), _
                          c.names->Spelling( s->name ) )
     next

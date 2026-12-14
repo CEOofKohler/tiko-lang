@@ -1,0 +1,421 @@
+'' interptest.tiko -- the interpreter's own fixtures: hand-built MIR, run against the values
+'' the target computes.
+''
+'' MIR has no text form, so each fixture is built here, as mir/verifytest.tiko builds the
+'' verifier's. 'tiko --ctfe-selftest' runs them and prints one line each; the expected values
+'' in tests/mir/ctfe/selftest.test are what the IR codegen/llvmemit.tiko writes for each
+'' opcode computes on the target. (The differential against compiled programs is stage 1b's:
+'' each constant computed both ways.) Refusals are fixtures too: each must stop for its own
+'' reason, never produce a value.
+
+#import "std/containers"
+#include once "ctfe/interp.ti"
+
+namespace Tko.Ctfe
+
+using Tko.Mir
+
+private function V_( byval k as MirValueKind, byval id as uint32, byval t as MirType ) as MirValue
+    dim as MirValue v
+    v.kind = cast( uint8, k ) : v.id = id : v.ty = cast( uint8, t )
+    return v
+end function
+
+private function P_( byval i as int32, byval t as MirType ) as MirValue
+    return V_( MV_PARAM, cast( uint32, i ), t )
+end function
+
+private function L_( byval i as int32 ) as MirValue
+    return V_( MV_LOCAL, cast( uint32, i ), MT_PTR )
+end function
+
+'' A defined function with up to three parameters and an entry block.
+private function Fn_ _
+    ( byref m as MirModule, byref names as Tko.Interner, byref nm as string, byval retTy as MirType, _
+      byval p0 as MirType = MT_VOID, byval p1 as MirType = MT_VOID, byval p2 as MirType = MT_VOID ) as MirFunction ptr
+    dim as MirFunction ptr f = m.AddFunction( names.GetString( nm ), retTy )
+    f->isDefinition = true
+    if p0 <> MT_VOID then f->AddParam( p0 )
+    if p1 <> MT_VOID then f->AddParam( p1 )
+    if p2 <> MT_VOID then f->AddParam( p2 )
+    if f->nextTemp < 1 then f->nextTemp = 1
+    dim as MirBlock b
+    f->blocks.Push( b )
+    return f
+end function
+
+private function Blk_( byval f as MirFunction ptr ) as int32
+    dim as MirBlock b
+    f->blocks.Push( b )
+    return f->blocks.Count - 1
+end function
+
+private function Local_( byval f as MirFunction ptr, byval t as MirType, byval size as int32 = 0 ) as int32
+    dim as MirLocal l
+    l.ty = cast( uint8, t ) : l.size = iif( size > 0, size, TypeBytes( t ) )
+    f->locals.Push( l )
+    return f->locals.Count - 1
+end function
+
+private function Emit_( byval f as MirFunction ptr, byval bk as int32, byref ins as MirInst ) as MirValue
+    dim as MirValue r
+    if OpHasResult( cast( MirOp, ins.op ) ) then
+        ins.result = cast( uint32, f->nextTemp ) : f->nextTemp += 1
+        r = V_( MV_TEMP, ins.result, cast( MirType, ins.ty ) )
+    end if
+    f->blocks[bk].insts.Push( ins )
+    return r
+end function
+
+private function Op2_( byval f as MirFunction ptr, byval bk as int32, byval op as MirOp, byval t as MirType, _
+                       byref a as MirValue, byref b as MirValue ) as MirValue
+    dim as MirInst ins
+    ins.op = cast( uint16, op ) : ins.ty = cast( uint8, t ) : ins.a = a : ins.b = b
+    return Emit_( f, bk, ins )
+end function
+
+private function Op1_( byval f as MirFunction ptr, byval bk as int32, byval op as MirOp, byval t as MirType, byref a as MirValue ) as MirValue
+    dim as MirValue none_
+    return Op2_( f, bk, op, t, a, none_ )
+end function
+
+private function K_( byval f as MirFunction ptr, byval bk as int32, byval t as MirType, byval v as int64 ) as MirValue
+    dim as MirInst ins
+    ins.op = cast( uint16, M_CONST ) : ins.ty = cast( uint8, t ) : ins.imm = v
+    ins.immHi = iif( v < 0, -1ll, 0ll )
+    if IsFltTy( t ) then ins.fimm = cdbl( v )
+    return Emit_( f, bk, ins )
+end function
+
+private function KF_( byval f as MirFunction ptr, byval bk as int32, byval t as MirType, byval v as float64 ) as MirValue
+    dim as MirInst ins
+    ins.op = cast( uint16, M_CONST ) : ins.ty = cast( uint8, t ) : ins.fimm = v
+    return Emit_( f, bk, ins )
+end function
+
+private sub Store_( byval f as MirFunction ptr, byval bk as int32, byref addr as MirValue, byref v as MirValue )
+    Op2_( f, bk, M_STORE, MT_VOID, addr, v )
+end sub
+
+private sub Ret_( byval f as MirFunction ptr, byval bk as int32, byref v as MirValue )
+    f->blocks[bk].term = cast( uint8, MTERM_RET ) : f->blocks[bk].cond = v
+end sub
+
+private sub Br_( byval f as MirFunction ptr, byval bk as int32, byval dest as int32 )
+    f->blocks[bk].term = cast( uint8, MTERM_BR ) : f->blocks[bk].target = dest
+end sub
+
+private sub CondBr_( byval f as MirFunction ptr, byval bk as int32, byref c as MirValue, byval t as int32, byval e as int32 )
+    f->blocks[bk].term = cast( uint8, MTERM_CONDBR ) : f->blocks[bk].cond = c
+    f->blocks[bk].target = t : f->blocks[bk].target2 = e
+end sub
+
+private function Call_( byref m as MirModule, byval f as MirFunction ptr, byval bk as int32, byval callee as int32, _
+                        byval t as MirType, byref a0 as MirValue, byval n as int32 = 1 ) as MirValue
+    dim as MirInst ins
+    ins.op = cast( uint16, M_CALL ) : ins.ty = cast( uint8, t ) : ins.callee = cast( uint32, callee )
+    ins.first = m.argPool.Count \ 2 : ins.count = n
+    if n > 0 then m.argPool.Push( cast( uint32, a0.kind ) ) : m.argPool.Push( a0.id )
+    return Emit_( f, bk, ins )
+end function
+
+'' One fixture: run function 'fidx' of m on 'args'; 'want' is the value as ValText writes it,
+'' or for a failure "trap: <text>", "refused: <text>" or "limit: <text>", matched as a prefix.
+private function Judge_ _
+    ( byref m as MirModule, byref names as Tko.Interner, byref label as string, byval fidx as int32, _
+      byref args as containers.Array( of CtfeVal ), byref want as string, byref bad as int32 ) as string
+    dim as Interp it
+    it.m = @m : it.names = @names
+    it.stepLimit = 100000 : it.depthLimit = 200
+    dim as CtfeVal r
+    dim as string got
+    if it.Run( fidx, args, r ) then
+        got = ValText( r )
+    else
+        select case it.failKind
+        case CF_TRAP  : got = "trap: " & it.failText
+        case CF_LIMIT : got = "limit: " & it.failText
+        case else     : got = "refused: " & it.failText
+        end select
+        if it.chain.Count > 1 then got += " [depth " & str( it.chain.Count ) & "]"
+    end if
+    if left( got, len( want ) ) = want then return "ctfe-selftest: " & label & ": " & got & chr( 10 )
+    bad += 1
+    return "ctfe-selftest: " & label & ": WRONG, " & got & " (want " & want & ")" & chr( 10 )
+end function
+
+private function A1_( byval v as CtfeVal ) as containers.Array( of CtfeVal )
+    dim as containers.Array( of CtfeVal ) a
+    a.Push( v )
+    return a
+end function
+
+'' A FUNCTION OF NO PARAMETERS COMPUTING ONE BINARY OPERATION ON TWO CONSTANTS, the shape most
+'' fixtures take: 'op t (a, b)' with the result in type rt.
+private function BinFix_ _
+    ( byref m as MirModule, byref names as Tko.Interner, byval op as MirOp, byval t as MirType, _
+      byval rt as MirType, byval x as int64, byval y as int64 ) as int32
+    dim as MirFunction ptr f = Fn_( m, names, "bin" & str( m.functions.Count ), rt )
+    dim as MirValue a = K_( f, 0, t, x ), b = K_( f, 0, t, y )
+    Ret_( f, 0, Op2_( f, 0, op, rt, a, b ) )
+    return m.functions.Count - 1
+end function
+
+private function UnFix_ _
+    ( byref m as MirModule, byref names as Tko.Interner, byval op as MirOp, byval t as MirType, _
+      byval rt as MirType, byval x as int64, byval fx as float64 = 0, byval isF as boolean = false ) as int32
+    dim as MirFunction ptr f = Fn_( m, names, "un" & str( m.functions.Count ), rt )
+    dim as MirValue a
+    if isF then a = KF_( f, 0, t, fx ) else a = K_( f, 0, t, x )
+    Ret_( f, 0, Op1_( f, 0, op, rt, a ) )
+    return m.functions.Count - 1
+end function
+
+function CtfeSelfTest( byref names as Tko.Interner ) as string
+    dim as string r = ""
+    dim as int32 bad = 0
+    dim as MirModule m
+    dim as containers.Array( of CtfeVal ) none_
+
+    '' --- integer arithmetic, wrapping at each width
+    r += Judge_( m, names, "i32 2 + 3", BinFix_( m, names, M_ADD, MT_I32, MT_I32, 2, 3 ), none_, "5", bad )
+    r += Judge_( m, names, "i32 2147483647 + 1", BinFix_( m, names, M_ADD, MT_I32, MT_I32, 2147483647, 1 ), none_, "-2147483648", bad )
+    r += Judge_( m, names, "i8 127 + 1", BinFix_( m, names, M_ADD, MT_I8, MT_I8, 127, 1 ), none_, "-128", bad )
+    r += Judge_( m, names, "i16 -32768 - 1", BinFix_( m, names, M_SUB, MT_I16, MT_I16, -32768, 1 ), none_, "32767", bad )
+    r += Judge_( m, names, "i64 3037000500 * 3037000500", BinFix_( m, names, M_MUL, MT_I64, MT_I64, 3037000500ll, 3037000500ll ), none_, "-9223372036709301616", bad )
+    r += Judge_( m, names, "i32 -7 sdiv 2", BinFix_( m, names, M_SDIV, MT_I32, MT_I32, -7, 2 ), none_, "-3", bad )
+    r += Judge_( m, names, "i32 -7 srem 2", BinFix_( m, names, M_SREM, MT_I32, MT_I32, -7, 2 ), none_, "-1", bad )
+    r += Judge_( m, names, "i32 -7 udiv 2", BinFix_( m, names, M_UDIV, MT_I32, MT_I32, -7, 2 ), none_, "2147483644", bad )
+    r += Judge_( m, names, "i8 -7 urem 10", BinFix_( m, names, M_UREM, MT_I8, MT_I8, -7, 10 ), none_, "9", bad )
+    r += Judge_( m, names, "i32 1 shl 33", BinFix_( m, names, M_SHL, MT_I32, MT_I32, 1, 33 ), none_, "2", bad )
+    r += Judge_( m, names, "i8 -128 ashr 1", BinFix_( m, names, M_ASHR, MT_I8, MT_I8, -128, 1 ), none_, "-64", bad )
+    r += Judge_( m, names, "i8 -128 lshr 1", BinFix_( m, names, M_LSHR, MT_I8, MT_I8, -128, 1 ), none_, "64", bad )
+    r += Judge_( m, names, "i64 -1 lshr 60", BinFix_( m, names, M_LSHR, MT_I64, MT_I64, -1, 60 ), none_, "15", bad )
+    r += Judge_( m, names, "i32 12 and 10", BinFix_( m, names, M_AND, MT_I32, MT_I32, 12, 10 ), none_, "8", bad )
+    r += Judge_( m, names, "i32 12 or 10", BinFix_( m, names, M_OR, MT_I32, MT_I32, 12, 10 ), none_, "14", bad )
+    r += Judge_( m, names, "i32 12 xor 10", BinFix_( m, names, M_XOR, MT_I32, MT_I32, 12, 10 ), none_, "6", bad )
+    r += Judge_( m, names, "i32 not 0", UnFix_( m, names, M_NOT, MT_I32, MT_I32, 0 ), none_, "-1", bad )
+    r += Judge_( m, names, "i32 neg -2147483648", UnFix_( m, names, M_NEG, MT_I32, MT_I32, -2147483648ll ), none_, "-2147483648", bad )
+    r += Judge_( m, names, "i64 iabs -5", UnFix_( m, names, M_IABS, MT_I64, MT_I64, -5 ), none_, "5", bad )
+
+    '' --- 128 bits: 2^64 * 3, and back down
+    scope
+        dim as MirFunction ptr f = Fn_( m, names, "i128mul", MT_I128 )
+        dim as MirValue one = K_( f, 0, MT_I128, 1 ), sh = K_( f, 0, MT_I128, 64 ), three = K_( f, 0, MT_I128, 3 )
+        dim as MirValue p = Op2_( f, 0, M_SHL, MT_I128, one, sh )
+        Ret_( f, 0, Op2_( f, 0, M_MUL, MT_I128, p, three ) )
+        r += Judge_( m, names, "i128 (1 shl 64) * 3", m.functions.Count - 1, none_, "55340232221128654848", bad )
+    end scope
+
+    '' --- every comparison, of -1 against 1: signed and unsigned disagree
+    scope
+        dim as MirOp ops(0 to 9) = { M_ICMP_EQ, M_ICMP_NE, M_ICMP_SLT, M_ICMP_SGT, M_ICMP_SLE, M_ICMP_SGE, _
+                                     M_ICMP_ULT, M_ICMP_UGT, M_ICMP_ULE, M_ICMP_UGE }
+        dim as string want(0 to 9) = { "0", "1", "1", "0", "1", "0", "0", "1", "0", "1" }
+        for i as int32 = 0 to 9
+            r += Judge_( m, names, "i32 -1 " & OpName( ops(i) ) & " 1", BinFix_( m, names, ops(i), MT_I32, MT_I8, -1, 1 ), none_, want(i), bad )
+        next
+    end scope
+    scope
+        '' A NaN: ordered except '<>', which is true (CmpPred).
+        dim as MirOp ops(0 to 5) = { M_FCMP_EQ, M_FCMP_NE, M_FCMP_LT, M_FCMP_GT, M_FCMP_LE, M_FCMP_GE }
+        dim as string want(0 to 5) = { "0", "1", "0", "0", "0", "0" }
+        for i as int32 = 0 to 5
+            dim as MirFunction ptr f = Fn_( m, names, "fcmp" & str( i ), MT_I32 )
+            dim as MirValue z = KF_( f, 0, MT_F64, 0 )
+            dim as MirValue qnan = Op2_( f, 0, M_FDIV, MT_F64, z, z )
+            dim as MirValue one = KF_( f, 0, MT_F64, 1 )
+            Ret_( f, 0, Op2_( f, 0, ops(i), MT_I32, qnan, one ) )
+            r += Judge_( m, names, "f64 nan " & OpName( ops(i) ) & " 1", m.functions.Count - 1, none_, want(i), bad )
+        next
+    end scope
+
+    '' --- conversions
+    r += Judge_( m, names, "sext i8 -1 to i64", UnFix_( m, names, M_SEXT, MT_I8, MT_I64, -1 ), none_, "-1", bad )
+    r += Judge_( m, names, "zext i8 -1 to i64", UnFix_( m, names, M_ZEXT, MT_I8, MT_I64, -1 ), none_, "255", bad )
+    r += Judge_( m, names, "trunc i64 &h1000000FF to i8", UnFix_( m, names, M_TRUNC, MT_I64, MT_I8, &h1000000FFll ), none_, "-1", bad )
+    r += Judge_( m, names, "fptosi -2.7 to i32", UnFix_( m, names, M_FPTOSI, MT_F64, MT_I32, 0, -2.7, true ), none_, "-2", bad )
+    r += Judge_( m, names, "fptosi 1e20 to i32", UnFix_( m, names, M_FPTOSI, MT_F64, MT_I32, 0, 1e20, true ), none_, "-2147483648", bad )
+    r += Judge_( m, names, "fptosi 1e20 to i64", UnFix_( m, names, M_FPTOSI, MT_F64, MT_I64, 0, 1e20, true ), none_, "-9223372036854775808", bad )
+    r += Judge_( m, names, "fptosi 300.5 to i8", UnFix_( m, names, M_FPTOSI, MT_F64, MT_I8, 0, 300.5, true ), none_, "44", bad )
+    r += Judge_( m, names, "fptoui 2^63+2048 to i64", UnFix_( m, names, M_FPTOUI, MT_F64, MT_I64, 0, 9223372036854777856.0, true ), none_, "-9223372036854773760", bad )
+    r += Judge_( m, names, "fptoui -1.5 to i32", UnFix_( m, names, M_FPTOUI, MT_F64, MT_I32, 0, -1.5, true ), none_, "-1", bad )
+    r += Judge_( m, names, "sitofp 2^53+1 to f64", UnFix_( m, names, M_SITOFP, MT_I64, MT_F64, 9007199254740993ll ), none_, "9007199254740992", bad )
+    r += Judge_( m, names, "sitofp 16777217 to f32", UnFix_( m, names, M_SITOFP, MT_I64, MT_F32, 16777217 ), none_, "16777216", bad )
+    r += Judge_( m, names, "uitofp i64 -1 to f64", UnFix_( m, names, M_UITOFP, MT_I64, MT_F64, -1 ), none_, "1.844674407370955e+19", bad )
+    r += Judge_( m, names, "uitofp i8 -1 to f64", UnFix_( m, names, M_UITOFP, MT_I8, MT_F64, -1 ), none_, "255", bad )
+    r += Judge_( m, names, "fptrunc 0.1 to f32", UnFix_( m, names, M_FPTRUNC, MT_F64, MT_F32, 0, 0.1, true ), none_, "0.1000000014901161", bad )
+    r += Judge_( m, names, "nearbyint 2.5", UnFix_( m, names, M_NEARBYINT, MT_F64, MT_F64, 0, 2.5, true ), none_, "2", bad )
+    r += Judge_( m, names, "nearbyint 3.5", UnFix_( m, names, M_NEARBYINT, MT_F64, MT_F64, 0, 3.5, true ), none_, "4", bad )
+    r += Judge_( m, names, "nearbyint -2.5", UnFix_( m, names, M_NEARBYINT, MT_F64, MT_F64, 0, -2.5, true ), none_, "-2", bad )
+    r += Judge_( m, names, "floor -1.5", UnFix_( m, names, M_FLOOR, MT_F64, MT_F64, 0, -1.5, true ), none_, "-2", bad )
+    r += Judge_( m, names, "sqrt 2", UnFix_( m, names, M_SQRT, MT_F64, MT_F64, 0, 2, true ), none_, "1.414213562373095", bad )
+    r += Judge_( m, names, "fabs -0.25", UnFix_( m, names, M_FABS, MT_F64, MT_F64, 0, -0.25, true ), none_, "0.25", bad )
+    r += Judge_( m, names, "bitcast f64 1.0 to i64", UnFix_( m, names, M_BITCAST, MT_F64, MT_I64, 0, 1.0, true ), none_, "4607182418800017408", bad )
+    r += Judge_( m, names, "bitcast i32 &h3F800000 to f32", UnFix_( m, names, M_BITCAST, MT_I32, MT_F32, &h3F800000 ), none_, "1", bad )
+    scope
+        '' A float32 sum rounds to float32: 16777216 + 1 stays 16777216.
+        dim as MirFunction ptr f = Fn_( m, names, "f32add", MT_F32 )
+        dim as MirValue a = KF_( f, 0, MT_F32, 16777216.0 ), b = KF_( f, 0, MT_F32, 1.0 )
+        Ret_( f, 0, Op2_( f, 0, M_ADD, MT_F32, a, b ) )
+        r += Judge_( m, names, "f32 16777216 + 1", m.functions.Count - 1, none_, "16777216", bad )
+    end scope
+
+    '' --- -eoverflow's checks: the flag
+    r += Judge_( m, names, "sadd.ovf i32 2147483647, 1", BinFix_( m, names, M_SADD_OVF, MT_I32, MT_I8, 2147483647, 1 ), none_, "1", bad )
+    r += Judge_( m, names, "ssub.ovf i32 -5, 3", BinFix_( m, names, M_SSUB_OVF, MT_I32, MT_I8, -5, 3 ), none_, "0", bad )
+    r += Judge_( m, names, "smul.ovf i64 2^32, 2^31", BinFix_( m, names, M_SMUL_OVF, MT_I64, MT_I8, 4294967296ll, 2147483648ll ), none_, "1", bad )
+    r += Judge_( m, names, "smul.ovf i16 181, 181", BinFix_( m, names, M_SMUL_OVF, MT_I16, MT_I8, 181, 181 ), none_, "0", bad )
+
+    '' --- a loop over locals: the sum of 1 to 100
+    scope
+        dim as MirFunction ptr f = Fn_( m, names, "sum100", MT_I32 )
+        dim as int32 si = Local_( f, MT_I32 ), ii = Local_( f, MT_I32 )
+        dim as int32 hd = Blk_( f ), body = Blk_( f ), done = Blk_( f )
+        Store_( f, 0, L_( si ), K_( f, 0, MT_I32, 0 ) )
+        Store_( f, 0, L_( ii ), K_( f, 0, MT_I32, 1 ) )
+        Br_( f, 0, hd )
+        dim as MirValue iv = Op1_( f, hd, M_LOAD, MT_I32, L_( ii ) )
+        dim as MirValue c = Op2_( f, hd, M_ICMP_SLE, MT_I32, iv, K_( f, hd, MT_I32, 100 ) )
+        CondBr_( f, hd, c, body, done )
+        dim as MirValue sv = Op1_( f, body, M_LOAD, MT_I32, L_( si ) )
+        dim as MirValue iv2 = Op1_( f, body, M_LOAD, MT_I32, L_( ii ) )
+        Store_( f, body, L_( si ), Op2_( f, body, M_ADD, MT_I32, sv, iv2 ) )
+        Store_( f, body, L_( ii ), Op2_( f, body, M_ADD, MT_I32, iv2, K_( f, body, MT_I32, 1 ) ) )
+        Br_( f, body, hd )
+        Ret_( f, done, Op1_( f, done, M_LOAD, MT_I32, L_( si ) ) )
+        r += Judge_( m, names, "loop: sum of 1 to 100", m.functions.Count - 1, none_, "5050", bad )
+    end scope
+
+    '' --- recursion: fact( n ) = iif( n <= 1, 1, n * fact( n - 1 ) )
+    dim as int32 factIdx
+    scope
+        dim as MirFunction ptr f = Fn_( m, names, "fact", MT_I64, MT_I64 )
+        factIdx = m.functions.Count - 1
+        dim as int32 base_ = Blk_( f ), rec = Blk_( f )
+        dim as MirValue c = Op2_( f, 0, M_ICMP_SLE, MT_I32, P_( 0, MT_I64 ), K_( f, 0, MT_I64, 1 ) )
+        CondBr_( f, 0, c, base_, rec )
+        Ret_( f, base_, K_( f, base_, MT_I64, 1 ) )
+        dim as MirValue n1 = Op2_( f, rec, M_SUB, MT_I64, P_( 0, MT_I64 ), K_( f, rec, MT_I64, 1 ) )
+        dim as MirValue fr = Call_( m, f, rec, factIdx, MT_I64, n1 )
+        Ret_( f, rec, Op2_( f, rec, M_MUL, MT_I64, P_( 0, MT_I64 ), fr ) )
+        r += Judge_( m, names, "recursion: fact( 20 )", factIdx, A1_( IntVal( 20, MT_I64 ) ), "2432902008176640000", bad )
+        r += Judge_( m, names, "recursion: fact( 300 ) past the depth limit", factIdx, A1_( IntVal( 300, MT_I64 ) ), "limit: calls nested more than 200 deep", bad )
+    end scope
+
+    '' --- an indirect call through a procedure's address
+    scope
+        dim as MirFunction ptr f = Fn_( m, names, "callind", MT_I64 )
+        dim as MirInst fa
+        fa.op = cast( uint16, M_FUNC_ADDR ) : fa.ty = cast( uint8, MT_PTR ) : fa.callee = cast( uint32, factIdx )
+        dim as MirValue fp = Emit_( f, 0, fa )
+        dim as MirValue five = K_( f, 0, MT_I64, 5 )
+        dim as MirInst ci
+        ci.op = cast( uint16, M_CALL_IND ) : ci.ty = cast( uint8, MT_I64 ) : ci.a = fp : ci.callee = cast( uint32, factIdx + 1 )
+        ci.first = m.argPool.Count \ 2 : ci.count = 1
+        m.argPool.Push( cast( uint32, MV_TEMP ) ) : m.argPool.Push( five.id )
+        Ret_( f, 0, Emit_( f, 0, ci ) )
+        r += Judge_( m, names, "call.ind fact( 5 )", m.functions.Count - 1, none_, "120", bad )
+    end scope
+
+    '' --- select case as const: 3 -> the second case
+    scope
+        dim as MirFunction ptr f = Fn_( m, names, "sw", MT_I32, MT_I32 )
+        dim as int32 c1 = Blk_( f ), c2 = Blk_( f ), dflt = Blk_( f )
+        f->blocks[0].term = cast( uint8, MTERM_SWITCH ) : f->blocks[0].cond = P_( 0, MT_I32 )
+        f->blocks[0].target2 = dflt
+        f->blocks[0].switchVals.Push( 1 ) : f->blocks[0].indirectTargets.Push( cast( uint32, c1 ) )
+        f->blocks[0].switchVals.Push( 3 ) : f->blocks[0].indirectTargets.Push( cast( uint32, c2 ) )
+        Ret_( f, c1, K_( f, c1, MT_I32, 10 ) )
+        Ret_( f, c2, K_( f, c2, MT_I32, 30 ) )
+        Ret_( f, dflt, K_( f, dflt, MT_I32, -1 ) )
+        r += Judge_( m, names, "switch 3", m.functions.Count - 1, A1_( IntVal( 3, MT_I32 ) ), "30", bad )
+        r += Judge_( m, names, "switch 7 (default)", m.functions.Count - 1, A1_( IntVal( 7, MT_I32 ) ), "-1", bad )
+    end scope
+
+    '' --- traps: what the program itself would fail on
+    r += Judge_( m, names, "i32 1 sdiv 0", BinFix_( m, names, M_SDIV, MT_I32, MT_I32, 1, 0 ), none_, "trap: division by zero", bad )
+    r += Judge_( m, names, "i32 -2147483648 sdiv -1", BinFix_( m, names, M_SDIV, MT_I32, MT_I32, -2147483648ll, -1 ), none_, "trap: overflow in a division", bad )
+    scope
+        '' ...with its chain: the division is one call down.
+        dim as MirFunction ptr g = Fn_( m, names, "divz", MT_I32, MT_I32 )
+        dim as int32 gi = m.functions.Count - 1
+        Ret_( g, 0, Op2_( g, 0, M_SDIV, MT_I32, K_( g, 0, MT_I32, 10 ), P_( 0, MT_I32 ) ) )
+        dim as MirFunction ptr f = Fn_( m, names, "calldivz", MT_I32 )
+        Ret_( f, 0, Call_( m, f, 0, gi, MT_I32, V_( MV_CONST_INT, 0, MT_I32 ) ) )
+        r += Judge_( m, names, "division by zero one call down", m.functions.Count - 1, none_, "trap: division by zero [depth 2]", bad )
+    end scope
+
+    '' --- refusals: each stops for its own reason
+    r += Judge_( m, names, "sin at compile time", UnFix_( m, names, M_SIN, MT_F64, MT_F64, 0, 1, true ), none_, "refused: 'sin', which is not computed while compiling", bad )
+    scope
+        dim as MirFunction ptr d = m.AddFunction( names.GetString( "nobody" ), MT_I32 )
+        d->isDefinition = false
+        dim as int32 di = m.functions.Count - 1
+        dim as MirFunction ptr f = Fn_( m, names, "callsnobody", MT_I32 )
+        dim as MirValue none_v
+        Ret_( f, 0, Call_( m, f, 0, di, MT_I32, none_v, 0 ) )
+        r += Judge_( m, names, "a call to a declaration", m.functions.Count - 1, none_, "refused: a call to 'nobody', whose body is not available here", bad )
+    end scope
+    scope
+        dim as int32 g = m.AddVarGlobal( names.GetString( "shared_g" ), MT_I32, 0, 4 )
+        dim as MirFunction ptr f = Fn_( m, names, "readsglobal", MT_I32 )
+        Ret_( f, 0, Op1_( f, 0, M_LOAD, MT_I32, V_( MV_GLOBAL, cast( uint32, g ), MT_PTR ) ) )
+        r += Judge_( m, names, "a shared variable read", m.functions.Count - 1, none_, "refused: the variable 'shared_g', which is not a constant", bad )
+    end scope
+    scope
+        dim as MirFunction ptr f = Fn_( m, names, "forever", MT_I32 )
+        Br_( f, 0, 0 )
+        r += Judge_( m, names, "an endless loop", m.functions.Count - 1, none_, "limit: more than 100000 steps", bad )
+    end scope
+    scope
+        '' A procedure returns the address of its own local; the caller reads through it.
+        dim as MirFunction ptr g = Fn_( m, names, "dangling", MT_PTR )
+        dim as int32 gi = m.functions.Count - 1
+        dim as int32 sl = Local_( g, MT_I32 )
+        Store_( g, 0, L_( sl ), K_( g, 0, MT_I32, 7 ) )
+        Ret_( g, 0, L_( sl ) )
+        dim as MirFunction ptr f = Fn_( m, names, "usesdangling", MT_I32 )
+        dim as MirValue none_v
+        dim as MirValue p = Call_( m, f, 0, gi, MT_PTR, none_v, 0 )
+        Ret_( f, 0, Op1_( f, 0, M_LOAD, MT_I32, p ) )
+        r += Judge_( m, names, "a local used after its procedure returned", m.functions.Count - 1, none_, "refused: a local variable used after its procedure returned", bad )
+    end scope
+    scope
+        '' An i32 read four bytes into a four-byte local.
+        dim as MirFunction ptr f = Fn_( m, names, "outofbounds", MT_I32 )
+        dim as int32 sl = Local_( f, MT_I32 )
+        dim as MirInst fa
+        fa.op = cast( uint16, M_FIELD_ADDR ) : fa.ty = cast( uint8, MT_PTR ) : fa.a = L_( sl ) : fa.imm = 4
+        dim as MirValue p = Emit_( f, 0, fa )
+        Ret_( f, 0, Op1_( f, 0, M_LOAD, MT_I32, p ) )
+        r += Judge_( m, names, "a read past a variable's end", m.functions.Count - 1, none_, "refused: an access outside the variable it points into", bad )
+    end scope
+    scope
+        '' An address stored into an eight-byte local and read back as an integer.
+        dim as MirFunction ptr f = Fn_( m, names, "ptrasint", MT_I64 )
+        dim as int32 a = Local_( f, MT_I32 ), sl = Local_( f, MT_I64 )
+        Store_( f, 0, L_( sl ), L_( a ) )
+        Ret_( f, 0, Op1_( f, 0, M_LOAD, MT_I64, L_( sl ) ) )
+        r += Judge_( m, names, "an address read as a number", m.functions.Count - 1, none_, "refused: an address read as a number", bad )
+    end scope
+    scope
+        '' ...and the same address stored and read back AS an address is fine.
+        dim as MirFunction ptr f = Fn_( m, names, "ptrroundtrip", MT_I32 )
+        dim as int32 a = Local_( f, MT_I32 ), sl = Local_( f, MT_PTR )
+        Store_( f, 0, L_( a ), K_( f, 0, MT_I32, 42 ) )
+        Store_( f, 0, L_( sl ), L_( a ) )
+        dim as MirValue p = Op1_( f, 0, M_LOAD, MT_PTR, L_( sl ) )
+        Ret_( f, 0, Op1_( f, 0, M_LOAD, MT_I32, p ) )
+        r += Judge_( m, names, "an address stored and loaded", m.functions.Count - 1, none_, "42", bad )
+    end scope
+
+    if bad = 0 then
+        r += "ctfe-selftest: all as expected" & chr( 10 )
+    else
+        r += "ctfe-selftest: " & str( bad ) & " WRONG" & chr( 10 )
+    end if
+    return r
+end function
+
+end namespace

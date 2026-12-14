@@ -73,13 +73,13 @@ end namespace
 
 dim shared as P e1 = mkp( 3 )
 static as P e2 = mkp( 3 )
-var shared e3 = f( )
+var shared e3 = f( )                        '' H5: computed while compiling, not fbc's 11
 namespace ns2
     dim as P e4 = mkp( 3 )
 end namespace
 dim shared as string gstr
 sub refused( )
-    static as long e5 = f( )
+    static as long e5 = f( )                '' H5: computed while compiling, not fbc's 11
     static as long e6 = f
     static as P e7 = gm.mk( )
     static as P e8 = gp
@@ -92,15 +92,15 @@ sub refused( )
     static as TD e15 = makd( )
     static as long e16(0 to 1) = { f( ), 2 }
     static as long e17 = ns.nv
-    static as double e18 = f( ) * 1.5
+    static as double e18 = f( ) * 1.5       '' H5: computed while compiling, not fbc's 11
     static as long e19 = -gx
     static as long e20 = iif( gx, 1, 2 )
     static as long e21 = iif( 1, gx, 2 )
-    static as long e22 = iif( 0, 2, f( ) )
+    static as long e22 = iif( 0, 2, f( ) )  '' H5: computed while compiling, not fbc's 11
     static as long e23 = iif( KK, gx, f( ) )
     static as long e24 = cast( long, gx )
     static as long e25 = cint( gx )
-    static as double e26 = cdbl( f( ) )
+    static as double e26 = cdbl( f( ) )     '' H5: computed while compiling, not fbc's 11
     static as zstring * 8 e27 = str( gx )
     static as zstring * 8 e28 = chr( gx )
     static as zstring * 8 e29 = left( "abc", gx )

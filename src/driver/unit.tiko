@@ -37,6 +37,7 @@
 #include once "types/itable.ti"
 #include once "driver/scan.ti"
 #include once "mir/rtl.ti"
+#include once "ctfe/ctfephase.ti"
 
 namespace Tko.Driver
 
@@ -90,6 +91,10 @@ function RunFrontEnd _
     Tko.CheckAbstractInstances( ast, syms, ctx.types, info, vts, ctx.names, ctx.diags )
     Tko.CheckOverridePromise( ast, vts, ctx.names, ctx.diags )
     Tko.CheckOverrideCompatible( ast, vts, ctx.names, ctx.diags )
+    '' COMPILE-TIME FUNCTION EXECUTION (H5, ctfe/ctfephase.tiko): a constant computed by a call of the
+    '' program's own procedures. It lowers, so it needs the layouts and vtables, and it runs before
+    '' any lowering reads a constant; not over a front end that has already failed.
+    if ctx.diags.ErrorCount( ) = 0 then Tko.Ctfe.RunPhase( fu, @udts, @vts )
     ctx.timing.Add( Tko.PH_SEMA, tPh )
     return true
 end function

@@ -212,4 +212,23 @@ function Fold128Binary( byval op as Tko.TokenKind, byref l as ConstVal, byref r 
     return None128_( )
 end function
 
+function CtfeHasInt( byval info as Tko.SemanticInfo ptr, byval id as Tko.NodeId ) as boolean
+    if info = nullptr then return false
+    if info->ctfeNode.Count = 0 then return false
+    dim as int32 k = info->CtfeIndex( id )
+    if k < 0 then return false
+    return (info->ctfeKind[k] = 1)
+end function
+
+function CtfeConstOf( byval info as Tko.SemanticInfo ptr, byval id as Tko.NodeId ) as ConstVal
+    dim as ConstVal v
+    dim as int32 k = info->CtfeIndex( id )
+    v.known = true
+    v.uns = (info->ctfeUns[k] <> 0)
+    v.bits = info->ctfeBits[k]
+    v.value = info->ctfeLo[k]
+    v.hi = info->ctfeHi[k]
+    return v
+end function
+
 end namespace

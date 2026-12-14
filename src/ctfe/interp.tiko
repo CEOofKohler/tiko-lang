@@ -1,0 +1,452 @@
+'' interp.tiko -- the interpreter's loop: frames, calls, terminators.
+''
+'' ITERATIVE, NOT RECURSIVE. A call pushes a frame onto Interp.frames and the loop carries on
+'' with it; a return pops it and hands the value to the caller's temp. So a deep recursion in
+'' the program being evaluated costs heap, not the compiler's own stack, and the depth limit
+'' is a number this file chooses rather than wherever the host's stack happens to end.
+''
+'' A FAILURE KEEPS ITS CHAIN: every frame still on the stack, innermost first, with the line
+'' it was on. That is what lets a diagnostic say "division by zero in Sq (line 2), called from
+'' line 4" instead of only naming the constant.
+
+#import "std/containers"
+#include once "ctfe/interp.ti"
+
+namespace Tko.Ctfe
+
+using Tko.Mir
+
+private function SymName_( byref it as Interp, byval sid as uint32, byval fallback as Tko.InternId ) as string
+    if (it.syms <> nullptr) andalso (sid <> 0) then
+        dim as Tko.Symbol ptr s = it.syms->SymbolAt( cast( Tko.SymbolId, sid ) )
+        if s <> nullptr then return it.names->Spelling( s->name )
+    end if
+    return it.names->Spelling( fallback )
+end function
+
+private function FnName_( byref it as Interp, byval fidx as int32 ) as string
+    if (fidx < 0) orelse (fidx >= it.m->functions.Count) then return "?"
+    return SymName_( it, it.m->functions[fidx]->procSym, it.m->functions[fidx]->name )
+end function
+
+private function Fail_( byref it as Interp, byval kind as CtfeFail, byref text as string ) as boolean
+    it.failKind = kind
+    it.failText = text
+    it.chain.Clear( )
+    for i as int32 = it.frames.Count - 1 to 0 step -1
+        dim as CtfeWhere w
+        w.fidx = it.frames[i].fidx
+        w.line_ = it.frames[i].line_
+        it.chain.Push( w )
+    next
+    return false
+end function
+
+'' A CALL: a new frame with its own local slots, each a fresh block of memory.
+private function Enter_ _
+    ( byref it as Interp, byval fidx as int32, byref args as containers.Array( of CtfeVal ), _
+      byval retTemp as uint32 ) as boolean
+
+    if (fidx < 0) orelse (fidx >= it.m->functions.Count) then
+        return Fail_( it, CF_REFUSED, "a call to a procedure that does not exist" )
+    end if
+    dim as MirFunction ptr f = it.m->functions[fidx]
+    '' A CALL LOWERED BEFORE ITS CALLEE names a declaration; the definition came later under the
+    '' same name (MirFunction.nextSameName).
+    if f->isDefinition = false then
+        dim as int32 k = it.m->FirstFunctionNamed( f->name )
+        while k >= 0
+            if it.m->functions[k]->isDefinition then fidx = k : f = it.m->functions[k] : exit while
+            k = it.m->functions[k]->nextSameName - 1
+        wend
+    end if
+    if (f->isDefinition = false) orelse (f->blocks.Count = 0) then
+        return Fail_( it, CF_REFUSED, "a call to '" & FnName_( it, fidx ) & "', whose body is not available here" )
+    end if
+    if f->isVariadic then
+        return Fail_( it, CF_REFUSED, "a call to '" & FnName_( it, fidx ) & "', which takes '...'" )
+    end if
+    if args.Count <> f->paramTys.Count then
+        return Fail_( it, CF_REFUSED, "a call to '" & FnName_( it, fidx ) & "' with " & str( args.Count ) & _
+                      " arguments, where it takes " & str( f->paramTys.Count ) )
+    end if
+    if it.frames.Count >= it.depthLimit then
+        return Fail_( it, CF_LIMIT, "calls nested more than " & str( it.depthLimit ) & " deep" )
+    end if
+
+    dim as int32 first = it.blocks.Count + 1
+    dim as containers.Array( of uint32 ) slots
+    for i as int32 = 0 to f->locals.Count - 1
+        dim as int32 sz = f->locals[i].size
+        if sz <= 0 then sz = TypeBytes( cast( MirType, f->locals[i].ty ) )
+        dim as string why
+        dim as uint32 b = NewBlock( it, sz, why )
+        if b = 0 then return Fail_( it, CF_LIMIT, why )
+        slots.Push( b )
+    next
+
+    dim as CtfeFrame ptr nf = @it.frames.Emplace( )
+    nf->fidx = fidx
+    nf->blk = 0
+    nf->ip = 0
+    nf->line_ = f->dbgLine
+    nf->retTemp = retTemp
+    nf->firstBlock = first
+    nf->temps.Reserve( f->nextTemp + 1 )
+    nf->temps.SetCount( f->nextTemp + 1 )
+    nf->args = args
+    nf->locals = slots
+    return true
+end function
+
+'' A RETURN: the call's local slots die with it, so an address of one kept past here is
+'' refused when it is used rather than read as whatever the slot held.
+private sub Leave_( byref it as Interp )
+    dim as int32 top = it.frames.Count - 1
+    for i as int32 = 0 to it.frames[top].locals.Count - 1
+        dim as int32 bi = cast( int32, it.frames[top].locals[i] ) - 1
+        it.memUsed -= len( it.blocks[bi].bytes )
+        it.blocks[bi].alive = false
+        it.blocks[bi].bytes = ""
+        it.blocks[bi].tags = ""
+    next
+    it.frames.Pop( )
+end sub
+
+'' AN OPERAND'S VALUE. 't' types an inline constant, which carries no type of its own when it
+'' comes from the call-argument pool.
+private function Get_ _
+    ( byref it as Interp, byval fr as CtfeFrame ptr, byref v as MirValue, byref r as CtfeVal ) as boolean
+
+    select case v.kind
+    case MV_TEMP
+        if cast( int32, v.id ) >= fr->temps.Count then return Fail_( it, CF_REFUSED, "a temporary out of range" )
+        r = fr->temps[cast( int32, v.id )]
+        if r.kind = CK_NONE then return Fail_( it, CF_REFUSED, "a temporary read before anything set it" )
+        return true
+    case MV_CONST_INT
+        dim as int64 iv = cast( int64, cast( int32, v.id ) )
+        dim as MirType t = cast( MirType, v.ty )
+        if t = MT_PTR then
+            r = PtrNull( ) : r.lo = cast( uint64, iv )
+        elseif IsFltTy( t ) then
+            r = FltVal( cdbl( iv ), t )
+        else
+            if TypeBits( t ) = 0 then t = MT_I64
+            r = IntVal( iv, t )
+        end if
+        return true
+    case MV_LOCAL
+        if cast( int32, v.id ) >= fr->locals.Count then return Fail_( it, CF_REFUSED, "a local slot out of range" )
+        r = PtrNull( )
+        r.hi = fr->locals[cast( int32, v.id )]
+        return true
+    case MV_PARAM
+        if cast( int32, v.id ) >= fr->args.Count then return Fail_( it, CF_REFUSED, "a parameter out of range" )
+        r = fr->args[cast( int32, v.id )]
+        return true
+    case MV_UNDEF
+        dim as MirType t = cast( MirType, v.ty )
+        if IsFltTy( t ) then
+            r = FltVal( 0, t )
+        elseif t = MT_PTR then
+            r = PtrNull( )
+        else
+            r = IntVal( 0, iif( TypeBits( t ) = 0, MT_I64, t ) )
+        end if
+        return true
+    case MV_GLOBAL
+        '' A NARROW STRING LITERAL is a constant: its bytes, NUL-terminated, as a read-only block.
+        dim as int32 gi = cast( int32, v.id )
+        if gi < it.m->globals.Count then
+            if it.m->globals[gi].isString andalso (it.m->globals[gi].isWide = false) then
+                while it.litBlocks.Count <= gi
+                    it.litBlocks.Push( 0 )
+                wend
+                if it.litBlocks[gi] = 0 then
+                    dim as string why
+                    dim as uint32 b = NewBlock( it, len( it.m->globals[gi].bytes ) + 1, why )
+                    if b = 0 then return Fail_( it, CF_LIMIT, why )
+                    dim as string lit = it.m->globals[gi].bytes
+                    mid( it.blocks[b - 1].bytes, 1 ) = lit
+                    it.blocks[b - 1].readOnly = true
+                    it.litBlocks[gi] = b
+                end if
+                r = PtrNull( )
+                r.hi = it.litBlocks[gi]
+                return true
+            end if
+        end if
+        dim as string gn = "?"
+        if cast( int32, v.id ) < it.m->globals.Count then gn = SymName_( it, it.m->globals[cast( int32, v.id )].sym, it.m->globals[cast( int32, v.id )].name )
+        return Fail_( it, CF_REFUSED, "the variable '" & gn & "', which is not a constant" )
+    case MV_BLOCKADDR
+        return Fail_( it, CF_REFUSED, "ON ERROR" )
+    end select
+    return Fail_( it, CF_REFUSED, "an operand with no value" )
+end function
+
+'' A CALL'S ARGUMENTS, from the module's pool, typed by the callee's parameters.
+private function Args_ _
+    ( byref it as Interp, byval fr as CtfeFrame ptr, byref ins as MirInst, byval cf as MirFunction ptr, _
+      byref args as containers.Array( of CtfeVal ) ) as boolean
+    for i as int32 = 0 to ins.count - 1
+        dim as int32 slot = (ins.first + i) * 2
+        if slot + 1 >= it.m->argPool.Count then return Fail_( it, CF_REFUSED, "a call argument out of range" )
+        dim as MirValue av
+        av.kind = cast( uint8, it.m->argPool[slot] )
+        av.id = it.m->argPool[slot + 1]
+        if (cf <> nullptr) andalso (i < cf->paramTys.Count) then av.ty = cf->paramTys[i]
+        dim as CtfeVal x
+        if Get_( it, fr, av, x ) = false then return false
+        args.Push( x )
+    next
+    return true
+end function
+
+private function Set_( byval fr as CtfeFrame ptr, byref ins as MirInst, byref v as CtfeVal ) as boolean
+    if (ins.result > 0) andalso (cast( int32, ins.result ) < fr->temps.Count) then fr->temps[cast( int32, ins.result )] = v
+    return true
+end function
+
+'' ONE INSTRUCTION. A call pushes a frame and returns at once; 'fr' is not used after that,
+'' because the push may move every frame.
+private function Exec_ _
+    ( byref it as Interp, byval fr as CtfeFrame ptr, byref ins as MirInst ) as boolean
+
+    dim as MirOp op = cast( MirOp, ins.op )
+    dim as MirType rt = cast( MirType, ins.ty )
+    dim as CtfeVal a, b, r
+    dim as string why
+    dim as boolean trap
+
+    select case op
+    case M_CONST
+        if IsFltTy( rt ) then
+            r = FltVal( ins.fimm, rt )
+        elseif rt = MT_PTR then
+            r = PtrNull( ) : r.lo = cast( uint64, ins.imm )
+        elseif rt = MT_I128 then
+            r = Int128Val( cast( uint64, ins.imm ), cast( uint64, ins.immHi ), rt )
+        else
+            r = IntVal( ins.imm, rt )
+        end if
+        return Set_( fr, ins, r )
+
+    case M_ALLOCA
+        dim as int32 slot = cast( int32, ins.imm )
+        if (slot < 0) orelse (slot >= fr->locals.Count) then return Fail_( it, CF_REFUSED, "an alloca of a slot that does not exist" )
+        r = PtrNull( ) : r.hi = fr->locals[slot]
+        return Set_( fr, ins, r )
+
+    case M_LOAD
+        if Get_( it, fr, ins.a, a ) = false then return false
+        dim as int32 asz = 0
+        if rt = MT_AGG then
+            asz = cast( int32, ins.imm )
+            if (asz <= 0) andalso (ins.a.kind = cast( uint8, MV_LOCAL )) then
+                dim as MirFunction ptr f = it.m->functions[fr->fidx]
+                if cast( int32, ins.a.id ) < f->locals.Count then asz = f->locals[cast( int32, ins.a.id )].size
+            end if
+        end if
+        if MemLoad( it, a, rt, asz, r, why ) = false then
+            return Fail_( it, iif( left( why, 6 ) = "a null", CF_TRAP, CF_REFUSED ), why )
+        end if
+        return Set_( fr, ins, r )
+
+    case M_STORE
+        if Get_( it, fr, ins.a, a ) = false then return false
+        if Get_( it, fr, ins.b, b ) = false then return false
+        if MemStore( it, a, b, why ) = false then
+            return Fail_( it, iif( left( why, 6 ) = "a null", CF_TRAP, CF_REFUSED ), why )
+        end if
+        return true
+
+    case M_FIELD_ADDR
+        if Get_( it, fr, ins.a, a ) = false then return false
+        if a.kind <> CK_PTR then return Fail_( it, CF_REFUSED, "a field of a value that is not an address" )
+        a.lo += cast( uint64, ins.imm )
+        return Set_( fr, ins, a )
+
+    case M_PTR_ADD
+        if Get_( it, fr, ins.a, a ) = false then return false
+        if Get_( it, fr, ins.b, b ) = false then return false
+        if (a.kind <> CK_PTR) orelse (b.kind <> CK_INT) then return Fail_( it, CF_REFUSED, "address arithmetic on values of the wrong kinds" )
+        a.lo += b.lo
+        return Set_( fr, ins, a )
+
+    case M_ADD, M_SUB, M_MUL, M_SDIV, M_UDIV, M_FDIV, M_SREM, M_UREM, _
+         M_AND, M_OR, M_XOR, M_SHL, M_LSHR, M_ASHR, _
+         M_ICMP_EQ, M_ICMP_NE, M_ICMP_SLT, M_ICMP_SGT, M_ICMP_SLE, M_ICMP_SGE, _
+         M_ICMP_ULT, M_ICMP_UGT, M_ICMP_ULE, M_ICMP_UGE, _
+         M_FCMP_EQ, M_FCMP_NE, M_FCMP_LT, M_FCMP_GT, M_FCMP_LE, M_FCMP_GE, _
+         M_SADD_OVF, M_SSUB_OVF, M_SMUL_OVF
+        if Get_( it, fr, ins.a, a ) = false then return false
+        if Get_( it, fr, ins.b, b ) = false then return false
+        if EvalBinary( op, rt, a, b, r, why, trap ) = false then
+            return Fail_( it, iif( trap, CF_TRAP, CF_REFUSED ), why )
+        end if
+        return Set_( fr, ins, r )
+
+    case M_NEG, M_NOT, M_IABS, M_TRUNC, M_SEXT, M_ZEXT, M_FPTRUNC, M_FPEXT, _
+         M_FPTOSI, M_FPTOUI, M_SITOFP, M_UITOFP, M_NEARBYINT, M_FLOOR, M_SQRT, _
+         M_SIN, M_COS, M_TAN, M_ASIN, M_ACOS, M_ATAN, M_LOG, M_EXP, M_FABS, M_BITCAST
+        if Get_( it, fr, ins.a, a ) = false then return false
+        if EvalUnary( op, rt, a, r, why, trap ) = false then
+            return Fail_( it, iif( trap, CF_TRAP, CF_REFUSED ), why )
+        end if
+        return Set_( fr, ins, r )
+
+    case M_FUNC_ADDR
+        r = PtrNull( ) : r.hi = CTFE_FN_BASE + cast( uint64, ins.callee )
+        return Set_( fr, ins, r )
+
+    case M_CALL, M_CALL_IND
+        dim as int32 fidx = cast( int32, ins.callee )
+        if op = M_CALL_IND then
+            if Get_( it, fr, ins.a, a ) = false then return false
+            if (a.kind <> CK_PTR) orelse (a.hi < CTFE_FN_BASE) orelse (a.lo <> 0) then
+                return Fail_( it, iif( (a.hi = 0) andalso (a.lo = 0), CF_TRAP, CF_REFUSED ), _
+                              iif( (a.hi = 0) andalso (a.lo = 0), "a call through a null procedure pointer", _
+                                   "a call through a value that is not a procedure's address" ) )
+            end if
+            fidx = cast( int32, a.hi - CTFE_FN_BASE )
+        end if
+        if (fidx < 0) orelse (fidx >= it.m->functions.Count) then return Fail_( it, CF_REFUSED, "a call to a procedure that does not exist" )
+        dim as containers.Array( of CtfeVal ) args
+        if Args_( it, fr, ins, it.m->functions[fidx], args ) = false then return false
+        return Enter_( it, fidx, args, ins.result )
+
+    case M_CALL_RTL
+        dim as string rn = "?"
+        if cast( int32, ins.callee ) < it.m->functions.Count then rn = FnName_( it, cast( int32, ins.callee ) )
+        '' LIBC'S MEMORY CALLS are run: a local array or UDT is cleared with memset, and copied with
+        '' memcpy -- both only move bytes the sandbox already checks. Everything else of the
+        '' runtime does I/O, allocates or touches state the program has at run time only.
+        select case lcase( rn )
+        case "tko_errornameslots"
+            if it.slotsBlock = 0 then
+                it.slotsBlock = NewBlock( it, 64, why )
+                if it.slotsBlock = 0 then return Fail_( it, CF_LIMIT, why )
+            end if
+            dim as CtfeVal sp = PtrNull( )
+            sp.hi = it.slotsBlock
+            return Set_( fr, ins, sp )
+        case "memset", "memcpy", "memmove"
+            dim as containers.Array( of CtfeVal ) args
+            if Args_( it, fr, ins, it.m->functions[cast( int32, ins.callee )], args ) = false then return false
+            if args.Count <> 3 then return Fail_( it, CF_REFUSED, "a call to the runtime's '" & rn & "'" )
+            dim as boolean ok
+            if lcase( rn ) = "memset" then
+                ok = MemFill( it, args[0], cast( ubyte, args[1].lo and 255 ), cast( int64, args[2].lo ), why )
+            else
+                ok = MemCopy( it, args[0], args[1], cast( int64, args[2].lo ), why )
+            end if
+            if ok = false then return Fail_( it, iif( left( why, 6 ) = "a null", CF_TRAP, CF_REFUSED ), why )
+            return Set_( fr, ins, args[0] )
+        end select
+        return Fail_( it, CF_REFUSED, "a call to the runtime's '" & rn & "'" )
+
+    case M_VA_START, M_VA_ARG, M_VA_END, M_VA_COPY
+        return Fail_( it, CF_REFUSED, "a variable argument list" )
+    case M_ATOMIC_LOAD, M_ATOMIC_STORE, M_ATOMIC_RMW, M_CMPXCHG, M_FENCE
+        return Fail_( it, CF_REFUSED, "an atomic operation" )
+    end select
+    return Fail_( it, CF_REFUSED, "the instruction '" & OpName( op ) & "'" )
+end function
+
+'' THE BLOCK'S TERMINATOR. A return pops the frame and delivers the value; the last return
+'' ends the evaluation, with 'done' set.
+private function Term_( byref it as Interp, byref result as CtfeVal, byref done as boolean ) as boolean
+    dim as CtfeFrame ptr fr = @it.frames[it.frames.Count - 1]
+    dim as MirFunction ptr f = it.m->functions[fr->fidx]
+    dim as MirBlock ptr bk = @f->blocks[fr->blk]
+    dim as CtfeVal c
+
+    select case cast( MirTermKind, bk->term )
+    case MTERM_RET
+        dim as CtfeVal rv
+        if cast( MirType, f->retTy ) <> MT_VOID then
+            if Get_( it, fr, bk->cond, rv ) = false then return false
+        end if
+        dim as uint32 rtmp = fr->retTemp
+        Leave_( it )
+        if it.frames.Count = 0 then
+            result = rv
+            done = true
+            return true
+        end if
+        dim as CtfeFrame ptr caller = @it.frames[it.frames.Count - 1]
+        if (rtmp > 0) andalso (cast( int32, rtmp ) < caller->temps.Count) then caller->temps[cast( int32, rtmp )] = rv
+        return true
+
+    case MTERM_BR
+        fr->blk = bk->target : fr->ip = 0
+        return true
+
+    case MTERM_CONDBR
+        if Get_( it, fr, bk->cond, c ) = false then return false
+        if c.kind <> CK_INT then return Fail_( it, CF_REFUSED, "a branch on a value that is not an integer" )
+        fr->blk = iif( (c.lo <> 0) orelse (c.hi <> 0), bk->target, bk->target2 ) : fr->ip = 0
+        return true
+
+    case MTERM_SWITCH
+        if Get_( it, fr, bk->cond, c ) = false then return false
+        if c.kind <> CK_INT then return Fail_( it, CF_REFUSED, "a SELECT on a value that is not an integer" )
+        dim as int32 dest = bk->target2
+        for i as int32 = 0 to bk->switchVals.Count - 1
+            dim as CtfeVal k = IntVal( bk->switchVals[i], cast( MirType, c.ty ) )
+            if (k.lo = c.lo) andalso (k.hi = c.hi) then dest = cast( int32, bk->indirectTargets[i] ) : exit for
+        next
+        fr->blk = dest : fr->ip = 0
+        return true
+
+    case MTERM_UNREACHABLE
+        return Fail_( it, CF_REFUSED, "code the compiler marked unreachable" )
+    case MTERM_INDIRECTBR
+        return Fail_( it, CF_REFUSED, "ON ERROR" )
+    end select
+    return Fail_( it, CF_REFUSED, "a block with no terminator" )
+end function
+
+function Interp.Run _
+    ( byval fidx as int32, byref args as containers.Array( of CtfeVal ), _
+      byref result as CtfeVal ) as boolean
+
+    this.failKind = CF_NONE
+    this.failText = ""
+    this.chain.Clear( )
+    this.steps = 0
+    this.blocks.Clear( )
+    this.memUsed = 0
+    this.frames.Clear( )
+    this.litBlocks.Clear( )
+    this.slotsBlock = 0
+    dim as CtfeVal none_
+    result = none_
+
+    if Enter_( this, fidx, args, 0 ) = false then return false
+    do
+        dim as CtfeFrame ptr fr = @this.frames[this.frames.Count - 1]
+        dim as MirFunction ptr f = this.m->functions[fr->fidx]
+        if (fr->blk < 0) orelse (fr->blk >= f->blocks.Count) then
+            return Fail_( this, CF_REFUSED, "a branch to a block that does not exist" )
+        end if
+        this.steps += 1
+        if this.steps > this.stepLimit then
+            return Fail_( this, CF_LIMIT, "more than " & str( this.stepLimit ) & " steps" )
+        end if
+        if fr->ip < f->blocks[fr->blk].insts.Count then
+            dim as MirInst ins = f->blocks[fr->blk].insts[fr->ip]
+            fr->ip += 1
+            if ins.dbgLine > 0 then fr->line_ = ins.dbgLine
+            if Exec_( this, fr, ins ) = false then return false
+        else
+            dim as boolean done = false
+            if Term_( this, result, done ) = false then return false
+            if done then return true
+        end if
+    loop
+end function
+
+end namespace
