@@ -24,6 +24,7 @@
 #include once "driver/modresolve.ti"
 #include once "symbols/modsym.ti"
 #include once "symbols/check.ti"
+#include once "ctfe/ctfephase.ti"
 #include once "support/text.ti"
 
 namespace Tko.Scan
@@ -430,6 +431,77 @@ private sub VariantFields_ _
     wend
 end sub
 
+'' A STRING VALUE AS SOURCE TEXT: quoted, '!"..."' with escapes where it holds a control byte, and
+'' cut at 120 bytes.
+private function QuoteText_( byref t as string ) as string
+    dim as boolean esc = false
+    dim as string o
+    dim as int32 n = len( t )
+    if n > 120 then n = 120
+    for i as int32 = 0 to n - 1
+        dim as uint8 b = t[i]
+        select case b
+        case 34    : o &= iif( esc, "\" & chr( 34 ), chr( 34, 34 ) )
+        case 92    : o &= iif( esc, "\\", "\" )
+        case 10    : o &= "\n" : esc = true
+        case 13    : o &= "\r" : esc = true
+        case 9     : o &= "\t" : esc = true
+        case is < 32
+            o &= "\x" & right( "0" & hex( b ), 2 ) : esc = true
+        case else  : o &= chr( b )
+        end select
+    next
+    if n < len( t ) then o &= "..."
+    if esc then return "!" & chr( 34 ) & o & chr( 34 )
+    return chr( 34 ) & o & chr( 34 )
+end function
+
+'' CONTRACT v8: WHAT A CONSTANT HOLDS, for hover -- an enum member's value, a 'const' folded, or
+'' computed while compiling (H5: the table the CTFE phase filled, keyed by the initialiser).
+'' Only scalars and strings; "" where it is not known.
+private function ValueText_( byref h as Harvest_, byval s as Tko.Symbol ptr ) as string
+    select case cast( Tko.SymbolKind, s->kind )
+    case Tko.SYM_ENUMCONST
+        return str( s->payload )
+    case Tko.SYM_CONSTANT
+    case else
+        return ""
+    end select
+    if (s->flags and Tko.SYMF_BUILTIN) <> 0 then return ""
+    dim as Tko.NodeId item = cast( Tko.NodeId, s->payload )
+    if (item = Tko.NODE_NONE) orelse (cast( int32, item ) > h.ast->Count( )) then return ""
+    if h.ast->Kind( item ) <> Tko.N_VAR_ITEM then return ""
+    dim as Tko.NodeId init = h.ast->StmtOf( item )->b
+    if init = Tko.NODE_NONE then return ""
+    dim as int32 k = h.info->CtfeIndex( init )
+    if k >= 0 then
+        select case h.info->ctfeKind[k]
+        case 1
+            if (h.info->ctfeBits[k] = 128) andalso (h.info->ctfeHi[k] <> iif( h.info->ctfeLo[k] < 0, -1ll, 0ll )) then return ""
+            if h.info->ctfeUns[k] <> 0 then return str( cast( uint64, h.info->ctfeLo[k] ) )
+            return str( h.info->ctfeLo[k] )
+        case 2 : return str( h.info->ctfeFlt[k] )
+        case 4 : return QuoteText_( h.info->ctfeBytes[k] )
+        end select
+        return ""
+    end if
+    dim as Tko.TypeId t = h.ctx->types.Unqualify( s->type_ )
+    if h.ctx->types.Kind( t ) = Tko.TK_BUILTIN then
+        select case h.ctx->types.BuiltinOf( t )
+        case Tko.TY_SINGLE, Tko.TY_DOUBLE
+            dim as float64 d
+            if Tko.Check.ConstFloatOf( *h.ast, init, d, 0, h.syms, s->parent, @h.ctx->names ) then return str( d )
+            return ""
+        end select
+    end if
+    dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf128( *h.ast, init, h.ctx->sources, h.ctx->names, _
+        h.ctx->types.target.pointerBits, h.syms, s->parent, 0, @h.ctx->types, h.info )
+    if cv.known = false then return ""
+    if (cv.bits = 128) andalso (cv.hi <> iif( cv.value < 0, -1ll, 0ll )) then return ""
+    if cv.uns then return str( cast( uint64, cv.value ) )
+    return str( cv.value )
+end function
+
 private sub HarvestSymbol_ _
     ( byref h as Harvest_, byval sid as Tko.SymbolId, byval sc as int32 )
 
@@ -569,6 +641,7 @@ private sub HarvestSymbol_ _
     '' public procedure the program calls look dead.
     if h.r->importing then fl and= not SF_REFTRACKED
     h.r->syms[ri].flags = fl
+    if (kind = SK_CONST) orelse (kind = SK_ENUMVAL) then h.r->syms[ri].valueText = ValueText_( h, s )
     if sk = Tko.SYM_UDT then DerivedTextRec_( h, s, ri )   '' RFC 0019
 
     if dn <> Tko.NODE_NONE then
@@ -904,11 +977,12 @@ private sub Harvest_Unit _
     CountRefs_( h )
 end sub
 
-sub RunUnit _
+function RunUnit _
     ( byref ctx as Tko.CompilerContext, byref ast as Tko.AstArena, _
       byval root as Tko.NodeId, byref syms as Tko.SymbolTable, _
       byref info as Tko.SemanticInfo, byref p as Tko.ParserState, _
-      byref pr as Tko.PpResult, byref macros as Tko.MacroInfoVec )
+      byref pr as Tko.PpResult, byref macros as Tko.MacroInfoVec, _
+      byval unitFile as int32, byref carried as string ) as boolean
 
     '' THE FRONT END, EXACTLY AS THE BUILD RUNS IT (Driver.RunFrontEnd): Resolve, Check, Sem and
     '' the checks after it -- everything but lowering. Until 2026-12-11 the scan stopped after
@@ -923,7 +997,13 @@ sub RunUnit _
     dim as Tko.Interfaces ifs
     dim as Tko.UdtLayouts udts
     dim as Tko.VTables vts
+    '' VALUES COMPUTED WHILE COMPILING THAT RESOLVE READS (H5 stage 4) restart the scan as they
+    '' restart a build: without the restart an editor showed TKO1386 "this unit cannot be compiled
+    '' again" on 'zstring * K' and 'when K > 5', which build clean. The discarded pass harvests
+    '' nothing, and its diagnostics go with its context.
+    Tko.Ctfe.CarryIn( fu, unitFile, true, ctx.options.ctfeCarry )
     Tko.Driver.RunFrontEnd( ctx, fu, ast, syms, info, p, pr, ifs, udts, vts, rst )
+    if Tko.Ctfe.CarryOut( fu, unitFile, ctx.options.ctfeCarry, carried ) then return true
     '' A MODULE THE ROOT IMPORTS leaves its interface, so the root's '#import' binds. Even
     '' with errors in it: an editor scans half-written code, and an interface with a gap
     '' serves the root better than none.
@@ -931,7 +1011,8 @@ sub RunUnit _
         Tko.Modules.PublishInterface( ctx, pr, ast, syms, info )
     end if
     Harvest_Unit( ctx, ast, syms, info, macros, pr )
-end sub
+    return false
+end function
 
 '' DOES THIS SOURCE OPEN WITH '#module'? Past a BOM, blank lines and comments.
 private function OpensAsModule_( byref s as string ) as boolean
@@ -971,8 +1052,15 @@ sub PrepareInputs( byref ctx as Tko.CompilerContext, byref srcInputs as Tko.StrV
                 for i as int32 = 0 to raw.Count - 1
                     t[i] = raw[i]
                 next
-                r->overlayPath.Push( left( ov, eq - 1 ) )
-                r->overlayText.Push( t )
+                '' Once: a restarted scan (H5 stage 4) parses the same options into the same result.
+                dim as boolean have = false
+                for k as int32 = 0 to r->overlayPath.Count - 1
+                    if r->overlayPath[k] = left( ov, eq - 1 ) then have = true : exit for
+                next
+                if have = false then
+                    r->overlayPath.Push( left( ov, eq - 1 ) )
+                    r->overlayText.Push( t )
+                end if
             end if
         end if
     next
@@ -1189,6 +1277,7 @@ function Dump( byref r as ScanResult ) as string
             o &= "  refs=" & s->reads & "r" & s->writes & "w"
         end if
         if s->refFile >= 0 then o &= "  ref=" & s->refFile & ":" & s->refLine
+        if len( s->valueText ) > 0 then o &= "  value=" & s->valueText   '' contract v8
         o &= chr( 10 )
     next
     o &= "diags: " & r.diags.Count & chr( 10 )
