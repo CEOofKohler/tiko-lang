@@ -99,6 +99,9 @@ TKO0809, and the fix is to write the type arguments (`None( of int32 )( )`).
 A variant written qualified is target-typed the same way: `Optional.None`, `outcome.None( )` and
 `ns.Maybe.Just( 5 )` are the bare `None`, `None( )` and `Just( 5 )` of the `Optional` or `Maybe` that
 is wanted. With no target, `m = Maybe.Nothing` is still the tag test.
+Written through the instance, as `Maybe( of int32 ).Nothing` or `Maybe( of int32 ).Just( 5 )`, a
+variant needs no target: the type arguments are on the sum, so `var m = Maybe( of int32 ).Just( 5 )`
+is a `Maybe( of int32 )`.
 
 ## Taking One Apart
 

@@ -1003,6 +1003,27 @@ sub TargetVariantAgain_( byref c as Ctx, byval id as Tko.NodeId )
     if d <> Tko.SYMBOL_NONE then c.info->SetRef( id, d )
 end sub
 
+'' 'Maybe( of int32 ).Nothing', 'Box( of int32 ).Make( )' -- A GENERIC TYPE'S INSTANCE AS A MEMBER'S
+'' BASE, its type arguments recorded against the base (parser/trypost.tiko BaseTypeArgs). The base
+'' is bound to the INSTANCE, so the member is the instance's: a static procedure with code, where
+'' the template's has none (a link error, or TKO0994), and the type's arguments no longer go to the
+'' call after the member as if they were its own.
+sub InstanceBase_( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
+    dim as int32 taFirst, taCount
+    if c.ast->CallTypeArgsOf( id, taFirst, taCount ) = false then exit sub
+    dim as Tko.SymbolId gsid = c.info->RefOf( id )
+    dim as Tko.Symbol ptr gs = c.syms->SymbolAt( gsid )
+    if (gs = nullptr) orelse (gs->kind <> cast( uint8, Tko.SYM_UDT )) then exit sub
+    dim as Tko.StmtPayload targs
+    targs.first = taFirst : targs.count = taCount
+    dim as Tko.TypeId t = c.types->Unqualify( InstantiateGeneric_( c, id, @targs, scope_, gsid ) )
+    if t = Tko.TYPE_NONE then exit sub
+    dim as Tko.ScopeId ds = cast( Tko.ScopeId, c.types->DeclScopeOf( t ) )
+    dim as Tko.SymbolId isid = c.syms->LookupLocalTyped( ds, c.types->NameOf( t ), true )
+    if isid = Tko.SYMBOL_NONE then exit sub
+    c.info->SetRef( id, isid )   '' the SYMBOL, as a type's name is bound: no type, so no receiver
+end sub
+
 '' ...AND AN ASSIGNMENT'S RIGHT SIDE (HIGH-0.2.1 H3c, tier 1): 'x = None', 's.opt = Some( 3 )',
 '' 'a( i ) = None', 'function = None' -- the left side's declared type, which Resolve already knows
 '' for a variable, a parameter, a field or an element (InferArgType_). Only a plain '='. The walk

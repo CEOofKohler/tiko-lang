@@ -215,8 +215,11 @@ private function TypeBodyProcMods_ _
     '' ...AND CONST, which the out-of-line definition need not repeat: without it an instance's
     '' 'declare const function Count( )' was TKO0935 on a const object (fbc: fine). Only when
     '' every declaration of the name is const -- overloads may differ in it.
+    '' ...AND STATIC, the same way: 'function Box( of T ).Make( )' over a 'declare static' one was an
+    '' instance method in every instance, so 'Box( of int32 ).Make( )' was TKO0999 (fbc lets the
+    '' definition leave 'static' off, and an ordinary type's does).
     dim as uint32 mods = 0
-    dim as boolean seen = false, allConst = true
+    dim as boolean seen = false, allConst = true, allStatic = true
     for i as int32 = 0 to tp->count - 1
         dim as Tko.NodeId m = c.ast->ChildAt( tp->first, i )
         if c.ast->Kind( m ) <> Tko.N_PROC then continue for
@@ -225,8 +228,10 @@ private function TypeBodyProcMods_ _
         if seen = false then mods = mp->extra and (Tko.PF_VIRTUAL or Tko.PF_ABSTRACT)
         seen = true
         if (mp->extra and Tko.PF_CONST) = 0 then allConst = false
+        if (mp->extra and Tko.PF_STATIC) = 0 then allStatic = false
     next
     if seen andalso allConst then mods or= Tko.PF_CONST
+    if seen andalso allStatic then mods or= Tko.PF_STATIC
     return mods
 end function
 
