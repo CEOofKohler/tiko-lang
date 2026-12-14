@@ -29,6 +29,7 @@
 #import "std/containers"
 #include once "symbols/resolvectx.ti"
 #include once "symbols/check.ti"
+#include once "symbols/fold128.ti"
 #include once "types/udtlayout.ti"
 #include once "lexer/keywords.ti"
 #include once "symbols/structural.ti"
@@ -151,7 +152,8 @@ private function IntOf_ _
     '' THE LAST RESORT: a constant expression, 'const' names and all.
     BindExpr_( c, n, here )
     dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf( _
-        *c.ast, n, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, here )
+        *c.ast, n, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, here, 0, nullptr, _
+        Tko.Check.CtfeCarried( c.info ) )
     if cv.known = false then return false
     v = cv.value
     return true
@@ -233,6 +235,10 @@ private function CondOf_ _
     ( byref c as Ctx, byval n as Tko.NodeId, byval here as Tko.ScopeId ) as int32
     n = WUnparen_( c, n )
     if n = Tko.NODE_NONE then return WV_UNKNOWN
+    '' A CONDITION COMPUTED WHOLE by a previous pass -- 'when Sq( 2 ) > 3' is one request (H5).
+    if Tko.Check.CtfeHasInt( Tko.Check.CtfeCarried( c.info ), n ) then
+        return iif( Tko.Check.CtfeConstOf( c.info, n ).value <> 0, WV_TRUE, WV_FALSE )
+    end if
     select case c.ast->Kind( n )
     case Tko.N_UNARY
         dim as Tko.UnaryPayload ptr up = c.ast->UnaryOf( n )
@@ -286,6 +292,27 @@ private function CondOf_ _
     return iif( v <> 0, WV_TRUE, WV_FALSE )
 end function
 
+'' A CONDITION THAT MAY READ A VALUE COMPUTED WHILE COMPILING (H5): nodes lo..cond -- the
+'' condition's own, the parser made them in a row -- hold a call, or a name bound to a constant.
+'' Sem judges it (WHEN_LATE); anything else unanswered is TKO1382 here, as before.
+private function MaybeLate_ _
+    ( byref c as Ctx, byval lo as int32, byval cond as Tko.NodeId, byval here as Tko.ScopeId ) as boolean
+    BindExpr_( c, cond, here )
+    for i as int32 = lo to cast( int32, cond )
+        dim as Tko.NodeId n = cast( Tko.NodeId, i )
+        select case c.ast->Kind( n )
+        case Tko.N_CALL
+            return true
+        case Tko.N_IDENT
+            dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( n ) )
+            if s <> nullptr then
+                if s->kind = cast( uint8, Tko.SYM_CONSTANT ) then return true
+            end if
+        end select
+    next
+    return false
+end function
+
 '' Nodes lo..hi, all but keep0..keep1, emptied into childless N_BLOCKs.
 private sub EmptyRange_ _
     ( byref c as Ctx, byval lo as int32, byval hi as int32, byval keep0 as int32, byval keep1 as int32 )
@@ -309,7 +336,7 @@ sub ResolveWhen_( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.Scop
     if c.ast->Kind( id ) <> Tko.N_WHEN then return
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
     if (sp->extra and Tko.WHEN_UNANSWERED) <> 0 then
-        c.diags->Report( Tko.TKO1382, Tko.PointRange( c.ast->Loc( sp->a ) ) )
+        if (sp->extra and Tko.WHEN_LATE) = 0 then c.diags->Report( Tko.TKO1382, Tko.PointRange( c.ast->Loc( sp->a ) ) )
         return
     end if
     dim as int32 first_ = sp->first
@@ -317,6 +344,8 @@ sub ResolveWhen_( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.Scop
     dim as boolean template_ = ((sp->extra and Tko.WHEN_IN_TEMPLATE) <> 0) andalso (c.gparamName.Count = 0)
     dim as Tko.NodeId live = Tko.NODE_NONE
     dim as Tko.NodeId failed = Tko.NODE_NONE
+    dim as int32 condLo = first_, failedLo = 0
+    dim as boolean late = false
     if (template_ = false) andalso (blist <> Tko.NODE_NONE) then
         dim as int32 bcount = ListOf( c, blist )->count
         for i as int32 = 0 to bcount - 1
@@ -331,10 +360,13 @@ sub ResolveWhen_( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.Scop
             end if
             dim as int32 v = CondOf_( c, cond, here )
             if v = WV_UNKNOWN then
-                c.diags->Report( Tko.TKO1382, Tko.PointRange( c.ast->Loc( cond ) ) )
+                late = MaybeLate_( c, condLo, cond, here )
+                if late = false then c.diags->Report( Tko.TKO1382, Tko.PointRange( c.ast->Loc( cond ) ) )
                 failed = cond
+                failedLo = condLo
                 exit for
             end if
+            condLo = cast( int32, br ) + 1
             if v = WV_TRUE then
                 live = br
                 exit for
@@ -342,12 +374,19 @@ sub ResolveWhen_( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.Scop
         next
     end if
     if failed <> Tko.NODE_NONE then
-        EmptyRange_( c, first_, cast( int32, id ) - 1, 0, -1 )
+        '' A LATE condition is kept whole, for Sem; the branches go either way. The next pass of
+        '' the unit has the value and judges the statement afresh.
+        if late then
+            EmptyRange_( c, first_, cast( int32, id ) - 1, failedLo, cast( int32, failed ) )
+        else
+            EmptyRange_( c, first_, cast( int32, id ) - 1, 0, -1 )
+        end if
         sp = StmtOf( c, id )
         sp->a = failed
         sp->b = Tko.NODE_NONE
         sp->first = 0
         sp->extra = Tko.WHEN_UNANSWERED
+        if late then sp->extra or= Tko.WHEN_LATE
         return
     end if
     dim as int32 keep0 = 0, keep1 = -1

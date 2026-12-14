@@ -1,0 +1,9 @@
+'' H5: a module of a build is not compiled again (driver/modbuild.tiko passes restartDepth -1), so
+'' a 'when' over a constant computed while compiling is TKO1386 there, never a branch taken blind.
+'' A root unit is compiled again with the value instead (tests/mir/ctfe-when-run.test).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -i tests/modules/src/ctfewhen/libs tests/modules/src/ctfewhen/app/main.tiko -o tests/modules/ctfewhen.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: wm.tiko(9,10): error TKO1386: 'k' cannot be computed while compiling: it is used where its value is needed before computing runs, and this unit cannot be compiled again
+'' EXPECT-NO-FILE: tests/modules/ctfewhen.exe

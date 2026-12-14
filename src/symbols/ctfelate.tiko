@@ -131,7 +131,36 @@ end function
 '' 24-byte string descriptor or a 0-length string, '#assert' passed unchecked. The same shapes as
 '' a 'const' (ConstInitBad_), so 'sizeof' and the rest still fold or stay silent.
 '' H5-0.2.1 stage 0.
+'' A 'when' WHOSE CONDITION READS A VALUE COMPUTED WHILE COMPILING (resolvewhen.tiko, WHEN_LATE):
+'' the unit is compiled again with the value -- a constant over a call, or the condition itself a
+'' request ('when Sq( 2 ) > 3') -- or, where it cannot be, TKO1386; anything else, or a value
+'' that did not answer it, is TKO1382.
+private sub CheckWhenLate_ ( byref c as Ctx, byval id as NodeId )
+    dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+    if (sp->extra and WHEN_LATE) = 0 then return
+    dim as NodeId e = sp->a
+    dim as int32 calls = 0
+    dim as NodeId bad = ConstInitBad_( c, e, 0, @calls )
+    if (bad = NODE_NONE) andalso (calls > 0) andalso IsIntegerType_( c, c.info->TypeOf_( e ) ) then
+        if c.info->CtfeIndex( e ) < 0 then
+            if c.info->ctfeRerun then
+                c.info->ctfeReq.Push( cast( uint32, e ) )
+                c.info->ctfeLate = true
+            else
+                c.diags->Report( TKO1386, PointRange( c.ast->Loc( e ) ), "when", _
+                                 "this position needs its value before computing runs, and this unit cannot be compiled again" )
+            end if
+            return
+        end if
+    elseif (bad = NODE_NONE) andalso (CtfeLate_( c, e, 0 ) <> NODE_NONE) then
+        ReportCtfeLate_( c, e )
+        return
+    end if
+    c.diags->Report( TKO1382, PointRange( c.ast->Loc( e ) ) )
+end sub
+
 sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+    if k = N_WHEN then CheckWhenLate_( c, id ) : return
     dim as NodeId e = NODE_NONE
     select case k
     case N_ASSERT
