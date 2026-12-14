@@ -441,6 +441,78 @@ about a name that is not declared. Keep the code that needs the setting in the b
 `#print` is the gentle form. `#print the build is starting` reports its text as a note,
 `TKO0315`, and the build goes on.
 
+## Procedures that run while compiling
+
+A constant is not limited to literals and operators. When a `const`, a `dim shared` or `static`
+initialiser, an enum value, the `N` of `zstring * N`, an array bound or an `#assert` calls one of
+the program's own procedures, the compiler **runs that procedure while it compiles** and uses the
+answer:
+
+```tiko
+{{#include ../examples/ch16/computed.tiko}}
+```
+
+```text
+{{#include ../examples/ch16/computed.out}}
+```
+
+`Fact20` is the number itself in the executable; nothing multiplies at run time. `#assert IsPrime(
+Buckets )` checks a choice that a comment could only ask for: set `Buckets` to 32 and the build
+stops with `TKO0604: #assert condition failed`. `Rule` is a string built by a loop in `string( )`
+and two calls, and `tag` and `Large` show a computed value where the compiler needs a size or an
+enum value. A procedure needs no marking to be used this way; the same `Factorial` is called at run
+time as usual.
+
+The headline use is a lookup table. A shared variable of a `type` or a fixed array, initialised by
+a call, is computed whole and written into the executable already filled:
+
+```tiko
+{{#include ../examples/ch16/crctable.tiko}}
+```
+
+```text
+{{#include ../examples/ch16/crctable.out}}
+```
+
+`crc` costs no start-up time and no code that could run twice or too late; `414FA339` is the
+standard check value for that sentence.
+
+A procedure that cannot be run while compiling is refused, with the reason and the calls it was
+in, innermost first:
+
+```tiko
+{{#include ../examples/ch16/notcomputed.tiko}}
+```
+
+```
+notcomputed.tiko(9,22): error TKO1386: 'share' cannot be computed while compiling: division by zero (in 'ratio', line 2; called from 'perslot', line 6)
+     |
+   9 | const Share = PerSlot( 0 )
+     |                      ^
+```
+
+The same error carries every other reason:
+
+- **Limits.** A computation stops after 10,000,000 steps, 1,000 calls deep or 64 MB of memory, so
+  a loop that never ends is an error, not a hung build.
+- **What depends on the machine.** `sin`, `log` and the other transcendental functions, `str` of a
+  float, file and console I/O, shared variables read while computing, and anything else whose
+  answer could differ between the machine that compiles and the one that runs. Integer and float
+  arithmetic, comparisons, conversions, loops, recursion, `string` and `zstring` operations such as
+  `&`, `len`, `mid`, `instr`, `ucase` over ASCII, and `string( )` are all computed.
+- **What a value cannot hold.** A computed value holding an address is refused. A `type` with a
+  destructor is refused before anything runs (`TKO0778`), because a filled-in image registers no
+  destructor; so is a `ustring` constant (`TKO0605`): compute it as a `string` and convert it where
+  it is used.
+
+A procedure from another module can be called this way too, if that module marks it:
+[Chapter 15](ch15-modules-packages.md#a-procedure-for-an-importers-constants) shows `#ctfe`.
+
+```admonish note title="FreeBASIC"
+fbc refuses every one of these lines with its error 11, "Expected constant". tiko computes only
+where fbc refuses, so no program that compiles under fbc changes meaning.
+```
+
 ## Source information and pragmas
 
 The compiler knows where every line came from, and tells you:
@@ -520,6 +592,9 @@ never need to write it; any other is `TKO0317`.
   `TIKO_OS_LINUX`, `TIKO_OS_MACOS`, `__FB_64BIT__` and `__FB_MSVC__`; `-d` defines your own.
 - `defined( )`, `#if typeof`, `#assert` and `#error` check the program while it compiles. `#error`
   reports and the compiler reads on.
+- A constant, a shared or static initialiser, an enum value, a size or an `#assert` may call the
+  program's own procedures: the compiler runs them while compiling, so a lookup table is in the
+  executable already filled. What cannot run then is `TKO1386`, with the reason and the calls.
 - `__FILE__`, `__LINE__`, `__FUNCTION__` and `__DATE_ISO__` describe the source; `#line` renumbers
   it. `#pragma reserve` claims a name.
 

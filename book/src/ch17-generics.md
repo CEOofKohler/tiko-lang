@@ -265,7 +265,10 @@ an integer constant, or those joined by `andalso`, `orelse` and `not`. Anything 
 the program runs is refused (`TKO1382`): `when` is not an `if`. **`static_fail "message"`** is an
 error with your message (`TKO1383`), reported only when the branch holding it is the one chosen,
 with a note naming the instantiation. Outside a generic `when` works over constants —
-`when sizeof( integer ) = 8` — and the dead branch is still never compiled.
+`when sizeof( integer ) = 8` — and the dead branch is still never compiled. A constant computed by
+a call counts (`const Workers = Cores( )`, then `when Workers > 4`), as does a call written in the
+condition itself; [Chapter 16](ch16-namespaces-preprocessor.md#procedures-that-run-while-compiling)
+explains when a call can be computed.
 
 ```admonish tip title="A member body is compiled for every T"
 Every method of a generic type is compiled for each instantiation, called or not. A `when` lets a

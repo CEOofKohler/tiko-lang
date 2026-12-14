@@ -683,6 +683,38 @@ external symbol that code can reach. Make the helper `private` and the instantia
 `TKO0743: 'counted_' is not declared`, because a `private` name does not exist outside the
 module's object.
 
+### A procedure for an importer's constants
+
+A constant may call a procedure, and the compiler runs it while compiling
+([Chapter 16](ch16-namespaces-preprocessor.md#procedures-that-run-while-compiling)). Within one
+file any procedure will do. Across modules the importer has only the module's interface, which
+holds declarations, not bodies, so the module marks the procedures it offers with **`#ctfe`**, alone
+on the line before them:
+
+```tiko
+{{#include ../examples/ch15/units/units.tiko}}
+```
+
+```tiko
+{{#include ../examples/ch15/ctfe.tiko}}
+```
+
+```text
+{{#include ../examples/ch15/ctfe.out}}
+```
+
+`#ctfe` copies `Kib`'s body into the interface, as a generic's is, and the importer computes
+`BlockSize` and the field's size from it. Run-time calls still go to the one `Kib` in the module's
+object. `Mib` is unmarked, so a constant over it is refused, by name:
+
+```
+ctfeunmarked.tiko(3,20): error TKO1386: 'cache' cannot be computed while compiling: it calls 'mib', whose module does not mark it '#ctfe', so its body is not in the module's interface
+```
+
+A marked body is compiled in the importer, so it may use only what the importer can reach: a
+`private` helper is `TKO1388` when the module is built, and `#ctfe` anywhere but before a sub or
+function at module level is `TKO1387`. Editing a marked body rebuilds the modules that import it.
+
 ## Building
 
 `tiko main.tiko` does everything: it finds the imports, builds each module once, and links the
@@ -914,6 +946,8 @@ module cache, so documenting an unchanged project compiles nothing.
   every target. Numbered constructors run first.
 - `#export NAME` shares a macro, used qualified and hygienic. An exported generic is instantiated
   in the importer, so its helpers must be module-private, not `private`.
+- `#ctfe` before a public procedure puts its body in the interface, so an importer's constants can
+  call it; an unmarked one is `TKO1386` there.
 - `--print-graph`, `-v`, `--no-module-cache`, `--clean-module-cache` and `--emit-tki` show and
   control the build; `-c`, `-lib` and `-dll` work on programs that import.
 - `std` is a package in the toolchain, and its modules are ordinary modules.

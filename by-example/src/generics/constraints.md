@@ -38,9 +38,9 @@ The fix is on the type's side: give `Version` the operator the generic uses.
 ```
 
 `Largest` did not change. The same generic serves `int32`, which has `>`
-built in, and `Version`, which now has one of its own. Because a generic's
-demands are not written in its header, state them in a comment above it, as
-this one does.
+built in, and `Version`, which now has one of its own. Nothing in `Largest`'s
+header says it needs `>`; a constraint can, and moves the error to the call:
+see [Saying what T must be](constrained.md).
 
 ### Activities
 

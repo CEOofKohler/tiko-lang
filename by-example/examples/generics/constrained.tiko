@@ -1,0 +1,25 @@
+'' 'as Ordered' says in the header what Largest needs: a type with '<'.
+function Largest( of T as Ordered )( items() as T ) as T
+    var best = items( lbound( items ) )
+    for each x in items
+        if best < x then best = x
+    next
+    return best
+end function
+
+type Version
+    as int32 major, minor
+end type
+
+'' Ordered holds for a type with an operator <.
+operator < ( byref a as Version, byref b as Version ) as boolean
+    if a.major <> b.major then return a.major < b.major
+    return a.minor < b.minor
+end operator
+
+dim releases( 0 to 2 ) as Version = { ( 1, 4 ), ( 2, 0 ), ( 1, 9 ) }
+var newest = Largest( releases() )
+print "newest:"; newest.major; "."; str( newest.minor )
+
+dim names( 0 to 2 ) as ustring = { "kiwi", "apple", "pear" }
+print "last name: "; Largest( names() )
