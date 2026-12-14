@@ -1,0 +1,21 @@
+'' H5 stage 5: '#ctfe' puts a procedure's body in the module's interface, so an importer's
+'' compile-time constants may call it (tests/modules/ctfe-mark*.test).
+#module "cm"
+
+#ctfe
+public function Sq( byval k as int32 ) as int32
+    return k * k
+end function
+
+function Helper( byval k as int32 ) as int32
+    return k + 100
+end function
+
+#ctfe
+public function Uses( byval k as int32 ) as int32
+    return Helper( k ) * 2
+end function
+
+public function Plain( byval k as int32 ) as int32
+    return k * 3
+end function

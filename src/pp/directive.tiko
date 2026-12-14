@@ -506,7 +506,7 @@ function IsDirectiveWord( byval w as string ) as boolean
     case "if", "ifdef", "ifndef", "elseif", "elseifdef", "elseifndef", "else", "endif", _
          "define", "undef", "macro", "endmacro", "include", "error", "print", "assert", _
          "pragma", "lang", "inclib", "libpath", "cmdline", "cinclude", "foreignlib", _
-         "module", "import", "export", "strict"
+         "module", "import", "export", "strict", "ctfe"
         return true
     end select
     return false
@@ -691,11 +691,11 @@ private sub PpDirective( byref e as PpEngine, byref hashTok as Token )
         dim as string msg = PrintLineText_( e, rest )   '' macrobuiltin.tiko: fbc's text, #525
         Report( e, iif( word = "error", TKO0309, TKO0315 ), at, msg )
 
-    case "assert"
+    case "assert", "ctfe"
         '' NOT a preprocessor directive. fbc's '#assert' takes a COMPILE-TIME
         '' expression that can name types and symbols -- the corpus writes
         '' '#assert typeof( b ) = typeof( byte )' -- so it cannot be evaluated here.
-        '' It is passed through for the parser, with its arguments macro-expanded by
+        '' It is passed through for the parser (so is '#ctfe'), with its arguments macro-expanded by
         '' the ordinary main loop.
         EmitTok( e, hashTok )
         EmitTok( e, w )

@@ -1,0 +1,38 @@
+'' ctfemark.tiko -- '#ctfe' (H5 stage 5): the mark on a procedure whose body an importer's
+'' compile-time constants may call. ALONE ON ITS LINE, before a sub or function defined at module
+'' level -- not a member, not a generic, whose bodies travel anyway. The procedure is parsed here
+'' and recorded (AstArena.ctfeProcs); driver/tkiemit.tiko writes its body into the interface.
+'' Anything else is TKO1387.
+
+#import "std/containers"
+#include once "parser/parser.ti"
+
+namespace Tko.Parse
+
+declare function AtEnd( byref p as Tko.ParserState ) as boolean
+
+function CtfeMark( byref p as Tko.ParserState, byref t as Tko.Token ) as Tko.NodeId
+    Advance( p )
+    if (Peek( p ) <> Tko.TK_EOL) andalso (AtEnd( p ) = false) then
+        dim as Tko.NodeId en = ErrorNode( p, Tko.TKO1387 )
+        do while (Peek( p ) <> Tko.TK_EOL) andalso (AtEnd( p ) = false)
+            Advance( p )
+        loop
+        return en
+    end if
+    dim as Tko.NodeId n = Statement( p )
+    dim as boolean ok = (n <> Tko.NODE_NONE) andalso (p.ast->Kind( n ) = Tko.N_PROC)
+    if ok then
+        dim as Tko.StmtPayload ptr pp = p.ast->StmtOf( n )
+        ok = ((p.ast->Flags( n ) and Tko.NF_QUALIFIED) = 0) andalso _
+             ((pp->extra and Tko.PF_GENERIC_PROC) = 0) andalso (pp->b <> Tko.NODE_NONE)
+    end if
+    if ok then
+        p.ast->ctfeProcs.Push( cast( uint32, n ) )
+    else
+        p.diags->Report( Tko.TKO1387, Tko.PointRange( t.loc ) )
+    end if
+    return n
+end function
+
+end namespace

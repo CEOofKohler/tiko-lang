@@ -461,6 +461,32 @@ private sub Declaration_( byref w as TkiWriter_, byval s as int32, byval e as in
     end select
 end sub
 
+'' THE DECLARATION AT TOKEN s IS A '#ctfe' PROCEDURE (AstArena.ctfeProcs), and every name its
+'' body uses reaches an importer: one declared 'private' does not, TKO1388.
+private function CtfeMarked_( byref w as TkiWriter_, byval s as int32 ) as boolean
+    dim as Tko.NodeId n = cast( Tko.NodeId, w.nodeAt[s] )
+    dim as boolean marked = false
+    for k as int32 = 0 to w.ast->ctfeProcs.Count - 1
+        if w.ast->ctfeProcs[k] = cast( uint32, n ) then marked = true : exit for
+    next
+    if marked = false then return false
+    dim as Tko.SourceLoc lo = (*w.toks)[s].loc, hi = (*w.toks)[w.endAt[s] - 1].loc
+    dim as Tko.Symbol ptr ps = w.syms->SymbolAt( w.info->RefOf( n ) )
+    for i as int32 = 1 to w.ast->Count( ) - 1
+        dim as Tko.NodeId u = cast( Tko.NodeId, i )
+        if w.ast->Kind( u ) <> Tko.N_IDENT then continue for
+        dim as Tko.SourceLoc l = w.ast->Loc( u )
+        if (l < lo) orelse (l > hi) then continue for
+        dim as Tko.Symbol ptr us = w.syms->SymbolAt( w.info->RefOf( u ) )
+        if us = nullptr then continue for
+        if (us->flags and Tko.SYMF_PRIVDECL) = 0 then continue for
+        w.ctx->diags.Report( Tko.TKO1388, Tko.PointRange( l ), _
+                             iif( ps <> nullptr, w.ctx->names.Spelling( ps->name ), "?" ), _
+                             w.ctx->names.Spelling( us->name ) )
+    next
+    return true
+end function
+
 '' A GENERIC PROCEDURE OR MEMBER BODY, written whole. It goes at the END of its level: the
 '' module may have written 'sub Box( of T ).Get( )' above 'type Box', which its unit takes
 '' (RFC-0003 §5), and an importer collects the interface in order, so the type must come
@@ -481,8 +507,12 @@ private function GenericBody_( byref w as TkiWriter_, byval s as int32 ) as bool
     case else
         return false
     end select
+    '' ...AND A '#ctfe' PROCEDURE (H5 stage 5), written whole the same way: an importer computes its
+    '' constants with the body, and its lowering defines nothing (lowerproc.tiko WalkTop).
+    if CtfeMarked_( w, s ) then return true
     return HasTypeParams_( w, kw, StmtEnd_( w, s ) )
 end function
+
 
 '' One level's statements, from i to the end of the unit or, in a block, to its 'end' --
 '' where i is left pointing past it.

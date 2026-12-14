@@ -1,0 +1,222 @@
+'' ctfelate.tiko -- WHERE A CONSTANT IS NEEDED BEFORE CTFE HAS RUN: the positions Resolve reads
+'' (an enum member's value, 'string * N', '#assert') over a constant computed while compiling, and
+'' the constant initialisers that become CTFE requests. Moved out of declshape.tiko for the
+'' 1500-line cap (H5 stage 5); included from semdecl.tiko right after it, in the same namespace
+'' and over the same Ctx, so declshape's private helpers (ConstInitBad_ and the rest) serve here.
+
+'' A CONSTANT COMPUTED WHILE COMPILING AND NOT KNOWN YET: its initialiser is a request -- a call
+'' of the program's own procedures, or for a narrow string a builtin fbc does not fold -- or names
+'' such a constant. One whose value a previous pass computed (stage 4, carried into the table) is
+'' known: Resolve read it.
+private function CtfeConstSym_ ( byref c as Ctx, byval s as Symbol ptr, byval depth as int32 ) as boolean
+    if (s = nullptr) orelse (depth > 64) then return false
+    if (s->kind <> cast( uint8, SYM_CONSTANT )) orelse ((s->flags and SYMF_BUILTIN) <> 0) orelse (s->payload = 0) then return false
+    dim as NodeId item = cast( NodeId, s->payload )
+    if c.ast->Kind( item ) <> N_VAR_ITEM then return false
+    dim as NodeId v = c.ast->StmtOf( item )->b
+    if v = NODE_NONE then return false
+    if c.info->CtfeIndex( v ) >= 0 then return false
+    if IsStringyType_( c, c.info->TypeOf_( v ) ) then
+        dim as NodeId bad = ConstStrInitBad_( c, v, 0 )
+        if bad <> NODE_NONE then return CtfeStrConst_( c, v, bad )
+    else
+        dim as int32 calls = 0
+        if (ConstInitBad_( c, v, 0, @calls ) = NODE_NONE) andalso (calls > 0) then return true
+    end if
+    return (CtfeLate_( c, v, depth + 1 ) <> NODE_NONE)
+end function
+
+'' THE POSITIONS RESOLVE READS BEFORE THE CTFE PHASE RUNS -- the N of 'string * N', an enum value,
+'' '#assert', a field's array bound -- have a computed constant's value only from a previous pass
+'' (stage 4): without one the N became 0, the enum member 0, the field a dynamic array, all
+'' silently. The first node naming a constant not known yet, or NODE_NONE.
+'' THE SYMBOL A NAME IN SUCH A POSITION BINDS: a qualified one -- 'mb.K', a module's constant --
+'' binds on its right-hand name.
+private function LateSym_ ( byref c as Ctx, byval e as NodeId ) as Symbol ptr
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( e ) )
+    if c.ast->Kind( e ) <> N_MEMBER then return s
+    if s <> nullptr then
+        if s->kind = cast( uint8, SYM_CONSTANT ) then return s
+    end if
+    dim as NodeId r = c.ast->BinaryOf( e )->rhs
+    dim as Symbol ptr rs = c.syms->SymbolAt( c.info->RefOf( r ) )
+    if rs <> nullptr then return rs
+    '' Unbound: the name looked up in the scope the left side names, as ConstOf128 does.
+    if c.ast->Kind( r ) <> N_IDENT then return s
+    dim as Symbol ptr ls = c.syms->SymbolAt( c.info->RefOf( c.ast->BinaryOf( e )->lhs ) )
+    if ls = nullptr then return s
+    if ls->inner = SCOPE_NONE then return s
+    return c.syms->SymbolAt( c.syms->LookupLocal( ls->inner, c.ast->IdentOf( r )->name ) )
+end function
+
+function CtfeLate_ ( byref c as Ctx, byval e as NodeId, byval depth as int32 ) as NodeId
+    if (e = NODE_NONE) orelse (depth > 4096) then return NODE_NONE
+    select case c.ast->Kind( e )
+    case N_PAREN, N_TUPLE, N_INITIALIZER, N_CALL
+        dim as ListPayload ptr pl = c.ast->ListOf( e )
+        for a as int32 = 0 to pl->count - 1
+            dim as NodeId r = CtfeLate_( c, cast( NodeId, c.ast->ChildSlot( pl->first + a ) ), depth + 1 )
+            if r <> NODE_NONE then return r
+        next
+    case N_BINARY
+        dim as NodeId r = CtfeLate_( c, c.ast->BinaryOf( e )->lhs, depth + 1 )
+        if r <> NODE_NONE then return r
+        return CtfeLate_( c, c.ast->BinaryOf( e )->rhs, depth + 1 )
+    case N_UNARY, N_ADDROF
+        return CtfeLate_( c, c.ast->UnaryOf( e )->operand, depth + 1 )
+    case N_IDENT, N_MEMBER
+        if CtfeConstSym_( c, LateSym_( c, e ), depth ) then return e
+    end select
+    return NODE_NONE
+end function
+
+'' ...and what is done about one: the unit is compiled again with the value (ctfe/ctfecarry.tiko),
+'' or -- where the driver cannot restart it, a module of a build -- refused.
+'' The first call in an expression, for a message's name.
+private function CtfeCallOf_ ( byref c as Ctx, byval e as NodeId, byval depth as int32 ) as NodeId
+    if (e = NODE_NONE) orelse (depth > 4096) then return NODE_NONE
+    select case c.ast->Kind( e )
+    case N_CALL
+        return e
+    case N_PAREN, N_TUPLE
+        dim as ListPayload ptr pl = c.ast->ListOf( e )
+        for a as int32 = 0 to pl->count - 1
+            dim as NodeId r = CtfeCallOf_( c, cast( NodeId, c.ast->ChildSlot( pl->first + a ) ), depth + 1 )
+            if r <> NODE_NONE then return r
+        next
+    case N_BINARY
+        dim as NodeId r = CtfeCallOf_( c, c.ast->BinaryOf( e )->lhs, depth + 1 )
+        if r <> NODE_NONE then return r
+        return CtfeCallOf_( c, c.ast->BinaryOf( e )->rhs, depth + 1 )
+    case N_UNARY
+        return CtfeCallOf_( c, c.ast->UnaryOf( e )->operand, depth + 1 )
+    end select
+    return NODE_NONE
+end function
+
+private function IsIntegerType_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_ENUM then return true
+    if c.types->Kind( t ) <> TK_BUILTIN then return false
+    select case c.types->BuiltinOf( t )
+    case TY_BYTE, TY_UBYTE, TY_SHORT, TY_USHORT, TY_LONG, TY_ULONG, TY_INTEGER, TY_UINTEGER, _
+         TY_LONGINT, TY_ULONGINT, TY_BOOLEAN
+        return true
+    end select
+    return false
+end function
+
+sub ReportCtfeLate_ ( byref c as Ctx, byval e as NodeId )
+    dim as NodeId late = CtfeLate_( c, e, 0 )
+    if late = NODE_NONE then return
+    if c.info->ctfeRerun then c.info->ctfeLate = true : return
+    dim as Symbol ptr s = LateSym_( c, late )
+    c.diags->Report( TKO1386, PointRange( c.ast->Loc( late ) ), c.names->Spelling( s->name ), _
+                     "it is used where its value is needed before computing runs, and this unit cannot be compiled again" )
+end sub
+
+function CtfeStaticInit_ ( byref c as Ctx, byval item as NodeId, byval vt as TypeId ) as boolean
+    if CtfeValueType_( c, vt, 0 ) = false then return false
+    dim as int32 calls = 0
+    if ConstInitBad_( c, c.ast->StmtOf( item )->b, 0, @calls ) <> NODE_NONE then return false
+    if calls = 0 then return false
+    c.info->ctfeReq.Push( cast( uint32, item ) )
+    return true
+end function
+
+'' THREE MORE POSITIONS THAT NEED A CONSTANT: an enum member's value, the N of 'string * N' (and
+'' zstring, wstring, ustring), and '#assert'. Measured 2026-12-13 on fbc-modern, each with
+'' 'Sq( 2 )' over 'function Sq' and with 'g' over 'dim shared g': error 11 in all six. tiko
+'' folded nothing and went on -- the member took 0 (the running value), 'string * N' became a
+'' 24-byte string descriptor or a 0-length string, '#assert' passed unchecked. The same shapes as
+'' a 'const' (ConstInitBad_), so 'sizeof' and the rest still fold or stay silent.
+'' H5-0.2.1 stage 0.
+sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+    dim as NodeId e = NODE_NONE
+    select case k
+    case N_ASSERT
+        e = c.ast->StmtOf( id )->a
+    case N_ENUM_ITEM
+        e = c.ast->StmtOf( id )->b
+    case N_TYPEREF
+        select case cast( TokenKind, c.ast->StmtOf( id )->op )
+        case KW_ZSTRING, KW_WSTRING, KW_USTRING, KW_STRING
+            e = c.ast->StmtOf( id )->c
+        end select
+    end select
+    if e = NODE_NONE then return
+    dim as int32 calls = 0
+    dim as NodeId bad = ConstInitBad_( c, e, 0, @calls )
+    if (bad = NODE_NONE) andalso (calls > 0) andalso IsIntegerType_( c, c.info->TypeOf_( e ) ) then
+        '' A CALL OF THE PROGRAM'S PROCEDURES IN THE POSITION ITSELF -- 'string * F( 3 )', 'e1 =
+        '' F( 4 )', '#assert F( 2 ) = 4', fbc's error 11 -- is a request keyed by the expression
+        '' (stage 4), its value Resolve's on the next pass.
+        if c.info->ctfeRerun then
+            c.info->ctfeReq.Push( cast( uint32, e ) )
+            if c.info->CtfeIndex( e ) < 0 then c.info->ctfeLate = true
+            return
+        end if
+        dim as NodeId tn = CtfeCallOf_( c, e, 0 )
+        dim as string nm = "?"
+        if tn <> NODE_NONE then
+            tn = c.ast->ListOf( tn )->target
+            if c.ast->Kind( tn ) = N_IDENT then nm = c.names->Spelling( c.ast->IdentOf( tn )->name )
+        end if
+        c.diags->Report( TKO1386, PointRange( c.ast->Loc( e ) ), nm, _
+                         "this position needs its value before computing runs, and this unit cannot be compiled again" )
+        return
+    end if
+    if bad = NODE_NONE then ReportCtfeLate_( c, e ) : return
+    if c.ast->Kind( bad ) = N_CALL then bad = c.ast->ListOf( bad )->target
+    c.diags->Report( TKO0605, PointRange( c.ast->Loc( bad ) ) )
+end sub
+
+sub CheckConstStrInit_ ( byref c as Ctx, byval id as NodeId )
+    dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+    dim as int32 spFirst = sp->first, spCount = sp->count
+    for i as int32 = 0 to spCount - 1
+        dim as NodeId item = cast( NodeId, c.ast->ChildSlot( spFirst + i ) )
+        if c.ast->Kind( item ) <> N_VAR_ITEM then continue for
+        dim as NodeId v = c.ast->StmtOf( item )->b
+        if v = NODE_NONE then continue for
+        dim as NodeId bad = NODE_NONE
+        dim as boolean stringy = IsStringyType_( c, c.info->TypeOf_( v ) )
+        if stringy then bad = ConstStrInitBad_( c, v, 0 )
+        '' A CONSTANT MAY CALL THE PROGRAM'S PROCEDURES: computed while compiling (H5 stage 1b). A
+        '' NARROW STRING one may also call a builtin fbc does not fold -- 'ucase( "a" )',
+        '' 'string( 3, "0" )' -- since stage 2 runs the runtime's string calls; nothing in it may
+        '' read a variable. A wide one stays fbc's error 11.
+        dim as int32 calls = 0
+        if (bad <> NODE_NONE) andalso CtfeStrConst_( c, v, bad ) then
+            calls = 1
+            bad = NODE_NONE
+        elseif (bad = NODE_NONE) andalso stringy then
+            bad = ConstInitBad_( c, v, 0 )
+        elseif bad = NODE_NONE then
+            bad = ConstInitBad_( c, v, 0, @calls )
+        end if
+        if (bad = NODE_NONE) andalso (calls > 0) then c.info->ctfeReq.Push( cast( uint32, item ) )
+        if bad = NODE_NONE then continue for
+        dim as Symbol ptr ms = c.syms->SymbolAt( c.info->RefOf( bad ) )
+        if c.ast->Kind( bad ) = N_CALL then
+            ms = CalledSym_( c, bad )
+            bad = c.ast->ListOf( bad )->target
+        end if
+        '' An interpolated string's call (lexer/interp.tiko) has its own message (RFC-0002-interpolation).
+        dim as DiagId cid = TKO0605
+        if (bad <> NODE_NONE) andalso (c.ast->Kind( bad ) = N_IDENT) then
+            if c.names->Spelling( c.ast->IdentOf( bad )->name ) = "__tko_interp_format" then cid = TKO1305
+        end if
+        '' A MODULE'S PROCEDURE NOT MARKED '#ctfe' (H5 stage 5): its body stayed in the module.
+        if (cid = TKO0605) andalso (ms <> nullptr) then
+            if (ms->kind = cast( uint8, SYM_PROC )) andalso ((ms->flags and SYMF_IMPORTED) <> 0) then
+                dim as Symbol ptr cs = c.syms->SymbolAt( CtfeSymOf_( c, item ) )
+                c.diags->Report( TKO1386, PointRange( c.ast->Loc( bad ) ), _
+                                 iif( cs <> nullptr, c.names->Spelling( cs->name ), "?" ), _
+                                 ImportedNote_( c, ms ) )
+                continue for
+            end if
+        end if
+        c.diags->Report( cid, PointRange( c.ast->Loc( bad ) ) )
+    next
+end sub
