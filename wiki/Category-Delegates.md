@@ -111,6 +111,25 @@ print Apply( 4, function( byval v as int32 ) as ustring : return "[" & v & "]" :
 
 The lambda's types win over the other arguments, which then convert: above, the literal `4` alone would have made T `integer`. This is matching, not lambda type inference: the lambda's parameter and result types are written.
 
+A bound method and a delegate-typed argument answer the same way, from the method's declared parameters and result or from the delegate's signature:
+
+```freebasic
+type Scale
+    as int32 k
+    declare function Label( byref x as int32 ) as ustring
+end type
+function Scale.Label( byref x as int32 ) as ustring : return "n" & ( x * k ) : end function
+
+dim as Scale tens : tens.k = 10
+dim as containers.Array( of int32 ) xs = { 1, 2, 3 }
+var labels = containers.MapArray( xs, @tens.Label )     ' T = int32, U = ustring, from Label
+
+dim as delegate function( byref x as int32 ) as int32 twice = function( byref x as int32 ) as int32 : return x * 2 : end function
+var doubled = containers.MapArray( xs, twice )          ' T = int32, U = int32, from the delegate
+```
+
+An overloaded method answers nothing (which overload is meant is not known yet): write the type arguments, `MapArray( of int32, ustring )( xs, @tens.Label )`.
+
 ## In The Standard Library
 
 `std/containers` maps, filters and reduces an `Array` through a delegate:
@@ -169,7 +188,7 @@ A call loads the procedure and the environment and branches once: with no enviro
 
 ## Tests
 
-tiko's own suite: `tests/mir/delegate-run.test` (every conversion, calls, copies, move, the empty tests, bound and virtual methods, inference, the closure's destructor balance), `delegate-std-run.test` (std/containers and std/events), `delegate-mt-run.test` (one delegate copied from eight goroutines under `-mt`), `delegate-exx-run.test` (the empty call) and `tests/diagnostics/delegate-refusals.test`.
+tiko's own suite: `tests/mir/delegate-run.test` (every conversion, calls, copies, move, the empty tests, bound and virtual methods, inference, the closure's destructor balance), `delegate-std-run.test` (std/containers and std/events), `bound-method-generic-run.test` (a bound method into a generic's delegate parameter, written and inferred), `delegate-mt-run.test` (one delegate copied from eight goroutines under `-mt`), `delegate-exx-run.test` (the empty call) and `tests/diagnostics/delegate-refusals.test`.
 
 There is no fbc ground truth: fbc has no delegates. What must not change -- every vendored lambda test -- is the ground truth for the rest.
 
