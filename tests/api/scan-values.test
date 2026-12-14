@@ -1,0 +1,22 @@
+'' CONTRACT v8: a constant's or enum member's value in the scan, for an editor's hover -- folded,
+'' or computed while compiling (H5: an int, a float, a string with an escape), and an unsigned
+'' 64-bit one in full. The 'zstring * K' field is a position the compiler reads before computing
+'' runs: the scan compiles the unit again with the value, as a build does, so it reports nothing
+'' (it said TKO1386 "this unit cannot be compiled again"), and the field's type has the size.
+'' A plain string constant has no value: its literal is in the source.
+'' TEST: cli
+'' ARGS: --dump-scan tests/api/src/scanvalues.tiko
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: const K as int32  @0:11:7  parent=-1  flags=&h200  refs=3r0w  value=16
+'' EXPECT-OUT: const K2 as integer  @0:12:7  parent=-1  flags=&h200  refs=1r0w  value=33
+'' EXPECT-OUT: const F as float64  @0:13:7  parent=-1  flags=&h200  refs=1r0w  value=2.5
+'' EXPECT-OUT: const F2 as float64  @0:14:7  parent=-1  flags=&h200  refs=1r0w  value=1.25
+'' EXPECT-OUT: const S as string  @0:15:7  parent=-1  flags=&h200  refs=1r0w  value="ABC"
+'' EXPECT-OUT: const G as string  @0:16:7  parent=-1  flags=&h200  refs=1r0w  value=!"Hi Bo\n"
+'' EXPECT-OUT: const P as string  @0:17:7  parent=-1  flags=&h200  refs=1r0w
+'' EXPECT-NOT: const P as string  @0:17:7  parent=-1  flags=&h200  refs=1r0w  value
+'' EXPECT-OUT: const U as uint64  @0:18:7  parent=-1  flags=&h200  refs=1r0w  value=18446744073709551615
+'' EXPECT-OUT: enumval Blue as Color  @0:22:5  parent=11  flags=&h210  refs=0r0w  value=11
+'' EXPECT-OUT: field z as zstring * 16
+'' EXPECT-OUT: diags: 0

@@ -31,11 +31,13 @@ A few details matter in practice:
 
 - **A new `Optional` is empty.** `dim later as outcome.Optional( of ustring )`
   holds no value; there is no third, uninitialised state.
-- **`Some` takes its type from its argument.** `outcome.Some( i )` with an
-  `int32` `i` is an `Optional( of int32 )`. A bare literal is an `integer`, so
-  `outcome.Some( 42 )` does not convert to an `Optional( of int32 )`
-  (`TKO0738`); write `outcome.Some( of int32 )( 42 )`. `None` has no argument
-  to infer from, so its type is always written.
+- **`Some` and `None` take their type from where the value goes.** In a
+  `return`, a typed `dim`, an assignment, or an argument to a procedure with
+  one version, `outcome.Some( 42 )` becomes the `Optional( of int32 )` that is
+  wanted, and so does a bare `None` after `using outcome`. Anywhere else
+  `Some` takes its type from its argument — a bare literal is an `integer` —
+  and `None` is written with its type: `outcome.None( of int32 )( )`.
+  [Sum Types](../custom-types/sums.md) shows why: `Optional` is a sum.
 - **`Value( )` on an empty `Optional` is a bug at the call site**, and raises
   runtime error 1, "illegal function call".
   [Error numbers and handlers](handlers.md) shows it being caught. Ask

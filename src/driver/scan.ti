@@ -70,6 +70,9 @@ namespace Tko.Scan
         as int32   writes
         as int32   refFile       '' what an exported macro names: its declaration; -1 if none
         as int32   refLine
+        '' CONTRACT v8: a constant's or enum member's VALUE as source text -- '16', '2.5', '"ABC"'
+        '' -- also one computed while compiling (H5), for an editor's hover. "" = not known.
+        as string  valueText
         '' ---- bookkeeping, never exported ----
         as string  chain        '' the module a record came from; "" for a root's own
         as boolean isPublic     '' a module-level PUBLIC symbol of that module
@@ -146,11 +149,14 @@ namespace Tko.Scan
 
     '' ONE UNIT, after Collect: Resolve, Check, publish a module's interface for what imports
     '' it, and harvest. Called by CompileUnit in place of its build path when ctx.scan is set.
-    declare sub RunUnit _
+    '' True: the pass met a value computed while compiling that Resolve needed and did not have
+    '' (H5 stage 4); 'carried' is the --ctfe-carry text to restart with, and nothing was harvested.
+    declare function RunUnit _
         ( byref ctx as Tko.CompilerContext, byref ast as Tko.AstArena, _
           byval root as Tko.NodeId, byref syms as Tko.SymbolTable, _
           byref info as Tko.SemanticInfo, byref p as Tko.ParserState, _
-          byref pr as Tko.PpResult, byref macros as Tko.MacroInfoVec )
+          byref pr as Tko.PpResult, byref macros as Tko.MacroInfoVec, _
+          byval unitFile as int32, byref carried as string ) as boolean
 
     '' AFTER EVERY UNIT: attach each imported module's public symbols to the root's alias
     '' for it, drop what the root cannot see, and collect the diagnostics.

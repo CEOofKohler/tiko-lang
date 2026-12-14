@@ -26,8 +26,10 @@ The pages in this section take each part in turn:
   another, and copying.
 - [with](with.md): naming a record once and reaching its fields with a dot.
 - [Enums](enums.md): named integer constants.
+- [Sum Types](sums.md): a value that is one of several variants, each with its own fields.
 - [Unions](unions.md): several views of the same bytes.
 - [Constants](constants.md): `const`, with and without a type.
+- [Computed Constants](computed.md): constants, tables and `#assert` worked out by your own functions while compiling.
 - [Partial Types](partial.md): one type written in several blocks.
 
 Methods, constructors and operators on your own types are in

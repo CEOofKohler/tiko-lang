@@ -147,6 +147,12 @@ private function Marshal_( byref r as Tko.Scan.ScanResult ) as TKP_RESULT ptr
             d->refFileIndex = s->refFile
             d->refLine = iif( s->refFile >= 0, s->refLine, 0 )
         next
+        '' v8: the values, beside the records -- appended, so a TKP_SYMBOL keeps its size.
+        res->symValues = callocate( res->symbolCount * sizeof( long ) )
+        for i as int32 = 0 to res->symbolCount - 1
+            res->symValues[i] = -1
+            if len( r.syms[i].valueText ) > 0 then res->symValues[i] = PoolAdd_( pool, r.syms[i].valueText )
+        next
     end if
 
     res->diagCount = r.diags.Count
@@ -306,6 +312,7 @@ sub tikoparser_free alias "TIKOPARSER_FREE" ( byval pResult as TKP_RESULT ptr ) 
     if pResult->diags then deallocate( pResult->diags )
     if pResult->diagEx then deallocate( pResult->diagEx )
     if pResult->refs then deallocate( pResult->refs )
+    if pResult->symValues then deallocate( pResult->symValues )
     if pResult->stringPool then deallocate( pResult->stringPool )
     deallocate( pResult )
 end sub

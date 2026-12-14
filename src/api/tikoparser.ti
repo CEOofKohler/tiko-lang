@@ -33,11 +33,13 @@
 
 #pragma once
 
-const TKP_VERSION = 7        '' 4: TKP_OPTIONS.pkgDir; 5: unsaved overlays, TKP_FLAG_MODULE_ROOT;
+const TKP_VERSION = 8        '' 4: TKP_OPTIONS.pkgDir; 5: unsaved overlays, TKP_FLAG_MODULE_ROOT;
                              '' 6: the whole front end (Sem's diagnostics too), TKP_DIAG_EX,
                              ''    TKP_REF (TKP_FLAG_REFS), TIKOPARSER_FORMAT
                              '' 7: TKP_KIND_SUM, TKP_KIND_VARIANT (a host asking for less gets
                              ''    TYPE and FUNCTION for them, as before)
+                             '' 8: TKP_RESULT.symValues -- a constant's value, computed while
+                             ''    compiling too (H5), for hover
 const TKP_VERSION_MIN = 4    '' a host built against 4 still passes its shorter TKP_OPTIONS
 
 '' Return codes.
@@ -157,6 +159,12 @@ type TKP_RESULT
     diagEx      as TKP_DIAG_EX ptr   '' diagCount of them
     refCount    as long
     refs        as TKP_REF ptr       '' NULL unless TKP_FLAG_REFS
+    '' ---- version 8 ----
+    '' symbolCount of them, beside symbols[]: a TKP_KIND_CONST's or TKP_KIND_ENUMVAL's VALUE as
+    '' source text -- '16', '2.5', '"ABC"', '!"a\n"' -- into stringPool; -1 where it is not known
+    '' (another kind, a UDT or array constant, one an error stopped). A constant computed while
+    '' compiling (H5: 'const K = Sq( 4 )') has its value here. NULL when symbolCount is 0.
+    symValues   as long ptr
 end type
 
 '' TKP_OPTIONS.flags

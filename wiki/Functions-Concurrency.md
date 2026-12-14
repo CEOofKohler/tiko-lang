@@ -6,9 +6,10 @@ The functions to start goroutines, pass values over channels, use threads and lo
 
 - **built-in**: nothing; it is always available.
 - `std/tasks`: `#import "std/tasks"`, then `using tasks` to call it by its bare name.
+- `fbatomic.bi`: `#include "fbatomic.bi"`.
 - `fbthread.bi`: `#include "fbthread.bi"`.
 
-Jump to: [Start a goroutine](#start-a-goroutine) · [Make a channel](#make-a-channel) · [Send and receive values](#send-and-receive-values) · [Close and drain a channel](#close-and-drain-a-channel) · [Hand out one end of a channel](#hand-out-one-end-of-a-channel) · [Wait for a group of goroutines](#wait-for-a-group-of-goroutines) · [Ask goroutines to stop](#ask-goroutines-to-stop) · [Check on the scheduler](#check-on-the-scheduler) · [Start and wait for threads](#start-and-wait-for-threads) · [Lock shared data with a mutex](#lock-shared-data-with-a-mutex) · [Wait for a signal with a condition variable](#wait-for-a-signal-with-a-condition-variable)
+Jump to: [Start a goroutine](#start-a-goroutine) · [Make a channel](#make-a-channel) · [Send and receive values](#send-and-receive-values) · [Close and drain a channel](#close-and-drain-a-channel) · [Hand out one end of a channel](#hand-out-one-end-of-a-channel) · [Wait for a group of goroutines](#wait-for-a-group-of-goroutines) · [Ask goroutines to stop](#ask-goroutines-to-stop) · [Check on the scheduler](#check-on-the-scheduler) · [Start and wait for threads](#start-and-wait-for-threads) · [Lock shared data with a mutex](#lock-shared-data-with-a-mutex) · [Wait for a signal with a condition variable](#wait-for-a-signal-with-a-condition-variable) · [Change a shared value without a lock](#change-a-shared-value-without-a-lock)
 
 ## Start a goroutine
 
@@ -107,6 +108,12 @@ Jump to: [Start a goroutine](#start-a-goroutine) · [Make a channel](#make-a-cha
 | [CondSignal](Condsignal) | Wakes one thread waiting on the condition; the signal is lost if none is waiting. | built-in |
 | [CondBroadcast](Condbroadcast) | Wakes every thread waiting on the condition. | built-in |
 | [CondDestroy](Conddestroy) | Destroys a condition variable once no thread is waiting on it. | built-in |
+
+## Change a shared value without a lock
+
+| Function | What it does | From |
+|---|---|---|
+| [FB.Atomic](Category-Atomics) | Holds one value that threads read and change in indivisible steps, with a memory order. | `fbatomic.bi` |
 
 ## See Also
 
