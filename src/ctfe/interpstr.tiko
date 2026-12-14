@@ -1,0 +1,931 @@
+'' interpstr.tiko -- the runtime's string calls, emulated for compile-time function execution
+'' (H5 stage 2).
+''
+'' THE STRINGS ARE THE PROGRAM'S OWN. A 'string' is the 24-byte descriptor lowering lays out --
+'' characters, length with the temporary bit in its sign, allocated size -- in the sandbox's
+'' memory, and its characters are a heap block of it. Each call below does to those bytes what
+'' tiko-rt's does (lib/rt/src/str/: assign, concatassign, tempdesc, tempres, slice, mid, trim,
+'' ucase, lcase, fill, trimex, instr, compare, tostr, valint, vallng, core), down to who frees
+'' what: a temporary's characters go with it, a pool descriptor goes back to the pool, the one
+'' shared empty string is never freed. So a program that leaks or frees twice at run time does
+'' the same here, and the sandbox refuses the second free instead of corrupting anything.
+''
+'' THE ALLOCATOR'S SIZES TOO: 'size' follows tiko-rt's two laws (core.tiko: x32 granules for a
+'' fresh string, x36 for a reallocated one), so even a program that reads its descriptor sees
+'' the run-time number.
+''
+'' WHAT DEPENDS ON THE HOST IS REFUSED. VALINT and VALLNG end in C's strtoul/strtoull, whose
+'' overflow differs between Windows (32-bit long) and Linux: only a plain decimal in range is
+'' computed. UCASE/LCASE in mode 0 consult the C locale: only ASCII text is computed. VAL of a
+'' float and STR of a float are not emulated; between narrow and wide only ASCII is converted.
+
+#import "std/containers"
+#include once "ctfe/interp.ti"
+
+namespace Tko.Ctfe
+
+using Tko.Mir
+
+const SV_TEMPBIT as uint64 = &h8000000000000000ull
+const SV_MASK as uint64 = &h7FFFFFFFFFFFFFFFull
+
+type SDesc_
+    as CtfeVal dat
+    as int64   ln           '' without the temporary bit
+    as boolean temp
+    as int64   size
+end type
+
+private function Ptr_( byval b as uint32, byval o as int64 ) as CtfeVal
+    dim as CtfeVal r = PtrNull( )
+    r.hi = b : r.lo = cast( uint64, o )
+    return r
+end function
+
+private function Off_( byref p as CtfeVal, byval d as int64 ) as CtfeVal
+    dim as CtfeVal r = p
+    r.lo = cast( uint64, cast( int64, p.lo ) + d )
+    return r
+end function
+
+private function IsNull_( byref p as CtfeVal ) as boolean
+    return (p.hi = 0) andalso (p.lo = 0)
+end function
+
+private function N_( byref v as CtfeVal ) as int64
+    return cast( int64, v.lo )
+end function
+
+'' The block a pointer names, or -1 for a number or a procedure.
+private function BlockOf_( byref it as Interp, byref p as CtfeVal ) as int32
+    if (p.kind <> CK_PTR) orelse (p.hi = 0) orelse (p.hi >= CTFE_FN_BASE) then return -1
+    dim as int32 bi = cast( int32, p.hi ) - 1
+    if bi >= it.blocks.Count then return -1
+    return bi
+end function
+
+private function Rd_( byref it as Interp, byref p as CtfeVal, byref d as SDesc_, byref why as string ) as boolean
+    dim as CtfeVal v, a = p
+    if MemLoad( it, a, MT_PTR, 0, v, why ) = false then return false
+    d.dat = v
+    a = Off_( p, 8 )
+    if MemLoad( it, a, MT_I64, 0, v, why ) = false then return false
+    d.temp = (v.lo and SV_TEMPBIT) <> 0
+    d.ln = cast( int64, v.lo and SV_MASK )
+    a = Off_( p, 16 )
+    if MemLoad( it, a, MT_I64, 0, v, why ) = false then return false
+    d.size = cast( int64, v.lo )
+    return true
+end function
+
+'' 'lnRaw' is the length field as stored, the temporary bit included.
+private function Wr_ _
+    ( byref it as Interp, byref p as CtfeVal, byref dat as CtfeVal, byval lnRaw as uint64, _
+      byval size as int64, byref why as string ) as boolean
+    dim as CtfeVal a = p, v = dat
+    if MemStore( it, a, v, why ) = false then return false
+    a = Off_( p, 8 ) : v = IntVal( cast( int64, lnRaw ), MT_I64 )
+    if MemStore( it, a, v, why ) = false then return false
+    a = Off_( p, 16 ) : v = IntVal( size, MT_I64 )
+    return MemStore( it, a, v, why )
+end function
+
+private function Clear_( byref it as Interp, byref p as CtfeVal, byref why as string ) as boolean
+    dim as CtfeVal z = PtrNull( )
+    return Wr_( it, p, z, 0, 0, why )
+end function
+
+private function NewOwned_( byref it as Interp, byval size as int64, byval owner as uint8, byref r as CtfeVal, byref why as string ) as boolean
+    dim as uint32 b = NewBlock( it, size, why )
+    if b = 0 then return false
+    it.blocks[b - 1].owner = owner
+    r = Ptr_( b, 0 )
+    return true
+end function
+
+private function NullDesc_( byref it as Interp, byref r as CtfeVal, byref why as string ) as boolean
+    if it.nullDesc = 0 then
+        it.nullDesc = NewBlock( it, 24, why )
+        if it.nullDesc = 0 then return false
+    end if
+    r = Ptr_( it.nullDesc, 0 )
+    return true
+end function
+
+'' A STRING'S CHARACTERS FREED: only a block the runtime allocated as characters, from its start.
+private function FreeData_( byref it as Interp, byref dat as CtfeVal, byref why as string ) as boolean
+    if IsNull_( dat ) then return true
+    dim as int32 bi = BlockOf_( it, dat )
+    if (bi < 0) orelse (dat.lo <> 0) orelse (it.blocks[bi].owner <> 2) then
+        why = "memory freed that the runtime did not allocate" : return false
+    end if
+    if it.blocks[bi].alive = false then why = "a string's characters freed twice" : return false
+    FreeBlock( it, bi )
+    return true
+end function
+
+private function IsPool_( byref it as Interp, byref p as CtfeVal ) as boolean
+    dim as int32 bi = BlockOf_( it, p )
+    if (bi < 0) orelse (p.lo <> 0) then return false
+    return (it.blocks[bi].owner = 1) andalso it.blocks[bi].alive
+end function
+
+private function AllocSize_( byval n as int64 ) as int64
+    if n <= 0 then return 0
+    return ((n + 31) \ 32) * 32
+end function
+
+private function ReallocSize_( byval n as int64 ) as int64
+    if n <= 0 then return 0
+    return ((n + 31) \ 32) * 36
+end function
+
+private function Term_( byref it as Interp, byref dat as CtfeVal, byval pos_ as int64, byref why as string ) as boolean
+    dim as CtfeVal a = Off_( dat, pos_ )
+    return MemWrite( it, a, chr( 0 ), why )
+end function
+
+'' fb_hStrAlloc: fresh characters on the x32 law.
+private function HAlloc_( byref it as Interp, byref p as CtfeVal, byval length as int64, byref why as string ) as boolean
+    dim as int64 want = AllocSize_( length )
+    dim as CtfeVal nd
+    if NewOwned_( it, want + 1, 2, nd, why ) = false then return false
+    if Wr_( it, p, nd, cast( uint64, length ), want, why ) = false then return false
+    return Term_( it, nd, length, why )
+end function
+
+'' fb_hStrRealloc, branch for branch: the x36 law, a resize only past the block (or, without
+'' 'keep', below seven eighths of it), the temporary bit kept.
+private function Realloc_( byref it as Interp, byref p as CtfeVal, byval length as int64, byval keep as boolean, byref why as string ) as boolean
+    dim as SDesc_ d
+    if Rd_( it, p, d, why ) = false then return false
+    dim as int64 want = ReallocSize_( length )
+    dim as uint64 tb = iif( d.temp, SV_TEMPBIT, 0ull )
+    if IsNull_( d.dat ) andalso (keep = false) then
+        dim as CtfeVal nd
+        if NewOwned_( it, want + 1, 2, nd, why ) = false then return false
+        if Wr_( it, p, nd, cast( uint64, length ) or tb, want, why ) = false then return false
+        return Term_( it, nd, length, why )
+    end if
+    dim as boolean resize
+    if keep then
+        resize = (length > d.size) orelse IsNull_( d.dat )
+    else
+        resize = (length > d.size) orelse (want < (d.size - (d.size shr 3)))
+    end if
+    dim as CtfeVal dat = d.dat
+    dim as int64 size = d.size
+    if resize then
+        dim as CtfeVal nd
+        if NewOwned_( it, want + 1, 2, nd, why ) = false then return false
+        if keep andalso (IsNull_( d.dat ) = false) then
+            dim as string old
+            dim as int32 bi = BlockOf_( it, d.dat )
+            dim as int64 n = d.size + 1
+            if (bi >= 0) andalso (n > len( it.blocks[bi].bytes ) - cast( int64, d.dat.lo )) then n = len( it.blocks[bi].bytes ) - cast( int64, d.dat.lo )
+            if n > want + 1 then n = want + 1
+            if MemRead( it, d.dat, n, old, why ) = false then return false
+            if MemWrite( it, nd, old, why ) = false then return false
+        end if
+        if FreeData_( it, d.dat, why ) = false then return false
+        dat = nd : size = want
+    end if
+    if Wr_( it, p, dat, cast( uint64, length ) or tb, size, why ) = false then return false
+    return Term_( it, dat, length, why )
+end function
+
+'' fb_hStrAllocTemp: a descriptor from the pool when none is given, marked temporary.
+private function AllocTemp_( byref it as Interp, byref p as CtfeVal, byval length as int64, byref r as CtfeVal, byref why as string ) as boolean
+    r = p
+    if IsNull_( r ) then
+        if NewOwned_( it, 24, 1, r, why ) = false then return false
+    end if
+    if Realloc_( it, r, length, false, why ) = false then return false
+    dim as SDesc_ d
+    if Rd_( it, r, d, why ) = false then return false
+    return Wr_( it, r, d.dat, cast( uint64, d.ln ) or SV_TEMPBIT, d.size, why )
+end function
+
+'' A temporary result holding 'bytes'.
+private function TempOf_( byref it as Interp, byref bytes as string, byref r as CtfeVal, byref why as string ) as boolean
+    dim as CtfeVal none_ = PtrNull( )
+    if AllocTemp_( it, none_, len( bytes ), r, why ) = false then return false
+    if len( bytes ) = 0 then return true
+    dim as SDesc_ d
+    if Rd_( it, r, d, why ) = false then return false
+    return MemWrite( it, d.dat, bytes, why )
+end function
+
+'' fb_hStrDelTemp: a temporary's characters freed, a pool descriptor given back; 0 when the
+'' descriptor was the pool's, -1 when it stays the caller's.
+private function DelTemp_( byref it as Interp, byref p as CtfeVal, byref res as int32, byref why as string ) as boolean
+    res = -1
+    if IsNull_( p ) then return true
+    dim as boolean mine = IsPool_( it, p )
+    dim as SDesc_ d
+    if Rd_( it, p, d, why ) = false then return false
+    if (d.temp = false) andalso (mine = false) then return true
+    if d.temp then
+        if FreeData_( it, d.dat, why ) = false then return false
+        if Clear_( it, p, why ) = false then return false
+    end if
+    if mine = false then return true
+    FreeBlock( it, BlockOf_( it, p ) )
+    res = 0
+    return true
+end function
+
+private function Del_( byref it as Interp, byref p as CtfeVal, byref why as string ) as boolean
+    dim as int32 res
+    return DelTemp_( it, p, res, why )
+end function
+
+'' fb_StrDelete: the characters freed, the descriptor emptied.
+private function StrDelete_( byref it as Interp, byref p as CtfeVal, byref why as string ) as boolean
+    if IsNull_( p ) then return true
+    dim as SDesc_ d
+    if Rd_( it, p, d, why ) = false then return false
+    if FreeData_( it, d.dat, why ) = false then return false
+    return Clear_( it, p, why )
+end function
+
+'' A SOURCE OPERAND (s, size), as FB_STRSETUP_FIX decodes it: -1 a descriptor, the sign bit a
+'' 'string * N', anything else a zstring measured by strlen. 'dyn' is FB_STRSETUP_DYN, where a
+'' positive size is the declared one less the terminator.
+private function Src_ _
+    ( byref it as Interp, byref p as CtfeVal, byval sz as int64, byval dyn as boolean, _
+      byref s as string, byref why as string ) as boolean
+    s = ""
+    if IsNull_( p ) then return true
+    if sz = -1 then
+        dim as SDesc_ d
+        if Rd_( it, p, d, why ) = false then return false
+        if d.ln = 0 then return true
+        return MemRead( it, d.dat, d.ln, s, why )
+    end if
+    if sz < 0 then return MemRead( it, p, sz and cast( int64, SV_MASK ), s, why )
+    if dyn andalso (sz > 0) then return MemRead( it, p, sz - 1, s, why )
+    dim as int64 n
+    if MemUnits( it, p, 1, n, why ) = false then return false
+    return MemRead( it, p, n, s, why )
+end function
+
+'' The characters of a descriptor argument the slicing calls take (fb_LEFT and the rest): "" for
+'' null characters, as each of them tests.
+private function DescText_( byref it as Interp, byref p as CtfeVal, byref s as string, byref why as string ) as boolean
+    s = ""
+    if IsNull_( p ) then return true
+    dim as SDesc_ d
+    if Rd_( it, p, d, why ) = false then return false
+    if IsNull_( d.dat ) orelse (d.ln <= 0) then return true
+    return MemRead( it, d.dat, d.ln, s, why )
+end function
+
+'' fb_StrAssignEx: fb_StrAssign and fb_StrInit ('init': no old value to free).
+private function Assign_( byref it as Interp, byref a as containers.Array( of CtfeVal ), byval init as boolean, byref why as string ) as boolean
+    dim as CtfeVal dst = a[0], src = a[2]
+    dim as int64 dsz = N_( a[1] ), ssz = N_( a[3] ), fill = N_( a[4] )
+    if IsNull_( dst ) then
+        if ssz = -1 then return Del_( it, src, why )
+        return true
+    end if
+    dim as string sb
+    if Src_( it, src, ssz, false, sb, why ) = false then return false
+    dim as int64 slen = len( sb )
+    if dsz = -1 then
+        if slen = 0 then
+            if init then
+                if Clear_( it, dst, why ) = false then return false
+            elseif StrDelete_( it, dst, why ) = false then
+                return false
+            end if
+        else
+            dim as SDesc_ sd
+            if ssz = -1 then
+                if Rd_( it, src, sd, why ) = false then return false
+            end if
+            if (ssz = -1) andalso sd.temp then
+                '' A TEMPORARY'S CHARACTERS ARE MOVED, not copied; its descriptor goes back.
+                if init = false then
+                    if StrDelete_( it, dst, why ) = false then return false
+                end if
+                if Wr_( it, dst, sd.dat, cast( uint64, slen ), sd.size, why ) = false then return false
+                if Clear_( it, src, why ) = false then return false
+                if IsPool_( it, src ) then FreeBlock( it, BlockOf_( it, src ) )
+                return true
+            end if
+            if init then
+                if HAlloc_( it, dst, slen, why ) = false then return false
+            else
+                dim as SDesc_ dd
+                if Rd_( it, dst, dd, why ) = false then return false
+                if dd.ln <> slen then
+                    if Realloc_( it, dst, slen, false, why ) = false then return false
+                end if
+            end if
+            dim as SDesc_ dd
+            if Rd_( it, dst, dd, why ) = false then return false
+            if MemWrite( it, dd.dat, sb & chr( 0 ), why ) = false then return false
+        end if
+    elseif dsz < 0 then
+        '' 'string * N': truncated, then padded with spaces.
+        dim as int64 n = dsz and cast( int64, SV_MASK )
+        if slen > n then slen = n
+        if MemWrite( it, dst, left( sb, cast( int32, slen ) ) & space( cast( int32, n - slen ) ), why ) = false then return false
+    else
+        '' 'zstring * N' (N counting the terminator), or a zstring pointer (0: no bound known).
+        if slen = 0 then
+            if MemWrite( it, dst, chr( 0 ), why ) = false then return false
+        else
+            if dsz = 0 then
+                dsz = slen
+            else
+                dsz -= 1
+                if dsz < slen then slen = dsz
+            end if
+            if MemWrite( it, dst, left( sb, cast( int32, slen ) ) & chr( 0 ), why ) = false then return false
+        end if
+        if fill <> 0 then
+            dim as int64 rem_ = dsz - slen
+            if rem_ > 0 then
+                dim as CtfeVal pos_ = Off_( dst, slen )
+                if MemWrite( it, pos_, string( cast( int32, rem_ ), 0 ), why ) = false then return false
+            end if
+        end if
+    end if
+    if ssz = -1 then return Del_( it, src, why )
+    return true
+end function
+
+private function ConcatAssign_( byref it as Interp, byref a as containers.Array( of CtfeVal ), byref why as string ) as boolean
+    dim as CtfeVal dst = a[0], src = a[2]
+    dim as int64 dsz = N_( a[1] ), ssz = N_( a[3] ), fill = N_( a[4] )
+    if IsNull_( dst ) = false then
+        dim as string sb
+        if Src_( it, src, ssz, false, sb, why ) = false then return false
+        dim as int64 slen = len( sb )
+        if slen > 0 then
+            if dsz = -1 then
+                dim as SDesc_ dd
+                if Rd_( it, dst, dd, why ) = false then return false
+                dim as int64 dl = dd.ln
+                if Realloc_( it, dst, dl + slen, true, why ) = false then return false
+                if Rd_( it, dst, dd, why ) = false then return false
+                dim as CtfeVal pos_ = Off_( dd.dat, dl )
+                if MemWrite( it, pos_, sb & chr( 0 ), why ) = false then return false
+            elseif dsz >= 0 then
+                dim as int64 dl
+                if MemUnits( it, dst, 1, dl, why ) = false then return false
+                if dsz > 0 then
+                    dsz -= 1
+                    if slen > dsz - dl then slen = dsz - dl
+                    if slen < 0 then why = "a zstring longer than its variable" : return false
+                end if
+                dim as CtfeVal pos_ = Off_( dst, dl )
+                if MemWrite( it, pos_, left( sb, cast( int32, slen ) ) & chr( 0 ), why ) = false then return false
+                if (fill <> 0) andalso (dsz > 0) then
+                    dim as int64 rem_ = dsz - (dl + slen)
+                    if rem_ > 0 then
+                        pos_ = Off_( dst, dl + slen )
+                        if MemWrite( it, pos_, string( cast( int32, rem_ ), 0 ), why ) = false then return false
+                    end if
+                end if
+            end if
+            '' A 'string * N' destination is left as it is, as tiko-rt leaves it.
+        end if
+    end if
+    if ssz = -1 then return Del_( it, src, why )
+    return true
+end function
+
+'' fb_StrConcat( dst, s1, size1, s2, size2 ): 'dst' the caller's temporary descriptor.
+private function Concat_( byref it as Interp, byref a as containers.Array( of CtfeVal ), byref r as CtfeVal, byref why as string ) as boolean
+    dim as string b1, b2
+    if Src_( it, a[1], N_( a[2] ), false, b1, why ) = false then return false
+    if Src_( it, a[3], N_( a[4] ), false, b2, why ) = false then return false
+    r = a[0]
+    if len( b1 ) + len( b2 ) = 0 then
+        if StrDelete_( it, a[0], why ) = false then return false
+    else
+        if AllocTemp_( it, a[0], len( b1 ) + len( b2 ), r, why ) = false then return false
+        dim as SDesc_ d
+        if Rd_( it, r, d, why ) = false then return false
+        if MemWrite( it, d.dat, b1 & b2 & chr( 0 ), why ) = false then return false
+    end if
+    if N_( a[2] ) = -1 then
+        if Del_( it, a[1], why ) = false then return false
+    end if
+    if N_( a[4] ) = -1 then return Del_( it, a[3], why )
+    return true
+end function
+
+'' A pool descriptor over characters it does not own (fb_StrAllocTempDesc*): NOT temporary, so
+'' consuming it gives back the descriptor and leaves the characters.
+private function TempDesc_( byref it as Interp, byref p as CtfeVal, byval n as int64, byref r as CtfeVal, byref why as string ) as boolean
+    if NewOwned_( it, 24, 1, r, why ) = false then return false
+    return Wr_( it, r, p, cast( uint64, n ), n, why )
+end function
+
+'' VALINT / VALLNG over plain decimal text only: spaces, a sign, digits, then anything that is
+'' not a digit. 'lim' is the largest magnitude computed; past it, C's strtoul differs by host.
+private function DecVal_( byref s as string, byval lim as uint64, byref v as int64, byref why as string ) as boolean
+    dim as int32 i = 1, n = len( s )
+    while (i <= n) andalso (s[i - 1] = 32)
+        i += 1
+    wend
+    v = 0
+    if i > n then return true
+    dim as int32 c = s[i - 1]
+    if (c = 9) orelse (c = 10) orelse (c = 11) orelse (c = 12) orelse (c = 13) orelse (c = 38) then
+        why = "VAL of text that is not a plain decimal number" : return false
+    end if
+    dim as boolean neg = false
+    if (c = 43) orelse (c = 45) then neg = (c = 45) : i += 1
+    dim as uint64 m = 0
+    while (i <= n) andalso (s[i - 1] >= 48) andalso (s[i - 1] <= 57)
+        m = m * 10 + cast( uint64, s[i - 1] - 48)
+        if m > lim then why = "VAL of a number out of its type's range" : return false
+        i += 1
+    wend
+    v = iif( neg, -cast( int64, m ), cast( int64, m ) )
+    return true
+end function
+
+private function Need_( byref a as containers.Array( of CtfeVal ), byval n as int32, byref rn as string, byref why as string ) as boolean
+    if a.Count >= n then return true
+    why = "a call to the runtime's '" & rn & "' with " & str( a.Count ) & " arguments"
+    return false
+end function
+
+'' ============================================================== WIDE STRINGS
+''
+'' A wstring is units of the target's wchar -- 2 bytes on Windows, 4 elsewhere (Interp.wcharBytes)
+'' -- ended by a zero unit, with no descriptor: a temporary is a heap block the caller frees with
+'' fb_WstrDelete (lib/rt/src/strw/core.tiko, conv.tiko, convfrom_str.tiko, slice.tiko). Narrow
+'' to wide and back go through C's mbstowcs/wcstombs and the locale: only ASCII text is computed.
+
+private function WB_( byref it as Interp ) as int32
+    return iif( it.wcharBytes = 4, 4, 2 )
+end function
+
+private function Unit_( byref raw as string, byval i as int32, byval wb as int32 ) as uint32
+    if wb = 4 then return *cast( uint32 ptr, strptr( raw ) + i * 4 )
+    return *cast( ushort ptr, strptr( raw ) + i * 2 )
+end function
+
+private function UnitBytes_( byval u as uint32, byval wb as int32 ) as string
+    dim as string b = string( wb, 0 )
+    b[0] = u and 255 : b[1] = (u shr 8) and 255
+    if wb = 4 then b[2] = (u shr 16) and 255 : b[3] = (u shr 24) and 255
+    return b
+end function
+
+private function Widen_( byref s as string, byval wb as int32 ) as string
+    dim as string r = ""
+    for i as int32 = 0 to len( s ) - 1
+        r &= UnitBytes_( s[i], wb )
+    next
+    return r
+end function
+
+private function Ascii_( byref s as string, byref why as string ) as boolean
+    for i as int32 = 0 to len( s ) - 1
+        if s[i] >= 128 then why = "text that is not ASCII converted between narrow and wide" : return false
+    next
+    return true
+end function
+
+'' A wstring's units up to its terminator, as raw bytes, and their count.
+private function WRaw_( byref it as Interp, byref p as CtfeVal, byref raw as string, byref n as int64, byref why as string ) as boolean
+    raw = "" : n = 0
+    if IsNull_( p ) then return true
+    if MemUnits( it, p, WB_( it ), n, why ) = false then return false
+    return MemRead( it, p, n * WB_( it ), raw, why )
+end function
+
+'' ...and as narrow ASCII text.
+private function WText_( byref it as Interp, byref p as CtfeVal, byref s as string, byref why as string ) as boolean
+    dim as string raw
+    dim as int64 n
+    s = ""
+    if WRaw_( it, p, raw, n, why ) = false then return false
+    for i as int32 = 0 to cast( int32, n ) - 1
+        dim as uint32 u = Unit_( raw, i, WB_( it ) )
+        if u >= 128 then why = "text that is not ASCII converted between narrow and wide" : return false
+        s &= chr( u )
+    next
+    return true
+end function
+
+private function WHeap_( byref it as Interp, byref raw as string, byref r as CtfeVal, byref why as string ) as boolean
+    if NewOwned_( it, len( raw ) + WB_( it ), 2, r, why ) = false then return false
+    return MemWrite( it, r, raw, why )
+end function
+
+'' fb_wstr_ConvToA over ASCII: wcstombs( dst, src, chars + 1 ), and a result that fills all of it
+'' cut back to 'chars' -- returning chars - 1, as tiko-rt does.
+private function ConvToA_( byref it as Interp, byref dst as CtfeVal, byval chars as int64, byref s as string, byref written as int64, byref why as string ) as boolean
+    if len( s ) <= chars then
+        written = len( s )
+        return MemWrite( it, dst, s & chr( 0 ), why )
+    end if
+    written = chars - 1
+    return MemWrite( it, dst, left( s, cast( int32, chars ) ) & chr( 0 ), why )
+end function
+
+'' fb_wstr_ConvFromA over ASCII: mbstowcs( dst, src, chars + 1 ), cut back the same way.
+private function ConvFromA_( byref it as Interp, byref dst as CtfeVal, byval chars as int64, byref s as string, byref why as string ) as boolean
+    dim as string t = s
+    if len( t ) > chars then t = left( t, cast( int32, chars ) )
+    return MemWrite( it, dst, Widen_( t, WB_( it ) ) & string( WB_( it ), 0 ), why )
+end function
+
+'' fb_WstrAssignToAEx: wide into narrow; 'init' as for fb_StrInit.
+private function AssignToA_( byref it as Interp, byref a as containers.Array( of CtfeVal ), byval init as boolean, byref why as string ) as boolean
+    dim as CtfeVal dst = a[0]
+    dim as int64 dch = N_( a[1] ), fill = N_( a[3] ), written = 0
+    if IsNull_( dst ) then return true
+    dim as string s
+    if WText_( it, a[2], s, why ) = false then return false
+    dim as int64 sc = len( s )
+    if dch = -1 then
+        if sc = 0 then
+            if init then return Clear_( it, dst, why )
+            return StrDelete_( it, dst, why )
+        end if
+        dch = sc * 4
+        if init then
+            if HAlloc_( it, dst, dch, why ) = false then return false
+        else
+            dim as SDesc_ dd
+            if Rd_( it, dst, dd, why ) = false then return false
+            if dd.ln <> dch then
+                if Realloc_( it, dst, dch, false, why ) = false then return false
+            end if
+        end if
+        dim as SDesc_ dd
+        if Rd_( it, dst, dd, why ) = false then return false
+        if ConvToA_( it, dd.dat, dch, s, written, why ) = false then return false
+        return Wr_( it, dst, dd.dat, cast( uint64, written ) or iif( dd.temp, SV_TEMPBIT, 0ull ), dd.size, why )
+    elseif dch < 0 then
+        dch = dch and cast( int64, SV_MASK )
+        if sc > 0 then
+            if ConvToA_( it, dst, dch, s, written, why ) = false then return false
+        end if
+        if dch - written > 0 then
+            dim as CtfeVal pos_ = Off_( dst, written )
+            return MemWrite( it, pos_, space( cast( int32, dch - written ) ), why )
+        end if
+        return true
+    end if
+    if sc = 0 then
+        if (fill <> 0) andalso (dch > 0) then return MemWrite( it, dst, string( cast( int32, dch ), 0 ), why )
+        return MemWrite( it, dst, chr( 0 ), why )
+    end if
+    if dch = 0 then return ConvToA_( it, dst, sc * 4, s, written, why )
+    dch -= 1
+    if ConvToA_( it, dst, dch, s, written, why ) = false then return false
+    if (fill <> 0) andalso (written < dch) then
+        dim as CtfeVal pos_ = Off_( dst, written + 1 )
+        return MemWrite( it, pos_, string( cast( int32, dch - written ), 0 ), why )
+    end if
+    return true
+end function
+
+private function RtlWide_ _
+    ( byref it as Interp, byref rn as string, byref a as containers.Array( of CtfeVal ), _
+      byval rt as MirType, byref r as CtfeVal, byref why as string ) as int32
+    dim as string s, t, raw, raw2
+    dim as int64 n, n2
+    dim as int32 wb = WB_( it )
+    dim as boolean ok = true
+    r = PtrNull( )
+    select case rn
+    case "fb_WstrAlloc"
+        ok = Need_( a, 1, rn, why )
+        if ok andalso (N_( a[0] ) > 0) then ok = NewOwned_( it, (N_( a[0] ) + 1) * wb, 2, r, why )
+    case "fb_WstrDelete"
+        ok = Need_( a, 1, rn, why ) andalso FreeData_( it, a[0], why )
+    case "fb_WstrLen"
+        ok = Need_( a, 1, rn, why ) andalso WRaw_( it, a[0], raw, n, why )
+        r = IntVal( n, rt )
+    case "fb_WstrAsc"
+        ok = Need_( a, 2, rn, why ) andalso WRaw_( it, a[0], raw, n, why )
+        dim as int64 code = 0
+        if ok andalso (N_( a[1] ) >= 1) andalso (N_( a[1] ) <= n) then code = Unit_( raw, cast( int32, N_( a[1] ) ) - 1, wb )
+        r = IntVal( code, rt )
+    case "fb_WstrAssign", "fb_WstrConcatAssign"
+        ok = Need_( a, 3, rn, why )
+        r = a[0]
+        if ok andalso (IsNull_( a[0] ) = false) then
+            ok = WRaw_( it, a[2], raw, n, why )
+            dim as int64 dch = N_( a[1] ), dl = 0
+            if ok andalso (rn = "fb_WstrConcatAssign") then
+                if IsNull_( a[2] ) orelse (n = 0) then return 0
+                ok = WRaw_( it, a[0], raw2, dl, why )
+                if dch <= 0 then return iif( ok, 0, 1 )
+            end if
+            if ok then
+                if dch > 0 then
+                    dch -= 1
+                    if n > dch - dl then n = dch - dl
+                end if
+                if n < 0 then n = 0
+                dim as CtfeVal pos_ = Off_( a[0], dl * wb )
+                ok = MemWrite( it, pos_, left( raw, cast( int32, n * wb ) ) & string( wb, 0 ), why )
+            end if
+        end if
+    case "fb_WstrConcat"
+        ok = Need_( a, 2, rn, why ) andalso WRaw_( it, a[0], raw, n, why ) andalso WRaw_( it, a[1], raw2, n2, why )
+        if ok andalso (n + n2 > 0) then ok = WHeap_( it, raw & raw2, r, why )
+    case "fb_WstrChr"
+        ok = Need_( a, 1, rn, why )
+        if ok andalso (N_( a[0] ) > 0) then
+            ok = Need_( a, cast( int32, N_( a[0] ) ) + 1, rn, why )
+            for k as int32 = 1 to a.Count - 1
+                raw &= UnitBytes_( cast( uint32, a[k].lo and &hFFFFFFFFull ), wb )
+            next
+            ok = ok andalso WHeap_( it, raw, r, why )
+        end if
+    case "fb_WstrCompare"
+        ok = Need_( a, 2, rn, why ) andalso WRaw_( it, a[0], raw, n, why ) andalso WRaw_( it, a[1], raw2, n2, why )
+        dim as int32 c = 0
+        for i as int32 = 0 to cast( int32, iif( n > n2, n, n2 ) )
+            dim as uint32 u1 = 0, u2 = 0
+            if i < n then u1 = Unit_( raw, i, wb )
+            if i < n2 then u2 = Unit_( raw2, i, wb )
+            if u1 <> u2 then c = iif( u1 < u2, -1, 1 ) : exit for
+            if u1 = 0 then exit for
+        next
+        r = IntVal( c, rt )
+    case "fb_WstrAssignFromA"
+        ok = Need_( a, 4, rn, why )
+        r = a[0]
+        dim as int64 ssz = 0
+        if ok then ssz = N_( a[3] )
+        if ok andalso (IsNull_( a[0] ) = false) then
+            ok = Src_( it, a[2], ssz, false, s, why )
+            dim as int64 dch = N_( a[1] )
+            if dch = 0 then dch = len( s ) else dch -= 1
+            '' mbstowcs reads to the first NUL -- which a 'string * N' does not have.
+            if ok andalso (instr( s, chr( 0 ) ) = 0) andalso (ssz < -1) then why = "a 'string * N' converted to a wide string" : ok = false
+            if instr( s, chr( 0 ) ) > 0 then s = left( s, instr( s, chr( 0 ) ) - 1 )
+            ok = ok andalso Ascii_( s, why ) andalso ConvFromA_( it, a[0], dch, s, why )
+        end if
+        if ok andalso (ssz = -1) then ok = Del_( it, a[2], why )
+    case "fb_StrToWstr"
+        ok = Need_( a, 1, rn, why )
+        if ok andalso (IsNull_( a[0] ) = false) then
+            ok = MemUnits( it, a[0], 1, n, why ) andalso MemRead( it, a[0], n, s, why ) andalso Ascii_( s, why )
+            if ok andalso (n > 0) then ok = WHeap_( it, Widen_( s, wb ), r, why )
+        end if
+    case "fb_WstrConcatWA", "fb_WstrConcatAW"
+        '' wide & narrow, narrow & wide: the narrow side through ConvFromA, which stops at a NUL.
+        ok = Need_( a, 3, rn, why )
+        dim as int32 wi = iif( rn = "fb_WstrConcatWA", 0, 2 ), ni = iif( wi = 0, 1, 0 )
+        ok = ok andalso WRaw_( it, a[wi], raw, n, why ) andalso Src_( it, a[ni], N_( a[ni + 1] ), false, s, why )
+        dim as int64 total = n + len( s )
+        if instr( s, chr( 0 ) ) > 0 then s = left( s, instr( s, chr( 0 ) ) - 1 )
+        ok = ok andalso Ascii_( s, why )
+        if ok andalso (total > 0) then
+            if wi = 0 then raw = raw & Widen_( s, wb ) else raw = Widen_( s, wb ) & raw
+            ok = NewOwned_( it, (total + 1) * wb, 2, r, why ) andalso MemWrite( it, r, raw & string( wb, 0 ), why )
+        end if
+        if ok andalso (N_( a[ni + 1] ) = -1) then ok = Del_( it, a[ni], why )
+    case "fb_IntToWstr", "fb_UIntToWstr", "fb_LongintToWstr", "fb_ULongintToWstr"
+        ok = Need_( a, 1, rn, why )
+        if ok then
+            select case rn
+            case "fb_IntToWstr"     : s = str( cast( int32, a[0].lo and &hFFFFFFFFull ) )
+            case "fb_UIntToWstr"    : s = str( cast( uint32, a[0].lo and &hFFFFFFFFull ) )
+            case "fb_LongintToWstr" : s = str( cast( int64, a[0].lo ) )
+            case else               : s = str( a[0].lo )
+            end select
+            ok = WHeap_( it, Widen_( s, wb ), r, why )
+        end if
+    case "fb_WstrToStr"
+        ok = Need_( a, 1, rn, why ) andalso WText_( it, a[0], s, why )
+        if ok then ok = iif( len( s ) = 0, NullDesc_( it, r, why ), TempOf_( it, s, r, why ) )
+    case "fb_WstrAssignToA", "fb_WstrAssignToA_Init"
+        ok = Need_( a, 4, rn, why ) andalso AssignToA_( it, a, (rn = "fb_WstrAssignToA_Init"), why )
+        if ok then r = a[0]
+    case else
+        return -1
+    end select
+    return iif( ok, 0, 1 )
+end function
+
+'' The calls RtlString emulates, so the interpreter evaluates a call's arguments only for one of
+'' them and keeps its plain refusal for the rest.
+function RtlStringKnows( byref rn as string ) as boolean
+    return instr( "|fb_StrAssign|fb_StrInit|fb_StrConcatAssign|fb_StrConcat|fb_StrDelete|fb_hStrDelTemp|" & _
+                  "fb_StrAllocTempDescZEx|fb_StrAllocTempDescZ|fb_StrAllocTempDescF|fb_StrAllocTempResult|" & _
+                  "fb_StrLen|fb_ASC|fb_CHR|fb_LEFT|fb_RIGHT|fb_StrMid|fb_TRIM|fb_LTRIM|fb_RTRIM|" & _
+                  "fb_StrUcase2|fb_StrLcase2|fb_StrFill1|fb_StrFill2|fb_SPACE|fb_StrInstr|fb_StrCompare|" & _
+                  "fb_IntToStr|fb_UIntToStr|fb_LongintToStr|fb_ULongintToStr|fb_VALINT|fb_VALLNG|" & _
+                  "fb_WstrAlloc|fb_WstrDelete|fb_WstrLen|fb_WstrAsc|fb_WstrAssign|fb_WstrConcatAssign|" & _
+                  "fb_WstrConcat|fb_WstrChr|fb_WstrCompare|fb_WstrAssignFromA|fb_StrToWstr|fb_WstrToStr|" & _
+                  "fb_WstrAssignToA|fb_WstrAssignToA_Init|fb_WstrConcatWA|fb_WstrConcatAW|fb_IntToWstr|" & _
+                  "fb_UIntToWstr|fb_LongintToWstr|fb_ULongintToWstr|", _
+                  "|" & rn & "|" ) > 0
+end function
+
+function RtlString _
+    ( byref it as Interp, byref rn as string, byref a as containers.Array( of CtfeVal ), _
+      byval rt as MirType, byref r as CtfeVal, byref why as string ) as int32
+
+    dim as string s, t
+    dim as SDesc_ d
+    dim as int32 res
+    dim as boolean ok = true
+    if TypeBits( rt ) = 0 then rt = MT_I64
+    select case rn
+    case "fb_StrAssign", "fb_StrInit"
+        ok = Need_( a, 5, rn, why ) andalso Assign_( it, a, (rn = "fb_StrInit"), why )
+        if ok then r = a[0]
+    case "fb_StrConcatAssign"
+        ok = Need_( a, 5, rn, why ) andalso ConcatAssign_( it, a, why )
+        if ok then r = a[0]
+    case "fb_StrConcat"
+        ok = Need_( a, 5, rn, why ) andalso Concat_( it, a, r, why )
+    case "fb_StrDelete"
+        ok = Need_( a, 1, rn, why ) andalso StrDelete_( it, a[0], why )
+    case "fb_hStrDelTemp"
+        ok = Need_( a, 1, rn, why ) andalso DelTemp_( it, a[0], res, why )
+        r = IntVal( res, rt )
+    case "fb_StrAllocTempDescZEx"
+        ok = Need_( a, 2, rn, why ) andalso TempDesc_( it, a[0], N_( a[1] ), r, why )
+    case "fb_StrAllocTempDescZ", "fb_StrAllocTempDescF"
+        ok = Need_( a, 1, rn, why )
+        dim as int64 n = 0
+        if ok andalso (IsNull_( a[0] ) = false) then
+            dim as int64 sz = 0
+            if rn = "fb_StrAllocTempDescF" then ok = Need_( a, 2, rn, why ) : if ok then sz = N_( a[1] )
+            if ok then
+                if sz > 0 then
+                    n = sz - 1
+                elseif sz < 0 then
+                    n = sz and cast( int64, SV_MASK )
+                else
+                    ok = MemUnits( it, a[0], 1, n, why )
+                end if
+            end if
+        end if
+        ok = ok andalso TempDesc_( it, a[0], n, r, why )
+    case "fb_StrAllocTempResult"
+        ok = Need_( a, 1, rn, why ) andalso Rd_( it, a[0], d, why ) andalso NewOwned_( it, 24, 1, r, why )
+        ok = ok andalso Wr_( it, r, d.dat, cast( uint64, d.ln ) or SV_TEMPBIT, d.size, why ) andalso Clear_( it, a[0], why )
+    case "fb_StrLen"
+        ok = Need_( a, 2, rn, why ) andalso Src_( it, a[0], N_( a[1] ), false, s, why )
+        if ok andalso (N_( a[1] ) = -1) then ok = Del_( it, a[0], why )
+        r = IntVal( len( s ), rt )
+    case "fb_ASC"
+        dim as int64 idx = 0
+        ok = Need_( a, 2, rn, why ) andalso DescText_( it, a[0], s, why )
+        if ok then idx = N_( a[1] )
+        dim as int64 code = 0
+        if (idx >= 1) andalso (idx <= len( s )) then code = s[idx - 1]
+        r = IntVal( code, rt )
+        ok = ok andalso Del_( it, a[0], why )
+    case "fb_CHR"
+        ok = Need_( a, 1, rn, why )
+        if ok andalso (N_( a[0] ) <= 0) then
+            ok = NullDesc_( it, r, why )
+        elseif ok then
+            ok = Need_( a, cast( int32, N_( a[0] ) ) + 1, rn, why )
+            for k as int32 = 1 to a.Count - 1
+                s &= chr( a[k].lo and 255 )
+            next
+            ok = ok andalso TempOf_( it, s, r, why )
+        end if
+    case "fb_LEFT", "fb_RIGHT", "fb_StrMid", "fb_TRIM", "fb_LTRIM", "fb_RTRIM"
+        ok = Need_( a, 1, rn, why ) andalso DescText_( it, a[0], s, why )
+        dim as boolean empty_ = (len( s ) = 0)
+        if ok then
+            select case rn
+            case "fb_LEFT", "fb_RIGHT"
+                ok = Need_( a, 2, rn, why )
+                dim as int64 n = 0
+                if ok then n = N_( a[1] )
+                if n <= 0 then empty_ = true
+                if n > len( s ) then n = len( s )
+                if empty_ = false then t = iif( rn = "fb_LEFT", left( s, cast( int32, n ) ), right( s, cast( int32, n ) ) )
+            case "fb_StrMid"
+                ok = Need_( a, 3, rn, why )
+                dim as int64 st = 0, ln = 0
+                if ok then st = N_( a[1] ) : ln = N_( a[2] )
+                if (st < 1) orelse (st > len( s )) orelse (ln = 0) then empty_ = true
+                dim as int64 avail = len( s ) - st + 1
+                if (ln < 0) orelse (ln > avail) then ln = avail
+                if empty_ = false then t = mid( s, cast( int32, st ), cast( int32, ln ) )
+            case else
+                dim as int32 lo = 0, hi = len( s )
+                if rn <> "fb_RTRIM" then
+                    while (lo < hi) andalso (s[lo] = 32)
+                        lo += 1
+                    wend
+                end if
+                if rn <> "fb_LTRIM" then
+                    while (hi > lo) andalso ((s[hi - 1] = 32) orelse (s[hi - 1] = 0))
+                        hi -= 1
+                    wend
+                end if
+                if hi - lo <= 0 then empty_ = true else t = mid( s, lo + 1, hi - lo )
+            end select
+        end if
+        if ok then ok = iif( empty_, NullDesc_( it, r, why ), TempOf_( it, t, r, why ) )
+        ok = ok andalso Del_( it, a[0], why )
+    case "fb_StrUcase2", "fb_StrLcase2"
+        ok = Need_( a, 2, rn, why )
+        if ok andalso IsNull_( a[0] ) then return iif( NullDesc_( it, r, why ), 0, 1 )
+        ok = ok andalso Rd_( it, a[0], d, why )
+        if ok andalso IsNull_( d.dat ) then
+            ok = NullDesc_( it, r, why )
+        elseif ok then
+            ok = MemRead( it, d.dat, d.ln, s, why )
+            for k as int32 = 0 to len( s ) - 1
+                dim as int32 c = s[k]
+                if (c >= 128) andalso (N_( a[1] ) <> 1) then why = "UCASE or LCASE of text that is not ASCII" : ok = false : exit for
+                if rn = "fb_StrUcase2" then
+                    if (c >= 97) andalso (c <= 122) then s[k] = c - 32
+                else
+                    if (c >= 65) andalso (c <= 90) then s[k] = c + 32
+                end if
+            next
+            ok = ok andalso TempOf_( it, s, r, why )
+        end if
+        ok = ok andalso Del_( it, a[0], why )
+    case "fb_StrFill1", "fb_StrFill2", "fb_SPACE"
+        ok = Need_( a, iif( rn = "fb_SPACE", 1, 2 ), rn, why )
+        dim as int64 n = 0
+        if ok then n = N_( a[0] )
+        dim as int32 ch = 32
+        dim as boolean usable = true
+        if ok andalso (rn = "fb_StrFill1") then ch = a[1].lo and 255
+        if ok andalso (rn = "fb_StrFill2") then
+            ok = DescText_( it, a[1], t, why )
+            usable = (len( t ) > 0)
+            if usable then ch = t[0]
+        end if
+        if n > &h7FFFFFF then why = "a string of " & str( n ) & " characters" : ok = false
+        if ok then
+            if (n <= 0) orelse (usable = false) then ok = NullDesc_( it, r, why ) else ok = TempOf_( it, string( cast( int32, n ), ch ), r, why )
+        end if
+        if ok andalso (rn = "fb_StrFill2") then ok = Del_( it, a[1], why )
+    case "fb_StrInstr"
+        ok = Need_( a, 3, rn, why ) andalso DescText_( it, a[1], s, why ) andalso DescText_( it, a[2], t, why )
+        dim as int64 st = 0, hit = 0
+        if ok then st = N_( a[0] )
+        if ok andalso (len( s ) > 0) andalso (len( t ) > 0) andalso (st >= 1) andalso (st <= len( s )) andalso (len( t ) <= len( s )) then
+            hit = instr( cast( int32, st ), s, t )
+        end if
+        r = IntVal( hit, rt )
+        ok = ok andalso Del_( it, a[1], why ) andalso Del_( it, a[2], why )
+    case "fb_StrCompare"
+        ok = Need_( a, 4, rn, why ) andalso Src_( it, a[0], N_( a[1] ), false, s, why ) andalso Src_( it, a[2], N_( a[3] ), false, t, why )
+        dim as int32 c = 0
+        if s < t then
+            c = -1
+        elseif s > t then
+            c = 1
+        end if
+        r = IntVal( c, rt )
+        if ok andalso (IsNull_( a[0] ) = false) andalso (N_( a[1] ) = -1) then ok = Del_( it, a[0], why )
+        if ok andalso (IsNull_( a[2] ) = false) andalso (N_( a[3] ) = -1) then ok = Del_( it, a[2], why )
+    case "fb_IntToStr", "fb_UIntToStr", "fb_LongintToStr", "fb_ULongintToStr"
+        ok = Need_( a, 1, rn, why )
+        dim as int32 cap = 12
+        if ok then
+            select case rn
+            case "fb_IntToStr"   : s = str( cast( int32, a[0].lo and &hFFFFFFFFull ) )
+            case "fb_UIntToStr"  : s = str( cast( uint32, a[0].lo and &hFFFFFFFFull ) )
+            case "fb_LongintToStr" : s = str( cast( int64, a[0].lo ) ) : cap = 24
+            case else : s = str( a[0].lo ) : cap = 24
+            end select
+            '' The runtime asks for 'cap' characters, then sets the length it printed.
+            dim as CtfeVal none_ = PtrNull( )
+            ok = AllocTemp_( it, none_, cap, r, why ) andalso Rd_( it, r, d, why )
+            ok = ok andalso MemWrite( it, d.dat, s & chr( 0 ), why )
+            ok = ok andalso Wr_( it, r, d.dat, cast( uint64, len( s ) ) or SV_TEMPBIT, d.size, why )
+        end if
+    case "fb_VALINT", "fb_VALLNG"
+        dim as int64 v = 0
+        ok = Need_( a, 1, rn, why ) andalso DescText_( it, a[0], s, why )
+        if ok andalso (len( s ) > 0) then ok = DecVal_( s, iif( rn = "fb_VALINT", &h7FFFFFFFull, &h7FFFFFFFFFFFFFFFull ), v, why )
+        r = IntVal( v, rt )
+        ok = ok andalso Del_( it, a[0], why )
+    case else
+        return RtlWide_( it, rn, a, rt, r, why )
+    end select
+    return iif( ok, 0, 1 )
+end function
+
+'' A STRING RESULT AS TEXT: the descriptor a string function returns, read once the evaluation
+'' is over (its memory lives until the next Run).
+function StrResult( byref it as Interp, byref v as CtfeVal, byref text as string, byref why as string ) as boolean
+    text = ""
+    if v.kind <> CK_PTR then why = "a string result that is not an address" : return false
+    return DescText_( it, v, text, why )
+end function
+
+end namespace

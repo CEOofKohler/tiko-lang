@@ -70,7 +70,11 @@ private sub Record_( byref fu as Tko.FrontUnit, byval init as Tko.NodeId, byval 
     dim as int32 w = TypeBits( cast( MirType, r.ty ) )
     dim as boolean uns = IsUnsigned_( fu, dt )
     dim as uint64 lo = r.lo, hi = r.hi
-    if r.kind = CK_INT then
+    '' Kind 4: a string constant's text, in ctfeBytes (stage 2).
+    dim as boolean isText = (r.kind = CK_PTR) andalso (len( r.tags ) > 0)
+    if isText then
+        info.ctfeKind.Push( 4 )
+    elseif r.kind = CK_INT then
         if uns andalso (w < 64) then lo = lo and ((1ull shl w) - 1) : hi = 0
         if uns andalso (w = 64) then hi = 0
         info.ctfeKind.Push( 1 )
@@ -79,7 +83,7 @@ private sub Record_( byref fu as Tko.FrontUnit, byval init as Tko.NodeId, byval 
     else
         info.ctfeKind.Push( 2 )
     end if
-    info.ctfeBytes.Push( iif( r.kind = CK_AGG, r.bytes, "" ) )
+    info.ctfeBytes.Push( iif( (r.kind = CK_AGG) orelse isText, r.bytes, "" ) )
     info.ctfeUns.Push( iif( uns, 1, 0 ) )
     info.ctfeBits.Push( iif( w > 64, 128, iif( w > 32, 64, 32 ) ) )
     info.ctfeLo.Push( cast( int64, lo ) )
@@ -112,6 +116,7 @@ sub RunPhase _
 
     dim as Interp it
     it.m = @mm : it.names = fu.names : it.syms = fu.syms
+    it.wcharBytes = fu.types->target.wcharBytes
     for i as int32 = 0 to items.Count - 1
         dim as Tko.NodeId item = cast( Tko.NodeId, items[i] )
         dim as Tko.Symbol ptr s = fu.syms->SymbolAt( CtfeSymOf( *fu.syms, item ) )
@@ -130,6 +135,15 @@ sub RunPhase _
             for b as int32 = 0 to len( r.tags ) - 1
                 if r.tags[b] <> 0 then at_addr = b : exit for
             next
+        elseif (it.failKind = CF_NONE) andalso (mm.functions[thunks[i]]->retTy = cast( uint8, MT_PTR )) then
+            '' A STRING CONSTANT: the text of the descriptor its thunk returned, marked as text by
+            '' a non-empty 'tags' (Record_). Read now, before the next Run clears the memory.
+            dim as string text, why
+            if StrResult( it, r, text, why ) then
+                r.bytes = text : r.tags = "t"
+            else
+                it.failKind = CF_REFUSED : it.failText = why
+            end if
         end if
         if at_addr >= 0 then
             '' AN ADDRESS IN THE VALUE is the sandbox's, which no object file can hold: a

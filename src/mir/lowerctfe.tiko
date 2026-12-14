@@ -90,8 +90,22 @@ private function CtfeThunk_( byref c as Ctx, byval item as Tko.NodeId, byval k a
     dim as Tko.TypeId dt = s->type_
     dim as MirType mt = LowerType( dt, *c.types )
     dim as Tko.NodeId vstmt = Tko.NODE_NONE
+    '' A STRING CONSTANT (stage 2) is a function returning a string, as the program's own are.
+    dim as boolean strConst = false
+    if s->kind = cast( uint8, Tko.SYM_CONSTANT ) then
+        dim as Tko.TypeId vt = c.types->Unqualify( c.info->TypeOf_( StmtOf( c, item )->b ) )
+        if c.types->Kind( vt ) = Tko.TK_BUILTIN then
+            select case c.types->BuiltinOf( vt )
+            case Tko.TY_STRING, Tko.TY_ZSTRING
+                strConst = true
+            end select
+        end if
+    end if
+    if strConst then mt = MT_PTR
     select case mt
     case MT_I8, MT_I16, MT_I32, MT_I64, MT_I128, MT_F32, MT_F64
+    case MT_PTR
+        if strConst = false then return -1
     case MT_AGG
         vstmt = VarStmtOf_( c, item )
         if vstmt = Tko.NODE_NONE then return -1
@@ -119,7 +133,25 @@ private function CtfeThunk_( byref c as Ctx, byval item as Tko.NodeId, byval k a
     dim as int32 sk = c.st->skipped, ne = cast( Tko.DiagnosticEngine ptr, c.diags )->ErrorCount( )
     dim as MirValue v
     dim as boolean ok
-    if mt = MT_AGG then
+    if strConst then
+        '' The initialiser assigned to a local descriptor and handed back through
+        '' fb_StrAllocTempResult -- LowerStringReturn, with this thunk as a string function.
+        dim as int32 sSlot = c.resultSlot, sRes = c.resultTy, sSret = c.sretParam
+        dim as Tko.TypeId sType = c.resultType
+        dim as boolean sUdt = c.udtResult
+        dim as int32 m1 = c.stmtStrMark, m2 = c.stmtWstrMark, m3 = c.stmtUdtMark
+        dim as Tko.TypeId st = c.types->Builtin( Tko.TY_STRING )
+        c.resultSlot = NewTempLocal( c, MT_AGG, c.types->target.stringBytes )
+        c.resultTy = cast( uint8, MT_AGG ) : c.resultType = st : c.sretParam = -1 : c.udtResult = false
+        c.stmtStrMark = c.strTemps.Count : c.stmtWstrMark = c.wstrTemps.Count : c.stmtUdtMark = c.udtTemps.Count
+        dim as MirValue sa
+        sa.kind = cast( uint8, MV_LOCAL ) : sa.ty = cast( uint8, MT_PTR ) : sa.id = c.resultSlot
+        c.f->locals[c.resultSlot].frontendType = st
+        ZeroStrDescriptor( c, sa )
+        ok = LowerStringReturn( c, ip->b )
+        c.resultSlot = sSlot : c.resultTy = sRes : c.resultType = sType : c.sretParam = sSret : c.udtResult = sUdt
+        c.stmtStrMark = m1 : c.stmtWstrMark = m2 : c.stmtUdtMark = m3
+    elseif mt = MT_AGG then
         c.ctfeLocalSym = sid
         LowerVarItem_( c, vstmt, item, false )
         c.ctfeLocalSym = Tko.SYMBOL_NONE
@@ -139,7 +171,7 @@ private function CtfeThunk_( byref c as Ctx, byval item as Tko.NodeId, byval k a
             ok = (v.kind <> cast( uint8, MV_NONE ))
         end if
     end if
-    if ok then Terminate( c, MTERM_RET, -1, -1, v )
+    if ok andalso (strConst = false) then Terminate( c, MTERM_RET, -1, -1, v )
     if (ok = false) orelse (c.st->skipped <> sk) orelse (cast( Tko.DiagnosticEngine ptr, c.diags )->ErrorCount( ) <> ne) then f->isDefinition = false
     c.f = savedF
     c.curBlock = savedB
@@ -162,6 +194,9 @@ function LowerCtfe _
     for i as int32 = 0 to items.Count - 1
         thunks.Push( CtfeThunk_( c, cast( Tko.NodeId, items[i] ), i ) )
     next
+    '' The constructors the compiler writes -- a UDT with a 'string * N' field has one (stage 2) --
+    '' as the real lowering emits them, after everything that may call them.
+    EmitImplicitStructors( c )
     return st.functions
 end function
 
@@ -185,6 +220,16 @@ function CtfeFloatOf( byref c as Ctx, byval init as Tko.NodeId, byref fd as floa
     if k < 0 then return false
     if c.info->ctfeKind[k] <> 2 then return false
     fd = c.info->ctfeFlt[k]
+    return true
+end function
+
+'' A STRING CONSTANT'S TEXT the phase computed (kind 4), for 'init', the constant's initialiser.
+function CtfeTextOf( byref c as Ctx, byval init as Tko.NodeId, byref text as string ) as boolean
+    if c.info->ctfeNode.Count = 0 then return false
+    dim as int32 k = c.info->CtfeIndex( init )
+    if k < 0 then return false
+    if c.info->ctfeKind[k] <> 4 then return false
+    text = c.info->ctfeBytes[k]
     return true
 end function
 
