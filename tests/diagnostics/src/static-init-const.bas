@@ -71,11 +71,11 @@ namespace ns
     dim as long nv = 1
 end namespace
 
-dim shared as P e1 = mkp( 3 )
-static as P e2 = mkp( 3 )
+dim shared as P e1 = mkp( 3 )               '' H5 stage 3: computed while compiling, not fbc's 11
+static as P e2 = mkp( 3 )                   '' H5 stage 3: computed while compiling, not fbc's 11
 var shared e3 = f( )                        '' H5: computed while compiling, not fbc's 11
 namespace ns2
-    dim as P e4 = mkp( 3 )
+    dim as P e4 = mkp( 3 )                  '' H5 stage 3: computed while compiling, not fbc's 11
 end namespace
 dim shared as string gstr
 sub refused( )
@@ -84,13 +84,13 @@ sub refused( )
     static as P e7 = gm.mk( )
     static as P e8 = gp
     static as P e9 = type<P>( gx, 2 )
-    static as P e10 = ( 1, f( ) )
+    static as P e10 = ( 1, f( ) )           '' H5 stage 3: computed while compiling, not fbc's 11
     static as long e11 = gx + 1
     static as long e12 = gp.a
     static as long e13 = garr( 1 )
     static as P e14 = *cast( P ptr, 0 )
     static as TD e15 = makd( )
-    static as long e16(0 to 1) = { f( ), 2 }
+    static as long e16(0 to 1) = { f( ), 2 }'' H5 stage 3: computed while compiling, not fbc's 11
     static as long e17 = ns.nv
     static as double e18 = f( ) * 1.5       '' H5: computed while compiling, not fbc's 11
     static as long e19 = -gx

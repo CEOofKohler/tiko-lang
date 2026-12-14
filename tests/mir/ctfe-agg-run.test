@@ -1,0 +1,23 @@
+'' H5 stage 3: UDTs and fixed arrays computed while compiling, emitted as byte images, each beside
+'' the same calls at run time (see the source's header). A CRC-32 table (all 256 entries compared),
+'' a UDT of mixed widths with padding, { } and field lists holding calls, an array of UDTs, a 2-d
+'' array, a union, a null pointer field, a namespace variable, two statics (the second call shows
+'' the static kept its value). fbc refuses all eleven declarations as error 11 (probed 2026-12-13).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/ctfe-agg-run.bas -o tests/mir/ctfeaggrun.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/ctfeaggrun.exe
+'' RUN: tests/mir/ctfeaggrun.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: crc 256 77073096 77073096 2D02EF8D 2D02EF8D
+'' EXPECT-RUN-OUT: mixed-3 0.75 3000 30000000000 203 0       -3 0.75 3000 30000000000 203 0
+'' EXPECT-RUN-OUT: list 1 4 7 16  1 4 7 16
+'' EXPECT-RUN-OUT: fields 25 2    25 2
+'' EXPECT-RUN-OUT: udt list 1 2 2 4             1 2 2 4
+'' EXPECT-RUN-OUT: 2-d 0 1 10 11  0 1 10 11
+'' EXPECT-RUN-OUT: union 1069547520 1.5         1069547520 1.5
+'' EXPECT-RUN-OUT: null ptr-1 9  -1 9
+'' EXPECT-RUN-OUT: namespace 4 8  4 8
+'' EXPECT-RUN-OUT: static 36 49 64 1            36 49 64 1
+'' EXPECT-RUN-OUT: static 37 49 64 1            36 49 64 1

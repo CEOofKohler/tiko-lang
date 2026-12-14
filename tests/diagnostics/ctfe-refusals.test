@@ -1,6 +1,7 @@
 '' TKO1386 (H5 stage 1b): a constant, shared or static whose call of the program's own procedure
 '' cannot be computed while compiling -- the step and depth limits, a trap, an access out of bounds,
-'' a variable, the runtime, a transcendental, a callee with no body, a string literal written. The
+'' a variable, the runtime, a transcendental, a callee with no body, a string literal written; and
+'' (stage 3) a UDT whose value holds an address, and a { } list. The
 '' message carries the reason and the calls it was in, innermost first, at most three. fbc refuses
 '' each as error 11, like any call in a constant. See src/ctfe/ctfephase.tiko.
 '' TEST: cli
@@ -18,4 +19,7 @@
 '' EXPECT-OUT: ctfe-refusals.bas(52,22): error TKO1386: 'r10' cannot be computed while compiling: a string literal written (in 'writeslit', line 40)
 '' EXPECT-OUT: ctfe-refusals.bas(53,31): error TKO1386: 'gs' cannot be computed while compiling: division by zero (in 'div', line 15)
 '' EXPECT-OUT: ctfe-refusals.bas(55,29): error TKO1386: 'ss' cannot be computed while compiling: 'sin', which is not computed while compiling (in 'sn', line 30)
-'' EXPECT-MAX-DIAG: 12
+'' EXPECT-OUT: ctfe-refusals.bas(76,39): error TKO1386: 'wl' cannot be computed while compiling: it holds an address (at byte 0)
+'' EXPECT-OUT: ctfe-refusals.bas(77,40): error TKO1386: 'ws' cannot be computed while compiling: the variable 'x', which is not a constant (in 'mkstaticaddr', line 73)
+'' EXPECT-OUT: ctfe-refusals.bas(78,30): error TKO1386: 'wt' cannot be computed while compiling: division by zero (in 'div', line 15)
+'' EXPECT-MAX-DIAG: 15

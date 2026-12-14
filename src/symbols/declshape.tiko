@@ -678,10 +678,16 @@ end function
 private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth as int32, byval calls as int32 ptr = nullptr ) as NodeId
     if (e = NODE_NONE) orelse (depth > 4096) then return NODE_NONE
     select case c.ast->Kind( e )
-    case N_PAREN
+    case N_PAREN, N_TUPLE, N_INITIALIZER
         dim as ListPayload ptr pl = c.ast->ListOf( e )
-        if pl->count <> 1 then return NODE_NONE
-        return ConstInitBad_( c, cast( NodeId, c.ast->ChildSlot( pl->first ) ), depth + 1, calls )
+        '' A FIELD OR ELEMENT LIST is judged element by element only for a CTFE request (H5 stage
+        '' 3, 'static a( 1 ) as long = { f( 1 ), 2 }'); a constant never has one.
+        if (pl->count <> 1) andalso (calls = nullptr) then return NODE_NONE
+        for a as int32 = 0 to pl->count - 1
+            dim as NodeId bad = ConstInitBad_( c, cast( NodeId, c.ast->ChildSlot( pl->first + a ) ), depth + 1, calls )
+            if bad <> NODE_NONE then return bad
+        next
+        return NODE_NONE
     case N_BINARY
         dim as BinaryPayload ptr bp = c.ast->BinaryOf( e )
         dim as NodeId bad = ConstInitBad_( c, bp->lhs, depth + 1, calls )
@@ -740,12 +746,54 @@ private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth 
     return NODE_NONE
 end function
 
-'' A SHARED OR STATIC SCALAR INITIALISED BY A CALL of the program's own procedures -- fbc's error
-'' 11, TKO0778 -- is recorded for the CTFE phase instead, when nothing else in it is run time and
-'' its type is a number (H5 stage 1b; a string waits for stage 2, a UDT or an array for stage 3).
+'' A SHARED OR STATIC INITIALISED BY A CALL of the program's own procedures -- fbc's error 11,
+'' TKO0778 -- is recorded for the CTFE phase instead, when nothing else in it is run time and its
+'' type is a number (H5 stage 1b), or a UDT or fixed array no constructor fills (stage 3: its
+'' caller has asked LoaderFilled_) and NO DESTRUCTOR empties, in the type, a base or a field: the
+'' value becomes the global's image, and an image registers no destructor. A pointer field is
+'' fine (a null one; an address is refused when the value is known). A string waits for stage 2.
+private function CtfeValueType_ ( byref c as Ctx, byval t as TypeId, byval depth as int32 ) as boolean
+    t = c.types->Unqualify( t )
+    if depth > 32 then return false
+    '' A STRING VALUE waits for stage 2 -- but a 'zstring * N' FIELD is N bytes of storage like
+    '' any other, and only a variable-length string's descriptor needs the runtime.
+    if (depth = 0) andalso IsStringyType_( c, t ) then return false
+    select case c.types->Kind( t )
+    case TK_BUILTIN
+        select case c.types->BuiltinOf( t )
+        case TY_STRING, TY_USTRING
+            return false
+        case TY_ZSTRING, TY_WSTRING, TY_FIXSTR, TY_FIXUSTR
+            return (depth > 0)
+        end select
+        return true
+    case TK_POINTER
+        return (depth > 0)
+    case TK_ARRAY
+        if c.types->IsDynArray( t ) then return false
+        return CtfeValueType_( c, c.types->Inner( t ), depth + 1 )
+    case TK_UDT
+        if DeclaresAnywhere_( c, t, "__dtor" ) then return false
+        dim as Symbol ptr ts = UdtSymbolOf_( c, t )
+        if (ts = nullptr) orelse (ts->inner = SCOPE_NONE) then return false
+        dim as SymScope ptr sc = c.syms->ScopeAt( ts->inner )
+        if sc = nullptr then return false
+        dim as SymbolId cur = sc->firstSym
+        while cur <> SYMBOL_NONE
+            dim as Symbol ptr f = c.syms->SymbolAt( cur )
+            if f = nullptr then exit while
+            if f->kind = cast( uint8, SYM_FIELD ) then
+                if CtfeValueType_( c, f->type_, depth + 1 ) = false then return false
+            end if
+            cur = f->nextInScope
+        wend
+        return true
+    end select
+    return false
+end function
+
 function CtfeStaticInit_ ( byref c as Ctx, byval item as NodeId, byval vt as TypeId ) as boolean
-    if c.types->Kind( vt ) <> TK_BUILTIN then return false
-    if IsStringyType_( c, vt ) then return false
+    if CtfeValueType_( c, vt, 0 ) = false then return false
     dim as int32 calls = 0
     if ConstInitBad_( c, c.ast->StmtOf( item )->b, 0, @calls ) <> NODE_NONE then return false
     if calls = 0 then return false
