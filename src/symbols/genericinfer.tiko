@@ -105,8 +105,30 @@ function InferDelegateArg_ _
         a = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
     wend
     if a = Tko.NODE_NONE then return 1
+    '' A DELEGATE-TYPED ARGUMENT -- 'MapArray( xs, d )' -- answers from its own signature.
+    if (c.ast->Kind( a ) = Tko.N_IDENT) orelse (c.ast->Kind( a ) = Tko.N_MEMBER) then
+        dim as Tko.TypeId sig = c.types->Unqualify( InferArgType_( c, a, scope_ ) )
+        if c.types->Kind( sig ) = Tko.TK_REFERENCE then sig = c.types->Unqualify( c.types->Inner( sig ) )
+        sig = c.types->DelegateSig( sig )
+        if sig = Tko.TYPE_NONE then return 1
+        sig = c.types->Inner( sig )   '' the procedure type, under its pointer
+        if DlgBareName_( c, dp->a ) = want then
+            if DlgMerge_( c, got, c.types->Inner( sig ) ) = false then return -1
+        end if
+        dim as int32 si = 0
+        for i as int32 = 0 to dp->count - 1
+            dim as Tko.NodeId dprm = c.ast->ChildAt( dp->first, i )
+            if c.ast->Kind( dprm ) <> Tko.N_PARAM then continue for
+            if si >= c.types->ProcParamCount( sig ) then return 1
+            si += 1
+            if DlgBareName_( c, StmtOf( c, dprm )->a ) <> want then continue for
+            if DlgMerge_( c, got, c.types->ProcParam( sig, si - 1 ) ) = false then return -1
+        next
+        return 1
+    end if
     dim as Tko.NodeId ln = Tko.NODE_NONE
     dim as int32 skip = 0
+    dim as Tko.ScopeId lsc = scope_
     if c.ast->Kind( a ) = Tko.N_CLOSURE then
         ln = StmtOf( c, a )->a
         skip = 1
@@ -117,6 +139,20 @@ function InferDelegateArg_ _
             if sy <> nullptr then
                 if (sy->kind = cast( uint8, Tko.SYM_PROC )) andalso (sy->nextOverload = Tko.SYMBOL_NONE) then ln = cast( Tko.NodeId, sy->payload )
             end if
+        '' '@obj.Method': the method's declared parameters, which do not list its receiver.
+        elseif (op <> Tko.NODE_NONE) andalso (c.ast->Kind( op ) = Tko.N_MEMBER) then
+            dim as Tko.BinaryPayload ptr mp = c.ast->BinaryOf( op )
+            if (mp->rhs <> Tko.NODE_NONE) andalso (c.ast->Kind( mp->rhs ) = Tko.N_IDENT) then
+                dim as Tko.SymbolId msid = TypeMemberNamed_( c, InferArgType_( c, mp->lhs, scope_ ), _
+                    c.names->Spelling( IdentNameOf( c, mp->rhs ) ) )
+                dim as Tko.Symbol ptr sy = c.syms->SymbolAt( msid )
+                if sy <> nullptr then
+                    if (sy->kind = cast( uint8, Tko.SYM_PROC )) andalso (sy->nextOverload = Tko.SYMBOL_NONE) then
+                        ln = cast( Tko.NodeId, sy->payload )
+                        lsc = sy->parent
+                    end if
+                end if
+            end if
         end if
     end if
     if (ln = Tko.NODE_NONE) orelse (c.ast->Kind( ln ) <> Tko.N_PROC) then return 1
@@ -124,7 +160,7 @@ function InferDelegateArg_ _
     if (lpp->extra and Tko.PF_GENERIC_PROC) <> 0 then return 1
     if DlgBareName_( c, dp->a ) = want then
         if lpp->a = Tko.NODE_NONE then return 1
-        if DlgMerge_( c, got, ResolveTypeRef( c, lpp->a, scope_ ) ) = false then return -1
+        if DlgMerge_( c, got, ResolveTypeRef( c, lpp->a, lsc ) ) = false then return -1
     end if
     dim as int32 li = 0
     for i as int32 = 0 to dp->count - 1
@@ -146,7 +182,7 @@ function InferDelegateArg_ _
         if lprm = Tko.NODE_NONE then return 1
         if DlgBareName_( c, StmtOf( c, dprm )->a ) <> want then continue for
         if StmtOf( c, lprm )->a = Tko.NODE_NONE then continue for
-        if DlgMerge_( c, got, ResolveTypeRef( c, StmtOf( c, lprm )->a, scope_ ) ) = false then return -1
+        if DlgMerge_( c, got, ResolveTypeRef( c, StmtOf( c, lprm )->a, lsc ) ) = false then return -1
     next
     return 1
 end function
