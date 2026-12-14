@@ -1,0 +1,50 @@
+'' H5: 'when' over a value computed while compiling (tests/mir/ctfe-when-run.test). The first pass
+'' cannot judge the condition, so the unit is compiled again with the value (ctfe/ctfecarry.tiko):
+'' a constant over a call, a constant over that one, a call in the condition itself, a 'when' at
+'' module level, and one in each instance of a generic. A dead branch is never judged.
+function Sq( byval k as int32 ) as int32
+    return k * k
+end function
+
+const K = Sq( 3 )
+const K2 = K + 1
+
+when K > 5
+    print "module K > 5"
+end when
+
+sub Branches( )
+    when K > 5
+        print "K > 5"
+    else
+        print "wrong 1"
+    end when
+    when K2 = 4
+        print "wrong 2"
+    elsewhen Sq( 2 ) > 3
+        print "Sq( 2 ) > 3"
+    end when
+    when Sq( 1 ) > 3
+        print "wrong 3"
+    else
+        print "else"
+    end when
+    when K < 5
+        print undeclaredThing
+    else
+        print "dead branch unjudged"
+    end when
+end sub
+
+function G( of T )( byval x as T ) as int32
+    when sizeof( T ) = 4 andalso K = 9
+        return 4
+    elsewhen K = 9
+        return 8
+    else
+        return 0
+    end when
+end function
+
+Branches( )
+print G( cast( int32, 3 ) ); G( 3.0 )
