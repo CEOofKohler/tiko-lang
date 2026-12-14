@@ -430,13 +430,13 @@ private function CtorTakesOne_( byref c as Ctx, byval p as Tko.TypeId ) as boole
     return true
 end function
 
-'' Can an argument of UDT 'u' reach a parameter of UDT 'p' -- p is u or a base of it, or p
-'' has a constructor one argument can call (CtorTakesOne_)? See UdtArgInert_.
+'' Can UDT argument 'u' reach UDT parameter 'p' -- u or a base of it, or a 1-argument constructor? See UdtArgInert_.
 private function UdtReachable_ _
     ( byref c as Ctx, byval u as Tko.TypeId, byval p as Tko.TypeId ) as boolean
     if c.types->NameOf( p ) = 0 then return true
     dim as string psp = c.names->Spelling( c.types->NameOf( p ) )
-    if (left( psp, 1 ) = "(") orelse (left( psp, 1 ) = "$") orelse (instr( psp, "<" ) > 0) then return true
+    if (left( psp, 1 ) = "(") orelse (left( psp, 1 ) = "$") orelse (left( psp, 6 ) = "__tko_") then return true   '' a delegate's too
+    if c.names->Spelling( c.types->NameOf( u ) ) & "<" = left( psp, instr( psp, "<" ) ) then return true   '' p's own TEMPLATE: TKO0809 says why; another instance is judged (fbc's 58), as UdtCastsInert_
     if CtorTakesOne_( c, p ) then return true
     dim as Tko.TypeId t = u
     for guard as int32 = 0 to 31
