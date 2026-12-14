@@ -1,0 +1,57 @@
+'' '@obj.Method' passed straight to a delegate parameter where the call's result initialises a
+'' 'var' -- a generic's (std/containers' MapArray, FilterArray, ReduceIter, MapIter, and a local
+'' one) and a plain procedure's -- with the type arguments written, and inferred from the method's
+'' own signature or from a delegate-typed argument.
+#import "std/containers"
+using containers
+
+type Scale
+    as int32 k
+    declare function Apply( byref x as int32 ) as int32
+    declare function Big( byref x as int32 ) as boolean
+    declare function Add( byval acc as int32, byref x as int32 ) as int32
+    declare function Name( byref x as int32 ) as string
+end type
+function Scale.Apply( byref x as int32 ) as int32 : return x * k : end function
+function Scale.Big( byref x as int32 ) as boolean : return x * k > 20 : end function
+function Scale.Add( byval acc as int32, byref x as int32 ) as int32 : return acc + x * k : end function
+function Scale.Name( byref x as int32 ) as string : return "n" & ( x * k ) : end function
+
+function Twice( of T )( byval v as T, byval f as delegate function( byref x as T ) as T ) as T
+    return f( f( v ) )
+end function
+
+function Once( byval v as int32, byval f as delegate function( byref x as int32 ) as int32 ) as int32
+    return f( v )
+end function
+
+dim as Scale tens : tens.k = 10
+dim as Array( of int32 ) xs = { 1, 2, 3 }
+
+'' Type arguments written.
+var a = MapArray( of int32, int32 )( xs, @tens.Apply )
+print a[0]; a[1]; a[2]
+var big = FilterArray( of int32 )( xs, @tens.Big )
+print big.Count( ); big[0]
+var tot = ReduceIter( of Array( of int32 ), int32, int32 )( xs, 0, @tens.Add )
+print tot
+var m = ToArray( MapIter( of Array( of int32 ), int32, int32 )( xs, @tens.Apply ) )
+print m[0]; m[1]; m[2]
+var t = Twice( of int32 )( 3, @tens.Apply )
+print t
+
+'' Inferred from the method's signature.
+var b = MapArray( xs, @tens.Name )
+print b[0]; " "; b[2]
+var mi = ToArray( MapIter( xs, @tens.Apply ) )
+print mi[2]
+print ReduceIter( xs, 1, @tens.Add )
+
+'' Inferred from a delegate-typed argument.
+dim as delegate function( byref x as int32 ) as int32 d = @tens.Apply
+var c = MapArray( xs, d )
+print c[1]
+
+'' Not a generic at all: the 'var' initialiser alone.
+var o = Once( 7, @tens.Apply )
+print o

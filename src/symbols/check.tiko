@@ -1408,20 +1408,19 @@ private function TypeOfUncached_ _
         end if
 
     case Tko.N_ADDROF
-        dim as Tko.UnaryPayload ptr ap = _
-            c.ast->UnaryOf( id )
-        '' '@mysub' AND '@myfunc' -- A PROCEDURE has no type of its own on its
-        '' symbol: that slot holds its RETURN type. So the operand of '@f' came
-        '' back typed LONG and 'var v = @f' inferred 'long ptr', while '@s' over a
-        '' SUB came back untyped and inferred nothing. Measured: fbc says
-        '' 'typeof( @f )' is 'FUNCTION(AS LONG) AS LONG' and 'typeof( @s )' is
-        '' 'SUB()' -- the procedure type itself, which is already a pointer in
-        '' FreeBASIC and so is NOT wrapped again.
+        dim as Tko.UnaryPayload ptr ap = c.ast->UnaryOf( id )
+        '' '@mysub' AND '@myfunc' -- A PROCEDURE has no type of its own on its symbol: that slot holds
+        '' its RETURN type. So the operand of '@f' came back typed LONG and 'var v = @f' inferred
+        '' 'long ptr', while '@s' over a SUB came back untyped and inferred nothing. Measured: fbc says
+        '' 'typeof( @f )' is 'FUNCTION(AS LONG) AS LONG' and 'typeof( @s )' is 'SUB()' -- the procedure
+        '' type itself, which is already a pointer in FreeBASIC and so is NOT wrapped again.
         ''
-        '' ASKED FIRST, before the operand is typed at all: a FUNCTION answers that
-        '' question with the wrong thing rather than declining, which is why only
-        '' the SUB half of this was ever noticed. 'var v = <lambda>' then 'v( 5 )'
-        '' is the shape -- generics/lambda.bas and six more.
+        '' ASKED FIRST, before the operand is typed at all: a FUNCTION answers that question with the
+        '' wrong thing rather than declining, which is why only the SUB half of this was ever noticed.
+        '' 'var v = <lambda>' then 'v( 5 )' is the shape -- generics/lambda.bas and six more. A MEMBER
+        '' is bound only BY typing it, and a 'var' initialiser is typed before the walk reaches it:
+        '' 'var r = G( @o.M )' read '@o.M' as M's result's address, and a delegate refused it (TKO0632).
+        if c.ast->Kind( ap->operand ) = Tko.N_MEMBER then TypeOf_( c, ap->operand )
         dim as Tko.SymbolId psid = c.info->RefOf( ap->operand )
         dim as Tko.Symbol ptr psym = c.syms->SymbolAt( psid )
         '' '@x.f' over a BYREF PROPERTY GETTER is its answer's address, 'integer ptr' (checkbase.tiko).
