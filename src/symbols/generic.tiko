@@ -124,7 +124,7 @@ function InstantiateGeneric_ _
     dim as containers.Array( of uint32 ) argTypes
     for i as int32 = 0 to spCount - 1
         dim as Tko.NodeId an = cast( Tko.NodeId, c.ast->ChildSlot( spFirst + i ) )
-        dim as Tko.TypeId at = ResolveTypeRef( c, an, scope_ )
+        dim as Tko.TypeId at = GenericArgType_( c, an, scope_ )
         if at = Tko.TYPE_NONE then return Tko.TYPE_NONE
         '' ...AND SO IS A POINTER TO NOTHING: 'REC ptr' before the walk met 'using m1' (a module's
         '' alias) built an instance whose methods failed in std's array.tiko, TKO0808 (TE-009).
@@ -736,7 +736,7 @@ function InstantiateGenericProc_ _
     if written then
         for i as int32 = 0 to taCount - 1
             dim as Tko.NodeId an = cast( Tko.NodeId, c.ast->ChildSlot( taFirst + i ) )
-            dim as Tko.TypeId at = ResolveTypeRef( c, an, scope_ )
+            dim as Tko.TypeId at = GenericArgType_( c, an, scope_ )
             if at = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
             argTypes.Push( cast( uint32, at ) )
         next

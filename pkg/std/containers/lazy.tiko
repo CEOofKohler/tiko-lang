@@ -1,0 +1,357 @@
+#module "containers"
+'' std/containers: lazy -- iterator adaptors over ANY iterable, run only as they are walked
+''
+''     dim as containers.Array( of int32 ) xs = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }
+''     var evens = containers.FilterIter( xs, function( byref x as int32 ) as boolean : return ( x and 1 ) = 0 : end function )
+''     var sq    = containers.MapIter( evens, function( byref x as int32 ) as int32 : return x * x : end function )
+''     for each v as int32 in containers.TakeIter( sq, 3 )      '' 4 16 36
+''         print v;
+''     next
+''
+'' MapArray and FilterArray (delegates.tiko) build a whole new Array at every step. These build
+'' nothing: each returns a small value that remembers its source and its function, and the work
+'' is done one element at a time, when a 'for each' or a terminal asks for it. Above, the square
+'' runs three times and the filter stops at 6 -- 7 to 10 are never looked at.
+''
+''     MapIter( src, f )           f( x ) for every x                    MapSeq( of I, T, U )
+''     FilterIter( src, keep )     the x for which keep( x ) is TRUE     FilterSeq( of I, T )
+''     TakeIter( src, n )          the first n                           TakeSeq( of I, E )
+''     SkipIter( src, n )          all but the first n                   SkipSeq( of I, E )
+''     TakeWhileIter( src, f )     up to the first x where f( x ) fails  TakeWhileSeq( of I, T )
+''     SkipWhileIter( src, f )     from the first x where f( x ) fails   SkipWhileSeq( of I, T )
+''
+''     ToArray( src )              every element, into a new Array
+''     ReduceIter( src, init, f )  f( ... f( f( init, x0 ), x1 ) ..., xn )
+''     CountIter( src )            how many elements
+''
+'' THE SOURCE is anything 'for each' walks through the iterator protocol: an Array, Map, Set,
+'' LinkedList, Deque, OrderedMap, OrderedSet, BitSet, a Channel, your own type with a
+'' GetIterator( ), or another adaptor -- so adaptors chain. NOT a built-in array, a string or a
+'' span: 'for each' walks those itself and they have no GetIterator( ). Wrap an Array instead.
+'' T and U are read off the lambda's declared types, as MapArray's are; E is the source's own.
+''
+'' WHAT AN ADAPTOR HOLDS: the source's ITERATOR, by value, and the function, a delegate (so a
+'' lambda, a capturing lambda or a bound method, and a capturing lambda is one heap allocation).
+'' Over a container that iterator points INTO the container, exactly as a 'for each' does: the
+'' container must outlive the adaptor, and must not change shape while it is walked. An adaptor
+'' over a temporary container -- 'FilterIter( LoadAll( ), f )' kept in a 'var' -- dangles. Over
+'' another adaptor it holds a COPY, so a chain of calls written in one expression is safe.
+''
+'' AN ADAPTOR IS ITS OWN ITERATOR: GetIterator( ) hands out a copy, so the same 'var' can be
+'' walked twice and each walk starts from the beginning -- unless the source consumes as it goes
+'' (a Channel), in which case so does the adaptor.
+''
+'' MapIter's f runs on every Value( ) read. 'for each' reads once per element; reading Value( )
+'' twice yourself calls f twice. Elements come out BY VALUE, so 'for each byref' over an
+'' adaptor is refused: write through the container itself.
+''
+'' Compiled by a compiler with delegates and with 'typeof( EXPR )' type arguments: the pinned
+'' seed that builds the compiler has neither.
+#ifdef __TIKO_LAZYITER__
+
+'' The iterator an iterable S hands out, and its element: named without a parameter, which a
+'' result type cannot see (fbc error 42).
+#define TKO_LAZY_ITER_( S ) typeof( cptr( S ptr, 0 )->GetIterator( ) )
+#define TKO_LAZY_ELEM_( S ) typeof( cptr( S ptr, 0 )->GetIterator( ).Value( ) )
+
+'' ---- MapIter ------------------------------------------------------------------------------
+
+public type MapSeq( of I, T, U )
+    as I src
+    as delegate function( byref x as T ) as U f
+    declare function GetIterator( ) as MapSeq( of I, T, U )
+    declare function IsValid( ) as boolean
+    declare function Value( ) as U
+    declare sub MoveNext( )
+end type
+
+function MapSeq( of I, T, U ).GetIterator( ) as MapSeq( of I, T, U )
+    return this
+end function
+
+function MapSeq( of I, T, U ).IsValid( ) as boolean
+    return this.src.IsValid( )
+end function
+
+function MapSeq( of I, T, U ).Value( ) as U
+    return this.f( this.src.Value( ) )
+end function
+
+sub MapSeq( of I, T, U ).MoveNext( )
+    this.src.MoveNext( )
+end sub
+
+'' f( x ) for every x of src, in order, computed as it is read.
+public function MapIter( of S, T, U )( byref src as S, byval f as delegate function( byref x as T ) as U ) as MapSeq( of TKO_LAZY_ITER_( S ), T, U )
+    dim as MapSeq( of TKO_LAZY_ITER_( S ), T, U ) r
+    r.src = src.GetIterator( )
+    r.f = f
+    return r
+end function
+
+'' ---- FilterIter ---------------------------------------------------------------------------
+
+'' 'primed': the source stands on an element keep( ) accepted, or is past its end. Done on the
+'' first question rather than when the adaptor is made, so making one runs nothing.
+public type FilterSeq( of I, T )
+    as I src
+    as delegate function( byref x as T ) as boolean keep
+    as boolean primed
+    declare function GetIterator( ) as FilterSeq( of I, T )
+    declare function IsValid( ) as boolean
+    declare function Value( ) as T
+    declare sub MoveNext( )
+    declare sub Prime_( )
+end type
+
+function FilterSeq( of I, T ).GetIterator( ) as FilterSeq( of I, T )
+    return this
+end function
+
+sub FilterSeq( of I, T ).Prime_( )
+    if this.primed then return
+    this.primed = TRUE
+    while this.src.IsValid( )
+        if this.keep( this.src.Value( ) ) then exit while
+        this.src.MoveNext( )
+    wend
+end sub
+
+function FilterSeq( of I, T ).IsValid( ) as boolean
+    this.Prime_( )
+    return this.src.IsValid( )
+end function
+
+function FilterSeq( of I, T ).Value( ) as T
+    this.Prime_( )
+    return this.src.Value( )
+end function
+
+sub FilterSeq( of I, T ).MoveNext( )
+    this.Prime_( )
+    this.src.MoveNext( )
+    this.primed = FALSE
+end sub
+
+'' The elements x of src for which keep( x ) is TRUE, in order.
+public function FilterIter( of S, T )( byref src as S, byval keep as delegate function( byref x as T ) as boolean ) as FilterSeq( of TKO_LAZY_ITER_( S ), T )
+    dim as FilterSeq( of TKO_LAZY_ITER_( S ), T ) r
+    r.src = src.GetIterator( )
+    r.keep = keep
+    return r
+end function
+
+'' ---- TakeIter / SkipIter ------------------------------------------------------------------
+
+public type TakeSeq( of I, E )
+    as I src
+    as int32 left_
+    declare function GetIterator( ) as TakeSeq( of I, E )
+    declare function IsValid( ) as boolean
+    declare function Value( ) as E
+    declare sub MoveNext( )
+end type
+
+function TakeSeq( of I, E ).GetIterator( ) as TakeSeq( of I, E )
+    return this
+end function
+
+function TakeSeq( of I, E ).IsValid( ) as boolean
+    return ( this.left_ > 0 ) andalso this.src.IsValid( )
+end function
+
+function TakeSeq( of I, E ).Value( ) as E
+    return this.src.Value( )
+end function
+
+'' The source is not moved past the n-th element: over a Channel that would receive one more.
+sub TakeSeq( of I, E ).MoveNext( )
+    this.left_ -= 1
+    if this.left_ > 0 then this.src.MoveNext( )
+end sub
+
+'' The first n elements of src (all of them when it has fewer; none for n <= 0).
+public function TakeIter( of S )( byref src as S, byval n as int32 ) as TakeSeq( of TKO_LAZY_ITER_( S ), TKO_LAZY_ELEM_( S ) )
+    dim as TakeSeq( of TKO_LAZY_ITER_( S ), TKO_LAZY_ELEM_( S ) ) r
+    r.src = src.GetIterator( )
+    r.left_ = n
+    return r
+end function
+
+public type SkipSeq( of I, E )
+    as I src
+    as int32 skip_
+    declare function GetIterator( ) as SkipSeq( of I, E )
+    declare function IsValid( ) as boolean
+    declare function Value( ) as E
+    declare sub MoveNext( )
+    declare sub Prime_( )
+end type
+
+function SkipSeq( of I, E ).GetIterator( ) as SkipSeq( of I, E )
+    return this
+end function
+
+sub SkipSeq( of I, E ).Prime_( )
+    while ( this.skip_ > 0 ) andalso this.src.IsValid( )
+        this.src.MoveNext( )
+        this.skip_ -= 1
+    wend
+    this.skip_ = 0
+end sub
+
+function SkipSeq( of I, E ).IsValid( ) as boolean
+    this.Prime_( )
+    return this.src.IsValid( )
+end function
+
+function SkipSeq( of I, E ).Value( ) as E
+    this.Prime_( )
+    return this.src.Value( )
+end function
+
+sub SkipSeq( of I, E ).MoveNext( )
+    this.Prime_( )
+    this.src.MoveNext( )
+end sub
+
+'' Every element of src after the first n (all of them for n <= 0).
+public function SkipIter( of S )( byref src as S, byval n as int32 ) as SkipSeq( of TKO_LAZY_ITER_( S ), TKO_LAZY_ELEM_( S ) )
+    dim as SkipSeq( of TKO_LAZY_ITER_( S ), TKO_LAZY_ELEM_( S ) ) r
+    r.src = src.GetIterator( )
+    r.skip_ = n
+    return r
+end function
+
+'' ---- TakeWhileIter / SkipWhileIter --------------------------------------------------------
+
+'' 'state': 0 not yet asked about the current element, 1 it passed, 2 one failed -- and the
+'' sequence is over for good. f runs once per element however often IsValid( ) is asked.
+public type TakeWhileSeq( of I, T )
+    as I src
+    as delegate function( byref x as T ) as boolean f
+    as int32 state
+    declare function GetIterator( ) as TakeWhileSeq( of I, T )
+    declare function IsValid( ) as boolean
+    declare function Value( ) as T
+    declare sub MoveNext( )
+end type
+
+function TakeWhileSeq( of I, T ).GetIterator( ) as TakeWhileSeq( of I, T )
+    return this
+end function
+
+function TakeWhileSeq( of I, T ).IsValid( ) as boolean
+    if this.state = 0 then
+        this.state = 2
+        if this.src.IsValid( ) then
+            if this.f( this.src.Value( ) ) then this.state = 1
+        end if
+    end if
+    return this.state = 1
+end function
+
+function TakeWhileSeq( of I, T ).Value( ) as T
+    return this.src.Value( )
+end function
+
+sub TakeWhileSeq( of I, T ).MoveNext( )
+    if this.state = 2 then return
+    this.src.MoveNext( )
+    this.state = 0
+end sub
+
+'' The elements of src up to, not including, the first x for which f( x ) is FALSE.
+public function TakeWhileIter( of S, T )( byref src as S, byval f as delegate function( byref x as T ) as boolean ) as TakeWhileSeq( of TKO_LAZY_ITER_( S ), T )
+    dim as TakeWhileSeq( of TKO_LAZY_ITER_( S ), T ) r
+    r.src = src.GetIterator( )
+    r.f = f
+    return r
+end function
+
+public type SkipWhileSeq( of I, T )
+    as I src
+    as delegate function( byref x as T ) as boolean f
+    as boolean primed
+    declare function GetIterator( ) as SkipWhileSeq( of I, T )
+    declare function IsValid( ) as boolean
+    declare function Value( ) as T
+    declare sub MoveNext( )
+    declare sub Prime_( )
+end type
+
+function SkipWhileSeq( of I, T ).GetIterator( ) as SkipWhileSeq( of I, T )
+    return this
+end function
+
+sub SkipWhileSeq( of I, T ).Prime_( )
+    if this.primed then return
+    this.primed = TRUE
+    while this.src.IsValid( )
+        if this.f( this.src.Value( ) ) = FALSE then exit while
+        this.src.MoveNext( )
+    wend
+end sub
+
+function SkipWhileSeq( of I, T ).IsValid( ) as boolean
+    this.Prime_( )
+    return this.src.IsValid( )
+end function
+
+function SkipWhileSeq( of I, T ).Value( ) as T
+    this.Prime_( )
+    return this.src.Value( )
+end function
+
+sub SkipWhileSeq( of I, T ).MoveNext( )
+    this.Prime_( )
+    this.src.MoveNext( )
+end sub
+
+'' The elements of src from the first x for which f( x ) is FALSE on -- f is not asked again.
+public function SkipWhileIter( of S, T )( byref src as S, byval f as delegate function( byref x as T ) as boolean ) as SkipWhileSeq( of TKO_LAZY_ITER_( S ), T )
+    dim as SkipWhileSeq( of TKO_LAZY_ITER_( S ), T ) r
+    r.src = src.GetIterator( )
+    r.f = f
+    return r
+end function
+
+'' ---- Terminals: these walk the source now -------------------------------------------------
+
+'' Every element of src, in order, in a new Array.
+public function ToArray( of S )( byref src as S ) as Array( of TKO_LAZY_ELEM_( S ) )
+    dim as Array( of TKO_LAZY_ELEM_( S ) ) r
+    var it = src.GetIterator( )
+    while it.IsValid( )
+        r.Push( it.Value( ) )
+        it.MoveNext( )
+    wend
+    return r
+end function
+
+'' f( ... f( f( init, x0 ), x1 ) ..., xn ) over src's elements: init itself for an empty src.
+public function ReduceIter( of S, T, U )( byref src as S, byval init as U, byval f as delegate function( byval acc as U, byref x as T ) as U ) as U
+    dim as U acc = init
+    var it = src.GetIterator( )
+    while it.IsValid( )
+        acc = f( acc, it.Value( ) )
+        it.MoveNext( )
+    wend
+    return acc
+end function
+
+'' How many elements src has, by walking it: a FilterIter's keep runs, a MapIter's f does not.
+public function CountIter( of S )( byref src as S ) as int32
+    dim as int32 n = 0
+    var it = src.GetIterator( )
+    while it.IsValid( )
+        n += 1
+        it.MoveNext( )
+    wend
+    return n
+end function
+
+#undef TKO_LAZY_ITER_
+#undef TKO_LAZY_ELEM_
+
+#endif

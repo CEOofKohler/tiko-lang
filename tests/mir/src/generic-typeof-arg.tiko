@@ -1,0 +1,64 @@
+'' A GENERIC'S TYPE ARGUMENT WRITTEN 'typeof( EXPR )', EXPR more than a bare name: a literal, an
+'' expression, a call, 'cptr( S ptr, 0 )->Method( )'. Each was an instance never built, the
+'' reference bound to the template: plain uses TKO0994, a delegate field TKO1009. The first
+'' block's output is fbc-modern 1.20's, measured 2026-12-14 (f3.bas, f4.bas).
+type Pr( of A, B )
+    as A a
+    as B b
+end type
+function Fd( ) as double : return 1 : end function
+dim as double dd = 2
+dim as Pr( of typeof( dd + 1 ), int32 ) q1
+dim as Pr( of typeof( 1.5 ), int32 ) q2
+dim as Pr( of typeof( Fd( ) ), int32 ) q3
+dim as Pr( of typeof( 1 ), byte ) q4
+q1.a = 1.25 : q2.a = 2.5 : q3.a = 3.75 : q4.a = 4
+print sizeof( q1 ), sizeof( q2 ), sizeof( q3 ), sizeof( q4 ), q1.a, q2.a, q3.a, q4.a
+
+'' A result type naming an argument's iterator: a parameter cannot be named there (fbc error 42).
+type It
+    as int32 i
+end type
+type Box
+    as int32 v
+    declare function GetIt( ) as It
+end type
+function Box.GetIt( ) as It
+    dim as It r : r.i = v : return r
+end function
+function G( of S )( byref s as S ) as Pr( of typeof( cptr( S ptr, 0 )->GetIt( ) ), int32 )
+    dim as Pr( of typeof( cptr( S ptr, 0 )->GetIt( ) ), int32 ) r
+    r.a = s.GetIt( ) : r.b = 9
+    return r
+end function
+dim as Box bx : bx.v = 7
+var r = G( bx )
+print r.a.i, r.b
+
+'' A delegate field of such an instance.
+type Keep( of A, B )
+    as A a
+    as delegate function( byref x as B ) as boolean f
+end type
+dim as Keep( of typeof( 1.5 ), int32 ) k
+k.f = function( byref x as int32 ) as boolean : return x > 2 : end function
+print k.f( 3 ), k.f( 1 )
+
+'' The argument's type from an instance made on the same line, whose members are not built yet
+'' (an instance's method result), and from a 'var' a generic procedure initialised (its result).
+type Wrap( of T )
+    as T v
+    declare function Get_( ) as T
+end type
+function Wrap( of T ).Get_( ) as T : return this.v : end function
+function MkWrap( of T )( byval v as T ) as Wrap( of T )
+    dim as Wrap( of T ) w : w.v = v : return w
+end function
+function Unwrap( of S )( byref s as S ) as Pr( of typeof( cptr( S ptr, 0 )->Get_( ) ), int32 )
+    dim as Pr( of typeof( cptr( S ptr, 0 )->Get_( ) ), int32 ) p
+    p.a = s.Get_( ) : p.b = 1
+    return p
+end function
+var w = MkWrap( 2.5 )
+var u = Unwrap( w )
+print u.a, sizeof( u ), Unwrap( MkWrap( 7 ) ).a
