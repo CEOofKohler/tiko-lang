@@ -34,7 +34,7 @@ A few details matter in practice:
 - **`Some` and `None` take their type from where the value goes.** In a
   `return`, a typed `dim`, an assignment, or an argument to a procedure with
   one version, `outcome.Some( 42 )` becomes the `Optional( of int32 )` that is
-  wanted, and so does a bare `None` after `using outcome`. Anywhere else
+  wanted, and so do `outcome.None( )` and a bare `None` after `using outcome`. Anywhere else
   `Some` takes its type from its argument — a bare literal is an `integer` —
   and `None` is written with its type: `outcome.None( of int32 )( )`.
   [Sum Types](../custom-types/sums.md) shows why: `Optional` is a sum.

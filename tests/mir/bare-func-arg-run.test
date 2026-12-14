@@ -1,0 +1,14 @@
+'' A BARE FUNCTION NAME AS A BYVAL ARGUMENT OF A TYPE WITH A COPY CONSTRUCTOR IS A CALL: 'S( Z )'
+'' passed Z's code address to the copy constructor and printed garbage (0.2.1), where fbc-modern
+'' 1.20 prints 7 for 'S( Z )' and 'S( Z( ) )' alike. '@Z' is still the procedure's address, and
+'' every P made is destroyed. Each expected line checked by hand.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/bare-func-arg-run.tiko -o tests/mir/barefuncarg.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/barefuncarg.exe
+'' RUN: tests/mir/barefuncarg.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  7 7
+'' EXPECT-RUN-OUT:  7
+'' EXPECT-RUN-OUT: live 0

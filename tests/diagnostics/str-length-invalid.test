@@ -1,0 +1,14 @@
+'' THE LENGTH IN 'zstring * N' (wstring, string) IS A NUMBER OF 1 OR MORE: fbc-modern 1.20 gives
+'' error 310 for 'zstring * 0', '* true' and '* (1 = 1)' (both -1) and error 20 for '* true + 8',
+'' in a dim, a 'dim shared' and a field (probed 2026-12-14). tiko took the bare type for a length
+'' below 1 and folded 'true + 8' to 7, silently: 'zstring * IsPrime( 7 ) + 8' was one byte.
+'' '(1 = 1) + 8' is 7, an integer's arithmetic, as fbc's. symbols/ctfelate.tiko StrLenBad_.
+'' TEST: cli
+'' ARGS: --dump-ir tests/diagnostics/src/str-length-invalid.tiko
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: str-length-invalid.tiko(13,18): error TKO0861: the length in 'zstring * N' must be a number of 1 or more; this one is below 1
+'' EXPECT-OUT: str-length-invalid.tiko(14,25): error TKO0861: the length in 'wstring * N' must be a number of 1 or more; this one is a boolean
+'' EXPECT-OUT: str-length-invalid.tiko(16,17): error TKO0861: the length in 'string * N' must be a number of 1 or more; this one is below 1
+'' EXPECT-OUT: str-length-invalid.tiko(18,23): error TKO0861
+'' EXPECT-OUT: str-length-invalid.tiko(19,31): error TKO0861
+'' EXPECT-MAX-DIAG: 5

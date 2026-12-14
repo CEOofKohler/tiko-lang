@@ -178,4 +178,32 @@ function BareTypeNameTemp_( byref c as Ctx, byval e as Tko.NodeId, byref outa as
     return true
 end function
 
+'' A BARE FUNCTION NAME AS A BYVAL ARGUMENT that is copied (lowercallarg.tiko ByvalUdtCopyArg_) is a
+'' CALL: 'S( Z )' over 'byval x as P', P with a copy constructor, and 'S( Nothing )' over a sum.
+'' LowerAddr answered Z's CODE ADDRESS, as '@Z' wants, and the copy constructor read the code as a P
+'' -- garbage, silently, where fbc-modern 1.20 prints 'S( Z )' and 'S( Z( ) )' alike (2026-12-14).
+'' Only a by-value FUNCTION whose node Check typed as its result; not a property (LowerPropertyGet_).
+function BareCallTemp_( byref c as Ctx, byval e as Tko.NodeId, byref outa as MirValue ) as boolean
+    e = Unparen_( c, e )
+    if e = Tko.NODE_NONE then return false
+    if (c.ast->Kind( e ) <> Tko.N_IDENT) andalso (c.ast->Kind( e ) <> Tko.N_MEMBER) then return false
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( e ) )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) then return false
+    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( e ) )
+    if (c.types->Kind( t ) <> Tko.TK_UDT) orelse (c.types->Unqualify( s->type_ ) <> t) then return false
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return false
+    if (c.ast->Flags( pn ) and Tko.NF_BYREF) <> 0 then return false
+    if c.ast->StmtOf( pn )->op = cast( uint16, Tko.KW_PROPERTY ) then return false
+    dim as MirValue rv
+    if LowerBareProcCall_( c, e, MT_AGG, rv ) = false then return false
+    if rv.ty = cast( uint8, MT_PTR ) then outa = rv : return true      '' the sret slot it built
+    dim as int32 sz = SizeOfType( c, t )
+    if sz <= 0 then return false
+    outa.kind = cast( uint8, MV_LOCAL ) : outa.ty = cast( uint8, MT_PTR ) : outa.id = NewTempLocal( c, MT_AGG, sz )
+    if outa.id < 0 then return false
+    StoreThrough( c, outa, rv )
+    return true
+end function
+
 end namespace

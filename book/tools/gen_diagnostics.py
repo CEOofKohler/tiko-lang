@@ -45,6 +45,7 @@ RANGES = [
     (1330, 1339, "Error propagation"),
     (1340, 1349, "Strict files"),
     (1360, 1379, "Packages"),
+    (1380, 1389, "Atomics, generics and compile-time execution"),
 ]
 
 

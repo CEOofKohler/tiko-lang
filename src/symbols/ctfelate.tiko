@@ -159,6 +159,50 @@ private sub CheckWhenLate_ ( byref c as Ctx, byval id as NodeId )
     c.diags->Report( TKO1382, PointRange( c.ast->Loc( e ) ) )
 end sub
 
+'' THE N OF 'zstring * N' IS A LENGTH OF 1 OR MORE (and of wstring, string, ustring). fbc-modern
+'' 1.20, 2026-12-14, in a dim, a 'dim shared' and a field: 'zstring * 0', '* true' and '* (1 = 1)'
+'' (both -1) are error 310, "Invalid size", and '* true + 8' error 20. tiko took the bare type for a
+'' length below 1 -- one byte, or a descriptor for 'string * 0' -- and read 'true + 8' as 7, all
+'' silently: 'zstring * IsPrime( 7 ) + 8' was one byte. A boolean, typed so or an operand of the
+'' arithmetic, is refused before anything computes it (TKO0820 is a constant's answer to 'true +
+'' 8'); a length that folded below 1 left the type bare (resolvetype.tiko), which is what says so.
+private function BoolInLength_ ( byref c as Ctx, byval e as NodeId, byval depth as int32 ) as boolean
+    if (e = NODE_NONE) orelse (depth > 256) then return false
+    dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( e ) )
+    if (t <> TYPE_NONE) andalso (c.types->Kind( t ) = TK_BUILTIN) then
+        if c.types->BuiltinOf( t ) = TY_BOOLEAN then return true
+    end if
+    select case c.ast->Kind( e )
+    case N_PAREN
+        dim as ListPayload ptr pl = c.ast->ListOf( e )
+        if pl->count = 1 then return BoolInLength_( c, cast( NodeId, c.ast->ChildSlot( pl->first ) ), depth + 1 )
+    case N_BINARY
+        select case cast( TokenKind, c.ast->BinaryOf( e )->op )
+        case TK_PLUS, TK_MINUS, TK_STAR, TK_SLASH, TK_BACKSLASH, KW_MOD, KW_SHL, KW_SHR
+            if BoolInLength_( c, c.ast->BinaryOf( e )->lhs, depth + 1 ) then return true
+            return BoolInLength_( c, c.ast->BinaryOf( e )->rhs, depth + 1 )
+        end select
+    case N_UNARY
+        return BoolInLength_( c, c.ast->UnaryOf( e )->operand, depth + 1 )
+    end select
+    return false
+end function
+
+private function StrLenBad_ ( byref c as Ctx, byval id as NodeId, byval e as NodeId, byval folded as boolean ) as boolean
+    dim as string what
+    if BoolInLength_( c, e, 0 ) then
+        what = "a boolean"
+    elseif folded then
+        dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( id ) )
+        if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_BUILTIN) then return false
+        what = "below 1"
+    else
+        return false
+    end if
+    c.diags->Report( TKO0861, PointRange( c.ast->Loc( e ) ), lcase( c.names->Spelling( c.ast->StmtOf( id )->name ) ), what )
+    return true
+end function
+
 sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
     if k = N_WHEN then CheckWhenLate_( c, id ) : return
     dim as NodeId e = NODE_NONE
@@ -174,6 +218,9 @@ sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKin
         end select
     end select
     if e = NODE_NONE then return
+    if k = N_TYPEREF then
+        if StrLenBad_( c, id, e, false ) then return
+    end if
     dim as int32 calls = 0
     dim as NodeId bad = ConstInitBad_( c, e, 0, @calls )
     if (bad = NODE_NONE) andalso (calls > 0) andalso IsIntegerType_( c, c.info->TypeOf_( e ) ) then
@@ -182,7 +229,11 @@ sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKin
         '' (stage 4), its value Resolve's on the next pass.
         if c.info->ctfeRerun then
             c.info->ctfeReq.Push( cast( uint32, e ) )
-            if c.info->CtfeIndex( e ) < 0 then c.info->ctfeLate = true
+            if c.info->CtfeIndex( e ) < 0 then
+                c.info->ctfeLate = true
+            elseif k = N_TYPEREF then
+                StrLenBad_( c, id, e, true )    '' computed, and below 1: 'zstring * Sq( 0 )'
+            end if
             return
         end if
         dim as NodeId tn = CtfeCallOf_( c, e, 0 )
@@ -195,7 +246,11 @@ sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKin
                          "this position needs its value before computing runs, and this unit cannot be compiled again" )
         return
     end if
-    if bad = NODE_NONE then ReportCtfeLate_( c, e ) : return
+    if bad = NODE_NONE then
+        if CtfeLate_( c, e, 0 ) <> NODE_NONE then ReportCtfeLate_( c, e ) : return
+        if k = N_TYPEREF then StrLenBad_( c, id, e, true )
+        return
+    end if
     if c.ast->Kind( bad ) = N_CALL then bad = c.ast->ListOf( bad )->target
     c.diags->Report( TKO0605, PointRange( c.ast->Loc( bad ) ) )
 end sub
