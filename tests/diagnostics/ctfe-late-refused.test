@@ -1,0 +1,13 @@
+'' H5: a computed constant (stage 1's numbers, stage 2's strings, or a constant naming one) in a
+'' position Resolve reads before the CTFE phase -- the N of 'zstring * N', a field's array bound,
+'' an enum value -- is TKO1386 at the use, not a silent 0 or dynamic array. A shared array's bound
+'' is fine: it is sized where the dim is. fbc refuses both constants as error 11 (probed 2026-12-13).
+'' TEST: cli
+'' ARGS: check tests/diagnostics/src/ctfe-late-refused.bas
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: ctfe-late-refused.bas(16,18): error TKO1386: 'k' cannot be computed while compiling: it is used where its value is needed before computing runs
+'' EXPECT-OUT: ctfe-late-refused.bas(17,19): error TKO1386: 'k' cannot be computed while compiling: it is used where its value is needed before computing runs
+'' EXPECT-OUT: ctfe-late-refused.bas(18,23): error TKO1386: 'c1' cannot be computed while compiling: it is used where its value is needed before computing runs
+'' EXPECT-OUT: ctfe-late-refused.bas(21,10): error TKO1386: 'k2' cannot be computed while compiling: it is used where its value is needed before computing runs
+'' EXPECT-MAX-DIAG: 4

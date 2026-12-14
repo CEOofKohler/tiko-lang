@@ -55,6 +55,10 @@ namespace Tko.Ctfe
         as string  tags
         as boolean alive        '' false once the call that owned it has returned
         as boolean readOnly     '' a string literal's copy: a store into it is refused
+        '' WHO OWNS IT, for the runtime's string calls (interpstr.tiko): 0 a local or a literal,
+        '' 1 a temporary descriptor from the runtime's pool, 2 a string's characters on the heap.
+        '' Only 2 may be freed as characters, and only 1 is given back as a descriptor.
+        as uint8   owner
     end type
 
     '' Functions' addresses are blocks from here up, so a procedure pointer is a CK_PTR
@@ -115,6 +119,11 @@ namespace Tko.Ctfe
         '' reads -- here they are written and never read.
         as containers.Array( of uint32 ) litBlocks
         as uint32 slotsBlock
+        '' The runtime's one shared empty string (__fb_ctx.null_desc): what LEFT, TRIM and the
+        '' rest return for "", never freed and never a temporary.
+        as uint32 nullDesc
+        '' The target's wchar: 2 bytes on Windows, 4 elsewhere -- a wstring's unit.
+        as int32 wcharBytes = 2
 
         '' Call function 'fidx' of m with 'args'; true and the value in 'result', or false and
         '' the reason in failKind / failText / chain. Each Run starts from empty memory.
@@ -158,6 +167,26 @@ namespace Tko.Ctfe
         ( byref it as Interp, byref addr as CtfeVal, byval b as ubyte, byval n as int64, byref why as string ) as boolean
     declare function MemCopy _
         ( byref it as Interp, byref dst as CtfeVal, byref src as CtfeVal, byval n as int64, byref why as string ) as boolean
+    '' Bytes as the runtime's string code moves them: a read meeting an address is refused, a
+    '' write clears the tags, a literal is never written. MemUnits counts 'unit'-byte units up
+    '' to the first zero one -- strlen and wcslen.
+    declare function MemRead _
+        ( byref it as Interp, byref addr as CtfeVal, byval n as int64, byref out_ as string, byref why as string ) as boolean
+    declare function MemWrite _
+        ( byref it as Interp, byref addr as CtfeVal, byref bytes as string, byref why as string ) as boolean
+    declare function MemUnits _
+        ( byref it as Interp, byref addr as CtfeVal, byval unit as int32, byref n as int64, byref why as string ) as boolean
+    '' A block given back: dead from here on, its bytes released.
+    declare sub FreeBlock( byref it as Interp, byval bi as int32 )
+
+    '' THE RUNTIME'S STRING CALLS, emulated (interpstr.tiko): -1 when 'rn' is not one of them,
+    '' 0 done with the result in 'r', 1 refused with the reason in 'why'. 'rt' types an integer
+    '' result. StrResult reads a string result -- the address of a descriptor -- as its bytes.
+    declare function RtlString _
+        ( byref it as Interp, byref rn as string, byref a as containers.Array( of CtfeVal ), _
+          byval rt as Tko.Mir.MirType, byref r as CtfeVal, byref why as string ) as int32
+    declare function RtlStringKnows( byref rn as string ) as boolean
+    declare function StrResult( byref it as Interp, byref v as CtfeVal, byref text as string, byref why as string ) as boolean
 
     '' Hand-built MIR run against expected values; the report 'tiko --ctfe-selftest' prints.
     '' ctfe/interptest.tiko.

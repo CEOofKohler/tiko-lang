@@ -222,4 +222,67 @@ function MemCopy _
     return true
 end function
 
+function MemRead _
+    ( byref it as Interp, byref addr as CtfeVal, byval n as int64, byref out_ as string, byref why as string ) as boolean
+    out_ = ""
+    if n = 0 then return true
+    if (n < 0) orelse (n > &h7FFFFFFF) then why = "a string of " & str( n ) & " bytes" : return false
+    dim as int32 off
+    dim as int32 bi = Locate_( it, addr, cast( int32, n ), off, why )
+    if bi < 0 then return false
+    dim as ubyte ptr tg = cast( ubyte ptr, strptr( it.blocks[bi].tags ) ) + off
+    for i as int32 = 0 to cast( int32, n ) - 1
+        if tg[i] <> 0 then why = "an address read as characters" : return false
+    next
+    out_ = mid( it.blocks[bi].bytes, off + 1, cast( int32, n ) )
+    return true
+end function
+
+function MemWrite _
+    ( byref it as Interp, byref addr as CtfeVal, byref bytes as string, byref why as string ) as boolean
+    dim as int32 n = len( bytes )
+    if n = 0 then return true
+    dim as int32 off
+    dim as int32 bi = Locate_( it, addr, n, off, why )
+    if bi < 0 then return false
+    if it.blocks[bi].readOnly then why = "a string literal written" : return false
+    CopyBytes_( cast( ubyte ptr, strptr( it.blocks[bi].bytes ) ) + off, cast( ubyte ptr, strptr( bytes ) ), n )
+    dim as ubyte ptr tg = cast( ubyte ptr, strptr( it.blocks[bi].tags ) ) + off
+    for i as int32 = 0 to n - 1 : tg[i] = 0 : next
+    return true
+end function
+
+'' STRLEN AND WCSLEN: a run with no terminator inside its block is refused -- the target would
+'' read on into whatever memory follows.
+function MemUnits _
+    ( byref it as Interp, byref addr as CtfeVal, byval unit as int32, byref n as int64, byref why as string ) as boolean
+    n = 0
+    dim as int32 off
+    dim as int32 bi = Locate_( it, addr, unit, off, why )
+    if bi < 0 then return false
+    dim as ubyte ptr p = cast( ubyte ptr, strptr( it.blocks[bi].bytes ) )
+    dim as ubyte ptr tg = cast( ubyte ptr, strptr( it.blocks[bi].tags ) )
+    dim as int32 size = len( it.blocks[bi].bytes )
+    dim as int32 o = off
+    while o + unit <= size
+        dim as boolean zero = true
+        for k as int32 = 0 to unit - 1
+            if tg[o + k] <> 0 then why = "an address read as characters" : return false
+            if p[o + k] <> 0 then zero = false
+        next
+        if zero then n = (o - off) \ unit : return true
+        o += unit
+    wend
+    why = "a string with no terminator inside its variable"
+    return false
+end function
+
+sub FreeBlock( byref it as Interp, byval bi as int32 )
+    if (bi < 0) orelse (bi >= it.blocks.Count) then return
+    it.memUsed -= len( it.blocks[bi].bytes )
+    it.blocks[bi].alive = false
+    it.blocks[bi].bytes = ""
+    it.blocks[bi].tags = ""
+end sub
+
 end namespace

@@ -159,6 +159,30 @@ private function Get_ _
         '' A NARROW STRING LITERAL is a constant: its bytes, NUL-terminated, as a read-only block.
         dim as int32 gi = cast( int32, v.id )
         if gi < it.m->globals.Count then
+            '' A WIDE ONE (stage 2) is its units at the target's wchar width, then a zero unit.
+            if it.m->globals[gi].isString andalso it.m->globals[gi].isWide then
+                while it.litBlocks.Count <= gi
+                    it.litBlocks.Push( 0 )
+                wend
+                if it.litBlocks[gi] = 0 then
+                    dim as string why
+                    dim as int32 wb = iif( it.wcharBytes = 4, 4, 2 ), nu = it.m->globals[gi].wcharCount
+                    dim as uint32 b = NewBlock( it, (nu + 1) * wb, why )
+                    if b = 0 then return Fail_( it, CF_LIMIT, why )
+                    dim as ubyte ptr p = cast( ubyte ptr, strptr( it.blocks[b - 1].bytes ) )
+                    for u as int32 = 0 to nu - 1
+                        dim as uint32 cu = it.m->wcharPool[it.m->globals[gi].wcharFirst + u]
+                        for k as int32 = 0 to wb - 1
+                            p[u * wb + k] = (cu shr (8 * k)) and 255
+                        next
+                    next
+                    it.blocks[b - 1].readOnly = true
+                    it.litBlocks[gi] = b
+                end if
+                r = PtrNull( )
+                r.hi = it.litBlocks[gi]
+                return true
+            end if
             if it.m->globals[gi].isString andalso (it.m->globals[gi].isWide = false) then
                 while it.litBlocks.Count <= gi
                     it.litBlocks.Push( 0 )
@@ -345,6 +369,15 @@ private function Exec_ _
             if ok = false then return Fail_( it, iif( left( why, 6 ) = "a null", CF_TRAP, CF_REFUSED ), why )
             return Set_( fr, ins, args[0] )
         end select
+        '' THE RUNTIME'S STRING CALLS (stage 2) run over descriptors in this memory (interpstr.tiko).
+        if RtlStringKnows( rn ) then
+            dim as containers.Array( of CtfeVal ) sargs
+            if Args_( it, fr, ins, it.m->functions[cast( int32, ins.callee )], sargs ) = false then return false
+            dim as CtfeVal sr
+            dim as int32 h = RtlString( it, rn, sargs, cast( MirType, it.m->functions[cast( int32, ins.callee )]->retTy ), sr, why )
+            if h = 0 then return Set_( fr, ins, sr )
+            if h = 1 then return Fail_( it, iif( left( why, 9 ) = "more than", CF_LIMIT, CF_REFUSED ), why )
+        end if
         return Fail_( it, CF_REFUSED, "a call to the runtime's '" & rn & "'" )
 
     case M_VA_START, M_VA_ARG, M_VA_END, M_VA_COPY
@@ -422,6 +455,7 @@ function Interp.Run _
     this.frames.Clear( )
     this.litBlocks.Clear( )
     this.slotsBlock = 0
+    this.nullDesc = 0
     dim as CtfeVal none_
     result = none_
 

@@ -1,0 +1,24 @@
+'' H5 stage 2: strings computed while compiling (see the source's header). String constants from
+'' the program's own functions and from builtins fbc does not fold, numbers computed through string
+'' code (every whitelisted runtime call, comparisons, zstring and string * N locals, wide strings),
+'' and fixed-length strings -- shared, static, UDT fields, narrow and wide -- emitted as byte images.
+'' Each value beside the same calls at run time. fbc refuses all sixteen marked declarations as
+'' error 11 (probed 2026-12-13).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/ctfe-str-run.bas -o tests/mir/ctfestrrun.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/ctfestrrun.exe
+'' RUN: tests/mir/ctfestrrun.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: const n1abcdefghij|n2abcdefghij-   x|ABC|000hembcd| 17   n1abcdefghij|n2abcdefghij-   x|ABC|000hembcd
+'' EXPECT-RUN-OUT: name ITEtem3x t3lr
+'' EXPECT-RUN-OUT: score 13089 13089
+'' EXPECT-RUN-OUT: hash 3014491507             3014491507
+'' EXPECT-RUN-OUT: cmp   543111 543111
+'' EXPECT-RUN-OUT: wide  1505983 1505983
+'' EXPECT-RUN-OUT: static n8abcde|n8abcde
+'' EXPECT-RUN-OUT: fixed n4abcde|n6abcd|n5abcde              n4abcde|n6abcd|n5abcde
+'' EXPECT-RUN-OUT: rec hi7 3|ab   |            hi7 3|ab   |
+'' EXPECT-RUN-OUT: recs hi1hi22 4              hi1hi22 4
+'' EXPECT-RUN-OUT: wrec w42 3    w42 3

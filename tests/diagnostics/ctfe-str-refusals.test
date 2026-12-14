@@ -1,0 +1,18 @@
+'' H5 stage 2: string code the interpreter refuses rather than compute a value that could differ
+'' from run time -- non-ASCII text through the locale (UCASE, narrow to wide), VAL past what C's
+'' strtoul gives alike on every host or with a radix prefix, STR of a float, a builtin not emulated
+'' (hex, mkd), the runtime's allocator -- each TKO1386 with its reason. A UDT with a string field is no
+'' request: fbc and tiko both build it at run time.
+'' TEST: cli
+'' ARGS: check tests/diagnostics/src/ctfe-str-refusals.bas
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: ctfe-str-refusals.bas(38,14): error TKO1386: 's1' cannot be computed while compiling: UCASE or LCASE of text that is not ASCII (in 'up', line 6)
+'' EXPECT-OUT: ctfe-str-refusals.bas(39,16): error TKO1386: 's2' cannot be computed while compiling: text that is not ASCII converted between narrow and wide (in 'wide', line 9)
+'' EXPECT-OUT: ctfe-str-refusals.bas(40,15): error TKO1386: 's3' cannot be computed while compiling: VAL of a number out of its type's range (in 'big', line 13)
+'' EXPECT-OUT: ctfe-str-refusals.bas(41,14): error TKO1386: 's4' cannot be computed while compiling: VAL of text that is not a plain decimal number (in 'hx', line 16)
+'' EXPECT-OUT: ctfe-str-refusals.bas(42,14): error TKO1386: 's5' cannot be computed while compiling: a call to the runtime's 'fb_DoubleToStr' (in 'fl', line 19)
+'' EXPECT-OUT: ctfe-str-refusals.bas(43,23): error TKO1386: 's6' cannot be computed while compiling: a call to the runtime's 'fb_HEX_l'
+'' EXPECT-OUT: ctfe-str-refusals.bas(44,17): error TKO1386: 's7' cannot be computed while compiling: a call to the runtime's 'calloc' (in 'twice', line 22)
+'' EXPECT-OUT: ctfe-str-refusals.bas(45,15): error TKO1386: 's8' cannot be computed while compiling: a call to the runtime's 'fb_MKD'
+'' EXPECT-MAX-DIAG: 8
