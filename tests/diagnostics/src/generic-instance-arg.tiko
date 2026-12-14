@@ -1,0 +1,22 @@
+'' One generic instance where a parameter wants another -- fbc-modern 1.20's 58, "Type mismatch,
+'' at parameter 1", for each refused line here. The lines that fit compile.
+#import "std/containers"
+using containers
+
+type Bx( of T )
+    as T v
+end type
+sub ByRf( of T )( byref a as Bx( of T ) ) : print a.v : end sub
+sub ByVl( of T )( byval a as Bx( of T ) ) : print a.v : end sub
+function Fn( of T )( byref a as Bx( of T ) ) as integer : return sizeof( a.v ) : end function
+
+dim as Bx( of long ) b
+dim as Array( of int32 ) xs = { 1, 2, 3 }
+ByRf( of string )( b )
+ByVl( of string )( b )
+var r = Fn( of string )( b )
+var m = MapArray( of string, int32 )( xs, function( byref x as string ) as int32 : return len( x ) : end function )
+var n = MapArray( xs, function( byref x as string ) as int32 : return len( x ) : end function )
+ByRf( of long )( b )
+var ok = MapArray( xs, function( byref x as int32 ) as int32 : return x : end function )
+print r, m.Count( ), n.Count( ), ok.Count( )
