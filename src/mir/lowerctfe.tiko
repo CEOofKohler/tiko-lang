@@ -1,0 +1,150 @@
+'' lowerctfe.tiko -- the scratch lowering compile-time function execution runs on (H5).
+''
+'' THE SAME LOWERING, INTO A MODULE THAT IS THROWN AWAY. The CTFE phase (ctfe/ctfephase.tiko)
+'' runs after Sem, before the real lowering: it lowers the unit's procedures here, adds one
+'' function per request that returns the request's initialiser -- converted to the declared
+'' type exactly as an assignment converts it -- and interprets those. Nothing lowered here is
+'' kept; the real lowering lowers every procedure again, and only the VALUES carry over
+'' (SemanticInfo.ctfeNode), which ConstOf128 and the two float readers below hand out.
+''
+'' A BODY THAT DID NOT LOWER WHOLE IS NOT RUN. A statement lowering cannot compile is skipped
+'' and counted (SkipAt); running the rest of such a body could produce a value the program
+'' never would. So a procedure whose lowering skipped anything, or reported anything, is
+'' demoted to a declaration here, and the interpreter refuses to call it.
+
+#import "std/containers"
+#include once "mir/lowerall.ti"
+
+namespace Tko.Mir
+
+'' Lowering of one procedure, demoted to a declaration when it did not lower whole.
+private sub CtfeProc_( byref c as Ctx, byval id as Tko.NodeId )
+    dim as int32 sk = c.st->skipped, nf = c.m->functions.Count, ne = cast( Tko.DiagnosticEngine ptr, c.diags )->ErrorCount( )
+    LowerProc( c, id )
+    if (c.st->skipped <> sk) orelse (cast( Tko.DiagnosticEngine ptr, c.diags )->ErrorCount( ) <> ne) then
+        for i as int32 = nf to c.m->functions.Count - 1
+            c.m->functions[i]->isDefinition = false
+        next
+    end if
+end sub
+
+'' WalkTop's walk (lowerproc.tiko): every procedure of the unit, through namespaces and blocks.
+private sub CtfeWalk_( byref c as Ctx, byval id as Tko.NodeId )
+    if id = Tko.NODE_NONE then return
+    select case c.ast->Kind( id )
+    case Tko.N_MODULE, Tko.N_BLOCK
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( id )
+        for i as int32 = 0 to lp->count - 1
+            CtfeWalk_( c, c.ast->ChildAt( lp->first, i ) )
+        next
+    case Tko.N_NAMESPACE, Tko.N_EXTERN_BLOCK
+        dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+        for i as int32 = 0 to sp->count - 1
+            CtfeWalk_( c, c.ast->ChildAt( sp->first, i ) )
+        next
+    case Tko.N_PROC
+        CtfeProc_( c, id )
+    end select
+end sub
+
+'' THE SYMBOL A DECLARATION ITEM DECLARES: the constant or variable whose payload it is.
+function CtfeSymOf( byref syms as Tko.SymbolTable, byval item as Tko.NodeId ) as Tko.SymbolId
+    for i as int32 = 1 to syms.symbols.Count - 1
+        if syms.symbols[i].payload <> cast( uint32, item ) then continue for
+        select case syms.symbols[i].kind
+        case cast( uint8, Tko.SYM_CONSTANT ), cast( uint8, Tko.SYM_VARIABLE )
+            if (syms.symbols[i].flags and Tko.SYMF_BUILTIN) = 0 then return cast( Tko.SymbolId, i )
+        end select
+    next
+    return Tko.SYMBOL_NONE
+end function
+
+'' ONE REQUEST AS A FUNCTION: 'return <initialiser>', converted to the declaration's type as
+'' 'dim x as T = <initialiser>' converts it. -1 for a type stage 1 does not compute (a string, a
+'' UDT, a pointer); a thunk that did not lower whole is a declaration, which the interpreter
+'' refuses.
+private function CtfeThunk_( byref c as Ctx, byval item as Tko.NodeId, byval k as int32 ) as int32
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( CtfeSymOf( *c.syms, item ) )
+    if s = nullptr then return -1
+    dim as Tko.TypeId dt = s->type_
+    dim as MirType mt = LowerType( dt, *c.types )
+    select case mt
+    case MT_I8, MT_I16, MT_I32, MT_I64, MT_I128, MT_F32, MT_F64
+    case else
+        return -1
+    end select
+    dim as Tko.StmtPayload ptr ip = StmtOf( c, item )
+    dim as MirFunction ptr f = c.m->AddFunction( c.names->GetString( "ctfe$" & str( k ) ), mt )
+    dim as int32 fidx = c.m->functions.Count - 1
+    f->isDefinition = true
+    f->isPrivate = true
+    dim as MirFunction ptr savedF = c.f
+    dim as int32 savedB = c.curBlock
+    dim as Tko.SymbolId savedSym = c.curProcSym
+    dim as Tko.ScopeId savedScope = c.procScope
+    c.f = f
+    c.curProcSym = Tko.SYMBOL_NONE
+    c.procScope = c.modScope
+    if c.srcMgr <> nullptr then
+        dim as int32 ln
+        f->dbgFile = cast( uint32, c.srcMgr->FileLineOf( c.ast->Loc( item ), ln ) ) + 1
+        f->dbgLine = ln
+    end if
+    c.curBlock = NewBlock( c, "entry" )
+    dim as int32 sk = c.st->skipped, ne = cast( Tko.DiagnosticEngine ptr, c.diags )->ErrorCount( )
+    dim as MirValue v = LowerExpr( c, ip->b )
+    dim as boolean ok = (v.kind <> cast( uint8, MV_NONE ))
+    if ok then
+        v = CoerceTy( c, v, mt, c.info->TypeOf_( ip->b ), dt )
+        ok = (v.kind <> cast( uint8, MV_NONE ))
+    end if
+    if ok then Terminate( c, MTERM_RET, -1, -1, v )
+    if (ok = false) orelse (c.st->skipped <> sk) orelse (cast( Tko.DiagnosticEngine ptr, c.diags )->ErrorCount( ) <> ne) then f->isDefinition = false
+    c.f = savedF
+    c.curBlock = savedB
+    c.curProcSym = savedSym
+    c.procScope = savedScope
+    return fidx
+end function
+
+function LowerCtfe _
+    ( byref inp as LowerInput, byref m as MirModule, byref items as containers.Array( of uint32 ), _
+      byref thunks as containers.Array( of int32 ) ) as int32
+    dim as LowerStats st
+    dim as Ctx c
+    InitLowerCtx( c, inp, m, st )
+    c.dataHead = CollectDataBlocks( c, inp.fe.root )
+    CtfeWalk_( c, inp.fe.root )
+    for i as int32 = 0 to c.ast->extraTopLevel.Count - 1
+        CtfeWalk_( c, cast( Tko.NodeId, c.ast->extraTopLevel[i] ) )
+    next
+    for i as int32 = 0 to items.Count - 1
+        thunks.Push( CtfeThunk_( c, cast( Tko.NodeId, items[i] ), i ) )
+    next
+    return st.functions
+end function
+
+'' A FLOAT THE CTFE PHASE COMPUTED for 'init': the initialiser's own, or -- 'init' naming a
+'' constant -- the constant's. The integer side needs no such reader: ConstOf128 answers it.
+function CtfeFloatOf( byref c as Ctx, byval init as Tko.NodeId, byref fd as float64 ) as boolean
+    if c.info->ctfeNode.Count = 0 then return false
+    dim as Tko.NodeId n = init
+    select case c.ast->Kind( n )
+    case Tko.N_IDENT, Tko.N_MEMBER
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( n ) )
+        if s <> nullptr then
+            if (s->kind = cast( uint8, Tko.SYM_CONSTANT )) andalso (s->payload <> 0) _
+               andalso ((s->flags and Tko.SYMF_BUILTIN) = 0) then
+                dim as Tko.NodeId it = cast( Tko.NodeId, s->payload )
+                if c.ast->Kind( it ) = Tko.N_VAR_ITEM then n = StmtOf( c, it )->b
+            end if
+        end if
+    end select
+    dim as int32 k = c.info->CtfeIndex( n )
+    if k < 0 then return false
+    if c.info->ctfeKind[k] <> 2 then return false
+    fd = c.info->ctfeFlt[k]
+    return true
+end function
+
+end namespace

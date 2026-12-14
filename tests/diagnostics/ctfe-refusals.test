@@ -1,0 +1,21 @@
+'' TKO1386 (H5 stage 1b): a constant, shared or static whose call of the program's own procedure
+'' cannot be computed while compiling -- the step and depth limits, a trap, an access out of bounds,
+'' a variable, the runtime, a transcendental, a callee with no body, a string literal written. The
+'' message carries the reason and the calls it was in, innermost first, at most three. fbc refuses
+'' each as error 11, like any call in a constant. See src/ctfe/ctfephase.tiko.
+'' TEST: cli
+'' ARGS: --dump-ir tests/diagnostics/src/ctfe-refusals.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: ctfe-refusals.bas(43,15): error TKO1386: 'r1' cannot be computed while compiling: more than 10000000 steps (in 'inf', line 6)
+'' EXPECT-OUT: ctfe-refusals.bas(44,16): error TKO1386: 'r2' cannot be computed while compiling: calls nested more than 1000 deep (in 'deep', line 12; called from 'deep', line 12; called from 'deep', line 12; and 996 more calls)
+'' EXPECT-OUT: ctfe-refusals.bas(45,15): error TKO1386: 'r3' cannot be computed while compiling: division by zero (in 'div', line 15)
+'' EXPECT-OUT: ctfe-refusals.bas(46,16): error TKO1386: 'r4' cannot be computed while compiling: an access outside the variable it points into (offset 72, 8 bytes, of 32) (in 'out_', line 19)
+'' EXPECT-OUT: ctfe-refusals.bas(47,18): error TKO1386: 'r5' cannot be computed while compiling: the variable 'gv', which is not a constant (in 'readsg', line 23)
+'' EXPECT-OUT: ctfe-refusals.bas(48,18): error TKO1386: 'r6' cannot be computed while compiling: a call to the runtime's 'fb_StrAllocTempDescZEx' (in 'prints', line 26)
+'' EXPECT-OUT: ctfe-refusals.bas(49,14): error TKO1386: 'r7' cannot be computed while compiling: 'sin', which is not computed while compiling (in 'sn', line 30)
+'' EXPECT-OUT: ctfe-refusals.bas(50,17): error TKO1386: 'r8' cannot be computed while compiling: division by zero (in 'div', line 15; called from 'outer', line 33)
+'' EXPECT-OUT: ctfe-refusals.bas(51,20): error TKO1386: 'r9' cannot be computed while compiling: a call to 'EXT', whose body is not available here (in 'callsext', line 36)
+'' EXPECT-OUT: ctfe-refusals.bas(52,22): error TKO1386: 'r10' cannot be computed while compiling: a string literal written (in 'writeslit', line 40)
+'' EXPECT-OUT: ctfe-refusals.bas(53,31): error TKO1386: 'gs' cannot be computed while compiling: division by zero (in 'div', line 15)
+'' EXPECT-OUT: ctfe-refusals.bas(55,29): error TKO1386: 'ss' cannot be computed while compiling: 'sin', which is not computed while compiling (in 'sn', line 30)
+'' EXPECT-MAX-DIAG: 12

@@ -101,6 +101,21 @@ namespace Tko
         '' refSymbol is still the name's, the FIRST overload declared, which lowering ran: a
         '' wrong call, or TKO0993. Lowering refuses a marked call instead (UnboundOverload).
         as ByteVec    unbound
+        '' COMPILE-TIME FUNCTION EXECUTION (H5, src/ctfe/). The declarations whose initialiser
+        '' calls one of the program's procedures where a constant is required -- a 'const', a
+        '' shared or static scalar -- as N_VAR_ITEMs in source order: Sem records them instead
+        '' of refusing (TKO0605, TKO0778), and the phase after it computes them...
+        as SymIdVec   ctfeReq
+        '' ...into a small table keyed by the INITIALISER's node, which ConstOf128 reads first
+        '' (Check.CtfeConstOf), so every reader of the constant sees a plain value. Kind 1 is an
+        '' integer of 'ctfeBits' (32, 64 or 128; 'ctfeUns' its signedness), kind 2 a float.
+        as SymIdVec   ctfeNode
+        as ByteVec    ctfeKind
+        as ByteVec    ctfeUns
+        as containers.Array( of int32 )   ctfeBits
+        as containers.Array( of int64 )   ctfeLo
+        as containers.Array( of int64 )   ctfeHi
+        as containers.Array( of float64 ) ctfeFlt
 
         declare sub Resize( byval nodeCount as int32 )
         declare sub SetRef( byval n as NodeId, byval s as SymbolId )
@@ -121,6 +136,9 @@ namespace Tko
         declare function CoercionViaOf( byval n as NodeId ) as SymbolId
         declare sub SetUnbound( byval n as NodeId, byval on_ as boolean )
         declare function UnboundOverload( byval n as NodeId ) as boolean
+        '' The table's entry for an initialiser, or -1: a scan, as the table holds one entry
+        '' per computed declaration.
+        declare function CtfeIndex( byval n as NodeId ) as int32
     end type
 
     '' ONE UNIT AS THE FRONT END'S PASSES SEE IT (review ARCH-05, LATER-PLAN G step 3): Resolve,

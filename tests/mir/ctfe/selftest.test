@@ -1,0 +1,90 @@
+'' THE COMPILE-TIME INTERPRETER'S FIXTURES (H5 stage 1a, ctfe/interptest.tiko): hand-built MIR
+'' for every arithmetic, comparison, conversion and overflow opcode, a loop, recursion, an
+'' indirect call and a switch, each against the value the emitter's IR computes on the target;
+'' then the traps (the program's own faults, with the call chain) and the refusals (what it
+'' will not execute: libm, a body it lacks, a shared variable, a dangling or out-of-bounds
+'' address, an address read as a number), and the step and depth limits.
+'' TEST: cli
+'' ARGS: --ctfe-selftest
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: ctfe-selftest: i32 2 + 3: 5
+'' EXPECT-OUT: ctfe-selftest: i32 2147483647 + 1: -2147483648
+'' EXPECT-OUT: ctfe-selftest: i8 127 + 1: -128
+'' EXPECT-OUT: ctfe-selftest: i16 -32768 - 1: 32767
+'' EXPECT-OUT: ctfe-selftest: i64 3037000500 * 3037000500: -9223372036709301616
+'' EXPECT-OUT: ctfe-selftest: i32 -7 sdiv 2: -3
+'' EXPECT-OUT: ctfe-selftest: i32 -7 srem 2: -1
+'' EXPECT-OUT: ctfe-selftest: i32 -7 udiv 2: 2147483644
+'' EXPECT-OUT: ctfe-selftest: i8 -7 urem 10: 9
+'' EXPECT-OUT: ctfe-selftest: i32 1 shl 33: 2
+'' EXPECT-OUT: ctfe-selftest: i8 -128 ashr 1: -64
+'' EXPECT-OUT: ctfe-selftest: i8 -128 lshr 1: 64
+'' EXPECT-OUT: ctfe-selftest: i64 -1 lshr 60: 15
+'' EXPECT-OUT: ctfe-selftest: i32 12 and 10: 8
+'' EXPECT-OUT: ctfe-selftest: i32 12 or 10: 14
+'' EXPECT-OUT: ctfe-selftest: i32 12 xor 10: 6
+'' EXPECT-OUT: ctfe-selftest: i32 not 0: -1
+'' EXPECT-OUT: ctfe-selftest: i32 neg -2147483648: -2147483648
+'' EXPECT-OUT: ctfe-selftest: i64 iabs -5: 5
+'' EXPECT-OUT: ctfe-selftest: i128 (1 shl 64) * 3: 55340232221128654848
+'' EXPECT-OUT: ctfe-selftest: i32 -1 icmp.eq 1: 0
+'' EXPECT-OUT: ctfe-selftest: i32 -1 icmp.ne 1: 1
+'' EXPECT-OUT: ctfe-selftest: i32 -1 icmp.slt 1: 1
+'' EXPECT-OUT: ctfe-selftest: i32 -1 icmp.sgt 1: 0
+'' EXPECT-OUT: ctfe-selftest: i32 -1 icmp.sle 1: 1
+'' EXPECT-OUT: ctfe-selftest: i32 -1 icmp.sge 1: 0
+'' EXPECT-OUT: ctfe-selftest: i32 -1 icmp.ult 1: 0
+'' EXPECT-OUT: ctfe-selftest: i32 -1 icmp.ugt 1: 1
+'' EXPECT-OUT: ctfe-selftest: i32 -1 icmp.ule 1: 0
+'' EXPECT-OUT: ctfe-selftest: i32 -1 icmp.uge 1: 1
+'' EXPECT-OUT: ctfe-selftest: f64 nan fcmp.eq 1: 0
+'' EXPECT-OUT: ctfe-selftest: f64 nan fcmp.ne 1: 1
+'' EXPECT-OUT: ctfe-selftest: f64 nan fcmp.lt 1: 0
+'' EXPECT-OUT: ctfe-selftest: f64 nan fcmp.gt 1: 0
+'' EXPECT-OUT: ctfe-selftest: f64 nan fcmp.le 1: 0
+'' EXPECT-OUT: ctfe-selftest: f64 nan fcmp.ge 1: 0
+'' EXPECT-OUT: ctfe-selftest: sext i8 -1 to i64: -1
+'' EXPECT-OUT: ctfe-selftest: zext i8 -1 to i64: 255
+'' EXPECT-OUT: ctfe-selftest: trunc i64 &h1000000FF to i8: -1
+'' EXPECT-OUT: ctfe-selftest: fptosi -2.7 to i32: -2
+'' EXPECT-OUT: ctfe-selftest: fptosi 1e20 to i32: -2147483648
+'' EXPECT-OUT: ctfe-selftest: fptosi 1e20 to i64: -9223372036854775808
+'' EXPECT-OUT: ctfe-selftest: fptosi 300.5 to i8: 44
+'' EXPECT-OUT: ctfe-selftest: fptoui 2^63+2048 to i64: -9223372036854773760
+'' EXPECT-OUT: ctfe-selftest: fptoui -1.5 to i32: -1
+'' EXPECT-OUT: ctfe-selftest: sitofp 2^53+1 to f64: 9007199254740992
+'' EXPECT-OUT: ctfe-selftest: sitofp 16777217 to f32: 16777216
+'' EXPECT-OUT: ctfe-selftest: uitofp i64 -1 to f64: 1.844674407370955e+19
+'' EXPECT-OUT: ctfe-selftest: uitofp i8 -1 to f64: 255
+'' EXPECT-OUT: ctfe-selftest: fptrunc 0.1 to f32: 0.1000000014901161
+'' EXPECT-OUT: ctfe-selftest: nearbyint 2.5: 2
+'' EXPECT-OUT: ctfe-selftest: nearbyint 3.5: 4
+'' EXPECT-OUT: ctfe-selftest: nearbyint -2.5: -2
+'' EXPECT-OUT: ctfe-selftest: floor -1.5: -2
+'' EXPECT-OUT: ctfe-selftest: sqrt 2: 1.414213562373095
+'' EXPECT-OUT: ctfe-selftest: fabs -0.25: 0.25
+'' EXPECT-OUT: ctfe-selftest: bitcast f64 1.0 to i64: 4607182418800017408
+'' EXPECT-OUT: ctfe-selftest: bitcast i32 &h3F800000 to f32: 1
+'' EXPECT-OUT: ctfe-selftest: f32 16777216 + 1: 16777216
+'' EXPECT-OUT: ctfe-selftest: sadd.ovf i32 2147483647, 1: 1
+'' EXPECT-OUT: ctfe-selftest: ssub.ovf i32 -5, 3: 0
+'' EXPECT-OUT: ctfe-selftest: smul.ovf i64 2^32, 2^31: 1
+'' EXPECT-OUT: ctfe-selftest: smul.ovf i16 181, 181: 0
+'' EXPECT-OUT: ctfe-selftest: loop: sum of 1 to 100: 5050
+'' EXPECT-OUT: ctfe-selftest: recursion: fact( 20 ): 2432902008176640000
+'' EXPECT-OUT: ctfe-selftest: recursion: fact( 300 ) past the depth limit: limit: calls nested more than 200 deep [depth 200]
+'' EXPECT-OUT: ctfe-selftest: call.ind fact( 5 ): 120
+'' EXPECT-OUT: ctfe-selftest: switch 3: 30
+'' EXPECT-OUT: ctfe-selftest: switch 7 (default): -1
+'' EXPECT-OUT: ctfe-selftest: i32 1 sdiv 0: trap: division by zero
+'' EXPECT-OUT: ctfe-selftest: i32 -2147483648 sdiv -1: trap: overflow in a division
+'' EXPECT-OUT: ctfe-selftest: division by zero one call down: trap: division by zero [depth 2]
+'' EXPECT-OUT: ctfe-selftest: sin at compile time: refused: 'sin', which is not computed while compiling
+'' EXPECT-OUT: ctfe-selftest: a call to a declaration: refused: a call to 'nobody', whose body is not available here
+'' EXPECT-OUT: ctfe-selftest: a shared variable read: refused: the variable 'shared_g', which is not a constant
+'' EXPECT-OUT: ctfe-selftest: an endless loop: limit: more than 100000 steps
+'' EXPECT-OUT: ctfe-selftest: a local used after its procedure returned: refused: a local variable used after its procedure returned
+'' EXPECT-OUT: ctfe-selftest: a read past a variable's end: refused: an access outside the variable it points into (offset 4, 4 bytes, of 4)
+'' EXPECT-OUT: ctfe-selftest: an address read as a number: refused: an address read as a number
+'' EXPECT-OUT: ctfe-selftest: an address stored and loaded: 42
+'' EXPECT-OUT: ctfe-selftest: all as expected

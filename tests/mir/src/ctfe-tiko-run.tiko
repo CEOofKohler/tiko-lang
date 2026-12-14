@@ -1,0 +1,26 @@
+'' H5 stage 1b in a .tiko module: a static member initialised in its type and a shared variable,
+'' each by a call computed while compiling, and a constant that reads a string literal through a
+'' pointer. A .tiko procedure saves and sets the error-location slots at entry (-elocation,
+'' mir/lowerframe.tiko), so the interpreter has to run that too. Printed beside the run-time call.
+function side( byval n as int32 ) as int32
+    return n * 3
+end function
+
+function letters( ) as int32
+    dim as ubyte ptr p = cast( ubyte ptr, @"hello" )
+    return p[1] + p[4]
+end function
+
+type B
+    as int32 x
+    static as int32 d = side( 7 )
+    static as float64 h = side( 1 ) / 2
+end type
+
+const K = letters( )
+dim shared as int32 g = side( 5 )
+
+print B.d; side( 7 )
+print B.h; side( 1 ) / 2
+print K; letters( )
+print g; side( 5 )

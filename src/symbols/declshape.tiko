@@ -665,20 +665,30 @@ end function
 '' dynamic array's descriptor. Only those shapes are asked: a builtin's arguments are walked,
 '' 'sizeof' / 'len' / 'offsetof' / 'lbound' / 'ubound' are not, and anything else is let be --
 '' a missing error is a gap, a false one a wrong compiler.
-private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth as int32 ) as NodeId
+'' A CALL OF ONE OF THE PROGRAM'S OWN PROCEDURES -- one with a body here -- is what compile-time
+'' function execution computes (H5, src/ctfe/). Given 'calls', such a call is counted and its
+'' arguments judged instead of the call being the bad node.
+function CtfeCallable_ ( byref c as Ctx, byval ps as Symbol ptr ) as boolean
+    if ps = nullptr then return false
+    if ps->kind <> cast( uint8, SYM_PROC ) then return false
+    if (ps->flags and SYMF_DEFINED) = 0 then return false
+    return (ps->flags and (SYMF_BUILTIN or SYMF_IMPORTED or SYMF_EXTERN)) = 0
+end function
+
+private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth as int32, byval calls as int32 ptr = nullptr ) as NodeId
     if (e = NODE_NONE) orelse (depth > 4096) then return NODE_NONE
     select case c.ast->Kind( e )
     case N_PAREN
         dim as ListPayload ptr pl = c.ast->ListOf( e )
         if pl->count <> 1 then return NODE_NONE
-        return ConstInitBad_( c, cast( NodeId, c.ast->ChildSlot( pl->first ) ), depth + 1 )
+        return ConstInitBad_( c, cast( NodeId, c.ast->ChildSlot( pl->first ) ), depth + 1, calls )
     case N_BINARY
         dim as BinaryPayload ptr bp = c.ast->BinaryOf( e )
-        dim as NodeId bad = ConstInitBad_( c, bp->lhs, depth + 1 )
+        dim as NodeId bad = ConstInitBad_( c, bp->lhs, depth + 1, calls )
         if bad <> NODE_NONE then return bad
-        return ConstInitBad_( c, bp->rhs, depth + 1 )
+        return ConstInitBad_( c, bp->rhs, depth + 1, calls )
     case N_UNARY, N_ADDROF
-        return ConstInitBad_( c, c.ast->UnaryOf( e )->operand, depth + 1 )
+        return ConstInitBad_( c, c.ast->UnaryOf( e )->operand, depth + 1, calls )
     case N_IDENT
         dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( e ) )
         if s = nullptr then return NODE_NONE
@@ -695,13 +705,21 @@ private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth 
                 return e
             end select
         end if
-        return ConstInitBad_( c, c.ast->BinaryOf( e )->lhs, depth + 1 )
+        return ConstInitBad_( c, c.ast->BinaryOf( e )->lhs, depth + 1, calls )
     case N_CALL
         dim as ListPayload ptr lp = c.ast->ListOf( e )
         if (lp->target = NODE_NONE) orelse (c.ast->Kind( lp->target ) <> N_IDENT) then return NODE_NONE
         dim as Symbol ptr ps = c.syms->SymbolAt( c.info->RefOf( lp->target ) )
         if ps = nullptr then ps = c.syms->SymbolAt( c.info->RefOf( e ) )
         if ps <> nullptr then
+            if (calls <> nullptr) andalso CtfeCallable_( c, ps ) then
+                *calls += 1
+                for a as int32 = 0 to lp->count - 1
+                    dim as NodeId bad = ConstInitBad_( c, cast( NodeId, c.ast->ChildSlot( lp->first + a ) ), depth + 1, calls )
+                    if bad <> NODE_NONE then return bad
+                next
+                return NODE_NONE
+            end if
             select case cast( SymbolKind, ps->kind )
             case SYM_PROC, SYM_VARIABLE, SYM_PARAMETER, SYM_FIELD    '' a call, or an array element
                 return e
@@ -715,11 +733,24 @@ private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth 
             return NODE_NONE
         end select
         for a as int32 = 0 to lp->count - 1
-            dim as NodeId bad = ConstInitBad_( c, cast( NodeId, c.ast->ChildSlot( lp->first + a ) ), depth + 1 )
+            dim as NodeId bad = ConstInitBad_( c, cast( NodeId, c.ast->ChildSlot( lp->first + a ) ), depth + 1, calls )
             if bad <> NODE_NONE then return bad
         next
     end select
     return NODE_NONE
+end function
+
+'' A SHARED OR STATIC SCALAR INITIALISED BY A CALL of the program's own procedures -- fbc's error
+'' 11, TKO0778 -- is recorded for the CTFE phase instead, when nothing else in it is run time and
+'' its type is a number (H5 stage 1b; a string waits for stage 2, a UDT or an array for stage 3).
+function CtfeStaticInit_ ( byref c as Ctx, byval item as NodeId, byval vt as TypeId ) as boolean
+    if c.types->Kind( vt ) <> TK_BUILTIN then return false
+    if IsStringyType_( c, vt ) then return false
+    dim as int32 calls = 0
+    if ConstInitBad_( c, c.ast->StmtOf( item )->b, 0, @calls ) <> NODE_NONE then return false
+    if calls = 0 then return false
+    c.info->ctfeReq.Push( cast( uint32, item ) )
+    return true
 end function
 
 '' THREE MORE POSITIONS THAT NEED A CONSTANT: an enum member's value, the N of 'string * N' (and
@@ -758,8 +789,15 @@ sub CheckConstStrInit_ ( byref c as Ctx, byval id as NodeId )
         dim as NodeId v = c.ast->StmtOf( item )->b
         if v = NODE_NONE then continue for
         dim as NodeId bad = NODE_NONE
-        if IsStringyType_( c, c.info->TypeOf_( v ) ) then bad = ConstStrInitBad_( c, v, 0 )
-        if bad = NODE_NONE then bad = ConstInitBad_( c, v, 0 )
+        dim as boolean stringy = IsStringyType_( c, c.info->TypeOf_( v ) )
+        if stringy then bad = ConstStrInitBad_( c, v, 0 )
+        '' A NUMERIC CONSTANT MAY CALL THE PROGRAM'S PROCEDURES: computed while compiling (H5
+        '' stage 1b). A string one waits for stage 2's runtime, and stays fbc's error 11.
+        dim as int32 calls = 0
+        dim as int32 ptr callsAt = @calls
+        if stringy then callsAt = nullptr
+        if bad = NODE_NONE then bad = ConstInitBad_( c, v, 0, callsAt )
+        if (bad = NODE_NONE) andalso (calls > 0) then c.info->ctfeReq.Push( cast( uint32, item ) )
         if bad = NODE_NONE then continue for
         if c.ast->Kind( bad ) = N_CALL then bad = c.ast->ListOf( bad )->target
         '' An interpolated string's call (lexer/interp.tiko) has its own message (RFC-0002-interpolation).

@@ -142,6 +142,14 @@ namespace Tko.Mir
     end type
     declare function Lower _
         ( byref inp as LowerInput, byref m as MirModule, byref st as LowerStats ) as int32
+    '' COMPILE-TIME FUNCTION EXECUTION'S SCRATCH LOWERING (H5, lowerctfe.tiko): every procedure
+    '' of the unit into 'm', then one function per declaration in 'items' (N_VAR_ITEMs) that
+    '' returns its initialiser; 'thunks' gets each one's index, -1 where it has none.
+    '' ...and the symbol a declaration item declares, by its payload.
+    declare function CtfeSymOf( byref syms as Tko.SymbolTable, byval item as Tko.NodeId ) as Tko.SymbolId
+    declare function LowerCtfe _
+        ( byref inp as LowerInput, byref m as MirModule, byref items as containers.Array( of uint32 ), _
+          byref thunks as containers.Array( of int32 ) ) as int32
 
     '' THE PROGRAM CALLS A THREAD ENTRY POINT, so the link needs the thread-safe
     '' runtime. Measured on fbc-modern with '-v' and no '-mt' on the command line:

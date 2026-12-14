@@ -1336,13 +1336,11 @@ private sub WalkTop( byref c as Ctx, byval id as Tko.NodeId )
     end select
 end sub
 
-function Lower _
-    ( byref inp as LowerInput, byref m as MirModule, byref st as LowerStats ) as int32
-
+'' THE CONTEXT ONE UNIT IS LOWERED IN, set up the same way for Lower and for the CTFE phase's
+'' scratch lowering (lowerctfe.tiko), so a procedure lowered by either is lowered alike.
+sub InitLowerCtx( byref c as Ctx, byref inp as LowerInput, byref m as MirModule, byref st as LowerStats )
     dim as Tko.NodeId root = inp.fe.root
-    dim as boolean isMainModule = inp.isMainModule
     dim as string moduleName = inp.moduleName
-    dim as Ctx c
     c.srcMgr = inp.fe.src
     c.diags = inp.fe.diags : c.moduleFile = inp.moduleFile
     c.embedLocs = inp.embedLocs : c.embedPaths = inp.embedPaths : c.embedSizes = inp.embedSizes
@@ -1364,6 +1362,16 @@ function Lower _
     '' THE MODULE SCOPE, recorded once -- see the field's comment.
     c.modScope = c.info->ScopeOf( root )
     if c.modScope = Tko.SCOPE_NONE then c.modScope = Tko.SCOPE_GLOBAL
+end sub
+
+function Lower _
+    ( byref inp as LowerInput, byref m as MirModule, byref st as LowerStats ) as int32
+
+    dim as Tko.NodeId root = inp.fe.root
+    dim as boolean isMainModule = inp.isMainModule
+    dim as string moduleName = inp.moduleName
+    dim as Ctx c
+    InitLowerCtx( c, inp, m, st )
 
     '' DATA FIRST, before anything is lowered. Two reasons, and both are measured:
     '' 'restore lbl' may name a label that appears LATER in the file, and the block

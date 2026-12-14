@@ -1,0 +1,30 @@
+'' H5 stage 1b: compile-time function execution, checked differentially. Each line prints a value
+'' computed WHILE COMPILING -- a constant, a shared or a static initialised by a call of the
+'' program's own procedures, fbc's error 11 -- beside the same call made at run time; the two
+'' columns must agree. Recursion, loops, a local array (memset), select case, a call between
+'' computed constants, a constant read inside a procedure, wrapping at ubyte/short/long width,
+'' unsigned shifts, single and double. --dump-ir of the same file shows the values as constants.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/ctfe-run.bas -o tests/mir/ctferun.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/ctferun.exe
+'' RUN: tests/mir/ctferun.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: fact 3628800 3628800
+'' EXPECT-RUN-OUT: sum 5050 5050
+'' EXPECT-RUN-OUT: primes 46 46
+'' EXPECT-RUN-OUT: twice 10100 10100
+'' EXPECT-RUN-OUT: pick 50 50
+'' EXPECT-RUN-OUT: ubyte144144
+'' EXPECT-RUN-OUT: short 25536 25536
+'' EXPECT-RUN-OUT: half 3.5 3.5
+'' EXPECT-RUN-OUT: third 0.3333333 0.3333333
+'' EXPECT-RUN-OUT: wrap 15 15
+'' EXPECT-RUN-OUT: shift42250874534225087453
+'' EXPECT-RUN-OUT: shared 479001600 479001600
+'' EXPECT-RUN-OUT: shared double 0.05 0.05
+'' EXPECT-RUN-OUT: shared from const 10101 10101
+'' EXPECT-RUN-OUT: in a procedure 92 92
+'' EXPECT-RUN-OUT: static 56 1.5
+'' EXPECT-RUN-OUT: static 57 1.5

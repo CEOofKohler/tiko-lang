@@ -540,6 +540,8 @@ function LowerPredeclared _
         '' literals, so 'const A = 2^10' folded to the integer 1024 with a DOUBLE
         '' type, and refusing that declined every use. Casting the integer field to a
         '' double is still not allowed: it would turn 'const PI = 3.5' into 3.
+        dim as float64 cfd
+        if IsFloatTy( mt ) andalso CtfeFloatOf( c, ip->b, cfd ) then return ConstFloat( c, cfd, mt )   '' H5
         if IsFloatTy( mt ) then
             dim as MirValue fv = LowerExpr( c, ip->b )
             if fv.kind = cast( uint8, MV_NONE ) then return v

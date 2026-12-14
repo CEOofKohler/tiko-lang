@@ -1,0 +1,134 @@
+'' ctfephase.tiko -- compile-time function execution's phase (H5 stage 1b).
+''
+'' WHERE IT RUNS: at the end of the front end (driver/unit.tiko, RunFrontEnd), after Sem, the
+'' UDT layouts and the vtables -- lowering needs all three -- and before the real lowering. So
+'' 'tiko check' and an editor's scan report what it reports, and the real lowering finds every
+'' computed constant already in the table.
+''
+'' WHAT IT COMPUTES: the declarations Sem accepted a call of the program's own procedures in,
+'' where fbc requires a constant and refuses the call (error 11): 'const K = Sq( 4 )', and a
+'' shared or static number initialised the same way. Each is lowered as a function returning
+'' its initialiser (mir/lowerctfe.tiko) and run by the interpreter (interp.tiko). The value is
+'' the one the program computes at run time for the same expression, because it is the same
+'' lowering running.
+''
+'' WHAT IT REPORTS: TKO1386, at the initialiser, with the interpreter's reason and the chain of
+'' calls it was in. Its diagnostics are its own: the scratch lowering's are rolled back, since
+'' the real lowering will report them again.
+
+#import "std/containers"
+#include once "ctfe/ctfephase.ti"
+#include once "ctfe/interp.ti"
+#include once "mir/lower.ti"
+
+namespace Tko.Ctfe
+
+using Tko.Mir
+
+'' WHERE THE EVALUATION WAS: " (in 'sq', line 2; called from 'twice', line 6)", the innermost
+'' first and at most three, then how many more -- a runaway recursion is a thousand frames of the
+'' same name. The request's own function -- the initialiser -- has no symbol and is the constant
+'' itself, so it is left out.
+private function Where_( byref it as Interp ) as string
+    dim as string s = ""
+    dim as int32 shown = 0, more = 0
+    for k as int32 = 0 to it.chain.Count - 1
+        dim as int32 fidx = it.chain[k].fidx
+        if (fidx < 0) orelse (fidx >= it.m->functions.Count) then continue for
+        dim as MirFunction ptr f = it.m->functions[fidx]
+        if f->procSym = 0 then continue for
+        dim as Tko.Symbol ptr ps = it.syms->SymbolAt( cast( Tko.SymbolId, f->procSym ) )
+        if ps = nullptr then continue for
+        if shown = 3 then more += 1 : continue for
+        dim as string piece = "'" & it.names->Spelling( ps->name ) & "'"
+        if it.chain[k].line_ > 0 then piece += ", line " & str( it.chain[k].line_ )
+        if len( s ) = 0 then s = "in " & piece else s += "; called from " & piece
+        shown += 1
+    next
+    if more > 0 then s += "; and " & str( more ) & " more call" & iif( more = 1, "", "s" )
+    if len( s ) = 0 then return ""
+    return " (" & s & ")"
+end function
+
+private function IsUnsigned_( byref fu as Tko.FrontUnit, byval t as Tko.TypeId ) as boolean
+    t = fu.types->Unqualify( t )
+    if fu.types->Kind( t ) <> Tko.TK_BUILTIN then return false
+    select case fu.types->BuiltinOf( t )
+    case Tko.TY_UBYTE, Tko.TY_USHORT, Tko.TY_ULONG, Tko.TY_UINTEGER, Tko.TY_ULONGINT, Tko.TY_UINT128
+        return true
+    end select
+    return false
+end function
+
+'' THE VALUE INTO THE TABLE, as ConstOf128 hands a constant out: an integer at 32, 64 or 128
+'' bits, ZERO-extended from its own width when its type is unsigned ('const B as ubyte' is 255,
+'' not -1), sign-extended otherwise; a float as it is.
+private sub Record_( byref fu as Tko.FrontUnit, byval init as Tko.NodeId, byval dt as Tko.TypeId, byref r as CtfeVal )
+    dim byref as Tko.SemanticInfo info = *fu.info
+    info.ctfeNode.Push( cast( uint32, init ) )
+    info.ctfeFlt.Push( r.f )
+    dim as int32 w = TypeBits( cast( MirType, r.ty ) )
+    dim as boolean uns = IsUnsigned_( fu, dt )
+    dim as uint64 lo = r.lo, hi = r.hi
+    if r.kind = CK_INT then
+        if uns andalso (w < 64) then lo = lo and ((1ull shl w) - 1) : hi = 0
+        if uns andalso (w = 64) then hi = 0
+        info.ctfeKind.Push( 1 )
+    else
+        info.ctfeKind.Push( 2 )
+    end if
+    info.ctfeUns.Push( iif( uns, 1, 0 ) )
+    info.ctfeBits.Push( iif( w > 64, 128, iif( w > 32, 64, 32 ) ) )
+    info.ctfeLo.Push( cast( int64, lo ) )
+    info.ctfeHi.Push( cast( int64, hi ) )
+end sub
+
+sub RunPhase _
+    ( byref fu as Tko.FrontUnit, byval udts as Tko.UdtLayouts ptr, byval vts as Tko.VTables ptr )
+
+    if fu.info->ctfeReq.Count = 0 then return
+    '' Each declaration once, in source order.
+    dim as containers.Array( of uint32 ) items
+    for i as int32 = 0 to fu.info->ctfeReq.Count - 1
+        dim as boolean seen = false
+        for j as int32 = 0 to items.Count - 1
+            if items[j] = fu.info->ctfeReq[i] then seen = true : exit for
+        next
+        if seen = false then items.Push( fu.info->ctfeReq[i] )
+    next
+
+    dim as LowerInput lin
+    lin.fe = fu : lin.udts = udts : lin.vts = vts
+    lin.isMainModule = false
+    dim as MirModule mm
+    dim as containers.Array( of int32 ) thunks
+    dim as int32 pAt, eAt, wAt, sAt
+    fu.diags->Snapshot( pAt, eAt, wAt, sAt )
+    LowerCtfe( lin, mm, items, thunks )
+    fu.diags->RollBack( pAt, eAt, wAt, sAt )
+
+    dim as Interp it
+    it.m = @mm : it.names = fu.names : it.syms = fu.syms
+    for i as int32 = 0 to items.Count - 1
+        dim as Tko.NodeId item = cast( Tko.NodeId, items[i] )
+        dim as Tko.Symbol ptr s = fu.syms->SymbolAt( CtfeSymOf( *fu.syms, item ) )
+        dim as Tko.NodeId init = fu.ast->StmtOf( item )->b
+        dim as string nm = "?"
+        if s <> nullptr then nm = fu.names->Spelling( s->name )
+        dim as Tko.SourceRange at_ = Tko.PointRange( fu.ast->Loc( init ) )
+        if (s = nullptr) orelse (thunks[i] < 0) then
+            fu.diags->Report( Tko.TKO1386, at_, nm, "a value of its type is not computed while compiling yet" )
+            continue for
+        end if
+        dim as containers.Array( of CtfeVal ) none_
+        dim as CtfeVal r
+        if it.Run( thunks[i], none_, r ) then
+            Record_( fu, init, s->type_, r )
+        else
+            dim as string why = it.failText & Where_( it )
+            fu.diags->Report( Tko.TKO1386, at_, nm, why )
+        end if
+    next
+end sub
+
+end namespace
