@@ -1,0 +1,60 @@
+'' A GENERIC TYPE'S INSTANCE AS A MEMBER'S BASE (sum-instance-run.test).
+enum Maybe( of T )
+    Nothing
+    Just( value as T )
+end enum
+
+namespace ns
+    enum Maybe( of T )
+        Nothing
+        Just( value as T )
+    end enum
+end namespace
+
+type Box( of T )
+    as T v
+    declare static function Make( byval x as T ) as Box( of T )
+    declare static function Size( ) as int32
+end type
+
+'' 'static' written on the declaration only, as fbc allows for an ordinary type.
+function Box( of T ).Make( byval x as T ) as Box( of T )
+    dim b as Box( of T )
+    b.v = x
+    return b
+end function
+
+static function Box( of T ).Size( ) as int32
+    return sizeof( T )
+end function
+
+function Show( byval m as Maybe( of int32 ) ) as ustring
+    return match m
+        Just( v ) => "just" & v
+        Nothing => "nothing"
+    end match
+end function
+
+function R1( ) as Maybe( of int32 )
+    return Maybe( of int32 ).Nothing
+end function
+
+function R2( ) as Maybe( of int32 )
+    return Maybe( of int32 ).Just( 5 )
+end function
+
+dim as Maybe( of int32 ) d1 = Maybe( of int32 ).Nothing( )
+dim as Maybe( of int32 ) d2 = Maybe( of int32 ).Just( 6 )
+var v1 = Maybe( of int32 ).Nothing
+var v2 = Maybe( of int32 ).Just( 7 )
+dim as Maybe( of int32 ) a
+a = Maybe( of int32 ).Just( 8 )
+print Show( R1( ) ); " "; Show( R2( ) ); " "; Show( d1 ); " "; Show( d2 ); " "; Show( v1 ); " "; Show( v2 ); " "; Show( a )
+print Show( Maybe( of int32 ).Nothing ); " "; Show( Maybe( of int32 ).Just( 9 ) ); " "; v1 = Nothing; " "; v2 = Nothing
+
+var n1 = ns.Maybe( of int16 ).Just( 3 )
+var n2 = ns.Maybe( of int16 ).Nothing
+print n1 = ns.Nothing; " "; n2 = ns.Nothing
+
+var b = Box( of int32 ).Make( 11 )
+print b.v; Box( of int64 ).Size( ); Box( of int16 ).Size; Box( of double ).Make( 2.5 ).v

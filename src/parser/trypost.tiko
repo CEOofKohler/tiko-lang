@@ -58,4 +58,19 @@ sub TypeWords( byref p as Tko.ParserState, byref sp as Tko.StmtPayload )
     wend
 end sub
 
+'' 'Maybe( of int32 ).Nothing' -- THE PENDING TYPE ARGUMENTS BELONG TO THE BASE, a generic type's
+'' instance, when a member follows them rather than a call. Left pending they went to the next call
+'' in the chain ('Maybe.Just( of int32 )( 5 )'), or nowhere for '.Nothing'. Recorded against the base
+'' as a call's are; symbols/genericinfer.tiko InstanceBase_ reads them.
+sub BaseTypeArgs( byref p as Tko.ParserState, byval base_ as Tko.NodeId, byref typeArgs as Tko.NodeIdVec )
+    dim as int32 taFirst = p.ast->ChildPoolCount( )
+    for i as int32 = 0 to typeArgs.Count - 1
+        p.ast->PushChild( typeArgs[i] )
+    next
+    p.ast->RecordCallTypeArgs( base_, taFirst, typeArgs.Count )
+    while typeArgs.Count > 0
+        typeArgs.Pop( )
+    wend
+end sub
+
 end namespace
