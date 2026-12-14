@@ -83,7 +83,41 @@ end function
 '' whole, so every initialiser form -- a call, a field list, a { } list -- is lowered once, the
 '' way the program's own local would be. -1 for a type not computed yet (a string, a pointer); a
 '' thunk that did not lower whole is a declaration, which the interpreter refuses.
+private function CtfeExprThunk_( byref c as Ctx, byval e as Tko.NodeId, byval k as int32 ) as int32
+    dim as Tko.TypeId dt = c.info->TypeOf_( e )
+    dim as MirType mt = LowerType( dt, *c.types )
+    select case mt
+    case MT_I8, MT_I16, MT_I32, MT_I64
+    case else
+        return -1
+    end select
+    dim as MirFunction ptr f = c.m->AddFunction( c.names->GetString( "ctfe$" & str( k ) ), mt )
+    dim as int32 fidx = c.m->functions.Count - 1
+    f->isDefinition = true
+    f->isPrivate = true
+    dim as MirFunction ptr savedF = c.f
+    dim as int32 savedB = c.curBlock
+    dim as Tko.SymbolId savedSym = c.curProcSym
+    dim as Tko.ScopeId savedScope = c.procScope
+    c.f = f
+    c.curProcSym = Tko.SYMBOL_NONE
+    c.procScope = c.modScope
+    c.curBlock = NewBlock( c, "entry" )
+    dim as int32 sk = c.st->skipped, ne = cast( Tko.DiagnosticEngine ptr, c.diags )->ErrorCount( )
+    dim as MirValue v = LowerExpr( c, e )
+    dim as boolean ok = (v.kind <> cast( uint8, MV_NONE ))
+    if ok then Terminate( c, MTERM_RET, -1, -1, v )
+    if (ok = false) orelse (c.st->skipped <> sk) orelse (cast( Tko.DiagnosticEngine ptr, c.diags )->ErrorCount( ) <> ne) then f->isDefinition = false
+    c.f = savedF
+    c.curBlock = savedB
+    c.curProcSym = savedSym
+    c.procScope = savedScope
+    return fidx
+end function
+
 private function CtfeThunk_( byref c as Ctx, byval item as Tko.NodeId, byval k as int32 ) as int32
+    '' A POSITION'S OWN EXPRESSION (stage 4) returns itself, in its own type.
+    if c.ast->Kind( item ) <> Tko.N_VAR_ITEM then return CtfeExprThunk_( c, item, k )
     dim as Tko.SymbolId sid = CtfeSymOf( *c.syms, item )
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
     if s = nullptr then return -1

@@ -118,6 +118,15 @@ namespace Tko
         as containers.Array( of float64 ) ctfeFlt
         '' Kind 3: a UDT's or fixed array's storage, byte for byte (stage 3).
         as containers.Array( of string )  ctfeBytes
+        '' STAGE 4: A POSITION RESOLVE READS -- 'string * N', an enum value, '#assert', a field's
+        '' bound -- needs a value only the phase computes. The unit is compiled again with the
+        '' table carried in (ctfe/ctfecarry.tiko) until no value changes. 'ctfeRerun' says the
+        '' driver can restart this unit; 'ctfeLate' that a position met a value not known yet;
+        '' 'ctfeChanged' that the phase computed a carried value differently.
+        as boolean    ctfeRerun
+        as boolean    ctfeLate
+        as boolean    ctfeChanged
+        as NodeId     ctfeChangedAt
 
         declare sub Resize( byval nodeCount as int32 )
         declare sub SetRef( byval n as NodeId, byval s as SymbolId )

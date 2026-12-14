@@ -212,6 +212,14 @@ function Fold128Binary( byval op as Tko.TokenKind, byref l as ConstVal, byref r 
     return None128_( )
 end function
 
+'' THE TABLE FOR RESOLVE'S FOLDS -- only when a previous pass of the unit carried values into it
+'' (H5 stage 4, ctfe/ctfecarry.tiko); otherwise none, as before.
+function CtfeCarried( byval info as Tko.SemanticInfo ptr ) as Tko.SemanticInfo ptr
+    if info = nullptr then return nullptr
+    if info->ctfeNode.Count = 0 then return nullptr
+    return info
+end function
+
 function CtfeHasInt( byval info as Tko.SemanticInfo ptr, byval id as Tko.NodeId ) as boolean
     if info = nullptr then return false
     if info->ctfeNode.Count = 0 then return false

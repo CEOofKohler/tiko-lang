@@ -814,8 +814,10 @@ private function CtfeStrConst_ ( byref c as Ctx, byval v as NodeId, byval bad as
     return (ConstInitBad_( c, v, 0, @calls ) = NODE_NONE)
 end function
 
-'' A CONSTANT COMPUTED WHILE COMPILING: its initialiser is a request -- a call of the program's
-'' own procedures, or for a narrow string a builtin fbc does not fold -- or names such a constant.
+'' A CONSTANT COMPUTED WHILE COMPILING AND NOT KNOWN YET: its initialiser is a request -- a call
+'' of the program's own procedures, or for a narrow string a builtin fbc does not fold -- or names
+'' such a constant. One whose value a previous pass computed (stage 4, carried into the table) is
+'' known: Resolve read it.
 private function CtfeConstSym_ ( byref c as Ctx, byval s as Symbol ptr, byval depth as int32 ) as boolean
     if (s = nullptr) orelse (depth > 64) then return false
     if (s->kind <> cast( uint8, SYM_CONSTANT )) orelse ((s->flags and SYMF_BUILTIN) <> 0) orelse (s->payload = 0) then return false
@@ -823,6 +825,7 @@ private function CtfeConstSym_ ( byref c as Ctx, byval s as Symbol ptr, byval de
     if c.ast->Kind( item ) <> N_VAR_ITEM then return false
     dim as NodeId v = c.ast->StmtOf( item )->b
     if v = NODE_NONE then return false
+    if c.info->CtfeIndex( v ) >= 0 then return false
     if IsStringyType_( c, c.info->TypeOf_( v ) ) then
         dim as NodeId bad = ConstStrInitBad_( c, v, 0 )
         if bad <> NODE_NONE then return CtfeStrConst_( c, v, bad )
@@ -834,9 +837,9 @@ private function CtfeConstSym_ ( byref c as Ctx, byval s as Symbol ptr, byval de
 end function
 
 '' THE POSITIONS RESOLVE READS BEFORE THE CTFE PHASE RUNS -- the N of 'string * N', an enum value,
-'' '#assert', a field's array bound -- cannot have a computed constant's value yet (stage 4): the
-'' N became 0, the enum member 0, the field a dynamic array, all silently. The first node naming
-'' such a constant, or NODE_NONE.
+'' '#assert', a field's array bound -- have a computed constant's value only from a previous pass
+'' (stage 4): without one the N became 0, the enum member 0, the field a dynamic array, all
+'' silently. The first node naming a constant not known yet, or NODE_NONE.
 function CtfeLate_ ( byref c as Ctx, byval e as NodeId, byval depth as int32 ) as NodeId
     if (e = NODE_NONE) orelse (depth > 4096) then return NODE_NONE
     select case c.ast->Kind( e )
@@ -858,12 +861,49 @@ function CtfeLate_ ( byref c as Ctx, byval e as NodeId, byval depth as int32 ) a
     return NODE_NONE
 end function
 
+'' ...and what is done about one: the unit is compiled again with the value (ctfe/ctfecarry.tiko),
+'' or -- where the driver cannot restart it, a module of a build -- refused.
+'' The first call in an expression, for a message's name.
+private function CtfeCallOf_ ( byref c as Ctx, byval e as NodeId, byval depth as int32 ) as NodeId
+    if (e = NODE_NONE) orelse (depth > 4096) then return NODE_NONE
+    select case c.ast->Kind( e )
+    case N_CALL
+        return e
+    case N_PAREN, N_TUPLE
+        dim as ListPayload ptr pl = c.ast->ListOf( e )
+        for a as int32 = 0 to pl->count - 1
+            dim as NodeId r = CtfeCallOf_( c, cast( NodeId, c.ast->ChildSlot( pl->first + a ) ), depth + 1 )
+            if r <> NODE_NONE then return r
+        next
+    case N_BINARY
+        dim as NodeId r = CtfeCallOf_( c, c.ast->BinaryOf( e )->lhs, depth + 1 )
+        if r <> NODE_NONE then return r
+        return CtfeCallOf_( c, c.ast->BinaryOf( e )->rhs, depth + 1 )
+    case N_UNARY
+        return CtfeCallOf_( c, c.ast->UnaryOf( e )->operand, depth + 1 )
+    end select
+    return NODE_NONE
+end function
+
+private function IsIntegerType_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_ENUM then return true
+    if c.types->Kind( t ) <> TK_BUILTIN then return false
+    select case c.types->BuiltinOf( t )
+    case TY_BYTE, TY_UBYTE, TY_SHORT, TY_USHORT, TY_LONG, TY_ULONG, TY_INTEGER, TY_UINTEGER, _
+         TY_LONGINT, TY_ULONGINT, TY_BOOLEAN
+        return true
+    end select
+    return false
+end function
+
 sub ReportCtfeLate_ ( byref c as Ctx, byval e as NodeId )
     dim as NodeId late = CtfeLate_( c, e, 0 )
     if late = NODE_NONE then return
+    if c.info->ctfeRerun then c.info->ctfeLate = true : return
     dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( late ) )
     c.diags->Report( TKO1386, PointRange( c.ast->Loc( late ) ), c.names->Spelling( s->name ), _
-                     "it is used where its value is needed before computing runs" )
+                     "it is used where its value is needed before computing runs, and this unit cannot be compiled again" )
 end sub
 
 function CtfeStaticInit_ ( byref c as Ctx, byval item as NodeId, byval vt as TypeId ) as boolean
@@ -896,7 +936,27 @@ sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKin
         end select
     end select
     if e = NODE_NONE then return
-    dim as NodeId bad = ConstInitBad_( c, e, 0 )
+    dim as int32 calls = 0
+    dim as NodeId bad = ConstInitBad_( c, e, 0, @calls )
+    if (bad = NODE_NONE) andalso (calls > 0) andalso IsIntegerType_( c, c.info->TypeOf_( e ) ) then
+        '' A CALL OF THE PROGRAM'S PROCEDURES IN THE POSITION ITSELF -- 'string * F( 3 )', 'e1 =
+        '' F( 4 )', '#assert F( 2 ) = 4', fbc's error 11 -- is a request keyed by the expression
+        '' (stage 4), its value Resolve's on the next pass.
+        if c.info->ctfeRerun then
+            c.info->ctfeReq.Push( cast( uint32, e ) )
+            if c.info->CtfeIndex( e ) < 0 then c.info->ctfeLate = true
+            return
+        end if
+        dim as NodeId tn = CtfeCallOf_( c, e, 0 )
+        dim as string nm = "?"
+        if tn <> NODE_NONE then
+            tn = c.ast->ListOf( tn )->target
+            if c.ast->Kind( tn ) = N_IDENT then nm = c.names->Spelling( c.ast->IdentOf( tn )->name )
+        end if
+        c.diags->Report( TKO1386, PointRange( c.ast->Loc( e ) ), nm, _
+                         "this position needs its value before computing runs, and this unit cannot be compiled again" )
+        return
+    end if
     if bad = NODE_NONE then ReportCtfeLate_( c, e ) : return
     if c.ast->Kind( bad ) = N_CALL then bad = c.ast->ListOf( bad )->target
     c.diags->Report( TKO0605, PointRange( c.ast->Loc( bad ) ) )

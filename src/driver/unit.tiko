@@ -7,6 +7,7 @@
 
 #import "std/containers"
 #include once "driver/unit.ti"
+#include once "driver/cmdline.ti"
 #include once "driver/modunit.ti"
 #include once "driver/modresolve.ti"
 #include once "symbols/modsym.ti"
@@ -238,6 +239,32 @@ private sub DeclAliases_ _
         if (sp->a = Tko.NODE_NONE) orelse (sp->c = Tko.NODE_NONE) then continue for
         dim as Tko.SymbolId vs = info.RefOf( sp->a )
         if vs <> Tko.SYMBOL_NONE then DeclAliasOf_( ast, syms, info, cast( uint32, vs ), sp->c, out_ )
+    next
+end sub
+
+'' A RESTART'S ARGUMENTS: the run's own, then a '#cmdline' restart's text after SOURCE_MARK. H5
+'' stage 4's restart (ctfe/ctfecarry.tiko) injects '--ctfe-carry <values>' -- the driver's own
+'' option, so placed before any '#cmdline' text, and replacing the previous pass's.
+sub RestartArgsOf( byref args as Tko.StrVec, byref injected as Tko.StrVec, byref again as Tko.StrVec )
+    dim as int32 first = 0
+    if (injected.Count >= 2) andalso (injected[0] = "--ctfe-carry") then first = 2
+    dim as boolean placed = (first = 0)
+    dim as int32 i = 0
+    while i < args.Count
+        if args[i] = "--ctfe-carry" then
+            i += 2
+            continue while
+        end if
+        if (args[i] = Tko.Cmdline.SOURCE_MARK) andalso (placed = false) then
+            again.Push( injected[0] ) : again.Push( injected[1] ) : placed = true
+        end if
+        again.Push( args[i] )
+        i += 1
+    wend
+    if placed = false then again.Push( injected[0] ) : again.Push( injected[1] )
+    if injected.Count > first then again.Push( Tko.Cmdline.SOURCE_MARK )       '' what follows is held to TKO0178
+    for k as int32 = first to injected.Count - 1
+        again.Push( injected[k] )
     next
 end sub
 
@@ -491,7 +518,17 @@ function CompileUnit _
         dim as Tko.Interfaces ifs           '' fu.ifaces points here until lowering is done
         dim as Tko.UdtLayouts udts
         dim as Tko.VTables vts
+        '' COMPILE-TIME VALUES RESOLVE NEEDS (H5 stage 4, ctfe/ctfecarry.tiko): those a previous
+        '' pass of this unit computed are in the table before Resolve; a pass that met one not
+        '' known yet restarts, as '#cmdline' does -- with no arguments to add. A module of a build
+        '' (restartDepth < 0) cannot.
+        Tko.Ctfe.CarryIn( fu, i, restartDepth >= 0, ctx.options.ctfeCarry )
         if RunFrontEnd( ctx, fu, ast, syms, info, p, pr, ifs, udts, vts, rst ) = false then return false
+        dim as string carried
+        if Tko.Ctfe.CarryOut( fu, i, ctx.options.ctfeCarry, carried ) then
+            restartArgs.Push( "--ctfe-carry" ) : restartArgs.Push( carried )
+            return true
+        end if
         tPh = timer
         dim as Tko.Mir.MirModule mm
         dim as Tko.Mir.LowerStats lst

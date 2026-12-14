@@ -17,6 +17,18 @@ namespace Tko.Ctfe
     declare sub RunPhase _
         ( byref fu as Tko.FrontUnit, byval udts as Tko.UdtLayouts ptr, byval vts as Tko.VTables ptr )
 
+    '' STAGE 4 (ctfecarry.tiko): a unit whose Resolve needs a value only the phase computes is
+    '' compiled again with the values carried in. CarryIn, before Resolve, fills the table from
+    '' the previous pass of this unit; CarryOut, after the phase, says whether the driver must
+    '' restart -- a position met a value not known yet, or a carried value changed -- and keeps
+    '' the values for it. 'canRerun' is false where the unit cannot be restarted (a module of a
+    '' build): such a position is then refused, TKO1386.
+    '' The values travel in the restart's own arguments, '--ctfe-carry' (no global state).
+    declare sub CarryIn( byref fu as Tko.FrontUnit, byval unitFile as int32, byval canRerun as boolean, _
+                         byref prevText as string )
+    declare function CarryOut( byref fu as Tko.FrontUnit, byval unitFile as int32, _
+                               byref prevText as string, byref nextText as string ) as boolean
+
 end namespace
 
 #endif

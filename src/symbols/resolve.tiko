@@ -5,6 +5,7 @@
 #include once "support/irtext.ti"
 #include once "symbols/mangle.ti"
 #include once "symbols/check.ti"
+#include once "symbols/fold128.ti"
 #include once "symbols/delegate.ti"
 #include once "lexer/keywords.ti"
 namespace Tko.Resolve
@@ -768,7 +769,7 @@ sub WalkStmt _
         WalkExpr( c, asp->a, here )
         dim as Tko.Check.ConstVal av = Tko.Check.ConstOf( _
             *c.ast, asp->a, *c.srcMgr, *c.names, _
-            c.types->target.pointerBits, c.syms, here )
+            c.types->target.pointerBits, c.syms, here, 0, nullptr, Tko.Check.CtfeCarried( c.info ) )
         '' REPORTED ONLY WHEN THE ANSWER IS KNOWN AND FALSE. fbc also rejects a
         '' condition that is not constant at all -- '#assert i = 1' over a variable is
         '' its error 11 -- but tiko-lang's constant evaluator cannot fold 'sizeof( T )', and
@@ -962,7 +963,7 @@ sub WalkStmt _
                 dim as Tko.ScopeId isc = iif( escope <> Tko.SCOPE_NONE, escope, here )
                 WalkExpr( c, ip->b, isc )
                 dim as Tko.Check.ConstVal ev = Tko.Check.ConstOf( _
-                    *c.ast, ip->b, *c.srcMgr, *c.names, 64, c.syms, isc )
+                    *c.ast, ip->b, *c.srcMgr, *c.names, 64, c.syms, isc, 0, nullptr, Tko.Check.CtfeCarried( c.info ) )
                 '' An initialiser that will not fold leaves the running value alone:
                 '' wrong by ONE member rather than by all of them.
                 if ev.known then enumNext = ev.value
@@ -1288,7 +1289,7 @@ sub WalkStmt _
                 '' BITS. Nothing else uses a field's payload, and the layout needs a
                 '' number rather than an expression to place the field at all.
                 dim as Tko.Check.ConstVal wv = Tko.Check.ConstOf( _
-                    *c.ast, sp->b, *c.srcMgr, *c.names, 64, c.syms, here )
+                    *c.ast, sp->b, *c.srcMgr, *c.names, 64, c.syms, here, 0, nullptr, Tko.Check.CtfeCarried( c.info ) )
                 if wv.known andalso (wv.value > 0) andalso (wv.value <= 64) then
                     fs->flags or= Tko.SYMF_BITFIELD
                     fs->payload = cast( int32, wv.value )

@@ -791,6 +791,27 @@ private function ConstCall_ _
     end if
 
     if (nm = "len") andalso (cp->count = 1) then
+        '' A STRING CONSTANT COMPUTED WHILE COMPILING (H5 stages 2 and 4): its text is in the table.
+        if (info <> nullptr) andalso (syms <> nullptr) andalso (info->ctfeNode.Count > 0) then
+            dim as Tko.NodeId la = cast( Tko.NodeId, ast.ChildSlot( cp->first ) )
+            if ast.Kind( la ) = Tko.N_IDENT then
+                dim as Tko.SymbolId lsid = info->RefOf( la )
+                if lsid = Tko.SYMBOL_NONE then lsid = syms->Lookup( scope_, ast.IdentOf( la )->name )
+                dim as Tko.Symbol ptr ls = syms->SymbolAt( lsid )
+                if ls <> nullptr then
+                    if (ls->kind = cast( uint8, Tko.SYM_CONSTANT )) andalso (ls->payload <> 0) andalso _
+                       ((ls->flags and Tko.SYMF_BUILTIN) = 0) then
+                        dim as Tko.NodeId litem = cast( Tko.NodeId, ls->payload )
+                        if ast.Kind( litem ) = Tko.N_VAR_ITEM then
+                            dim as int32 lk = info->CtfeIndex( ast.StmtOf( litem )->b )
+                            if lk >= 0 then
+                                if info->ctfeKind[lk] = 4 then return CVW_( cast( int64, len( info->ctfeBytes[lk] ) ), 32 )
+                            end if
+                        end if
+                    end if
+                end if
+            end if
+        end if
         dim as int32 sl = ConstStrLen_( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), _
                                        src, names, syms, scope_, depth )
         if sl >= 0 then return CVW_( cast( int64, sl ), 32 )
