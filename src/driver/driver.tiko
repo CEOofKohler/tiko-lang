@@ -748,11 +748,12 @@ end function
 '' file and one naming an option tiko does not have becomes its usual error.
 private function RestartWith_ _
     ( byref args as Tko.StrVec, byref injected as Tko.StrVec, _
-      byval depth as int32, byval buildOut as any ptr ) as int32
+      byval depth as int32, byval buildOut as any ptr, byval scanOut as any ptr = nullptr ) as int32
 
     dim as Tko.StrVec again
     RestartArgsOf( args, injected, again )
-    return Run( again, depth + 1, nullptr, buildOut )
+    '' An editor's scan restarts into its own result (H5 stage 4); '--dump-scan' has its own.
+    return Run( again, depth + 1, scanOut, buildOut )
 end function
 
 function DefaultOutput( byref o as Tko.DriverOptions ) as string
@@ -1218,14 +1219,15 @@ function Run _
             '' not read from the command line. A '#cmdline' restart comes back here, because
             '' a restart is a fresh Run( ) and only Run has the arguments to restart with.
             dim as Tko.StrVec restartArgs
-            '' A scan never restarts: it harvests the pass it has, '#cmdline' or not.
+            '' A scan never restarts for '#cmdline' (depth 1): it harvests the pass it has. It does
+            '' for a value computed while compiling that Resolve needs (scan.tiko RunUnit).
             if CompileUnit( ctx, i, srcCount, iif( scanning, 1, restartDepth ), wantsOutput, _
                             linkObjs, tempObjs, toolExit, restartArgs ) then
                 '' The restart rebuilds every object, under the same names: none of this
                 '' pass's may still be being written.
                 DrainObjects( ctx )
                 KillTemps_( ctx, tempObjs )
-                return RestartWith_( args, restartArgs, restartDepth, buildOut )
+                return RestartWith_( args, restartArgs, restartDepth, buildOut, scanOut )
             end if
             Tko.UnitCache.Report( ctx, ucs, i, Tko.UnitCache.After( ctx, ucs, i, ukey, um, linkObjs ) )
         next

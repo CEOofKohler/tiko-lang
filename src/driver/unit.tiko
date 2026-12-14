@@ -488,7 +488,11 @@ function CompileUnit _
     if len( fu.ovfExemptDir ) > 0 andalso right( fu.ovfExemptDir, 1 ) <> "/" then fu.ovfExemptDir &= "/"
     if ctx.scan <> nullptr then
         '' THE EDITOR SCAN: the front end to Check, harvested -- no layout, no code.
-        Tko.Scan.RunUnit( ctx, ast, root, syms, info, p, pr, scanMacros )
+        dim as string carried
+        if Tko.Scan.RunUnit( ctx, ast, root, syms, info, p, pr, scanMacros, i, carried ) then
+            restartArgs.Push( "--ctfe-carry" ) : restartArgs.Push( carried )
+            return true
+        end if
     elseif ctx.options.dumpVtable then
         '' Matching an override needs the PARAMETER TYPES, so this runs after
         '' Resolve like the layout pass does.
