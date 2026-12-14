@@ -2,6 +2,7 @@
 ''
 '' Split out of generic.tiko at the 1500-line cap and included from it in the same
 '' place. Nothing in it changed in the move.
+#include once "symbols/sumshape.ti"   '' IsSumUdt: TargetMember_
 
 '' THE TYPE OF ONE ARGUMENT, well enough to infer a type parameter from it -- which is
 '' much less than typing an expression. Check does that, and Check has not run.
@@ -875,6 +876,24 @@ function TargetTypeArgs_ _
     return true
 end function
 
+'' THE DEFINITION, once the deferred pass has made it: a symbol of the same name in the same scope
+'' that carries the body. A call node reaches it through its own typing; a bare name reads the
+'' symbol it is bound to (lowering's LowerBareProcCall_), so it is bound to that.
+private function TargetDefinition_( byref c as Ctx, byval inst as Tko.SymbolId ) as Tko.SymbolId
+    dim as Tko.Symbol ptr isym = c.syms->SymbolAt( inst )
+    if isym = nullptr then return Tko.SYMBOL_NONE
+    dim as Tko.SymScope ptr hs = c.syms->ScopeAt( isym->parent )
+    if hs = nullptr then return inst
+    dim as Tko.SymbolId f = hs->firstSym
+    while f <> Tko.SYMBOL_NONE
+        dim as Tko.Symbol ptr fs = c.syms->SymbolAt( f )
+        if fs = nullptr then exit while
+        if (fs->name = isym->name) andalso (fs->payload <> 0) andalso (fs->type_ <> Tko.TYPE_NONE) then return f
+        f = fs->nextInScope
+    wend
+    return inst
+end function
+
 '' ...AND A BARE NAME: 'return None', 'dim as Optional( of int64 ) o = None'. A generic procedure
 '' of no parameters named without '( )' is the call FB makes of any such name; bound to the
 '' template it has no code (TKO0738 downstream), so it is bound to the instantiation the target
@@ -891,24 +910,61 @@ sub TargetBareIdent_( byref c as Ctx, byval id as Tko.NodeId )
     if ((gp->extra and Tko.PF_GENERIC_PROC) = 0) orelse (gp->count <> 0) then exit sub
     dim as containers.Array( of uint32 ) argTypes
     if TargetTypeArgs_( c, id, gn, argTypes ) = false then exit sub
-    dim as Tko.SymbolId inst = InstantiateProcAt_( c, gn, gsid, gs->name, argTypes, id )
+    dim as Tko.SymbolId inst = TargetDefinition_( c, InstantiateProcAt_( c, gn, gsid, gs->name, argTypes, id ) )
     if inst = Tko.SYMBOL_NONE then exit sub
-    '' THE DEFINITION, once the deferred pass has made it: a symbol of the same name in the same
-    '' scope that carries the body. A call node reaches it through its own typing; a bare name
-    '' reads the symbol it is bound to (lowering's LowerBareProcCall_), so it is bound to that.
-    dim as Tko.Symbol ptr isym = c.syms->SymbolAt( inst )
-    if isym = nullptr then exit sub
-    dim as Tko.SymScope ptr hs = c.syms->ScopeAt( isym->parent )
-    if hs <> nullptr then
-        dim as Tko.SymbolId f = hs->firstSym
-        while f <> Tko.SYMBOL_NONE
-            dim as Tko.Symbol ptr fs = c.syms->SymbolAt( f )
-            if fs = nullptr then exit while
-            if (fs->name = isym->name) andalso (fs->payload <> 0) andalso (fs->type_ <> Tko.TYPE_NONE) then inst = f : exit while
-            f = fs->nextInScope
-        wend
-    end if
     c.info->SetRef( id, inst )
+    if c.ast->Kind( id ) = Tko.N_MEMBER then c.info->SetRef( c.ast->BinaryOf( id )->rhs, inst )
+end sub
+
+'' ...AND A QUALIFIED ONE: 'return NS.None', 'dim as Maybe( of int32 ) m = Maybe.Nothing',
+'' 'return Maybe.Just( 5 )'. Through a NAMESPACE the bare member is the bare name again (a call,
+'' 'outcome.None( )', is InstantiateGenericProc_'s). Through the generic sum's OWN NAME it was bound
+'' to the template's static member, which has no code -- TKO0738, and TKO0994 for a call -- so it is
+'' bound to the variant's generic procedure beside the type, instantiated for the target: the bare
+'' 'Nothing' and 'Just( 5 )' exactly. 'm = Maybe.Nothing', with no target, is the tag test still.
+sub TargetMember_( byref c as Ctx, byval id as Tko.NodeId )
+    dim as Tko.NodeId callId = id
+    if c.targetNode <> id then
+        if c.ast->Kind( c.targetNode ) <> Tko.N_CALL then exit sub
+        if c.ast->ListOf( c.targetNode )->target <> id then exit sub
+        callId = c.targetNode
+    end if
+    dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( id )
+    if (bp->lhs = Tko.NODE_NONE) orelse (c.ast->Kind( bp->rhs ) <> Tko.N_IDENT) then exit sub
+    dim as Tko.Symbol ptr bs = c.syms->SymbolAt( c.info->RefOf( bp->lhs ) )
+    if bs = nullptr then exit sub
+    if bs->kind = cast( uint8, Tko.SYM_NAMESPACE ) then
+        if callId = id then TargetBareIdent_( c, id )
+        exit sub
+    end if
+    if (bs->kind <> cast( uint8, Tko.SYM_UDT )) orelse (Tko.IsSumUdt( *c.syms, *c.names, bs ) = false) then exit sub
+    if SameGeneric_( c, c.targetType, bs->name ) = false then exit sub   '' an instance's name is 'maybe<..>'
+    dim as Tko.SymbolId gsid = c.syms->LookupLocal( bs->parent, IdentNameOf( c, bp->rhs ) )
+    dim as Tko.Symbol ptr gs = c.syms->SymbolAt( gsid )
+    if (gs = nullptr) orelse (gs->kind <> cast( uint8, Tko.SYM_PROC )) then exit sub
+    dim as Tko.NodeId gn = cast( Tko.NodeId, gs->payload )
+    if (gn = Tko.NODE_NONE) orelse (c.ast->Kind( gn ) <> Tko.N_PROC) then exit sub
+    if (StmtOf( c, gn )->extra and Tko.PF_GENERIC_PROC) = 0 then exit sub
+    if (callId = id) andalso (StmtOf( c, gn )->count <> 0) then exit sub
+    dim as containers.Array( of uint32 ) argTypes
+    if TargetTypeArgs_( c, callId, gn, argTypes ) = false then exit sub
+    dim as Tko.SymbolId inst = TargetDefinition_( c, InstantiateProcAt_( c, gn, gsid, gs->name, argTypes, callId ) )
+    if inst = Tko.SYMBOL_NONE then exit sub
+    '' ...AND THE MEMBER BECOMES THE BARE NAME, as resolveintr.tiko's dropped namespace prefix does:
+    '' left a member of the type, Check reads 'Maybe.Just( 5 )' as a call through the type (TKO0999).
+    '' A later walk of the name could not look it up where 'NS.' was dropped: NF_TARGET_VARIANT says so.
+    c.ast->SetKind( id, cast( uint16, Tko.N_IDENT ) )
+    c.ast->SetData( id, c.ast->DataOf( bp->rhs ) )
+    c.ast->OrFlags( id, Tko.NF_TARGET_VARIANT )
+    c.info->SetRef( id, inst )
+    if callId <> id then c.info->SetRef( callId, inst )
+end sub
+
+'' ...AND WALKED AGAIN, as a name no lookup here finds ('NS.' was dropped): its binding stands, moved
+'' to the definition once the deferred pass has made it -- what a bare 'Nothing' gets by being looked up.
+sub TargetVariantAgain_( byref c as Ctx, byval id as Tko.NodeId )
+    dim as Tko.SymbolId d = TargetDefinition_( c, c.info->RefOf( id ) )
+    if d <> Tko.SYMBOL_NONE then c.info->SetRef( id, d )
 end sub
 
 '' ...AND AN ASSIGNMENT'S RIGHT SIDE (HIGH-0.2.1 H3c, tier 1): 'x = None', 's.opt = Some( 3 )',
@@ -931,7 +987,7 @@ end function
 '' names the fix, 'None( of T )'); a member call is bound in Check too. resolveamb.tiko ArgTarget_.
 function ArgTargetType_( byref c as Ctx, byval lp as Tko.ListPayload ptr, byval i as int32, byval arg as Tko.NodeId ) as Tko.TypeId
     dim as Tko.NodeKind ak = c.ast->Kind( arg )
-    if (ak <> Tko.N_CALL) andalso (ak <> Tko.N_IDENT) then return Tko.TYPE_NONE
+    if (ak <> Tko.N_CALL) andalso (ak <> Tko.N_IDENT) andalso (ak <> Tko.N_MEMBER) then return Tko.TYPE_NONE
     dim as Tko.SymbolId sid = c.info->RefOf( lp->target )
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
     if s = nullptr then return Tko.TYPE_NONE

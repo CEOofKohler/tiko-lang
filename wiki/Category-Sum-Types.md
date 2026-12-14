@@ -96,6 +96,9 @@ This applies, when the whole expression is the constructor call, to a `return` v
 overloaded, not generic -- whose parameter is the target (`Save( path, None )`). An argument to an
 overloaded callee is not: no one parameter is the target until an overload is picked, so it is
 TKO0809, and the fix is to write the type arguments (`None( of int32 )( )`).
+A variant written qualified is target-typed the same way: `Optional.None`, `outcome.None( )` and
+`ns.Maybe.Just( 5 )` are the bare `None`, `None( )` and `Just( 5 )` of the `Optional` or `Maybe` that
+is wanted. With no target, `m = Maybe.Nothing` is still the tag test.
 
 ## Taking One Apart
 

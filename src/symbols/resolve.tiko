@@ -265,6 +265,7 @@ private sub WalkExpr _
             NoteUnbound_( c, id, scope_ )
             return
         end if
+        if (n->flags and Tko.NF_TARGET_VARIANT) <> 0 then TargetVariantAgain_( c, id ) : return   '' genericinfer.tiko
         dim as Tko.InternId nm = IdentNameOf( c, id )
         '' A name in EXPRESSION position wants the VALUE, not a type of the same
         '' spelling. 'sub UDT1( )' beside 'type UDT1' is legal -- the two live in
@@ -575,7 +576,6 @@ private sub WalkExpr _
                 if c.ast->Kind( mrhs ) = Tko.N_IDENT then
                     dim as Tko.SymbolId msid = _
                         c.syms->LookupLocal( bs->inner, IdentNameOf( c, mrhs ) )
-
                     '' ...AND THEN IN WHAT THE TYPE EXTENDS. A STATIC member is called
                     '' through a type NAME, and it may be the DERIVED one: fbc compiles
                     '' 'Child.foo( )' over a foo declared on Parent and emits
@@ -621,7 +621,7 @@ private sub WalkExpr _
                 end if
             end if
         end if
-
+        if c.targetNode <> Tko.NODE_NONE then TargetMember_( c, id )   '' 'return NS.None', 'Maybe.Nothing' -- genericinfer.tiko
     case Tko.N_NEW
         '' 'new T' -- the TARGET IS A TYPE, not a value, so it is resolved as a type
         '' reference and the ordinary WalkExpr below would find nothing to bind.

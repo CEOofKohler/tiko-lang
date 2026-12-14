@@ -1,0 +1,76 @@
+'' A SUM'S VARIANT WRITTEN QUALIFIED, target-typed (sum-qualified-run.test).
+#import "std/outcome"
+
+enum Maybe( of T )
+    Nothing
+    Just( value as T )
+end enum
+
+namespace ns
+    enum Maybe( of T )
+        Nothing
+        Just( value as T )
+    end enum
+    type Box( of T )
+        as T v
+    end type
+    function Mk( of T )( ) as Box( of T )
+        dim b as Box( of T )
+        return b
+    end function
+end namespace
+
+function Show( byval m as Maybe( of int32 ) ) as ustring
+    return match m
+        Just( v ) => "just" & v
+        Nothing => "nothing"
+    end match
+end function
+
+function ShowNs( byval m as ns.Maybe( of int32 ) ) as ustring
+    return match m
+        ns.Just( v ) => "just" & v
+        ns.Nothing => "nothing"
+    end match
+end function
+
+'' Through the sum's own name, as a return, a dim, an assignment and an argument.
+function R1( ) as Maybe( of int32 )
+    return Maybe.Nothing
+end function
+function R2( ) as Maybe( of int32 )
+    return Maybe.Just( 5 )
+end function
+dim as Maybe( of int32 ) d1 = Maybe.Nothing( )
+dim as Maybe( of int32 ) d2 = Maybe.Just( 6 )
+dim as Maybe( of int32 ) a1 = Maybe.Just( 1 )
+a1 = Maybe.Nothing
+print Show( R1( ) ); " "; Show( R2( ) ); " "; Show( d1 ); " "; Show( d2 ); " "; Show( a1 )
+print Show( Maybe.Nothing ); " "; Show( Maybe.Just( 7 ) ); " "; Show( Nothing )
+
+'' Through a namespace: the variant, and the sum's name inside it.
+function R3( ) as ns.Maybe( of int32 )
+    return ns.Nothing
+end function
+function R4( ) as ns.Maybe( of int32 )
+    return ns.Maybe.Just( 8 )
+end function
+dim as ns.Maybe( of int32 ) d3 = ns.Maybe.Nothing
+dim as ns.Maybe( of int32 ) a2 = ns.Just( 2 )
+a2 = ns.Maybe.Nothing( )
+print ShowNs( R3( ) ); " "; ShowNs( R4( ) ); " "; ShowNs( d3 ); " "; ShowNs( a2 ); " "; ShowNs( ns.Nothing ); " "; ShowNs( ns.Maybe.Just( 9 ) )
+
+'' Through a module's alias, and a generic procedure of no parameters called through a namespace.
+function O1( ) as outcome.Optional( of int32 )
+    return outcome.None( )
+end function
+dim as outcome.Optional( of int32 ) o2 = outcome.Optional.None
+dim as outcome.Optional( of int32 ) o3 = outcome.Optional.Some( 42 )
+print O1( ).HasValue( ); " "; o2.HasValue( ); " "; o3.Value( )
+function B1( ) as ns.Box( of int32 )
+    return ns.Mk( )
+end function
+print B1( ).v
+
+'' Without a target the qualified variant is still the tag test.
+print d1 = Maybe.Nothing; " "; d2 = Maybe.Nothing

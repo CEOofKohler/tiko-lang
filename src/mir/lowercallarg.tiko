@@ -1300,7 +1300,8 @@ function ByvalUdtCopyArg_ _   '' not private: an operator's operand takes it too
     '' some other way.
     '' ...and for 'this' the address is the pointer's VALUE -- see InitSourceAddr_.
     dim as int32 tmark = c.udtTemps.Count
-    dim as MirValue src = InitSourceAddr_( c, argNode )
+    dim as MirValue src
+    if BareCallTemp_( c, argNode, src ) = false then src = InitSourceAddr_( c, argNode )   '' 'S( Z )': lowerparam.tiko
     if src.kind = cast( uint8, MV_NONE ) then return false
 
     '' A TEMPORARY OF THE PARAMETER'S OWN TYPE IS PASSED AS IT IS (RFC 0018 V2). 'Take( f( ) )'

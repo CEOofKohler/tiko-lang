@@ -1100,6 +1100,11 @@ private function GenericProcOf4_ ( byref c as Ctx, byval tgt as NodeId ) as Node
     if tgt = NODE_NONE then return NODE_NONE
     dim as NodeId n = tgt
     if c.ast->Kind( n ) = N_MEMBER then
+        '' 'NS.Mk( )' INSTANTIATED (by its target) binds the call and the member, not the name.
+        dim as Symbol ptr ms = c.syms->SymbolAt( c.info->RefOf( n ) )
+        if ms <> nullptr then
+            if (ms->flags and SYMF_GENERIC_INST) <> 0 then return NODE_NONE
+        end if
         n = c.ast->BinaryOf( n )->rhs
     end if
     if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_IDENT) then return NODE_NONE

@@ -1,0 +1,29 @@
+'' A BARE FUNCTION NAME AS A BYVAL ARGUMENT IS A CALL (bare-func-arg-run.test).
+dim shared as int32 made, gone
+
+type P
+    as int32 v
+    declare constructor( )
+    declare constructor( byref o as P )
+    declare destructor( )
+end type
+constructor P( ) : made += 1 : end constructor
+constructor P( byref o as P ) : v = o.v : made += 1 : end constructor
+destructor P( ) : gone += 1 : end destructor
+
+function Z( ) as P
+    dim r as P
+    r.v = 7
+    return r
+end function
+
+sub S( byval x as P )
+    print x.v;
+end sub
+
+S( Z )
+S( Z( ) )
+print
+dim fp as function( ) as P = @Z     '' the procedure's address still
+print fp( ).v
+print "live"; made - gone
