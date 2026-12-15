@@ -1,0 +1,226 @@
+#module "async"
+'' std/async: WhenAll, WhenAny, WithTimeout, TaskGroup -- tiko-lang decision record 0022,
+'' sections 8.2 and 8.3.
+''
+''     var ( a, b ) = await async.WhenAll( F( 1 ), G( 2 ) )     '' both, started together
+''     var ( i, v ) = await async.WhenAny( F( 1 ), F( 2 ) )     '' which, and its value
+''     dim as Optional( of int32 ) r = await async.WithTimeout( 50, F( 1 ) )
+''
+''     dim as async.TaskGroup( of int32 ) g
+''     g.Start( F( 1 ) ) : g.Start( F( 2 ) )
+''     await g.JoinAll( )                                       '' g.Item( 0 ).Result( ) ...
+''
+'' THE COMBINATORS ARE ASYNC PROCEDURES THEMSELVES: they start what they are given and await it.
+'' Generic, so each body is compiled in the module that uses it, and what a body calls is public.
+
+#import "std/containers"
+#import "std/outcome" as optional_
+
+using containers
+using optional_
+
+'' ------------------------------------------------------------------ waiting for the first
+
+'' THE FIRST OF SEVERAL TASKS TO SETTLE -- done or cancelled. Every task's awaiter is the waiting
+'' task, with TF_SETTLE so that a cancelled one wakes it instead of cancelling it; the first to
+'' finish schedules it, and Result( ) unhooks the rest, which go on running.
+public type AnyWait
+    as TaskHeader ptr hs( 0 to 3 )
+    as int32 n
+    declare function GetAwaiter( ) as AnyWait
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
+    declare function Result( ) as int32
+end type
+
+private function Settled_( byval h as TaskHeader ptr ) as boolean
+    return (h->state = TS_DONE) orelse (h->state = TS_CANCELLED)
+end function
+
+function AnyWait.GetAwaiter( ) as AnyWait
+    return this
+end function
+
+function AnyWait.IsReady( ) as boolean
+    for i as int32 = 0 to this.n - 1
+        if Settled_( this.hs( i ) ) then return true
+    next
+    return false
+end function
+
+function AnyWait.Suspend( byref k as Resumer ) as boolean
+    for i as int32 = 0 to this.n - 1
+        if this.hs( i )->awaiter <> 0 then error 1    '' one awaiter per task
+    next
+    for i as int32 = 0 to this.n - 1
+        this.hs( i )->awaiter = k.h
+        this.hs( i )->flags or= TF_SETTLE
+    next
+    return true
+end function
+
+'' Also run by AnyUnhook when the waiting task is cancelled: nothing may resume a destroyed frame.
+public sub AnyUnhook( byref w as AnyWait )
+    for i as int32 = 0 to w.n - 1
+        if w.hs( i ) = 0 then continue for
+        w.hs( i )->awaiter = 0
+        w.hs( i )->flags and= not TF_SETTLE
+    next
+end sub
+
+function AnyWait.Result( ) as int32
+    AnyUnhook( this )
+    for i as int32 = 0 to this.n - 1
+        if Settled_( this.hs( i ) ) then return i
+    next
+    error 1
+    return -1
+end function
+
+'' ------------------------------------------------------------------ WhenAll, WhenAny
+
+'' ALL OF THEM, as a tuple. Each is started first, so they run together; a cancelled one cancels
+'' the WhenAll, and cancelling the WhenAll cancels those not yet done.
+public async function WhenAll( of A, B )( byval ta as Task( of A ), byval tb as Task( of B ) ) as ( A, B )
+    TaskStart( ta.h ) : TaskStart( tb.h )
+    defer ta.Cancel( )
+    defer tb.Cancel( )
+    dim as A ra = await ta
+    dim as B rb = await tb
+    return ( ra, rb )
+end function
+
+public async function WhenAll( of A, B, C )( byval ta as Task( of A ), byval tb as Task( of B ), byval tc as Task( of C ) ) as ( A, B, C )
+    TaskStart( ta.h ) : TaskStart( tb.h ) : TaskStart( tc.h )
+    defer ta.Cancel( )
+    defer tb.Cancel( )
+    defer tc.Cancel( )
+    dim as A ra = await ta
+    dim as B rb = await tb
+    dim as C rc = await tc
+    return ( ra, rb, rc )
+end function
+
+'' THE FIRST TO FINISH: its position and its value. The others are left running -- cancel them, or
+'' let a TaskGroup do it. A first that was cancelled cancels the WhenAny: there is no value.
+public async function WhenAny( of T )( byval ta as Task( of T ), byval tb as Task( of T ) ) as ( index as int32, value as T )
+    TaskStart( ta.h ) : TaskStart( tb.h )
+    dim as AnyWait w
+    w.hs( 0 ) = ta.h : w.hs( 1 ) = tb.h : w.n = 2
+    defer AnyUnhook( w )
+    dim as int32 i = await w
+    dim as T v
+    if i = 0 then v = await ta else v = await tb
+    return ( i, v )
+end function
+
+public async function WhenAny( of T )( byval ta as Task( of T ), byval tb as Task( of T ), byval tc as Task( of T ) ) as ( index as int32, value as T )
+    TaskStart( ta.h ) : TaskStart( tb.h ) : TaskStart( tc.h )
+    dim as AnyWait w
+    w.hs( 0 ) = ta.h : w.hs( 1 ) = tb.h : w.hs( 2 ) = tc.h : w.n = 3
+    defer AnyUnhook( w )
+    dim as int32 i = await w
+    dim as T v
+    select case i
+    case 0 : v = await ta
+    case 1 : v = await tb
+    case else : v = await tc
+    end select
+    return ( i, v )
+end function
+
+'' ------------------------------------------------------------------ WithTimeout
+
+'' A timer as a task, for WithTimeout to race.
+public async sub SleepTask( byval ms as int32 )
+    await Delay( ms )
+end sub
+
+'' 't' if it finishes within 'ms', else None -- and then 't' has been cancelled.
+public async function WithTimeout( of T )( byval ms as int32, byval t as Task( of T ) ) as Optional( of T )
+    TaskStart( t.h )
+    dim as Task0 d = StartSub( SleepTask( ms ) )
+    defer d.Cancel( )
+    dim as AnyWait w
+    w.hs( 0 ) = t.h : w.hs( 1 ) = d.h : w.n = 2
+    defer AnyUnhook( w )
+    if await w = 0 then return await Outcome( t )
+    t.Cancel( )
+    return None( of T )( )
+end function
+
+'' ------------------------------------------------------------------ TaskGroup
+
+'' STRUCTURED CONCURRENCY (section 8.3): children started into a group, joined explicitly. A group
+'' destroyed with children not yet done CANCELS them -- a destructor cannot await.
+public type TaskGroup( of T )
+    as Array( of Task( of T ) ) items
+    declare sub Start( byval t as Task( of T ) )
+    declare async sub JoinAll( )
+    declare function Count( ) as int32
+    declare function Item( byval i as int32 ) as Task( of T )
+    declare destructor( )
+end type
+
+sub TaskGroup( of T ).Start( byval t as Task( of T ) )
+    TaskStart( t.h )
+    this.items.Push( t )
+end sub
+
+'' Every child, in the order started. A cancelled child cancels the join.
+async sub TaskGroup( of T ).JoinAll( )
+    for i as int32 = 0 to this.items.Count - 1
+        dim as Task( of T ) c = this.items[i]
+        await c
+    next
+end sub
+
+function TaskGroup( of T ).Count( ) as int32
+    return this.items.Count
+end function
+
+function TaskGroup( of T ).Item( byval i as int32 ) as Task( of T )
+    return this.items[i]
+end function
+
+destructor TaskGroup( of T )( )
+    for i as int32 = 0 to this.items.Count - 1
+        this.items[i].Cancel( )
+    next
+end destructor
+
+'' The same for 'async sub' children.
+public type TaskGroup0
+    as Array( of Task0 ) items
+    declare sub Start( byval t as Task0 )
+    declare async sub JoinAll( )
+    declare function Count( ) as int32
+    declare function Item( byval i as int32 ) as Task0
+    declare destructor( )
+end type
+
+sub TaskGroup0.Start( byval t as Task0 )
+    TaskStart( t.h )
+    this.items.Push( t )
+end sub
+
+async sub TaskGroup0.JoinAll( )
+    for i as int32 = 0 to this.items.Count - 1
+        dim as Task0 c = this.items[i]
+        await c
+    next
+end sub
+
+function TaskGroup0.Count( ) as int32
+    return this.items.Count
+end function
+
+function TaskGroup0.Item( byval i as int32 ) as Task0
+    return this.items[i]
+end function
+
+destructor TaskGroup0( )
+    for i as int32 = 0 to this.items.Count - 1
+        this.items[i].Cancel( )
+    next
+end destructor

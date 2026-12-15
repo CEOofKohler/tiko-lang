@@ -38,8 +38,10 @@
 '' user-reachable thread-local storage yet. Run on two threads at once is not supported.
 
 #import "std/containers"
+#import "std/outcome" as optional_
 
 using containers
+using optional_
 
 extern "C"
     declare sub __tko_coro_resume( byval frame as any ptr )
@@ -56,6 +58,7 @@ public const TS_CANCELLED = 5    '' destroyed at a suspension point: its cleanup
 const TF_QUEUED    = 1           '' an entry in the ready queue refers to it
 const TF_LOOPOWNED = 2           '' started: the loop keeps it running when its handles go
 const TF_CANCELREQ = 4           '' Cancel( ) while it ran: destroyed at its next suspension
+public const TF_SETTLE = 8       '' its awaiter is resumed, not cancelled, if it is cancelled
 
 const TASK_RESULT_OFFSET = 48
 
@@ -85,6 +88,7 @@ public type EventLoop
 end type
 
 dim shared as EventLoop ptr curLoop_
+dim shared as TaskHeader ptr curTask_     '' the task running now, for IsCancelled
 
 '' ------------------------------------------------------------------ the machinery
 
@@ -145,7 +149,12 @@ private sub Resume_( byval h as TaskHeader ptr )
     end select
     if h->loop = 0 then h->loop = curLoop_
     h->state = TS_RUNNING
+    '' 'err' IS THREAD STATE (section 7.3): what another task left in it is not this one's.
+    err = 0
+    dim as TaskHeader ptr outerTask = curTask_
+    curTask_ = h
     __tko_coro_resume( h->frame )
+    curTask_ = outerTask
     '' DONE IS WRITTEN BY THE BODY, just before its final suspension returns here.
     select case h->state
     case TS_RUNNING : h->state = TS_SUSPENDED
@@ -162,8 +171,27 @@ private sub Destroy_( byval h as TaskHeader ptr )
     h->awaiter = 0
     __tko_coro_destroy( h->frame )
     h->state = TS_CANCELLED
-    if aw <> 0 then TaskCancel( aw )
+    if aw = 0 then return
+    '' AN AWAITER THAT ASKED TO SEE THE OUTCOME (Outcome, WhenAny) goes on; any other has no T.
+    if (h->flags and TF_SETTLE) <> 0 then
+        h->flags and= not TF_SETTLE
+        if aw->state = TS_SUSPENDED then Schedule_( aw )
+    else
+        TaskCancel( aw )
+    end if
 end sub
+
+public sub TaskSchedule( byval h as TaskHeader ptr )
+    Schedule_( h )
+end sub
+
+'' Whether the running task was asked to stop (section 5.6): Cancel( ) on it, by itself or by
+'' something it called, while it ran. It is destroyed at its next 'await' regardless; this is for
+'' a long stretch with none.
+public function IsCancelled( ) as boolean
+    if curTask_ = 0 then return false
+    return (curTask_->flags and TF_CANCELREQ) <> 0
+end function
 
 public sub TaskCancel( byval h as TaskHeader ptr )
     if h = 0 then return
@@ -282,6 +310,45 @@ function TaskAwaiter( of T ).Result( ) as T
     return *cptr( T ptr, cptr( ubyte ptr, this.h ) + TASK_RESULT_OFFSET )
 end function
 
+'' 'await t.Outcome( )': the task's value, or None when it was cancelled -- the awaiter goes on.
+public function TaskSettle( byval h as TaskHeader ptr, byref k as Resumer ) as boolean
+    if (h->state = TS_DONE) orelse (h->state = TS_CANCELLED) then return false
+    if h->awaiter <> 0 then error 1
+    if h->state = TS_COLD then
+        h->loop = k.h->loop
+        Resume_( h )
+        if (h->state = TS_DONE) orelse (h->state = TS_CANCELLED) then return false
+    end if
+    h->awaiter = k.h
+    h->flags or= TF_SETTLE
+    return true
+end function
+
+public type OutcomeAwaiter( of T )
+    as TaskHeader ptr h
+    declare function GetAwaiter( ) as OutcomeAwaiter( of T )
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
+    declare function Result( ) as Optional( of T )
+end type
+
+function OutcomeAwaiter( of T ).GetAwaiter( ) as OutcomeAwaiter( of T )
+    return this
+end function
+
+function OutcomeAwaiter( of T ).IsReady( ) as boolean
+    return (this.h->state = TS_DONE) orelse (this.h->state = TS_CANCELLED)
+end function
+
+function OutcomeAwaiter( of T ).Suspend( byref k as Resumer ) as boolean
+    return TaskSettle( this.h, k )
+end function
+
+function OutcomeAwaiter( of T ).Result( ) as Optional( of T )
+    if this.h->state <> TS_DONE then return None( of T )( )
+    return Some( *cptr( T ptr, cptr( ubyte ptr, this.h ) + TASK_RESULT_OFFSET ) )
+end function
+
 public type TaskAwaiter0
     as TaskHeader ptr h
     declare function IsReady( ) as boolean
@@ -356,6 +423,16 @@ end function
 function Task( of T ).IsCancelled( ) as boolean
     if this.h = 0 then return false
     return this.h->state = TS_CANCELLED
+end function
+
+'' 'await async.Outcome( t )' -- a FREE function, not a member as section 8.2 has it: a member
+'' would instantiate OutcomeAwaiter, and so Optional, with every Task instance, and a generic body
+'' naming 'Task( of Holder( of T ) )' then hits a compiler fault in sum-type generics over a
+'' nested dependent argument (TKO0994; also on master 077d79cfd).
+public function Outcome( of T )( byval t as Task( of T ) ) as OutcomeAwaiter( of T )
+    dim as OutcomeAwaiter( of T ) w
+    w.h = t.h
+    return w
 end function
 
 function Task( of T ).Result( ) as T

@@ -126,7 +126,8 @@ sub AsyncTaskRef( byref p as Tko.ParserState, byval n as Tko.NodeId )
         next
     end if
     dim as Tko.StmtPayload tr
-    tr.ownerName = p.names->Fold( p.names->GetString( "__tko_mod_std_async" ) )
+    '' INSIDE std/async ITSELF the module's own namespace is the one being declared: unqualified.
+    if p.selfChain = "std.async" then haveAsync = true else tr.ownerName = p.names->Fold( p.names->GetString( "__tko_mod_std_async" ) )
     if res = Tko.NODE_NONE then
         tr.name = p.names->Fold( p.names->GetString( "Task0" ) )
     else
