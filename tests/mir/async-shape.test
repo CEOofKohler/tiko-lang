@@ -1,0 +1,29 @@
+'' An async function's coroutine, in MIR (0022 section 9.2): frame, coro.begin, the initial
+'' suspension (whose destroy edge frees the frame's copy of the byval ustring), one per await,
+'' the final one, coro.end. At the await a destructor and a defer are live: its destroy edge
+'' runs the defer, then the destructor, then the parameter copy's delete -- an early return's
+'' order. The value goes to the header's result slot, at 48, before the state is DONE (4).
+'' TEST: cli
+'' ARGS: --dump-ir tests/mir/src/async-shape.bas
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: verify: ok
+'' EXPECT-OUT: 0 statements not lowered
+'' EXPECT-OUT-SEQ: func ptr STAGE(ptr $0, ptr $1, i32 $2) {
+'' EXPECT-OUT-SEQ: coro.size @$tmp0
+'' EXPECT-OUT-SEQ: call.rtl ptr malloc(
+'' EXPECT-OUT-SEQ: coro.begin
+'' EXPECT-OUT-SEQ: fb_UStrInit(@$tmp4
+'' EXPECT-OUT-SEQ: coro.suspend
+'' EXPECT-OUT-SEQ: coro.end
+'' EXPECT-OUT-SEQ: coro.cold3:
+'' EXPECT-OUT-SEQ: call.rtl void fb_UStrDelete(@$tmp4)
+'' EXPECT-OUT-SEQ: field.addr @$tmp0, 48
+'' EXPECT-OUT-SEQ: await.point6:
+'' EXPECT-OUT-SEQ: coro.suspend
+'' EXPECT-OUT-SEQ: await.cancel7:
+'' EXPECT-OUT-SEQ: fb_PrintUStr
+'' EXPECT-OUT-SEQ: call void _ZN5NOISYD1Ev(@a)
+'' EXPECT-OUT-SEQ: call.rtl void fb_UStrDelete(@$tmp4)
+'' EXPECT-OUT-SEQ: coro.done8:
+'' EXPECT-OUT-SEQ: const i32 4
+'' EXPECT-OUT-SEQ: coro.suspend

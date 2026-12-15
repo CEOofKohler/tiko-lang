@@ -1,0 +1,260 @@
+'' std/async and the compiler's async procedures (tiko-lang decision record 0022, P1), run: every
+'' check prints nothing when it passes, and the last line counts them. async.test runs it at -O0,
+'' async-o2.test at -O2: a coroutine is split by LLVM, and the two must agree.
+
+#import "std/async"
+#import "std/outcome"
+using outcome
+
+dim shared as int32 passed_, failed_
+dim shared as ustring log_
+
+sub Check( byval ok as boolean, byref what as ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAILED: "; what
+    end if
+end sub
+
+sub Note( byref s as ustring )
+    log_ &= s & " "
+end sub
+
+'' ------------------------------------------------------------------ cleanup counts
+
+type Noisy
+    as int32 id
+    declare constructor( byval i as int32 )
+    declare destructor( )
+end type
+
+constructor Noisy( byval i as int32 )
+    this.id = i : Note( "+" & i )
+end constructor
+
+destructor Noisy( )
+    Note( "-" & this.id )
+end destructor
+
+'' Suspends at three points with a different set of destructors and defers live at each.
+async function Staged( byval n as int32 ) as int32
+    dim as Noisy a = Noisy( 1 )
+    await async.Yield( )                       '' point 1: a
+    defer Note( "d1" )
+    dim as Noisy b = Noisy( 2 )
+    await async.Yield( )                       '' point 2: a, d1, b
+    scope
+        dim as Noisy c = Noisy( 3 )
+        await async.Yield( )                   '' point 3: a, d1, b, c
+    end scope
+    return n
+end function
+
+async function CancelAt( byval point_ as int32 ) as boolean
+    dim as async.Task( of int32 ) t = async.Start( Staged( 7 ) )
+    '' A TURN EACH: the started task runs to its next point while this one yields -- deterministic,
+    '' where a timer race is not (Windows sleeps in 15 ms steps).
+    for i as int32 = 1 to point_
+        await async.Yield( )
+    next
+    t.Cancel( )
+    return t.IsCancelled( )
+end function
+
+sub CancelCounts( )
+    log_ = "" : Check( async.Run( CancelAt( 1 ) ), "cancelled at 1" )
+    Check( log_ = "+1 -1 ", "cleanup at point 1: " & log_ )
+    log_ = "" : Check( async.Run( CancelAt( 2 ) ), "cancelled at 2" )
+    Check( log_ = "+1 +2 -2 d1 -1 ", "cleanup at point 2: " & log_ )
+    log_ = "" : Check( async.Run( CancelAt( 3 ) ), "cancelled at 3" )
+    Check( log_ = "+1 +2 +3 -3 -2 d1 -1 ", "cleanup at point 3: " & log_ )
+    log_ = "" : Check( async.Run( Staged( 9 ) ) = 9, "uncancelled" )
+    Check( log_ = "+1 +2 +3 -3 -2 d1 -1 ", "cleanup on return: " & log_ )
+    '' A cold task dropped runs nothing.
+    log_ = ""
+    scope
+        dim as async.Task( of int32 ) t = Staged( 1 )
+    end scope
+    Check( log_ = "", "cold drop: " & log_ )
+end sub
+
+'' ------------------------------------------------------------------ ordering
+
+async sub Tick( byval name_ as ustring, byval n as int32 )
+    for i as int32 = 1 to n
+        Note( name_ & i )
+        await async.Yield( )
+    next
+end sub
+
+async function Interleave( ) as int32
+    dim as async.Task0 a = async.StartSub( Tick( "a", 2 ) )
+    dim as async.Task0 b = async.StartSub( Tick( "b", 2 ) )
+    Note( "main" )
+    await a
+    await b
+    return 0
+end function
+
+'' A call runs nothing; 'await' runs a cold task in place.
+async function Inline_( ) as int32
+    dim as async.Task0 t = Tick( "c", 1 )
+    Note( "made" )
+    await t
+    Note( "after" )
+    return 0
+end function
+
+sub Ordering( )
+    log_ = "" : async.Run( Interleave( ) )
+    Check( log_ = "main a1 b1 a2 b2 ", "start order: " & log_ )
+    log_ = "" : async.Run( Inline_( ) )
+    Check( log_ = "made c1 after ", "inline await: " & log_ )
+end sub
+
+'' ------------------------------------------------------------------ results
+
+type Box
+    as ustring s
+    declare destructor( )
+end type
+
+destructor Box( )
+end destructor
+
+async function Twice( of T )( byval x as T ) as T
+    await async.Yield( )
+    return x + x
+end function
+
+async function Str_( byval n as int32 ) as ustring
+    await async.Yield( )
+    return "n=" & n
+end function
+
+async function MakeBox( byval s as ustring ) as Box
+    dim as Box b
+    b.s = s
+    await async.Yield( )
+    return b
+end function
+
+async function Narrow( byval n as int32 ) as ubyte
+    return n
+end function
+
+async function Flag( byval n as int32 ) as boolean
+    return n > 2
+end function
+
+async function Results( ) as int32
+    Check( await Twice( 21 ) = 42, "int32" )
+    Check( await Twice( 1.25 ) = 2.5, "float64" )
+    Check( await Twice( 1.5f ) = 3.0f, "float32" )
+    Check( await Str_( 7 ) = "n=7", "ustring" )
+    dim as Box b = await MakeBox( "boxed" )
+    Check( b.s = "boxed", "UDT with a destructor" )
+    Check( await Narrow( 258 ) = 2, "ubyte" )
+    Check( await Flag( 3 ), "boolean" )
+    dim as int32 k = 5
+    var f = async function[ byval k ]( byval n as int32 ) as int32
+        await async.Yield( )
+        k += n
+        return k
+    end function
+    Check( await f( 1 ) = 6, "lambda" )
+    Check( await f( 1 ) = 6, "lambda captures are copied per task" )
+    Check( k = 5, "lambda leaves the original" )
+    return 0
+end function
+
+'' ------------------------------------------------------------------ errors
+
+async function ErrAfter( ) as int32
+    err = 5
+    await async.Yield( )
+    return err
+end function
+
+async function Errors( ) as int32
+    Check( await ErrAfter( ) = 0, "err cleared on resume" )
+    return 0
+end function
+
+'' ------------------------------------------------------------------ the library
+
+async function Slow( byval n as int32, byval ms as int32 ) as int32
+    await async.Delay( ms )
+    return n
+end function
+
+async function Library( ) as int32
+    var ( a, b ) = await async.WhenAll( Slow( 1, 20 ), Str_( 2 ) )
+    Check( (a = 1) andalso (b = "n=2"), "WhenAll" )
+    var ( i, v ) = await async.WhenAny( Slow( 7, 40 ), Slow( 8, 5 ) )
+    Check( (i = 1) andalso (v = 8), "WhenAny" )
+    dim as Optional( of int32 ) r = await async.WithTimeout( 100, Slow( 3, 5 ) )
+    Check( r.HasValue( ), "WithTimeout, in time" )
+    r = await async.WithTimeout( 5, Slow( 4, 100 ) )
+    Check( r.HasValue( ) = false, "WithTimeout, late" )
+
+    dim as async.TaskGroup( of int32 ) g
+    g.Start( Slow( 10, 20 ) ) : g.Start( Slow( 11, 5 ) )
+    await g.JoinAll( )
+    Check( (g.Item( 0 ).Result( ) = 10) andalso (g.Item( 1 ).Result( ) = 11), "TaskGroup" )
+
+    dim as async.Task( of int32 ) t = Slow( 5, 10 )
+    t.Cancel( )
+    dim as Optional( of int32 ) o = await async.Outcome( t )
+    Check( o.HasValue( ) = false, "Outcome of a cancelled task" )
+    o = await async.Outcome( Slow( 6, 1 ) )
+    Check( o.HasValue( ) andalso (o.Value( ) = 6), "Outcome of a done task" )
+    Check( async.IsCancelled( ) = false, "IsCancelled" )
+    return 0
+end function
+
+'' A group dropped unjoined cancels its children.
+async function GroupDrop( ) as int32
+    scope
+        dim as async.TaskGroup( of int32 ) g
+        g.Start( Staged( 1 ) )
+        await async.Yield( )
+    end scope
+    return 0
+end function
+
+sub Library_( )
+    async.Run( Results( ) )
+    async.Run( Errors( ) )
+    async.Run( Library( ) )
+    log_ = "" : async.Run( GroupDrop( ) )
+    Check( log_ = "+1 -1 ", "TaskGroup drop cancels: " & log_ )
+end sub
+
+'' ------------------------------------------------------------------ methods
+
+type Counter
+    as int32 n
+    declare async function Bump( byval k as int32 ) as int32
+end type
+
+async function Counter.Bump( byval k as int32 ) as int32
+    await async.Yield( )
+    this.n += k
+    return this.n
+end function
+
+async function Methods( ) as int32
+    dim as Counter c
+    Check( await c.Bump( 2 ) = 2, "async method" )
+    Check( await c.Bump( 3 ) = 5, "async method, again" )
+    return 0
+end function
+
+CancelCounts( )
+Ordering( )
+Library_( )
+async.Run( Methods( ) )
+print "async: "; passed_; " passed,"; failed_; " failed"

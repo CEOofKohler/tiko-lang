@@ -27,6 +27,7 @@
 #include once "mir/lowerstruct.ti"
 #include once "mir/lowercall.ti"
 #include once "mir/lowerasync.ti"
+#include once "mir/lowerstore.ti"
 
 namespace Tko.Mir
 
@@ -167,8 +168,62 @@ function CoroSret_( byref c as Ctx, byref param0 as MirValue ) as MirValue
     return PromField_( c, HDR_RESULT )
 end function
 
-sub CoroInitialSuspend_( byref c as Ctx )
+'' A BYVAL STRING OR UDT ARRIVES AS A POINTER to the caller's copy, which the caller destroys when
+'' the call returns -- and the call is the ramp, which returns at the initial suspension. So the
+'' frame takes its own copy first, the slot is pointed at it, and the copy is a cleanup of the
+'' procedure's scope: run on the return path, a cancel and a cold drop alike.
+'' lowercallarg.tiko's.
+declare function CopyIntoFromRef_ _
+    ( byref c as Ctx, byval pt as Tko.TypeId, byref dst as MirValue, byref src as MirValue ) as boolean
+
+private sub CoroOwnParams_( byref c as Ctx, byval id as Tko.NodeId )
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    for i as int32 = 0 to sp->count - 1
+        dim as Tko.NodeId prm = c.ast->ChildAt( sp->first, i )
+        if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
+        dim as Tko.SymbolId psid = c.syms->LookupLocalTyped( c.info->ScopeOf( id ), StmtOf( c, prm )->name, false )
+        if psid = Tko.SYMBOL_NONE then continue for
+        dim as int32 pslot = LocalFor( c, psid )
+        if (pslot < 0) orelse (pslot >= c.f->locals.Count) then continue for
+        if c.f->locals[pslot].ty <> cast( uint8, MT_PTR ) then continue for
+        dim as Tko.TypeId pt = c.syms->SymbolAt( psid )->type_
+        dim as boolean isStr = IsStringType( c, pt )
+        if (isStr = false) andalso (c.types->Kind( c.types->Unqualify( pt ) ) <> Tko.TK_UDT) then continue for
+        dim as int32 sz = SizeOfType( c, pt )
+        if sz <= 0 then continue for
+        dim as int32 own = NewTempLocal( c, MT_AGG, sz )
+        c.f->locals[own].frontendType = pt
+        dim as MirValue slotA
+        slotA.kind = cast( uint8, MV_LOCAL ) : slotA.ty = cast( uint8, MT_PTR ) : slotA.id = pslot
+        dim as MirValue src = LowerExprLoad( c, slotA, MT_PTR )
+        dim as MirValue dst
+        dst.kind = cast( uint8, MV_LOCAL ) : dst.ty = cast( uint8, MT_PTR ) : dst.id = own
+        if isStr then
+            ZeroStrTempAtEntry_( c, dst )
+            dim as containers.Array( of uint32 ) dargs
+            dargs.Push( cast( uint32, dst.kind ) ) : dargs.Push( cast( uint32, dst.id ) )
+            PushStrLen_( c, dargs, -1 )
+            dargs.Push( cast( uint32, src.kind ) ) : dargs.Push( cast( uint32, src.id ) )
+            PushStrLen_( c, dargs, -1 )
+            dargs.Push( cast( uint32, MV_CONST_INT ) ) : dargs.Push( 0 )
+            EmitRtl( c, iif( IsUStringType( c, pt ), RTL_USTR_INIT, RTL_STR_ASSIGN ), dargs )
+            c.cleanupNode.Push( 0 ) : c.cleanupSlot.Push( own ) : c.cleanupType.Push( 0 )
+        else
+            if CopyIntoFromRef_( c, pt, dst, src ) = false then continue for
+            dim as Tko.SymbolId edt = StructorWithArity( c, StructorOf( c, pt, "__dtor" ), 0 )
+            if edt <> Tko.SYMBOL_NONE then
+                c.cleanupNode.Push( cast( uint32, edt ) ) : c.cleanupSlot.Push( own ) : c.cleanupType.Push( 0 )
+            elseif TypeNeedsDtor_( c, pt ) then
+                c.cleanupNode.Push( CLEANUP_IMPLICIT_DTOR ) : c.cleanupSlot.Push( own ) : c.cleanupType.Push( cast( uint32, pt ) )
+            end if
+        end if
+        StoreThrough( c, slotA, dst )
+    next
+end sub
+
+sub CoroInitialSuspend_( byref c as Ctx, byval id as Tko.NodeId )
     if c.coroOn = false then return
+    CoroOwnParams_( c, id )
     dim as int32 startB = NewBlock( c, "coro.start" )
     dim as int32 coldB = NewBlock( c, "coro.cold" )
     Suspend_( c, false, startB, coldB )

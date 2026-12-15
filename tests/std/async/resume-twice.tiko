@@ -1,0 +1,39 @@
+'' A SECOND Resumer.Resume is runtime error 1 (decision record 0022 section 6.2): resuming a frame
+'' that is not suspended -- done, destroyed, or already queued -- is refused rather than run.
+
+#import "std/async"
+
+type TwiceAwaiter
+    as int32 unused_
+    declare function GetAwaiter( ) as TwiceAwaiter
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare sub Result( )
+end type
+
+function TwiceAwaiter.GetAwaiter( ) as TwiceAwaiter
+    return this
+end function
+
+function TwiceAwaiter.IsReady( ) as boolean
+    return false
+end function
+
+function TwiceAwaiter.Suspend( byref k as async.Resumer ) as boolean
+    k.Resume( )
+    k.Resume( )                                '' error 1
+    return true
+end function
+
+sub TwiceAwaiter.Result( )
+end sub
+
+async function Main( ) as int32
+    dim as TwiceAwaiter w
+    await w
+    print "not reached"
+    return 0
+end function
+
+print "start"
+print async.Run( Main( ) )
