@@ -1,0 +1,66 @@
+'' A GENERIC OVER A NESTED DEPENDENT ARGUMENT IN A TEMPLATE BODY (generic-nested-template-arg-run.test).
+#import "std/outcome"
+using outcome
+
+type Holder( of T )
+    as T v
+end type
+
+type Box( of T )
+    as T v
+    declare function Get( ) as Optional( of T )
+end type
+
+function Box( of T ).Get( ) as Optional( of T )
+    return None( of T )( )
+end function
+
+type Bx( of T )
+    as T v
+    as int32 k
+    declare sub Setk( byval n as int32 )
+end type
+
+sub Bx( of T ).Setk( byval n as int32 )
+    this.k = n
+end sub
+
+'' Never called: was TKO0994 all the same.
+function Unused( of T )( byval x as T ) as boolean
+    dim as Optional( of Holder( of T ) ) o = None( of Holder( of T ) )( )
+    return o.HasValue( )
+end function
+
+function Probe( of T )( byval x as T ) as boolean
+    dim as Optional( of Holder( of T ) ) o = None( of Holder( of T ) )( )
+    return o.HasValue( )
+end function
+
+function ProbeSome( of T )( byval x as T ) as T
+    dim as Holder( of T ) h
+    h.v = x
+    dim as Optional( of Holder( of T ) ) o = Some( h )
+    return o.Value( ).v
+end function
+
+function BoxProbe( of T )( byval b as Box( of Holder( of T ) ) ) as boolean
+    return b.Get( ).HasValue( )
+end function
+
+function PlainProbe( of T )( byval x as T ) as int32
+    dim as Bx( of Holder( of T ) ptr ) o
+    o.Setk( 7 )
+    return o.k
+end function
+
+function Wrap( of T )( byval x as T ) as Optional( of Holder( of T ) )
+    dim as Holder( of T ) h
+    h.v = x
+    return Some( h )
+end function
+
+dim as Box( of Holder( of int32 ) ) bb
+print Probe( 3 ); " "; ProbeSome( 4 ); " "; ProbeSome( "s" ); " "; BoxProbe( of int32 )( bb ); " "; PlainProbe( 1.5 )
+'' T is INTEGER, inferred from the literal (fbc-modern: sizeof 8; 'of long' here is its error 24).
+dim as Optional( of Holder( of integer ) ) o = Wrap( 5 )
+if o.HasValue( ) then print o.Value( ).v

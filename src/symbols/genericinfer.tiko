@@ -317,6 +317,41 @@ function GenericArgType_ _
     return t
 end function
 
+'' A TYPE ARGUMENT THAT IS A GENERIC TEMPLATE makes no instance, as a bare 'T' makes none.
+'' In a template's body 'Holder( of T )' has no argument to give, so ResolveTypeRef binds it
+'' to the TEMPLATE Holder -- the lenient check a template body gets. Passed on, that type
+'' built 'Optional( of <template Holder> )' and 'None( of <template Holder> )': real
+'' instances whose re-parsed members never compiled, TKO0994 (N_AMBIGUOUS) whether or not
+'' the generic was ever called. And 'Wrap( of T )' declared to return 'Optional( of Holder(
+'' of T ) )' kept that bogus instance as its result type, so 'dim as Optional( of Holder( of
+'' int32 ) ) o = Wrap( 5 )' was TKO0738. Through a pointer or a reference too.
+function TemplateArgIn_( byref c as Ctx, byref args as containers.Array( of uint32 ) ) as boolean
+    for i as int32 = 0 to cast( int32, args.Count ) - 1
+        dim as Tko.TypeId t = c.types->Unqualify( cast( Tko.TypeId, args[i] ) )
+        for pg as int32 = 0 to 15
+            dim as Tko.TypeKind k = c.types->Kind( t )
+            if (k <> Tko.TK_POINTER) andalso (k <> Tko.TK_REFERENCE) then exit for
+            t = c.types->Unqualify( c.types->Inner( t ) )
+        next
+        if c.types->Kind( t ) <> Tko.TK_UDT then continue for
+        dim as Tko.InternId tn = c.types->NameOf( t )
+        if tn = 0 then continue for
+        dim as Tko.ScopeId ds = cast( Tko.ScopeId, c.types->DeclScopeOf( t ) )
+        dim as Tko.SymbolId ts = c.syms->LookupLocalTyped( ds, tn, true )
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( ts )
+        if s = nullptr then continue for
+        if s->kind <> cast( uint8, Tko.SYM_UDT ) then continue for
+        dim as Tko.NodeId dn = cast( Tko.NodeId, s->payload )
+        if (dn = Tko.NODE_NONE) orelse (cast( int32, dn ) > c.ast->Count( )) then continue for
+        if (c.ast->Kind( dn ) <> Tko.N_TYPE) andalso (c.ast->Kind( dn ) <> Tko.N_INTERFACE) then continue for
+        dim as Tko.StmtPayload ptr sp = StmtOf( c, dn )
+        if sp->b = Tko.NODE_NONE then continue for
+        if c.ast->Kind( sp->b ) <> Tko.N_BLOCK then continue for
+        if s->name = sp->name then return true    '' an INSTANCE shares the node, not the name
+    next
+    return false
+end function
+
 function InferArgType_ _
     ( byref c as Ctx, byval a as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
 
