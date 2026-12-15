@@ -22,6 +22,7 @@ tiko is a compiled, statically typed programming language for building fast, sel
 | | |
 |---|---|
 | [Goroutines Tutorial](Modern-Goroutines-Tutorial) | Concurrency from the first `spawn` to cancellation |
+| [Async and Await Tutorial](Modern-Async-Await-Tutorial) | Tasks on one thread: `async`, `await`, cancellation, `WhenAll` |
 | [Reflection Tutorial](Reflection-Tutorial) | Let the compiler write a type's `=`, `<`, hash and `ToText( )` with `derive`; hash any key with `hashvalue`; print, walk and parse enums with `enumname`, `enumcount` and `enumvalue`; serialise a type with `visitfields` |
 | [Interfaces Tutorial](Interfaces-Tutorial) | One program written twice, with an abstract base type and with interfaces and classes; then properties, generic interfaces and constraints |
 | [PCRE2 Tutorial](PCRE2-Tutorial) | Regular expressions from `vendor/pcre2`: find matches and groups, replace, keep a pattern from outside the program in bounds, and ship the program |
@@ -64,7 +65,7 @@ Every listing in the book is a real program, compiled and run on Windows, Linux 
 
 ## The language
 
-[Generics](Category-Generics) · [Interfaces](Category-Interfaces) · [Iterator Protocol](Category-Iterators) · [For Each](Category-For-Each) · [Tuples](Category-Tuples) · [Array Results](Category-Array-Results) · [Collection Initializers](Category-Collection-Initializers) · [Defer](Category-Defer) · [Match](Category-Match) · [Lambdas](Category-Lambdas) · [Delegates](Category-Delegates) · [Error Propagation](Category-Error-Propagation) · [Strict Files](Category-Strict) · [Block Strings](Category-Block-Strings) · [String Interpolation](Category-String-Interpolation) · [Partial Types](Category-Partial-Types) · [Embed](Category-Embed) · [Typed Variadics](Category-Typed-Variadics) · [UString](Category-UString) · [Fixed-Width Types](Category-Fixed-Width-Types) · [Nullptr](Category-Nullptr) · [Goroutines and Channels](Category-Goroutines-and-Channels)
+[Generics](Category-Generics) · [Interfaces](Category-Interfaces) · [Iterator Protocol](Category-Iterators) · [For Each](Category-For-Each) · [Tuples](Category-Tuples) · [Array Results](Category-Array-Results) · [Collection Initializers](Category-Collection-Initializers) · [Defer](Category-Defer) · [Match](Category-Match) · [Lambdas](Category-Lambdas) · [Delegates](Category-Delegates) · [Error Propagation](Category-Error-Propagation) · [Strict Files](Category-Strict) · [Block Strings](Category-Block-Strings) · [String Interpolation](Category-String-Interpolation) · [Partial Types](Category-Partial-Types) · [Embed](Category-Embed) · [Typed Variadics](Category-Typed-Variadics) · [UString](Category-UString) · [Fixed-Width Types](Category-Fixed-Width-Types) · [Nullptr](Category-Nullptr) · [Goroutines and Channels](Category-Goroutines-and-Channels) · [Async and Await](Category-Async-Await)
 
 ## The standard library
 
