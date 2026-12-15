@@ -1,0 +1,16 @@
+'' 'fail :' and 'oops :' are LABELS here: std/outcome's Fail (a sum variant's constructor, a
+'' generic) and lbl's Fail and Oops are written 'outcome.Fail', 'lbl.Fail', 'lbl.Oops' -- an
+'' import is a namespace no 'using' has opened, and fbc makes a label of a procedure's name it
+'' does not see (tests/parser/src/label-vs-ns-proc.bas).
+#import "std/outcome"
+#import "./lbl"
+function Check_( byval n as int32 ) as int32
+    if n < 0 then goto fail
+    if n = 0 then goto oops
+    return n
+fail:
+    return -1
+oops:
+    return -2
+end function
+print Check_( 3 ); Check_( -2 ); Check_( 0 ); lbl.Fail( 1 )
