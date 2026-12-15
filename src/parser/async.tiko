@@ -49,6 +49,14 @@ private function MakeAwait_ _
     return NewNodeAt( p, Tko.N_AWAIT, loc, p.ast->UnaryPoolCount( ) - 1 )
 end function
 
+function AsyncPrimary( byref p as Tko.ParserState ) as Tko.NodeId
+    if AsyncHere( p ) then
+        dim as Tko.NodeId lam = TryLambdaExpr( p )
+        if lam <> Tko.NODE_NONE then return PostfixChain( p, lam )
+    end if
+    return Primary( p )
+end function
+
 sub AsyncIntrinsic( byref p as Tko.ParserState, byval k as Tko.TokenKind, byref t as Tko.Token )
     '' A HANDLER IS THREAD STATE that a suspension would carry to whichever task runs next
     '' (section 7.3): 'on error', 'on local error' and 'resume' are refused. 'on n goto' is not.

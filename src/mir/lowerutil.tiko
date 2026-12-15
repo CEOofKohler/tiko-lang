@@ -166,7 +166,7 @@ sub Terminate _
     '' Scalars only. An aggregate is copied rather than converted, a pointer return is
     '' already the shape the ABI wants, and a void return has no value to coerce.
     dim as MirValue rv = cond
-    if k = MTERM_RET then
+    if (k = MTERM_RET) andalso (c.coroOn = false) then   '' an async body returns T, not its ramp's ptr: lowerasync.tiko
         if rv.kind <> cast( uint8, MV_NONE ) then
             dim as MirType want = cast( MirType, c.f->retTy )
             dim as MirType have = cast( MirType, rv.ty )

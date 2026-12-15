@@ -332,6 +332,8 @@ sub ReportUndeclared _
                 diags.AddNote( Tko.TKO0940, Tko.PointRange( cast( Tko.SourceLoc, syms.importLocs[ik] ) ), _
                                syms.importAliases[ik] )
             end if
+            '' 'await' outside an async body is a name like any other (0022 section 15.1).
+            if lcase( nm ) = "await" then diags.AddNote( Tko.TKO0900, Tko.PointRange( ast.Loc( id ) ), "'await' is a keyword only inside an 'async' procedure" )
             '' 'len( NS.F( ) )': fbc's 42 too, which says nothing of why (2026-10-11).
             for each dn as uint32 in rst.droppedNsIds
                 if dn <> cast( uint32, id ) then continue for

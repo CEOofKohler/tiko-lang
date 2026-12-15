@@ -202,6 +202,8 @@ sub CoroEnd_( byref c as Ctx, byref sv as CoroSave_ )
                     dim as boolean wide = (c.types->BuiltinOf( c.types->Unqualify( c.coroResT ) ) = Tko.TY_USTRING)
                     EmitRtl( c, iif( wide, RTL_USTR_ASSIGN, RTL_STR_ASSIGN ), aa )
                 else
+                    dim as MirType want = LowerType( c.coroResT, *c.types )   '' Terminate leaves a coro's RET unconverted
+                    if (want <> MT_AGG) andalso (want <> MT_VOID) andalso (v.ty <> cast( uint8, MT_AGG )) andalso (v.ty <> cast( uint8, want )) then v = Coerce( c, v, want, false )
                     StoreThrough( c, PromField_( c, HDR_RESULT ), v )
                 end if
             end if
