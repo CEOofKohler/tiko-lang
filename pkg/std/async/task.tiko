@@ -85,6 +85,8 @@ public type EventLoop
     as Array( of TaskHeader ptr ) ready
     as int32                      head
     as Array( of TimerEntry )     timers
+    as Array( of TaskHeader ptr ) owned    '' every task it started, each holding one reference
+    as int32                      sweepAt  '' owned.Count at which settled ones are let go
 end type
 
 dim shared as EventLoop ptr curLoop_
@@ -233,8 +235,50 @@ end sub
 
 '' Runs 'root' -- cold, or already started -- and everything it starts, until it is done or
 '' cancelled.
+'' THE LOOP'S REFERENCES TO WHAT IT STARTED are let go once those have settled: all at once
+'' when owned has doubled since the last sweep, so a long-running loop does not keep them.
+private sub SweepOwned_( byval lp as EventLoop ptr )
+    dim as Array( of TaskHeader ptr ) all_ = lp->owned
+    lp->owned.Clear( )
+    for i as int32 = 0 to all_.Count - 1
+        dim as TaskHeader ptr h = all_[i]
+        if ((h->state = TS_DONE) orelse (h->state = TS_CANCELLED)) andalso ((h->flags and TF_QUEUED) = 0) then
+            h->flags and= not TF_LOOPOWNED
+            TaskRelease( h )
+        else
+            lp->owned.Push( h )
+        end if
+    next
+    lp->sweepAt = iif( lp->owned.Count < 32, 64, lp->owned.Count * 2 )
+end sub
+
+'' THE LOOP ENDS WITH ITS ROOT, and what is still pending can never run again: it is cancelled
+'' -- its destructors and defers run -- and every reference the loop held is let go. A
+'' reference is taken on each queued task first, so nothing is freed while it is still listed.
+private sub EndLoop_( byval lp as EventLoop ptr )
+    for i as int32 = lp->head to lp->ready.Count - 1
+        lp->ready[i]->flags and= not TF_QUEUED
+        lp->ready[i]->refs += 1
+    next
+    for i as int32 = 0 to lp->owned.Count - 1
+        dim as TaskHeader ptr h = lp->owned[i]
+        if (h->state <> TS_DONE) andalso (h->state <> TS_CANCELLED) then Destroy_( h )
+    next
+    for i as int32 = 0 to lp->owned.Count - 1
+        lp->owned[i]->flags and= not TF_LOOPOWNED
+        TaskRelease( lp->owned[i] )
+    next
+    for i as int32 = 0 to lp->timers.Count - 1
+        TaskRelease( lp->timers[i].h )      '' the timer's reference (DelayAwaiter.Suspend)
+    next
+    for i as int32 = lp->head to lp->ready.Count - 1
+        TaskRelease( lp->ready[i] )
+    next
+end sub
+
 public sub RunLoop( byval root as TaskHeader ptr )
     dim as EventLoop lp
+    lp.sweepAt = 64
     dim as EventLoop ptr outer = curLoop_
     curLoop_ = @lp
     if root->state = TS_COLD then root->loop = @lp : Schedule_( root )
@@ -252,11 +296,9 @@ public sub RunLoop( byval root as TaskHeader ptr )
             error 1                        '' the root waits on nothing that can wake it
         end if
         RunTimers_( @lp, false )
+        if lp.owned.Count >= lp.sweepAt then SweepOwned_( @lp )
     wend
-    '' Timers still pending hold their tasks: the root is done and nothing else will run them.
-    for i as int32 = 0 to lp.timers.Count - 1
-        TaskRelease( lp.timers[i].h )
-    next
+    EndLoop_( @lp )
     curLoop_ = outer
 end sub
 
@@ -512,6 +554,8 @@ public sub TaskStart( byval h as TaskHeader ptr )
     if h->state <> TS_COLD then return
     h->flags or= TF_LOOPOWNED
     Schedule_( h )
+    h->refs += 1                           '' the loop's, let go by SweepOwned_ or EndLoop_
+    cast( EventLoop ptr, h->loop )->owned.Push( h )
 end sub
 
 public function Start( of T )( byval t as Task( of T ) ) as Task( of T )

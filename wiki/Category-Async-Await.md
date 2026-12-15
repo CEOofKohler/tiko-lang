@@ -61,7 +61,7 @@ Awaiting a **cold** task runs it right there, inline, until it first suspends. A
 | `async.Delay( ms )` | a timer |
 | `async.Yield( )` | one turn of the loop: every task already ready runs first |
 
-A started task keeps running when its last handle goes. A cold task whose last handle goes is destroyed, and nothing in it ever runs.
+A started task keeps running when its last handle goes. A cold task whose last handle goes is destroyed, and nothing in it ever runs. When `Run`'s task is done, any task it started that is still pending is **cancelled**: its destructors and `defer`s run, since nothing will ever resume it.
 
 ## Cancellation is destruction
 

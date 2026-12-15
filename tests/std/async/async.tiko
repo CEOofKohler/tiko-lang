@@ -63,6 +63,13 @@ async function CancelAt( byval point_ as int32 ) as boolean
     return t.IsCancelled( )
 end function
 
+'' Started, then left pending when Run's task is done: Run cancels it, and its cleanup runs.
+async function Abandon( ) as int32
+    dim as async.Task( of int32 ) t = async.Start( Staged( 1 ) )
+    await async.Yield( )                       '' Staged runs to its point 1
+    return 0
+end function
+
 sub CancelCounts( )
     log_ = "" : Check( async.Run( CancelAt( 1 ) ), "cancelled at 1" )
     Check( log_ = "+1 -1 ", "cleanup at point 1: " & log_ )
@@ -78,6 +85,8 @@ sub CancelCounts( )
         dim as async.Task( of int32 ) t = Staged( 1 )
     end scope
     Check( log_ = "", "cold drop: " & log_ )
+    log_ = "" : async.Run( Abandon( ) )
+    Check( log_ = "+1 -1 ", "pending at Run's end: " & log_ )
 end sub
 
 '' ------------------------------------------------------------------ ordering
