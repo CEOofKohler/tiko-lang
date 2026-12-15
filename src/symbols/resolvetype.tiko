@@ -1183,6 +1183,11 @@ function ProcResultType_ _
     if (t <> Tko.TYPE_NONE) andalso ((pfl and Tko.PF_ARRAY_RESULT) <> 0) then
         t = c.types->DynArrayOf( t, 0 )
     end if
+    '' AN ASYNC PROCEDURE's callers see Task( of T ), or Task0 (0022; resolveasync.tiko).
+    if (pfl and Tko.PF_ASYNC) <> 0 then
+        if (t = Tko.TYPE_NONE) andalso (retRef <> Tko.NODE_NONE) then return Tko.TYPE_NONE
+        return AsyncCallType_( c, id, here )
+    end if
     return t
 end function
 

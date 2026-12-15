@@ -13,6 +13,7 @@
 #include once "codegen/llvmprofile.ti"
 #include once "codegen/llvmatomic.ti"
 #include once "codegen/llvmdecls.ti"
+#include once "codegen/llvmcoro.ti"
 
 namespace Tko.Codegen
 
@@ -1167,6 +1168,9 @@ private sub EmitFunction( byref e as EmitCtx, byval f as MirFunction ptr )
     end if
 
     if f->isDefinition = false then
+        '' std/async's resume and destroy: DEFINED wherever they are called (llvmcoro.ti).
+        dim as string coroDef = CoroHelperDef( e.names->Spelling( f->name ), e.tgt->objFormat <> OBJ_MACHO )
+        if len( coroDef ) > 0 then e.outp += coroDef : return
         '' returns_twice on setjmp, memory(none) on tko_ErrorNameSlots: llvmrefs.tiko.
         dim as string extra = RtlDeclAttrs( e.names->Spelling( f->name ) )
         e.outp += "declare " & RetExtAttr( *e.tgt, f ) & ret & " " & GlobalName( e, f->name ) & _

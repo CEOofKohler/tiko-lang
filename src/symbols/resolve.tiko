@@ -386,7 +386,7 @@ private sub WalkExpr _
         end if
         if id = c.targetNode then TargetBareIdent_( c, id )   '' 'return None' -- genericinfer.tiko
 
-    case Tko.N_UNARY, Tko.N_ADDROF, Tko.N_DEREF
+    case Tko.N_UNARY, Tko.N_ADDROF, Tko.N_DEREF, Tko.N_AWAIT
         WalkExpr( c, c.ast->UnaryAt( cast( int32, n->data ) )->operand, scope_ )
 
     case Tko.N_BINARY
@@ -1428,6 +1428,7 @@ sub WalkStmt _
         for i as int32 = 0 to pCount - 1
             WalkStmt( c, cast( Tko.NodeId, c.ast->ChildSlot( pFirst + i ) ), here )
         next
+        CheckAsyncProc_( c, id )   '' resolveasync.tiko: the parameters are bound now
         WalkStmt( c, pBody, here )
         c.currentProc = saved
         return

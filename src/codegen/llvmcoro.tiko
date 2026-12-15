@@ -1,0 +1,29 @@
+'' llvmcoro.tiko -- see llvmcoro.ti.
+
+#import "std/containers"
+#include once "codegen/llvmcoro.ti"
+
+namespace Tko.Codegen
+
+function CoroHelperDef( byref nm as string, byval comdats as boolean ) as string
+    dim as string intr
+    select case nm
+    case "__tko_coro_resume"  : intr = "llvm.coro.resume"
+    case "__tko_coro_destroy" : intr = "llvm.coro.destroy"
+    case else                 : return ""
+    end select
+    dim as string nl = chr( 10 )
+    dim as string r, cmdt
+    if comdats then
+        r = "$" & nm & " = comdat any" & nl
+        cmdt = " comdat"
+    end if
+    r &= "declare void @" & intr & "(ptr)" & nl
+    r &= "define linkonce_odr hidden void @" & nm & "(ptr %h) nounwind" & cmdt & " {" & nl
+    r &= "  call void @" & intr & "(ptr %h)" & nl
+    r &= "  ret void" & nl
+    r &= "}" & nl
+    return r
+end function
+
+end namespace

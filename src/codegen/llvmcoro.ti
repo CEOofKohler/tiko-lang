@@ -1,0 +1,21 @@
+'' llvmcoro.ti -- LLVM switched-resume coroutines for 'async' procedures (tiko-lang decision record
+'' 0022 section 9.3, Route L): llvmcoro.tiko.
+
+#ifndef __TKO_LLVMCORO_BI__
+#define __TKO_LLVMCORO_BI__
+
+#include once "tko.ti"
+
+namespace Tko.Codegen
+
+    '' THE RESUME AND DESTROY HELPERS std/async calls, '__tko_coro_resume' and
+    '' '__tko_coro_destroy': for a declaration of either, its definition -- a linkonce_odr hidden
+    '' ccc function around llvm.coro.resume / llvm.coro.destroy, COMDAT-keyed where the object
+    '' format has COMDATs -- and "" for any other name. CoroSplit's .resume and .destroy are
+    '' fastcc: calling them through the frame's pointers with the C convention is undefined once
+    '' the optimizer can see the target (measured, clang 18 -O2).
+    declare function CoroHelperDef( byref nm as string, byval comdats as boolean ) as string
+
+end namespace
+
+#endif

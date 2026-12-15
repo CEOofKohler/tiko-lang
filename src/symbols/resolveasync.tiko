@@ -1,0 +1,66 @@
+'' resolveasync.tiko -- what Resolve knows about an 'async' procedure (tiko-lang decision record
+'' 0022 sections 5.1 and 5.3).
+''
+'' THE CALL TYPE IS NOT THE DECLARED TYPE. 'async function F( ) as T' returns a T from its body,
+'' and a call to it is a Task( of T ) -- Task0 for an 'async sub'. The parser built that typeref
+'' beside the N_PROC (ast.asyncTask, parser/async.tiko); here it becomes the symbol's type, which
+'' every caller reads. The N_PROC's own result typeref stays T, so 'return' and '?' in the body
+'' judge against T (Sem's innerResult reads the typeref, symbols/arrresult.tiko).
+''
+'' WHAT CANNOT BE ASYNC is said here, once, at the procedure's first declaration: a constructor,
+'' a destructor, an operator or a property (TKO1391), and any parameter that is not 'byval'
+'' (TKO1399), since the task can outlive what a reference points to -- the 'spawn' rule, TKO0812.
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+
+namespace Tko.Resolve
+
+'' The Task typeref recorded for the N_PROC 'id', or NODE_NONE.
+private function AsyncTaskRefOf_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.NodeId
+    for k as int32 = 0 to c.ast->asyncTask.Count - 2 step 2
+        if c.ast->asyncTask[k] = cast( uint32, id ) then return cast( Tko.NodeId, c.ast->asyncTask[k + 1] )
+    next
+    return Tko.NODE_NONE
+end function
+
+function AsyncCallType_( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.ScopeId ) as Tko.TypeId
+    dim as Tko.NodeId tr = AsyncTaskRefOf_( c, id )
+    if tr = Tko.NODE_NONE then return Tko.TYPE_NONE
+    return ResolveTypeRef( c, tr, here )
+end function
+
+sub CheckAsyncProc_( byref c as Ctx, byval id as Tko.NodeId )
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    if (sp->extra and Tko.PF_ASYNC) = 0 then return
+    '' Once, at the declaration the symbol points to: a 'declare' and its definition are one
+    '' procedure.
+    dim as Tko.Symbol ptr ps = c.syms->SymbolAt( c.info->RefOf( id ) )
+    if (ps <> nullptr) andalso (cast( Tko.NodeId, ps->payload ) <> id) then return
+
+    dim as string what
+    select case cast( Tko.TokenKind, sp->op )
+    case Tko.KW_CONSTRUCTOR : what = "constructor"
+    case Tko.KW_DESTRUCTOR  : what = "destructor"
+    case Tko.KW_OPERATOR    : what = "operator"
+    case Tko.KW_PROPERTY    : what = "property"
+    end select
+    if len( what ) > 0 then
+        c.diags->Report( Tko.TKO1391, Tko.PointRange( c.ast->Loc( id ) ), what )
+        return
+    end if
+
+    for i as int32 = 0 to sp->count - 1
+        dim as Tko.NodeId prm = c.ast->ChildAt( sp->first, i )
+        if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
+        dim as string pnm = c.names->Spelling( StmtOf( c, prm )->name )
+        if lcase( pnm ) = "await" then
+            c.diags->Report( Tko.TKO1393, Tko.PointRange( c.ast->Loc( prm ) ), pnm )
+        end if
+        '' An array parameter is passed by its descriptor: a reference too.
+        if (c.ast->Flags( prm ) and (Tko.NF_BYREF or Tko.NF_ARRAY)) = 0 then continue for
+        c.diags->Report( Tko.TKO1399, Tko.PointRange( c.ast->Loc( prm ) ), pnm )
+    next
+end sub
+
+end namespace

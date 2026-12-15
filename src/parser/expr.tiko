@@ -894,7 +894,7 @@ private function Prefix( byref p as Tko.ParserState ) as Tko.NodeId
         return MakeUnary( p, k, t.loc, bvOperand )
     end select
 
-    return Primary( p )
+    if AwaitHere( p ) then return AwaitExpr( p ) else return Primary( p )   '' async.tiko
 end function
 
 function Primary( byref p as Tko.ParserState ) as Tko.NodeId
@@ -1436,7 +1436,7 @@ private sub DumpNode _
     case Tko.N_IDENT
         dim as Tko.IdentPayload ptr ip = ast.IdentAt( cast( int32, n->data ) )
         row += " '" & names.Spelling( ip->name ) & "'"
-    case Tko.N_UNARY, Tko.N_ADDROF, Tko.N_DEREF
+    case Tko.N_UNARY, Tko.N_ADDROF, Tko.N_DEREF, Tko.N_AWAIT
         dim as Tko.UnaryPayload ptr up = ast.UnaryAt( cast( int32, n->data ) )
         row += " " & Tko.TokenKindText( cast( Tko.TokenKind, up->op ) )
     case Tko.N_BINARY, Tko.N_MEMBER
@@ -1455,7 +1455,7 @@ private sub DumpNode _
     outp += row & chr( 10 )
 
     select case k
-    case Tko.N_UNARY, Tko.N_ADDROF, Tko.N_DEREF
+    case Tko.N_UNARY, Tko.N_ADDROF, Tko.N_DEREF, Tko.N_AWAIT
         dim as Tko.UnaryPayload ptr up = ast.UnaryAt( cast( int32, n->data ) )
         DumpNode( ast, src, names, up->operand, indent + 1, outp )
     case Tko.N_BINARY, Tko.N_MEMBER

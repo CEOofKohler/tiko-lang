@@ -1,0 +1,72 @@
+'' checkasync.tiko -- 'await e', typed (tiko-lang decision record 0022 sections 5.2 and 6.1).
+''
+'' THE AWAITER PROTOCOL IS STRUCTURAL, as FOR EACH's iterator protocol is (checkeach.tiko): 'e' is
+'' awaitable when its type has GetAwaiter( ), returning a type W with
+''
+''     IsReady( ) as boolean
+''     Suspend( byval k as async.Resumer ) as boolean
+''     Result( ) as T          '' or a sub: the await is then a statement
+''
+'' and 'await e' is a T. The compiler knows only the protocol; Task, the timers and every leaf are
+'' std/async's. A type that is NEARLY awaitable is told which member it lacks -- TKO1394 names it,
+'' as TKO0607 does for an iterator.
+
+#import "std/containers"
+#include once "symbols/checkctx.ti"
+
+namespace Tko.Check
+
+private function AwaitUdt_( byref c as Ctx, byval t as Tko.TypeId ) as Tko.TypeId
+    if t = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> Tko.TK_UDT then return Tko.TYPE_NONE
+    return t
+end function
+
+private sub AwaitBad_( byref c as Ctx, byval id as Tko.NodeId, byval t as Tko.TypeId, byref why as string )
+    '' Once a node: TypeOf_ may be asked about one more than once.
+    for each n as uint32 in c.awaitSaid
+        if n = cast( uint32, id ) then return
+    next
+    c.awaitSaid.Push( cast( uint32, id ) )
+    c.diags->Report( Tko.TKO1394, Tko.PointRange( c.ast->Loc( id ) ), c.types->Name( t ), why )
+end sub
+
+function AwaitType_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.TypeId t = TypeOf_( c, c.ast->UnaryOf( id )->operand )
+    if t = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    dim as Tko.TypeId u = AwaitUdt_( c, t )
+    if u = Tko.TYPE_NONE then
+        AwaitBad_( c, id, t, "it has no GetAwaiter( )" )
+        return Tko.TYPE_NONE
+    end if
+    dim as Tko.Symbol ptr gs = c.syms->SymbolAt( UdtMemberSym_( c, u, "getawaiter" ) )
+    if gs = nullptr then
+        AwaitBad_( c, id, t, "it has no GetAwaiter( )" )
+        return Tko.TYPE_NONE
+    end if
+    dim as Tko.TypeId w = AwaitUdt_( c, gs->type_ )
+    if w = Tko.TYPE_NONE then
+        AwaitBad_( c, id, t, "its GetAwaiter( ) does not return a type with members" )
+        return Tko.TYPE_NONE
+    end if
+    dim as string missing
+    if UdtMemberSym_( c, w, "isready" ) = Tko.SYMBOL_NONE then
+        missing = "IsReady( )"
+    elseif UdtMemberSym_( c, w, "suspend" ) = Tko.SYMBOL_NONE then
+        missing = "Suspend( )"
+    elseif UdtMemberSym_( c, w, "result" ) = Tko.SYMBOL_NONE then
+        missing = "Result( )"
+    end if
+    if len( missing ) > 0 then
+        AwaitBad_( c, id, t, "its awaiter '" & c.types->Name( w ) & "' has no " & missing )
+        return Tko.TYPE_NONE
+    end if
+    dim as Tko.Symbol ptr rs = c.syms->SymbolAt( UdtMemberSym_( c, w, "result" ) )
+    dim as Tko.TypeId r = rs->type_
+    if (r <> Tko.TYPE_NONE) andalso (c.types->Kind( r ) = Tko.TK_REFERENCE) then r = c.types->Inner( r )
+    return r
+end function
+
+end namespace

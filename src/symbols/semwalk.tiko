@@ -754,7 +754,7 @@ private sub CheckAutoRef_ ( byref c as Ctx, byval id as NodeId )
             c.ast->BinaryOf( id )
         CheckAutoRef_( c, bp->lhs )
         CheckAutoRef_( c, bp->rhs )
-    case N_UNARY, N_ADDROF, N_DEREF
+    case N_UNARY, N_ADDROF, N_DEREF, N_AWAIT
         dim as UnaryPayload ptr up = _
             c.ast->UnaryOf( id )
         CheckAutoRef_( c, up->operand )
@@ -1315,7 +1315,7 @@ sub Walk_ _
             '' to the same symbol -- walking it would report the same access twice.
             Walk_( c, mp->lhs, inner, innerByref, innerConst, innerWith, innerResult )
             return
-        case N_UNARY, N_ADDROF, N_DEREF
+        case N_UNARY, N_ADDROF, N_DEREF, N_AWAIT
             dim as UnaryPayload ptr up = _
                 c.ast->UnaryOf( id )
             Walk_( c, up->operand, inner, innerByref, innerConst, innerWith, innerResult )

@@ -301,7 +301,7 @@ private function LambdaExpr( byref p as Tko.ParserState ) as Tko.NodeId
     dim as boolean byrefRet = ByrefResult_( p )
     if Accept( p, Tko.KW_AS ) then sp.a = TypeRef( p )
 
-    sp.b = Block( p )
+    dim as boolean outerAsync = p.inAsync : p.inAsync = false : sp.b = Block( p ) : p.inAsync = outerAsync   '' 'await' is not the lambda's
     ExpectEnd( p, kw )
 
     '' A CAPTURING LAMBDA IS A CLOSURE OBJECT, and tiko-lang does not build one yet.

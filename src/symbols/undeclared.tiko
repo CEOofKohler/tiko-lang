@@ -119,7 +119,7 @@ sub ReportUndeclared _
     for i as int32 = 0 to total
         skip.Push( 0 )
     next
-    dim as boolean tasksSaid = false
+    dim as boolean tasksSaid = false, asyncSaid = false
     '' '#assert' LINES, as file and line pairs.
     dim as containers.Array( of uint32 ) ppAssert
     '' Every generic type's parameters, as file, header line and folded name -- see N_TYPE.
@@ -365,8 +365,14 @@ sub ReportUndeclared _
         '' A NAME THE COMPILER MADE is never the user's to have declared: a lambda's closure
         '' type, '__tko_closure_...', is what an unsupported capture leaves behind.
         if left( lcase( tn ), 6 ) = "__tko_" then continue for
-        '' ...and nor is a SELECT's context type when std/tasks is not imported: TKO0423.
+        '' ...and nor is a SELECT's context type when std/tasks is not imported: TKO0423 -- or an
+        '' async procedure's Task when std/async is not (construct 2, parser/async.tiko): TKO1392.
         dim as int32 tqt = TasksQualOf_( ast, id )
+        if tqt = 2 then
+            if asyncSaid = false then diags.Report( Tko.TKO1392, Tko.PointRange( ast.Loc( id ) ) )
+            asyncSaid = true
+            continue for
+        end if
         if tqt >= 0 then
             if tasksSaid = false then
                 tasksSaid = true
