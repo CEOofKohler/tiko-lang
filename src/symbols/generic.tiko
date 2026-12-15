@@ -141,7 +141,7 @@ function InstantiateGeneric_ _
         if i > 0 then key += ","
         key += str( cast( int32, at ) )
     next
-    key += ">"
+    key += ">" : if TemplateArgIn_( c, argTypes ) then return Tko.TYPE_NONE   '' 'of Holder( of T )' in a template
 
     '' THE INSTANTIATION LIVES IN THE GENERIC'S OWN SCOPE, not in SCOPE_GLOBAL.
     ''
@@ -761,7 +761,7 @@ function InstantiateProcAt_ _
       byval at_ as Tko.NodeId ) as Tko.SymbolId
 
     dim as Tko.Symbol ptr gs = c.syms->SymbolAt( gsid )
-    if gs = nullptr then return Tko.SYMBOL_NONE
+    if (gs = nullptr) orelse TemplateArgIn_( c, argTypes ) then return Tko.SYMBOL_NONE   '' genericinfer.tiko
     dim as int32 taCount = cast( int32, argTypes.Count )
 
     '' THE GENERIC'S OWN SYMBOL IS PART OF THE KEY. Name plus type arguments is not
