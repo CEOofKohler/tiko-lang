@@ -1,0 +1,636 @@
+#module "async"
+'' std/async: tasks, the loop that runs them, and the awaiter protocol -- tiko-lang decision
+'' record 0022 (docs/architecture/decisions/0022-async-await.md).
+''
+''     #import "std/async"
+''
+''     async function Twice( byval n as int32 ) as int32
+''         await async.Delay( 10 )
+''         return n * 2
+''     end function
+''
+''     print async.Run( Twice( 21 ) )      '' 42
+''
+'' A CALL TO AN ASYNC PROCEDURE RUNS NOTHING. It returns a cold Task( of T ) -- Task0 for an
+'' 'async sub' -- holding the copied arguments; 'await' runs it in place, async.Start schedules
+'' it, async.Run runs a loop on this thread until it is done.
+''
+'' THE TASK HEADER IS AN ABI shared with the compiler (src/mir/lowerasync.tiko), which writes it
+'' in the procedure's ramp and at its end. Its fields and their offsets may not move:
+''
+''     0   frame    the coroutine handle, set by the ramp
+''     8   state    TS_*: the ramp writes COLD, the body DONE at its end and CANCELLED on a
+''                  destroy; the loop writes the rest
+''     12  refs     Task handles; the ramp's handle is the first
+''     16  loop     the EventLoop that first resumed it, never changed after (section 6.3)
+''     24  onDone   reserved: the loop sees DONE when resume returns, and calls Done_ itself
+''     32  awaiter  the task to resume when this one is done
+''     40  flags    TF_*, the loop's own
+''     48  the result, a T, written by 'return' and destroyed by the frame's final destroy
+''
+'' RESUME AND DESTROY GO THROUGH __tko_coro_resume and __tko_coro_destroy, which the compiler
+'' defines in every module that calls them: LLVM's resume and destroy functions are 'fastcc',
+'' and a plain call through the frame's pointers is undefined once the optimizer can see the
+'' target (measured, clang 18 -O2: docs/tiko-async/probes/p1 in claude-docs).
+''
+'' ONE LOOP THREAD PER PROCESS, in P1. The loop a task belongs to is in its header, but
+'' 'the current loop' -- what Start schedules onto -- is a module variable, because tiko has no
+'' user-reachable thread-local storage yet. Run on two threads at once is not supported.
+
+#import "std/containers"
+#import "std/outcome" as optional_
+
+using containers
+using optional_
+
+extern "C"
+    declare sub __tko_coro_resume( byval frame as any ptr )
+    declare sub __tko_coro_destroy( byval frame as any ptr )
+end extern
+
+public const TS_COLD      = 0    '' created, never run
+public const TS_SCHEDULED = 1    '' in its loop's ready queue
+public const TS_RUNNING   = 2
+public const TS_SUSPENDED = 3    '' at an 'await', waiting for its Resumer
+public const TS_DONE      = 4    '' returned; the result is in the header
+public const TS_CANCELLED = 5    '' destroyed at a suspension point: its cleanup has run
+
+const TF_QUEUED    = 1           '' an entry in the ready queue refers to it
+const TF_LOOPOWNED = 2           '' started: the loop keeps it running when its handles go
+const TF_CANCELREQ = 4           '' Cancel( ) while it ran: destroyed at its next suspension
+public const TF_SETTLE = 8       '' its awaiter is resumed, not cancelled, if it is cancelled
+
+const TASK_RESULT_OFFSET = 48
+
+public type TaskHeader
+    as any ptr          frame
+    as int32            state
+    as int32            refs
+    as any ptr          loop
+    as sub( byval h as TaskHeader ptr ) onDone
+    as TaskHeader ptr   awaiter
+    as int32            flags
+    as int32            pad_
+end type
+
+#assert sizeof( TaskHeader ) = TASK_RESULT_OFFSET
+
+type TimerEntry
+    as float64          due      '' timer( ) seconds
+    as TaskHeader ptr   h
+end type
+
+'' A LOOP: a ready queue and timers, no I/O yet (P3). One per thread, made by Run.
+public type EventLoop
+    as Array( of TaskHeader ptr ) ready
+    as int32                      head
+    as Array( of TimerEntry )     timers
+    as Array( of TaskHeader ptr ) owned    '' every task it started, each holding one reference
+    as int32                      sweepAt  '' owned.Count at which settled ones are let go
+end type
+
+dim shared as EventLoop ptr curLoop_
+dim shared as TaskHeader ptr curTask_     '' the task running now, for IsCancelled
+
+'' ------------------------------------------------------------------ the machinery
+
+declare sub Destroy_( byval h as TaskHeader ptr )
+
+private sub Free_( byval h as TaskHeader ptr )
+    deallocate( h->frame )                 '' the ramp's malloc; the header is inside it
+end sub
+
+'' A HANDLE-LESS TASK AT REST is finished with here: a cold one is destroyed (its arguments'
+'' cleanup), a suspended one that nothing started is cancelled, a done or cancelled one freed.
+'' A queued or running one is left for the loop, and a suspended started one keeps running.
+private sub Finalize_( byval h as TaskHeader ptr )
+    if h->refs > 0 then return
+    if (h->flags and TF_QUEUED) <> 0 then return
+    select case h->state
+    case TS_COLD
+        Destroy_( h )
+        Free_( h )
+    case TS_SUSPENDED
+        if (h->flags and TF_LOOPOWNED) <> 0 then return
+        Destroy_( h )
+        Free_( h )
+    case TS_DONE
+        __tko_coro_destroy( h->frame )     '' the final suspension's destroy: the result's cleanup
+        Free_( h )
+    case TS_CANCELLED
+        Free_( h )
+    end select
+end sub
+
+private sub Schedule_( byval h as TaskHeader ptr )
+    dim as EventLoop ptr lp = cast( EventLoop ptr, h->loop )
+    if lp = 0 then lp = curLoop_
+    if lp = 0 then error 1                 '' no loop: a task is run by async.Run
+    h->loop = lp
+    h->state = TS_SCHEDULED
+    if (h->flags and TF_QUEUED) <> 0 then return
+    h->flags or= TF_QUEUED
+    lp->ready.Push( h )
+end sub
+
+'' A task's end, seen by Resume_ when the body's final suspension returns: its awaiter goes on
+'' the ready queue.
+private sub Done_( byval h as TaskHeader ptr )
+    dim as TaskHeader ptr aw = h->awaiter
+    h->awaiter = 0
+    if aw <> 0 then Schedule_( aw )
+end sub
+
+'' RESUMING A DONE OR DESTROYED FRAME IS RUNTIME ERROR 1 (section 6.2): ASan does not catch it, and
+'' at -O2 the body silently ran again (P0, section 16.3).
+private sub Resume_( byval h as TaskHeader ptr )
+    select case h->state
+    case TS_COLD, TS_SCHEDULED, TS_SUSPENDED
+    case else
+        error 1
+    end select
+    if h->loop = 0 then h->loop = curLoop_
+    h->state = TS_RUNNING
+    '' 'err' IS THREAD STATE (section 7.3): what another task left in it is not this one's.
+    err = 0
+    dim as TaskHeader ptr outerTask = curTask_
+    curTask_ = h
+    __tko_coro_resume( h->frame )
+    curTask_ = outerTask
+    '' DONE IS WRITTEN BY THE BODY, just before its final suspension returns here.
+    select case h->state
+    case TS_RUNNING : h->state = TS_SUSPENDED
+    case TS_DONE    : Done_( h )
+    end select
+    if (h->state = TS_SUSPENDED) andalso ((h->flags and TF_CANCELREQ) <> 0) then Destroy_( h )
+end sub
+
+'' CANCELLATION IS DESTRUCTION AT THE SUSPENSION POINT (section 5.6): the frame's destroy runs
+'' the live destructors and defers there, and sets TS_CANCELLED. A task awaiting it is
+'' cancelled too -- it has no T to go on with.
+private sub Destroy_( byval h as TaskHeader ptr )
+    dim as TaskHeader ptr aw = h->awaiter
+    h->awaiter = 0
+    __tko_coro_destroy( h->frame )
+    h->state = TS_CANCELLED
+    if aw = 0 then return
+    '' AN AWAITER THAT ASKED TO SEE THE OUTCOME (Outcome, WhenAny) goes on; any other has no T.
+    if (h->flags and TF_SETTLE) <> 0 then
+        h->flags and= not TF_SETTLE
+        if aw->state = TS_SUSPENDED then Schedule_( aw )
+    else
+        TaskCancel( aw )
+    end if
+end sub
+
+public sub TaskSchedule( byval h as TaskHeader ptr )
+    Schedule_( h )
+end sub
+
+'' Whether the running task was asked to stop (section 5.6): Cancel( ) on it, by itself or by
+'' something it called, while it ran. It is destroyed at its next 'await' regardless; this is for
+'' a long stretch with none.
+public function IsCancelled( ) as boolean
+    if curTask_ = 0 then return false
+    return (curTask_->flags and TF_CANCELREQ) <> 0
+end function
+
+public sub TaskCancel( byval h as TaskHeader ptr )
+    if h = 0 then return
+    select case h->state
+    case TS_COLD, TS_SUSPENDED
+        Destroy_( h )
+    case TS_SCHEDULED
+        Destroy_( h )                      '' its queue entry is skipped: it is no longer SCHEDULED
+    case TS_RUNNING
+        h->flags or= TF_CANCELREQ          '' at its next suspension
+    end select
+end sub
+
+public sub TaskRelease( byval h as TaskHeader ptr )
+    if h = 0 then return
+    h->refs -= 1
+    Finalize_( h )
+end sub
+
+'' ------------------------------------------------------------------ the loop
+
+private sub RunTimers_( byval lp as EventLoop ptr, byval block as boolean )
+    if lp->timers.Count = 0 then return
+    dim as int32 best = 0
+    for i as int32 = 1 to lp->timers.Count - 1
+        if lp->timers[i].due < lp->timers[best].due then best = i
+    next
+    dim as float64 wait_ = lp->timers[best].due - timer( )
+    if wait_ > 0 then
+        if block = false then return
+        sleep cint( wait_ * 1000 + 0.5 ), 1
+    end if
+    dim as TaskHeader ptr h = lp->timers[best].h
+    lp->timers[best] = lp->timers[lp->timers.Count - 1]
+    lp->timers.Pop( )
+    if h->state = TS_SUSPENDED then Schedule_( h )
+    TaskRelease( h )                       '' the timer's reference (DelayAwaiter.Suspend)
+end sub
+
+'' Runs 'root' -- cold, or already started -- and everything it starts, until it is done or
+'' cancelled.
+'' THE LOOP'S REFERENCES TO WHAT IT STARTED are let go once those have settled: all at once
+'' when owned has doubled since the last sweep, so a long-running loop does not keep them.
+private sub SweepOwned_( byval lp as EventLoop ptr )
+    dim as Array( of TaskHeader ptr ) all_ = lp->owned
+    lp->owned.Clear( )
+    for i as int32 = 0 to all_.Count - 1
+        dim as TaskHeader ptr h = all_[i]
+        if ((h->state = TS_DONE) orelse (h->state = TS_CANCELLED)) andalso ((h->flags and TF_QUEUED) = 0) then
+            h->flags and= not TF_LOOPOWNED
+            TaskRelease( h )
+        else
+            lp->owned.Push( h )
+        end if
+    next
+    lp->sweepAt = iif( lp->owned.Count < 32, 64, lp->owned.Count * 2 )
+end sub
+
+'' THE LOOP ENDS WITH ITS ROOT, and what is still pending can never run again: it is cancelled
+'' -- its destructors and defers run -- and every reference the loop held is let go. A
+'' reference is taken on each queued task first, so nothing is freed while it is still listed.
+private sub EndLoop_( byval lp as EventLoop ptr )
+    for i as int32 = lp->head to lp->ready.Count - 1
+        lp->ready[i]->flags and= not TF_QUEUED
+        lp->ready[i]->refs += 1
+    next
+    for i as int32 = 0 to lp->owned.Count - 1
+        dim as TaskHeader ptr h = lp->owned[i]
+        if (h->state <> TS_DONE) andalso (h->state <> TS_CANCELLED) then Destroy_( h )
+    next
+    for i as int32 = 0 to lp->owned.Count - 1
+        lp->owned[i]->flags and= not TF_LOOPOWNED
+        TaskRelease( lp->owned[i] )
+    next
+    for i as int32 = 0 to lp->timers.Count - 1
+        TaskRelease( lp->timers[i].h )      '' the timer's reference (DelayAwaiter.Suspend)
+    next
+    for i as int32 = lp->head to lp->ready.Count - 1
+        TaskRelease( lp->ready[i] )
+    next
+end sub
+
+public sub RunLoop( byval root as TaskHeader ptr )
+    dim as EventLoop lp
+    lp.sweepAt = 64
+    dim as EventLoop ptr outer = curLoop_
+    curLoop_ = @lp
+    if root->state = TS_COLD then root->loop = @lp : Schedule_( root )
+    while (root->state <> TS_DONE) andalso (root->state <> TS_CANCELLED)
+        if lp.head < lp.ready.Count then
+            dim as TaskHeader ptr h = lp.ready[lp.head]
+            lp.head += 1
+            if lp.head = lp.ready.Count then lp.ready.Clear( ) : lp.head = 0
+            h->flags and= not TF_QUEUED
+            if h->state = TS_SCHEDULED then Resume_( h )
+            Finalize_( h )
+        elseif lp.timers.Count > 0 then
+            RunTimers_( @lp, true )
+        else
+            error 1                        '' the root waits on nothing that can wake it
+        end if
+        RunTimers_( @lp, false )
+        if lp.owned.Count >= lp.sweepAt then SweepOwned_( @lp )
+    wend
+    EndLoop_( @lp )
+    curLoop_ = outer
+end sub
+
+'' ------------------------------------------------------------------ Resumer, the awaiters
+
+'' The handle an awaiter is given: puts the suspended task back on its own loop's ready queue.
+public type Resumer
+    as TaskHeader ptr h
+    declare sub Resume( )
+end type
+
+sub Resumer.Resume( )
+    if this.h = 0 then error 1
+    if this.h->state <> TS_SUSPENDED then error 1   '' a second Resume, or a task not waiting
+    Schedule_( this.h )
+end sub
+
+'' THE COMMON PART OF AWAITING A TASK. A cold one runs here and now, inline, until it first
+'' suspends or finishes -- 'await F( )' costs no trip through the queue (section 5.5).
+public function TaskSuspend( byval h as TaskHeader ptr, byref k as Resumer ) as boolean
+    if h->state = TS_DONE then return false
+    if h->state = TS_CANCELLED then TaskCancel( k.h ) : return true
+    if h->awaiter <> 0 then error 1      '' one awaiter per task
+    if h->state = TS_COLD then
+        h->loop = k.h->loop
+        Resume_( h )
+        if h->state = TS_DONE then return false
+        if h->state = TS_CANCELLED then TaskCancel( k.h ) : return true
+    end if
+    h->awaiter = k.h
+    return true
+end function
+
+public type TaskAwaiter( of T )
+    as TaskHeader ptr h
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
+    declare function Result( ) as T
+end type
+
+function TaskAwaiter( of T ).IsReady( ) as boolean
+    return this.h->state = TS_DONE
+end function
+
+function TaskAwaiter( of T ).Suspend( byref k as Resumer ) as boolean
+    return TaskSuspend( this.h, k )
+end function
+
+function TaskAwaiter( of T ).Result( ) as T
+    if this.h->state <> TS_DONE then error 1
+    return *cptr( T ptr, cptr( ubyte ptr, this.h ) + TASK_RESULT_OFFSET )
+end function
+
+'' 'await t.Outcome( )': the task's value, or None when it was cancelled -- the awaiter goes on.
+public function TaskSettle( byval h as TaskHeader ptr, byref k as Resumer ) as boolean
+    if (h->state = TS_DONE) orelse (h->state = TS_CANCELLED) then return false
+    if h->awaiter <> 0 then error 1
+    if h->state = TS_COLD then
+        h->loop = k.h->loop
+        Resume_( h )
+        if (h->state = TS_DONE) orelse (h->state = TS_CANCELLED) then return false
+    end if
+    h->awaiter = k.h
+    h->flags or= TF_SETTLE
+    return true
+end function
+
+public type OutcomeAwaiter( of T )
+    as TaskHeader ptr h
+    declare function GetAwaiter( ) as OutcomeAwaiter( of T )
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
+    declare function Result( ) as Optional( of T )
+end type
+
+function OutcomeAwaiter( of T ).GetAwaiter( ) as OutcomeAwaiter( of T )
+    return this
+end function
+
+function OutcomeAwaiter( of T ).IsReady( ) as boolean
+    return (this.h->state = TS_DONE) orelse (this.h->state = TS_CANCELLED)
+end function
+
+function OutcomeAwaiter( of T ).Suspend( byref k as Resumer ) as boolean
+    return TaskSettle( this.h, k )
+end function
+
+function OutcomeAwaiter( of T ).Result( ) as Optional( of T )
+    if this.h->state <> TS_DONE then return None( of T )( )
+    return Some( *cptr( T ptr, cptr( ubyte ptr, this.h ) + TASK_RESULT_OFFSET ) )
+end function
+
+public type TaskAwaiter0
+    as TaskHeader ptr h
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
+    declare sub Result( )
+end type
+
+function TaskAwaiter0.IsReady( ) as boolean
+    return this.h->state = TS_DONE
+end function
+
+function TaskAwaiter0.Suspend( byref k as Resumer ) as boolean
+    return TaskSuspend( this.h, k )
+end function
+
+sub TaskAwaiter0.Result( )
+    if this.h->state <> TS_DONE then error 1
+end sub
+
+'' ------------------------------------------------------------------ the handles
+
+'' THE TASK OF AN 'async function ... as T'. A handle: copies share the task, and the last one
+'' to go finishes it -- destroys it while cold, cancels it if it was awaited and not started,
+'' frees it once done. A started task keeps running without handles (section 5.6).
+public type Task( of T ) mustuse
+    as TaskHeader ptr h
+    declare constructor( )
+    declare constructor( byref rhs as Task( of T ) )
+    declare operator let( byref rhs as Task( of T ) )
+    declare destructor( )
+    declare function GetAwaiter( ) as TaskAwaiter( of T )
+    declare sub Cancel( )
+    declare function IsDone( ) as boolean
+    declare function IsCancelled( ) as boolean
+    declare function Result( ) as T
+end type
+
+constructor Task( of T )( )
+    this.h = 0
+end constructor
+
+constructor Task( of T )( byref rhs as Task( of T ) )
+    this.h = rhs.h
+    if this.h <> 0 then this.h->refs += 1
+end constructor
+
+operator Task( of T ).let( byref rhs as Task( of T ) )
+    if rhs.h <> 0 then rhs.h->refs += 1
+    TaskRelease( this.h )
+    this.h = rhs.h
+end operator
+
+destructor Task( of T )( )
+    TaskRelease( this.h )
+end destructor
+
+function Task( of T ).GetAwaiter( ) as TaskAwaiter( of T )
+    dim as TaskAwaiter( of T ) w
+    w.h = this.h
+    return w
+end function
+
+sub Task( of T ).Cancel( )
+    TaskCancel( this.h )
+end sub
+
+function Task( of T ).IsDone( ) as boolean
+    if this.h = 0 then return false
+    return this.h->state = TS_DONE
+end function
+
+function Task( of T ).IsCancelled( ) as boolean
+    if this.h = 0 then return false
+    return this.h->state = TS_CANCELLED
+end function
+
+'' 'await async.Outcome( t )' -- a FREE function, not a member as section 8.2 has it: a member
+'' would instantiate OutcomeAwaiter, and so Optional, with every Task instance, and a generic body
+'' naming 'Task( of Holder( of T ) )' then hits a compiler fault in sum-type generics over a
+'' nested dependent argument (TKO0994; also on master 077d79cfd).
+public function Outcome( of T )( byval t as Task( of T ) ) as OutcomeAwaiter( of T )
+    dim as OutcomeAwaiter( of T ) w
+    w.h = t.h
+    return w
+end function
+
+function Task( of T ).Result( ) as T
+    if this.IsDone( ) = false then error 1
+    return *cptr( T ptr, cptr( ubyte ptr, this.h ) + TASK_RESULT_OFFSET )
+end function
+
+'' THE TASK OF AN 'async sub' (section 14 Q5).
+public type Task0 mustuse
+    as TaskHeader ptr h
+    declare constructor( )
+    declare constructor( byref rhs as Task0 )
+    declare operator let( byref rhs as Task0 )
+    declare destructor( )
+    declare function GetAwaiter( ) as TaskAwaiter0
+    declare sub Cancel( )
+    declare function IsDone( ) as boolean
+    declare function IsCancelled( ) as boolean
+end type
+
+constructor Task0( )
+    this.h = 0
+end constructor
+
+constructor Task0( byref rhs as Task0 )
+    this.h = rhs.h
+    if this.h <> 0 then this.h->refs += 1
+end constructor
+
+operator Task0.let( byref rhs as Task0 )
+    if rhs.h <> 0 then rhs.h->refs += 1
+    TaskRelease( this.h )
+    this.h = rhs.h
+end operator
+
+destructor Task0( )
+    TaskRelease( this.h )
+end destructor
+
+function Task0.GetAwaiter( ) as TaskAwaiter0
+    dim as TaskAwaiter0 w
+    w.h = this.h
+    return w
+end function
+
+sub Task0.Cancel( )
+    TaskCancel( this.h )
+end sub
+
+function Task0.IsDone( ) as boolean
+    if this.h = 0 then return false
+    return this.h->state = TS_DONE
+end function
+
+function Task0.IsCancelled( ) as boolean
+    if this.h = 0 then return false
+    return this.h->state = TS_CANCELLED
+end function
+
+'' ------------------------------------------------------------------ Run, Start, Delay, Yield
+
+'' Runs a loop on this thread until 't' is done, and gives its value (Rust's block_on, Python's
+'' asyncio.run). A cancelled root is runtime error 1: there is no value to give.
+public function Run( of T )( byval t as Task( of T ) ) as T
+    RunLoop( t.h )
+    return t.Result( )
+end function
+
+public sub RunSub( byval t as Task0 )
+    RunLoop( t.h )
+    if t.IsDone( ) = false then error 1
+end sub
+
+'' Schedules 't' on the current loop -- it runs from the loop's next turn -- and gives it back.
+'' A GENERIC'S BODY IS COMPILED WHERE IT IS USED, so what it calls is public.
+public sub TaskStart( byval h as TaskHeader ptr )
+    if h->state <> TS_COLD then return
+    h->flags or= TF_LOOPOWNED
+    Schedule_( h )
+    h->refs += 1                           '' the loop's, let go by SweepOwned_ or EndLoop_
+    cast( EventLoop ptr, h->loop )->owned.Push( h )
+end sub
+
+public function Start( of T )( byval t as Task( of T ) ) as Task( of T )
+    TaskStart( t.h )
+    return t
+end function
+
+public function StartSub( byval t as Task0 ) as Task0
+    TaskStart( t.h )
+    return t
+end function
+
+'' 'await async.Delay( ms )': a timer on the awaiting task's loop.
+public type DelayAwaiter
+    as int32 ms
+    declare function GetAwaiter( ) as DelayAwaiter
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
+    declare sub Result( )
+end type
+
+function DelayAwaiter.GetAwaiter( ) as DelayAwaiter
+    return this
+end function
+
+function DelayAwaiter.IsReady( ) as boolean
+    return this.ms <= 0
+end function
+
+function DelayAwaiter.Suspend( byref k as Resumer ) as boolean
+    dim as EventLoop ptr lp = cast( EventLoop ptr, k.h->loop )
+    dim as TimerEntry te
+    te.due = timer( ) + this.ms / 1000.0
+    te.h = k.h
+    k.h->refs += 1                         '' a cancelled task is not freed under its timer
+    lp->timers.Push( te )
+    return true
+end function
+
+sub DelayAwaiter.Result( )
+end sub
+
+public function Delay( byval ms as int32 ) as DelayAwaiter
+    dim as DelayAwaiter d
+    d.ms = ms
+    return d
+end function
+
+'' 'await async.Yield( )': one turn of the loop -- every task already ready runs first.
+public type YieldAwaiter
+    as int32 unused_
+    declare function GetAwaiter( ) as YieldAwaiter
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
+    declare sub Result( )
+end type
+
+function YieldAwaiter.GetAwaiter( ) as YieldAwaiter
+    return this
+end function
+
+function YieldAwaiter.IsReady( ) as boolean
+    return false
+end function
+
+function YieldAwaiter.Suspend( byref k as Resumer ) as boolean
+    k.h->state = TS_SUSPENDED
+    Schedule_( k.h )
+    return true
+end function
+
+sub YieldAwaiter.Result( )
+end sub
+
+public function Yield( ) as YieldAwaiter
+    dim as YieldAwaiter y
+    return y
+end function

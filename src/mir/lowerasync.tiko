@@ -1,0 +1,391 @@
+'' lowerasync.tiko -- an 'async' procedure as one LLVM switched-resume coroutine (tiko-lang
+'' decision record 0022, sections 5, 6.1 and 9.3; the shape is P0's, measured in
+'' docs/tiko-async/probes in claude-docs).
+''
+'' THE RAMP is the procedure's own symbol and keeps its signature: it returns a
+'' Task( of T ) through the hidden result pointer, like any function returning a type with a
+'' destructor, so a CALL SITE IS NOT SPECIAL. Its entry block allocates the frame (malloc;
+'' std/async frees it), zeroes the PROMISE -- the task header std/async/task.tiko documents,
+'' then the T result at offset 48 -- stores the handle and one reference in it, writes the
+'' header's address into the caller's Task, and suspends before the body: a call runs nothing.
+''
+'' EVERY SUSPENSION is llvm.coro.suspend and a switch: 0 resumes, 1 is the destroy edge, the
+'' default leaves through the one exit block (llvm.coro.end, 'ret'). A destroy edge runs what a
+'' 'return' from that point would: the statement's temporaries, every live destructor and
+'' 'defer', and the result's destructor. That is cancellation (section 5.6).
+''
+'' COMPLETION is every 'ret' the body lowered: the value goes to the header, the state to DONE
+'' (4), and the procedure takes its final suspension. Its destroy edge destroys the result --
+'' std/async destroys a done task when its last handle goes. The loop sees DONE when resume
+'' returns; nothing is called.
+''
+'' THE FRAME IS NOT FREED HERE. std/async reads the header after a destroy, and frees it.
+
+#import "std/containers"
+#include once "mir/lowerctx.ti"
+#include once "mir/lowerctl.ti"
+#include once "mir/lowerstruct.ti"
+#include once "mir/lowercall.ti"
+#include once "mir/lowerasync.ti"
+#include once "mir/lowerstore.ti"
+
+namespace Tko.Mir
+
+const HDR_STATE   = 8
+const HDR_REFS    = 12
+const HDR_RESULT  = 48
+const TS_DONE     = 4
+
+private function PromAddr_( byref c as Ctx ) as MirValue
+    dim as MirValue a
+    a.kind = cast( uint8, MV_LOCAL )
+    a.ty = cast( uint8, MT_PTR )
+    a.id = c.coroProm
+    return a
+end function
+
+private function PromField_( byref c as Ctx, byval off as int32 ) as MirValue
+    dim as MirInst fa
+    fa.op = cast( uint16, M_FIELD_ADDR )
+    fa.ty = cast( uint8, MT_PTR )
+    fa.a = PromAddr_( c )
+    fa.imm = off
+    return Emit( c, fa )
+end function
+
+private function Coro_( byref c as Ctx, byval op as MirOp, byval ty as MirType, byref a as MirValue, _
+                        byval imm as int64 = 0 ) as MirValue
+    dim as MirInst ins
+    ins.op = cast( uint16, op )
+    ins.ty = cast( uint8, ty )
+    ins.a = a
+    ins.imm = imm
+    return Emit( c, ins )
+end function
+
+private function Param0_( ) as MirValue
+    dim as MirValue p
+    p.kind = cast( uint8, MV_PARAM )
+    p.ty = cast( uint8, MT_PTR )
+    p.id = 0
+    return p
+end function
+
+'' The suspension that ends the current block: 0 to 'resumeB', 1 to 'destroyB', anything else
+'' out through the exit block.
+private sub Suspend_( byref c as Ctx, byval final as boolean, byval resumeB as int32, byval destroyB as int32 )
+    dim as MirValue s = Coro_( c, M_CORO_SUSPEND, MT_I8, NoVal( ), iif( final, 1, 0 ) )
+    dim as int32 b = c.curBlock
+    Terminate( c, MTERM_SWITCH, -1, c.coroExit, s )
+    c.f->blocks[b].switchVals.Push( 0 ) : c.f->blocks[b].indirectTargets.Push( cast( uint32, resumeB ) )
+    c.f->blocks[b].switchVals.Push( 1 ) : c.f->blocks[b].indirectTargets.Push( cast( uint32, destroyB ) )
+end sub
+
+'' THE RESULT'S DESTRUCTION on a destroy edge. A T with a destructor lives in the header from
+'' the entry on (constructed there, as any hidden-pointer result is), so every edge destroys
+'' it; a string is the result slot's until completion, and the header's after it.
+private sub DropResult_( byref c as Ctx, byval final as boolean )
+    dim as Tko.TypeId t = c.coroResT
+    if t = Tko.TYPE_NONE then return
+    if c.sretParam >= 0 then
+        dim as MirValue ra = PromField_( c, HDR_RESULT )
+        if c.types->IsDynArray( t ) then
+            EmitEraseDynAt_( c, ra, t )
+        elseif TypeNeedsDtor_( c, t ) then
+            DestroyUdtAt_( c, t, ra )
+        end if
+    elseif IsStringType( c, t ) andalso (c.resultSlot >= 0) then
+        dim as MirValue sa
+        if final then
+            sa = PromField_( c, HDR_RESULT )
+        else
+            sa.kind = cast( uint8, MV_LOCAL ) : sa.ty = cast( uint8, MT_PTR ) : sa.id = c.resultSlot
+        end if
+        dim as containers.Array( of uint32 ) args
+        args.Push( cast( uint32, sa.kind ) ) : args.Push( cast( uint32, sa.id ) )
+        dim as boolean wide = (c.types->BuiltinOf( c.types->Unqualify( t ) ) = Tko.TY_USTRING)
+        EmitRtl( c, iif( wide, RTL_USTR_DELETE, RTL_STR_DELETE ), args )
+    end if
+end sub
+
+'' A DESTROY EDGE at a suspension: what a 'return' from here would run, then out.
+private sub CancelPath_( byref c as Ctx, byval destroyB as int32, byval stmtTemps as boolean )
+    dim as int32 back = c.curBlock
+    c.curBlock = destroyB
+    if stmtTemps then ReleaseStmtTempsHere_( c )
+    EmitCleanupsTo( c, 0 )
+    DropResult_( c, false )
+    Terminate( c, MTERM_BR, c.coroExit, -1, NoVal( ) )
+    c.curBlock = back
+end sub
+
+sub CoroBegin_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byref rt as Tko.TypeId, byref sv as CoroSave_ )
+
+    sv.on_ = c.coroOn : sv.prom = c.coroProm : sv.hdl = c.coroHdl
+    sv.exit_ = c.coroExit : sv.resT = c.coroResT
+    c.coroOn = false
+    if (StmtOf( c, id )->extra and Tko.PF_ASYNC) = 0 then return
+    if rt = Tko.TYPE_NONE then return
+    '' T IS Task( of T ).Result( )'s type; a Task0 has none.
+    dim as Tko.TypeId t = Tko.TYPE_NONE
+    dim as Tko.Symbol ptr rs = c.syms->SymbolAt( UdtMemberNamed_( c, c.types->Unqualify( rt ), "result" ) )
+    if rs <> nullptr then t = rs->type_
+    dim as int32 tsz = 0
+    if t <> Tko.TYPE_NONE then tsz = (SizeOfType( c, t ) + 7) and not 7
+    c.coroOn = true
+    c.coroResT = t
+    c.f->isCoro = true
+    c.coroProm = NewTempLocal( c, MT_AGG, HDR_RESULT + tsz )
+
+    dim as MirValue sz = Coro_( c, M_CORO_SIZE, MT_I64, PromAddr_( c ) )
+    dim as containers.Array( of uint32 ) margs
+    margs.Push( cast( uint32, sz.kind ) ) : margs.Push( cast( uint32, sz.id ) )
+    dim as MirValue mem = EmitRtl( c, RTL_MALLOC, margs )
+    c.coroHdl = Coro_( c, M_CORO_BEGIN, MT_PTR, mem )
+
+    dim as MirValue z = ConstInt( c, 0, MT_I32 ), n = ConstInt( c, HDR_RESULT + tsz, MT_I64 )
+    dim as MirValue pa = PromAddr_( c )
+    dim as containers.Array( of uint32 ) zargs
+    zargs.Push( cast( uint32, pa.kind ) ) : zargs.Push( cast( uint32, pa.id ) )
+    zargs.Push( cast( uint32, z.kind ) ) : zargs.Push( cast( uint32, z.id ) )
+    zargs.Push( cast( uint32, n.kind ) ) : zargs.Push( cast( uint32, n.id ) )
+    EmitRtl( c, RTL_MEMSET, zargs )
+    StoreThrough( c, PromAddr_( c ), c.coroHdl )
+    StoreThrough( c, PromField_( c, HDR_REFS ), ConstInt( c, 1, MT_I32 ) )
+    '' The caller's Task( of T ): one field, the header's address.
+    StoreThrough( c, Param0_( ), PromAddr_( c ) )
+
+    dim as int32 back = c.curBlock
+    c.coroExit = NewBlock( c, "coro.exit" )
+    c.f->blocks[c.coroExit].term = cast( uint8, MTERM_UNREACHABLE )   '' written by CoroEnd_
+    c.curBlock = back
+    rt = t
+end sub
+
+function CoroSret_( byref c as Ctx, byref param0 as MirValue ) as MirValue
+    if c.coroOn = false then return param0
+    return PromField_( c, HDR_RESULT )
+end function
+
+'' A BYVAL STRING OR UDT ARRIVES AS A POINTER to the caller's copy, which the caller destroys when
+'' the call returns -- and the call is the ramp, which returns at the initial suspension. So the
+'' frame takes its own copy first, the slot is pointed at it, and the copy is a cleanup of the
+'' procedure's scope: run on the return path, a cancel and a cold drop alike.
+'' lowercallarg.tiko's.
+declare function CopyIntoFromRef_ _
+    ( byref c as Ctx, byval pt as Tko.TypeId, byref dst as MirValue, byref src as MirValue ) as boolean
+
+private sub CoroOwnParams_( byref c as Ctx, byval id as Tko.NodeId )
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    for i as int32 = 0 to sp->count - 1
+        dim as Tko.NodeId prm = c.ast->ChildAt( sp->first, i )
+        if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
+        dim as Tko.SymbolId psid = c.syms->LookupLocalTyped( c.info->ScopeOf( id ), StmtOf( c, prm )->name, false )
+        if psid = Tko.SYMBOL_NONE then continue for
+        dim as int32 pslot = LocalFor( c, psid )
+        if (pslot < 0) orelse (pslot >= c.f->locals.Count) then continue for
+        if c.f->locals[pslot].ty <> cast( uint8, MT_PTR ) then continue for
+        dim as Tko.TypeId pt = c.syms->SymbolAt( psid )->type_
+        dim as boolean isStr = IsStringType( c, pt )
+        if (isStr = false) andalso (c.types->Kind( c.types->Unqualify( pt ) ) <> Tko.TK_UDT) then continue for
+        dim as int32 sz = SizeOfType( c, pt )
+        if sz <= 0 then continue for
+        dim as int32 own = NewTempLocal( c, MT_AGG, sz )
+        c.f->locals[own].frontendType = pt
+        dim as MirValue slotA
+        slotA.kind = cast( uint8, MV_LOCAL ) : slotA.ty = cast( uint8, MT_PTR ) : slotA.id = pslot
+        dim as MirValue src = LowerExprLoad( c, slotA, MT_PTR )
+        dim as MirValue dst
+        dst.kind = cast( uint8, MV_LOCAL ) : dst.ty = cast( uint8, MT_PTR ) : dst.id = own
+        if isStr then
+            ZeroStrTempAtEntry_( c, dst )
+            dim as containers.Array( of uint32 ) dargs
+            dargs.Push( cast( uint32, dst.kind ) ) : dargs.Push( cast( uint32, dst.id ) )
+            PushStrLen_( c, dargs, -1 )
+            dargs.Push( cast( uint32, src.kind ) ) : dargs.Push( cast( uint32, src.id ) )
+            PushStrLen_( c, dargs, -1 )
+            dargs.Push( cast( uint32, MV_CONST_INT ) ) : dargs.Push( 0 )
+            EmitRtl( c, iif( IsUStringType( c, pt ), RTL_USTR_INIT, RTL_STR_ASSIGN ), dargs )
+            c.cleanupNode.Push( 0 ) : c.cleanupSlot.Push( own ) : c.cleanupType.Push( 0 )
+        else
+            if CopyIntoFromRef_( c, pt, dst, src ) = false then continue for
+            dim as Tko.SymbolId edt = StructorWithArity( c, StructorOf( c, pt, "__dtor" ), 0 )
+            if edt <> Tko.SYMBOL_NONE then
+                c.cleanupNode.Push( cast( uint32, edt ) ) : c.cleanupSlot.Push( own ) : c.cleanupType.Push( 0 )
+            elseif TypeNeedsDtor_( c, pt ) then
+                c.cleanupNode.Push( CLEANUP_IMPLICIT_DTOR ) : c.cleanupSlot.Push( own ) : c.cleanupType.Push( cast( uint32, pt ) )
+            end if
+        end if
+        StoreThrough( c, slotA, dst )
+    next
+end sub
+
+sub CoroInitialSuspend_( byref c as Ctx, byval id as Tko.NodeId )
+    if c.coroOn = false then return
+    CoroOwnParams_( c, id )
+    dim as int32 startB = NewBlock( c, "coro.start" )
+    dim as int32 coldB = NewBlock( c, "coro.cold" )
+    Suspend_( c, false, startB, coldB )
+    CancelPath_( c, coldB, false )
+    c.curBlock = startB
+end sub
+
+sub CoroEnd_( byref c as Ctx, byref sv as CoroSave_ )
+    if c.coroOn then
+        dim as int32 nb = c.f->blocks.Count
+        dim as int32 doneB = NewBlock( c, "coro.done" )
+        dim as int32 finalB = NewBlock( c, "coro.final" )
+        dim as int32 deadB = NewBlock( c, "coro.dead" )
+        for bi as int32 = 0 to nb - 1
+            if bi = c.coroExit then continue for
+            if c.f->blocks[bi].term <> cast( uint8, MTERM_RET ) then continue for
+            dim as MirValue v = c.f->blocks[bi].cond
+            c.curBlock = bi
+            '' THE VALUE TO THE HEADER, as the result mode left it (lowerproc.tiko): through
+            '' the hidden pointer it is there already; a string is a temporary to take over.
+            if (c.coroResT <> Tko.TYPE_NONE) andalso (c.sretParam < 0) andalso (v.kind <> cast( uint8, MV_NONE )) then
+                if IsStringType( c, c.coroResT ) then
+                    dim as MirValue da = PromField_( c, HDR_RESULT )
+                    dim as MirValue m1 = ConstInt( c, -1, MT_I64 ), z = ConstInt( c, 0, MT_I32 )
+                    dim as containers.Array( of uint32 ) aa
+                    aa.Push( cast( uint32, da.kind ) ) : aa.Push( cast( uint32, da.id ) )
+                    aa.Push( cast( uint32, m1.kind ) ) : aa.Push( cast( uint32, m1.id ) )
+                    aa.Push( cast( uint32, v.kind ) ) : aa.Push( cast( uint32, v.id ) )
+                    aa.Push( cast( uint32, m1.kind ) ) : aa.Push( cast( uint32, m1.id ) )
+                    aa.Push( cast( uint32, z.kind ) ) : aa.Push( cast( uint32, z.id ) )
+                    dim as boolean wide = (c.types->BuiltinOf( c.types->Unqualify( c.coroResT ) ) = Tko.TY_USTRING)
+                    EmitRtl( c, iif( wide, RTL_USTR_ASSIGN, RTL_STR_ASSIGN ), aa )
+                else
+                    dim as MirType want = LowerType( c.coroResT, *c.types )   '' Terminate leaves a coro's RET unconverted
+                    if (want <> MT_AGG) andalso (want <> MT_VOID) andalso (v.ty <> cast( uint8, MT_AGG )) andalso (v.ty <> cast( uint8, want )) then v = Coerce( c, v, want, false )
+                    StoreThrough( c, PromField_( c, HDR_RESULT ), v )
+                end if
+            end if
+            c.f->blocks[bi].term = cast( uint8, MTERM_BR )
+            c.f->blocks[bi].target = doneB
+            c.f->blocks[bi].cond = NoVal( )
+        next
+
+        c.curBlock = doneB
+        StoreThrough( c, PromField_( c, HDR_STATE ), ConstInt( c, TS_DONE, MT_I32 ) )
+        Suspend_( c, true, deadB, finalB )
+        c.curBlock = deadB
+        Terminate( c, MTERM_UNREACHABLE, -1, -1, NoVal( ) )
+        c.curBlock = finalB
+        DropResult_( c, true )
+        Terminate( c, MTERM_BR, c.coroExit, -1, NoVal( ) )
+
+        c.curBlock = c.coroExit
+        c.f->blocks[c.coroExit].term = cast( uint8, MTERM_NONE )
+        Coro_( c, M_CORO_END, MT_VOID, c.coroHdl )
+        Terminate( c, MTERM_RET, -1, -1, Param0_( ) )
+        c.curBlock = -1
+    end if
+    c.coroOn = sv.on_ : c.coroProm = sv.prom : c.coroHdl = sv.hdl
+    c.coroExit = sv.exit_ : c.coroResT = sv.resT
+end sub
+
+'' A MEMBER'S MIR RESULT TYPE from its symbol: MemberCallRetTy_ asks the module, which has not
+'' met a generic instance's member yet when the first await names it.
+private function AwaitRetTy_( byref c as Ctx, byval sym as Tko.SymbolId ) as MirType
+    dim as MirType mt = MemberCallRetTy_( c, sym )
+    if mt <> MT_VOID then return mt
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sym )
+    if (s = nullptr) orelse (s->type_ = Tko.TYPE_NONE) then return MT_VOID
+    if IsStringType( c, s->type_ ) then return MT_PTR
+    return LowerType( s->type_, *c.types )
+end function
+
+'' 'await e': e.GetAwaiter( ); unless IsReady( ), Suspend( k ) -- true parks this task, and its
+'' Resumer resumes it -- then Result( ) is the value.
+function LowerAwait_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+    dim as MirValue none_
+    if c.coroOn = false then return none_
+    dim as Tko.NodeId e = c.ast->UnaryOf( id )->operand
+    dim as Tko.TypeId et = c.types->Unqualify( c.info->TypeOf_( e ) )
+    if c.types->Kind( et ) = Tko.TK_REFERENCE then et = c.types->Unqualify( c.types->Inner( et ) )
+    dim as Tko.SymbolId getAw = UdtMemberNamed_( c, et, "getawaiter" )
+    dim as Tko.Symbol ptr gs = c.syms->SymbolAt( getAw )
+    if gs = nullptr then return none_
+    dim as Tko.TypeId wt = c.types->Unqualify( gs->type_ )
+    if c.types->Kind( wt ) = Tko.TK_REFERENCE then wt = c.types->Unqualify( c.types->Inner( wt ) )
+    dim as Tko.SymbolId isReady = UdtMemberNamed_( c, wt, "isready" )
+    dim as Tko.SymbolId suspSym = UdtMemberNamed_( c, wt, "suspend" )
+    dim as Tko.SymbolId resSym = UdtMemberNamed_( c, wt, "result" )
+    if (isReady = Tko.SYMBOL_NONE) orelse (suspSym = Tko.SYMBOL_NONE) orelse (resSym = Tko.SYMBOL_NONE) then return none_
+
+    dim as MirValue self_
+    if UdtSelfAddr_( c, e, self_ ) = false then return none_
+    if self_.kind = cast( uint8, MV_NONE ) then return none_
+
+    '' THE AWAITER, in a slot of its own: it lives across the suspension.
+    dim as MirValue wa
+    wa.kind = cast( uint8, MV_LOCAL ) : wa.ty = cast( uint8, MT_PTR )
+    dim as int32 gmark = c.udtTemps.Count
+    dim as MirValue got = EmitMemberCall( c, getAw, self_, MT_AGG )
+    if got.kind = cast( uint8, MV_NONE ) then return none_
+    if c.udtTemps.Count > gmark then
+        wa.id = cast( int32, c.udtTemps[c.udtTemps.Count - 1] )
+    else
+        wa.id = NewTempLocal( c, MT_AGG, SizeOfType( c, wt ) )
+        if wa.id < 0 then return none_
+        StoreThrough( c, wa, got )
+    end if
+
+    dim as int32 readyB = NewBlock( c, "await.ready" )
+    dim as int32 suspB = NewBlock( c, "await.suspend" )
+    dim as int32 pointB = NewBlock( c, "await.point" )
+    dim as int32 cancelB = NewBlock( c, "await.cancel" )
+    dim as MirValue rdy = EmitMemberCall( c, isReady, wa, MT_I8 )
+    if rdy.kind = cast( uint8, MV_NONE ) then return none_
+    Terminate( c, MTERM_CONDBR, readyB, suspB, rdy )
+
+    '' THE RESUMER: the header's address, which std/async knows the task by.
+    c.curBlock = suspB
+    dim as MirValue ka
+    ka.kind = cast( uint8, MV_LOCAL ) : ka.ty = cast( uint8, MT_PTR )
+    ka.id = NewTempLocal( c, MT_PTR, c.types->target.pointerBits \ 8 )
+    StoreThrough( c, ka, PromAddr_( c ) )
+    dim as containers.Array( of uint32 ) kargs
+    kargs.Push( cast( uint32, ka.kind ) ) : kargs.Push( cast( uint32, ka.id ) )
+    dim as MirValue parks = EmitMemberCallArgs_( c, suspSym, wa, MT_I8, @kargs )
+    if parks.kind = cast( uint8, MV_NONE ) then return none_
+    Terminate( c, MTERM_CONDBR, pointB, readyB, parks )
+
+    c.curBlock = pointB
+    Suspend_( c, false, readyB, cancelB )
+    CancelPath_( c, cancelB, true )
+
+    c.curBlock = readyB
+    return EmitMemberCall( c, resSym, wa, AwaitRetTy_( c, resSym ) )
+end function
+
+function AwaitTemp_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
+    if c.ast->Kind( id ) <> Tko.N_AWAIT then return false
+    dim as int32 umark = c.udtTemps.Count
+    dim as MirValue v = LowerAwait_( c, id )
+    if c.udtTemps.Count > umark then
+        '' A RESULT WITH A DESTRUCTOR came back through a hidden pointer, into a statement
+        '' temporary the caller may relocate from (lowercallemit.tiko).
+        outv.kind = cast( uint8, MV_LOCAL ) : outv.ty = cast( uint8, MT_PTR )
+        outv.id = cast( int32, c.udtTemps[c.udtTemps.Count - 1] )
+        return true
+    end if
+    if v.kind = cast( uint8, MV_NONE ) then SkipHere( c ) : return true
+    outv.kind = cast( uint8, MV_LOCAL ) : outv.ty = cast( uint8, MT_PTR )
+    outv.id = NewTempLocal( c, MT_AGG, SizeOfType( c, c.info->TypeOf_( id ) ) )
+    StoreThrough( c, outv, v )
+    return true
+end function
+
+function AwaitStrTerm_ _
+    ( byref c as Ctx, byref args as containers.Array( of uint32 ), byval term as Tko.NodeId ) as boolean
+    if c.ast->Kind( term ) <> Tko.N_AWAIT then return false
+    dim as MirValue v = LowerAwait_( c, term )
+    if v.kind = cast( uint8, MV_NONE ) then SkipHere( c ) : return true
+    PushStrArg( args, v )
+    return true
+end function
+
+end namespace

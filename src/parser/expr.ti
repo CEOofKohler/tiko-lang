@@ -83,6 +83,12 @@ namespace Tko
         as int32                 procDepth
         '' Inside the body of a 'sub f( ) static': a 'dim' or 'var' there is 'static'.
         as boolean              staticLocals
+        '' Inside an 'async' procedure's body (or an async lambda's): 'await' is a keyword only here
+        '' (0022 section 5.2, parser/async.tiko). Saved and restored around every body, cleared in a lambda's.
+        as boolean              inAsync
+        '' WHERE 'await' IS REFUSED though the body is async: 1 a 'defer' (TKO1395), 2 a
+        '' 'select channel' (TKO1397), 0 nowhere. parser/async.tiko.
+        as int32                awaitBan
         '' How many NAMESPACE bodies enclose the cursor: a name declared in one is not one a
         '' module-level '#define' collides with (PpNoteDeclared's atTop, T62)...
         as int32                 nsDepth
@@ -99,6 +105,9 @@ namespace Tko
         '' THE CHAINS OF THE INTERFACES THE UNIT HAS READ (CompilerContext.ifaceChains), or 0:
         '' where 'spawn' and 'select' name their runtime -- see Parse.TasksNs.
         as StrVec ptr           ifaceChains
+        '' The chain of the module this unit belongs to ("std.async"), "" for a program: std/async
+        '' names its own Task unqualified (async.tiko).
+        as string               selfChain
         '' THE CONVENTION A PROCEDURE GETS WHEN IT WRITES NONE -- fbc's 'fbcall', stdcall
         '' on Windows and cdecl on Linux. Only the '...' rule reads it (CheckVarargConv_),
         '' and CC_NONE, the default, turns that rule off: the prelude and a generic
@@ -267,6 +276,9 @@ declare function KeepIntrinsicTokens _
 ''       end function
 '' Same routing reason as OpenExprCall: Primary needs it, decl.tiko is compiled later.
 declare function TryLambdaExpr( byref p as Tko.ParserState ) as Tko.NodeId
+'' expr.tiko's, for async.tiko's AsyncPrimary.
+declare function Primary( byref p as Tko.ParserState ) as Tko.NodeId
+declare function PostfixChain( byref p as Tko.ParserState, byval base_ as Tko.NodeId ) as Tko.NodeId
 declare function ArgOrElided _
     ( byref p as Tko.ParserState, byval closer as Tko.TokenKind, byval tyOk as boolean = true ) as Tko.NodeId
 
@@ -308,6 +320,15 @@ declare function ArgOrElided _
 
     '' parser/trypost.tiko (claude-docs ERRORS-0.2.0.md): the postfix '?', and 'nomove'/'mustuse' after a type's name.
     declare function TryPostfix( byref p as Tko.ParserState, byval operand as Tko.NodeId ) as Tko.NodeId
+    '' async.tiko (0022): 'async' before sub/function here; 'await' here inside an async body; 'await e'.
+    declare function AsyncHere( byref p as Tko.ParserState ) as boolean
+    declare function AwaitHere( byref p as Tko.ParserState ) as boolean
+    declare function AwaitExpr( byref p as Tko.ParserState ) as Tko.NodeId
+    '' Primary, or an 'async function( ... )' lambda.
+    declare function AsyncPrimary( byref p as Tko.ParserState ) as Tko.NodeId
+    '' 'on error' or 'resume' in an async body, after the keyword: TKO1396.
+    declare sub AsyncIntrinsic( byref p as Tko.ParserState, byval k as Tko.TokenKind, byref t as Tko.Token )
+    declare sub AsyncTaskRef( byref p as Tko.ParserState, byval n as Tko.NodeId )
     declare sub TypeWords( byref p as Tko.ParserState, byref sp as Tko.StmtPayload )
     declare sub BaseTypeArgs( byref p as Tko.ParserState, byval base_ as Tko.NodeId, byref typeArgs as Tko.NodeIdVec )
 

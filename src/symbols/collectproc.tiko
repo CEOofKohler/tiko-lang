@@ -492,6 +492,11 @@ private function RefuseRedeclaration_ _
     if sp->op = cast( uint16, Tko.KW_CONSTRUCTOR ) then shown = "constructor"
     if sp->op = cast( uint16, Tko.KW_DESTRUCTOR ) then shown = "destructor"
     if asOverload then
+        '' THE SAME PARAMETERS, ONE OF THEM 'async' (0022 A01): a call could not choose.
+        dim as Tko.NodeId ppn = cast( Tko.NodeId, ps->payload )
+        if (ppn <> Tko.NODE_NONE) andalso (w.ast->Kind( ppn ) = Tko.N_PROC) then
+            if ((w.ast->StmtOf( ppn )->extra xor sp->extra) and Tko.PF_ASYNC) <> 0 then w.diags->Report( Tko.TKO1390, Tko.PointRange( loc ), shown ) : return prev
+        end if
         w.diags->Report( Tko.TKO0677, Tko.PointRange( loc ), shown )
     else
         w.diags->Report( Tko.TKO0600, Tko.PointRange( loc ), shown )

@@ -1,0 +1,148 @@
+'' async.tiko -- 'async sub' / 'async function' and 'await e' (tiko-lang decision record 0022,
+'' sections 5.1 and 5.2).
+''
+'' BOTH WORDS ARE CONTEXTUAL. 'async' is a keyword only directly before 'sub' or 'function' (in a
+'' definition, a 'declare', a TYPE body's 'declare'); 'await' only inside an async body. Everywhere
+'' else they are names: 0022 section 15.1 measured that fbc accepts both as variables, procedures
+'' and members, so existing code may use them.
+''
+'' 'async' IS READ BY ParseProc's MODIFIER LOOP (decl.tiko), after procTok0: a generic procedure is
+'' re-parsed from its recorded tokens (symbols/generic.tiko), and the flag must survive that.
+''
+'' 'await F( )?' IS '( await F( ) )?' (section 5.2): 'await' takes the tightest operand there is,
+'' the primary and its postfix chain, but not a '?' in it. Expression( PREC_POSTFIX ) has already
+'' applied every '?' by the time it returns (PostfixChain, trypost.tiko), so the await is put back
+'' UNDER the deepest one on the operand's left spine. 'await t?.x' is '( await t )?.x', and
+'' 'await F( )?.G( )?' is '( ( await F( ) )?.G( ) )?'.
+
+#import "std/containers"
+#include once "parser/expr.ti"
+#include once "parser/parser.ti"
+#include once "parser/declclass.ti"
+
+namespace Tko.Parse
+
+'' 'async' followed by 'sub' or 'function' at the cursor -- or by a constructor, destructor, operator
+'' or property keyword, which Resolve refuses (TKO1391) rather than the parser misreading.
+function AsyncHere( byref p as Tko.ParserState ) as boolean
+    if IdentSpelledAt( p, p.pos, "async" ) = false then return false
+    if HasTok( p, p.pos + 1 ) = false then return false   '' the stream is lazy: Count is what is read so far
+    select case cast( Tko.TokenKind, p.toks->At( p.pos + 1 ).kind )
+    case Tko.KW_SUB, Tko.KW_FUNCTION, Tko.KW_CONSTRUCTOR, Tko.KW_DESTRUCTOR, Tko.KW_OPERATOR, Tko.KW_PROPERTY
+        return true   '' the last four only to be refused, TKO1391 (resolveasync.tiko)
+    end select
+    return false
+end function
+
+'' 'await' at the cursor, inside an async body.
+function AwaitHere( byref p as Tko.ParserState ) as boolean
+    if p.inAsync = false then return false
+    return IdentSpelledAt( p, p.pos, "await" )
+end function
+
+private function MakeAwait_ _
+    ( byref p as Tko.ParserState, byval loc as Tko.SourceLoc, byval operand as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.UnaryPayload up
+    up.op = cast( uint16, Tko.TK_IDENT )
+    up.operand = operand
+    p.ast->PushUnary( up )
+    return NewNodeAt( p, Tko.N_AWAIT, loc, p.ast->UnaryPoolCount( ) - 1 )
+end function
+
+function AsyncPrimary( byref p as Tko.ParserState ) as Tko.NodeId
+    if AsyncHere( p ) then
+        dim as Tko.NodeId lam = TryLambdaExpr( p )
+        if lam <> Tko.NODE_NONE then return PostfixChain( p, lam )
+    end if
+    return Primary( p )
+end function
+
+sub AsyncIntrinsic( byref p as Tko.ParserState, byval k as Tko.TokenKind, byref t as Tko.Token )
+    '' A HANDLER IS THREAD STATE that a suspension would carry to whichever task runs next
+    '' (section 7.3): 'on error', 'on local error' and 'resume' are refused. 'on n goto' is not.
+    dim as boolean bad = (k = Tko.KW_RESUME)
+    if k = Tko.KW_ON then
+        dim as int32 i = p.pos
+        if HasTok( p, i ) andalso (p.toks->At( i ).kind = Tko.KW_LOCAL) then i += 1
+        bad = HasTok( p, i ) andalso (p.toks->At( i ).kind = Tko.KW_ERROR)
+    end if
+    if bad then p.diags->Report( Tko.TKO1396, Tko.PointRange( t.loc ) )
+end sub
+
+function AwaitExpr( byref p as Tko.ParserState ) as Tko.NodeId
+    dim as Tko.Token t = Cur( p )
+    Advance( p )                                      '' past 'await'
+    '' CLEANUP AND 'select channel' CANNOT SUSPEND: a destroy edge runs the defers, and a
+    '' channel select blocks the thread the loop runs on.
+    if p.awaitBan = 1 then p.diags->Report( Tko.TKO1395, Tko.PointRange( t.loc ) )
+    if p.awaitBan = 2 then p.diags->Report( Tko.TKO1397, Tko.PointRange( t.loc ) )
+    dim as Tko.NodeId operand = Expression( p, Tko.PREC_POSTFIX )
+    if operand = Tko.NODE_NONE then return Tko.NODE_NONE
+
+    '' The deepest '?' on the left spine: a call's or an index's target, a member access's
+    '' left side, a '?' operand.
+    dim as Tko.NodeId n = operand
+    dim as Tko.NodeId hit = Tko.NODE_NONE
+    do while n <> Tko.NODE_NONE
+        select case p.ast->Kind( n )
+        case Tko.N_CALL, Tko.N_INDEX
+            n = p.ast->ListOf( n )->target
+        case Tko.N_MEMBER
+            n = p.ast->BinaryOf( n )->lhs
+        case Tko.N_UNARY
+            if p.ast->UnaryOf( n )->op <> cast( uint16, Tko.TK_QUESTION ) then exit do
+            hit = n
+            n = p.ast->UnaryOf( n )->operand
+        case else
+            exit do
+        end select
+    loop
+    if hit = Tko.NODE_NONE then return MakeAwait_( p, t.loc, operand )
+
+    '' Built first, then stored: pushing a payload may move the pool under a held pointer.
+    dim as Tko.NodeId aw = MakeAwait_( p, t.loc, p.ast->UnaryOf( hit )->operand )
+    p.ast->UnaryOf( hit )->operand = aw
+    return operand
+end function
+
+end namespace
+
+namespace Tko.Parse
+
+'' THE CALL TYPE OF AN ASYNC PROCEDURE: '__tko_mod_std_async.Task( of T )', 'Task0' for a sub,
+'' recorded beside the N_PROC (ast.asyncTask) for Resolve, which gives it to the symbol. The
+'' procedure's own result typeref stays T, so 'return' and '?' inside the body judge against T.
+'' Without '#import "std/async"' the namespace is not there to name: the typeref is recorded in
+'' ast.tasksQual as construct 2, and undeclared.tiko reports TKO1392 for it once.
+sub AsyncTaskRef( byref p as Tko.ParserState, byval n as Tko.NodeId )
+    if n = Tko.NODE_NONE then return
+    if p.ast->Kind( n ) <> Tko.N_PROC then return
+    if (p.ast->StmtOf( n )->extra and Tko.PF_ASYNC) = 0 then return
+    dim as Tko.NodeId res = p.ast->StmtOf( n )->a
+    dim as boolean haveAsync = false
+    if p.ifaceChains <> nullptr then
+        for k as int32 = 0 to p.ifaceChains->Count - 1
+            if (*p.ifaceChains)[k] = "std.async" then haveAsync = true
+        next
+    end if
+    dim as Tko.StmtPayload tr
+    '' INSIDE std/async ITSELF the module's own namespace is the one being declared: unqualified.
+    if p.selfChain = "std.async" then haveAsync = true else tr.ownerName = p.names->Fold( p.names->GetString( "__tko_mod_std_async" ) )
+    if res = Tko.NODE_NONE then
+        tr.name = p.names->Fold( p.names->GetString( "Task0" ) )
+    else
+        tr.name = p.names->Fold( p.names->GetString( "Task" ) )
+        tr.first = p.ast->ChildPoolCount( )
+        tr.count = 1
+        p.ast->PushChild( res )
+    end if
+    dim as Tko.NodeId tn = MakeStmt( p, Tko.N_TYPEREF, p.ast->Loc( n ), tr )
+    p.ast->asyncTask.Push( cast( uint32, n ) )
+    p.ast->asyncTask.Push( cast( uint32, tn ) )
+    if haveAsync = false then
+        p.ast->tasksQual.Push( cast( uint32, tn ) )
+        p.ast->tasksQual.Push( 2 )
+    end if
+end sub
+
+end namespace

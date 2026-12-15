@@ -2,8 +2,19 @@
 '' capturing lambda's closure. Both are named by the parser and built here, because
 '' only this pass can see what their fields' types are.
 ''
-'' Split out of resolve.tiko at the 1500-line cap and INCLUDED from it, inside the
-'' same namespace. Nothing moved here changed in the move.
+'' Split out of resolve.tiko at the 1500-line cap; its own unit since 0022 P1, sharing
+'' Resolve's context through resolvectx.ti. Nothing moved here changed in the move.
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+#include once "support/irtext.ti"
+#include once "symbols/mangle.ti"
+#include once "symbols/check.ti"
+#include once "symbols/fold128.ti"
+#include once "symbols/delegate.ti"
+#include once "lexer/keywords.ti"
+
+namespace Tko.Resolve
 
 '' THE CLOSURE TYPE OF A CAPTURING LAMBDA, built HERE because this is the only pass
 '' that can see both halves: the captures' types are only knowable in the scope the
@@ -169,7 +180,7 @@ private sub SpawnBare_ _
     c.diags->Report( Tko.TKO0943, Tko.PointRange( c.ast->Loc( id ) ), nm )
 end sub
 
-private sub BuildSpawnFrame_ _
+sub BuildSpawnFrame_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
 
     '' A BARE N_SPAWN has no rewritten statements under it: the parser could not desugar it.
@@ -253,7 +264,7 @@ private sub BuildSpawnFrame_ _
     c.info->SetType( id, ts->type_ )
 end sub
 
-private sub BuildClosureType_ _
+sub BuildClosureType_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
 
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
@@ -340,3 +351,5 @@ private sub BuildClosureType_ _
 
     c.info->SetType( id, ts->type_ )
 end sub
+
+end namespace

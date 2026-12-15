@@ -264,11 +264,13 @@ private function IsStructor_( byref w as TkiWriter_, byval a as int32, byval b a
 end function
 
 '' A PROCEDURE DEFINITION'S HEADER, as a declaration: tokens kw..hEnd-1 after 'declare',
-'' less the words a declaration does not take -- 'static' and 'export'.
+'' less the words a declaration does not take -- 'static' and 'export'. An 'async' before kw
+'' (0022) goes after 'declare': 'declare async function F( ... ) as T'.
 private sub DeclareHeader_( byref w as TkiWriter_, byval s as int32, byval kw as int32, byval hEnd as int32 )
     Settle_( w, s )
-    if kw > s then Tok_( w, s )
+    if (kw > s) andalso (Kind_( w, s ) <> Tko.TK_IDENT) then Tok_( w, s )
     Word_( w, "declare" )
+    if Kind_( w, kw - 1 ) = Tko.TK_IDENT then Tok_( w, kw - 1 )
     Tok_( w, kw )
     dim as int32 depth = 0
     for i as int32 = kw + 1 to hEnd - 1
@@ -406,6 +408,7 @@ private sub Declaration_( byref w as TkiWriter_, byval s as int32, byval e as in
     dim as Tko.TokenKind vis = Kind_( w, s )
     if (vis = Tko.KW_PUBLIC) orelse (vis = Tko.KW_PRIVATE) then kw += 1
     if vis = Tko.KW_PRIVATE then return
+    if (Kind_( w, kw ) = Tko.TK_IDENT) andalso (w.ast->Kind( n ) = Tko.N_PROC) then kw += 1   '' 'async' (0022)
     dim as int32 hEnd = StmtEnd_( w, s )
 
     select case Kind_( w, kw )

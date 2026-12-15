@@ -6,28 +6,10 @@
 #include once "symbols/mangle.ti"
 #include once "symbols/checkslice.ti"   '' __tko_slice, intrinsics.tiko (docs/tiko-slices)
 #include once "support/irtext.ti"
+#include once "symbols/checkctx.ti"    Ctx and the procedures the split-out units call
 
 namespace Tko.Check
 
-type Ctx
-    as Tko.AstArena ptr         ast
-    as Tko.SymbolTable ptr      syms
-    as Tko.TypeContext ptr      types
-    as Tko.Interner ptr         names
-    as Tko.DiagnosticEngine ptr diags
-    as Tko.SemanticInfo ptr     info
-    as Tko.SourceManager ptr    src     '' a literal's spelling (structpick.tiko LitHasUnicodeEscape)
-    as Stats ptr                st
-    '' How deep the CONST-initialiser chain is. 'const A = B' takes its type from B,
-    '' so a circular pair would recurse until the stack ran out; a compiler must not
-    '' fall over on input fbc merely rejects.
-    as int32                     constDepth
-    '' THE UNTYPED MEMO -- see TypeOf_ (audit F-36).
-    as int32                     typeDepth
-    as uint32                    memoEpoch
-    as containers.Array( of uint32 )     memoEp
-    as containers.Array( of uint32 )     memoVer
-end type
 
 const CONST_DEPTH_MAX as int32 = 64
 
@@ -509,8 +491,6 @@ private function IsBareCharStrBuiltin_ _
 end function
 
 declare function MainArgvType_( byref c as Ctx, byval s as Tko.Symbol ptr ) as Tko.TypeId
-declare function TypeOf_ _
-    ( byref c as Ctx, byval id as Tko.NodeId ) as Tko.TypeId
 
 '' An integer literal is INTEGER -- pointer-sized, not LONG -- UNLESS IT CARRIES A
 '' SUFFIX, which this ignored entirely. Measured against fbc, one probe:
@@ -810,6 +790,9 @@ private function TypeOfUncached_ _
         if lp->count > 0 then
             t = TypeOf_( c, cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) ) )
         end if
+
+    case Tko.N_AWAIT
+        t = AwaitType_( c, id )   '' checkasync.tiko
 
     case Tko.N_UNARY
         dim as Tko.UnaryPayload ptr up = _
@@ -1465,7 +1448,6 @@ end function
 '' only Check can type -- split out at the 1500-line cap and INCLUDED here, inside
 '' the same namespace. Nothing moved changed in the move.
 #include once "symbols/checkinfer.tiko"
-#include once "symbols/checkeach.tiko"
 #include once "symbols/checkwalk.tiko"
 
 function Run( byref u as Tko.FrontUnit, byref st as Stats ) as int32

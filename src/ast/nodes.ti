@@ -129,6 +129,9 @@ namespace Tko
         '' statement's first node, each branch's 'first' that of its body's; 'extra' WHEN_IN_TEMPLATE.
         '' Resolve keeps the live branch and empties the rest (symbols/resolvewhen.tiko). Last, so no kind moves.
         NODE( N_WHEN,         NCAT_STMT )
+        '' 'await e' inside an async body (0022 section 5.2, parser/async.tiko): a UnaryPayload, op TK_IDENT,
+        '' operand e. Check binds the awaiter protocol (symbols/checkasync.tiko). Last, so no kind moves.
+        NODE( N_AWAIT,        NCAT_EXPR )
     #endmacro
 
     enum NodeCategory
@@ -415,6 +418,9 @@ namespace Tko
     '' N_TYPE: 'type T nomove' (RFC 0018 V5) -- A TIKO EXTENSION: its objects are never relocated,
     '' because their address is known elsewhere. symbols/nomove.tiko reads it.
     const PF_NOMOVE         as uint32 = &h40000000
+    '' N_PROC: 'async sub' / 'async function' (0022 section 5.1, parser/async.tiko). PF_NOMOVE's bit,
+    '' which only an N_TYPE carries.
+    const PF_ASYNC          as uint32 = &h40000000
     '' N_TYPE: 'type T mustuse' (claude-docs ERRORS-0.2.0.md section 4.2): a call statement that drops a T is
     '' TKO1151 (symbols/mustuse.tiko). PF_AUTOPROP's bit, which only an N_PROC carries.
     const PF_MUSTUSE        as uint32 = &h08000000
@@ -593,6 +599,10 @@ namespace Tko
         '' a stand-in FB.Spawn of its own -- tests/mir/src/spawn.bas does -- so nothing is said
         '' unless it does not resolve; then undeclared.tiko reports TKO0423 for it.
         as ChildPool   tasksQual
+        '' AN ASYNC PROCEDURE'S CALL TYPE (0022 section 5.1): pairs (N_PROC, N_TYPEREF of
+        '' '__tko_mod_std_async.Task( of T )', or 'Task0' for a sub), built by parser/async.tiko.
+        '' The N_PROC's own result typeref stays T: it is what 'return' gives.
+        as ChildPool   asyncTask
 
         '' COLLECTION INITIALISERS -- 'dim a as Array( of integer ) = { 1, 2 }', a tiko
         '' extension. Triples (item, original brace list, N_BLOCK of the method-call

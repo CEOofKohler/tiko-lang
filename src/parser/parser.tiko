@@ -398,7 +398,7 @@ private function ParseSelect( byref p as Tko.ParserState ) as Tko.NodeId
     '' called 'channel'. Read as one, its cases were patterns -- 'receive', 'timeout'
     '' -- and 'v from ch' was demoted into the case BODY, which parsed without error
     '' and only showed up as skips in lowering.
-    if SelectIsChannel_( p ) then return ParseSelectChannel_( p, t )
+    if SelectIsChannel_( p ) then dim as int32 ob = p.awaitBan : p.awaitBan = 2 : dim as Tko.NodeId scn = ParseSelectChannel_( p, t ) : p.awaitBan = ob : return scn   '' TKO1397: async.tiko
     if Peek( p ) = Tko.KW_CASE then Advance( p )
     '' 'as const' IS RECORDED, not just consumed. fbc builds a JUMP TABLE for it and
     '' refuses four things it accepts in a plain SELECT -- 'is', a non-constant case,
@@ -985,8 +985,6 @@ end namespace
 '' 'select channel' desugars into a scope full of ordinary statements, so it needs
 '' every node builder above it.
 #include once "parser/selchan.tiko"
-'' 'spawn' desugars the same way, and for the same reason.
-#include once "parser/spawn.tiko"
 #include once "parser/undef.tiko"
 #include once "parser/defer.tiko"
 
@@ -1248,7 +1246,7 @@ function Statement( byref p as Tko.ParserState ) as Tko.NodeId
         '' ParseAmbiguous.
         elseif (k = Tko.KW_CONSTRUCTOR) andalso NextTokIs_( p, Tko.TK_LPAREN ) then
             n = ParseAmbiguous( p )
-        elseif (IsDeclarationStart( k ) orelse InterfaceHere( p ) orelse PartialTypeHere( p )) andalso (IsTypeLiteralHere( p ) = false) then
+        elseif (IsDeclarationStart( k ) orelse InterfaceHere( p ) orelse PartialTypeHere( p ) orelse AsyncHere( p )) andalso (IsTypeLiteralHere( p ) = false) then
             n = Declaration( p )
         elseif (Tko.IsStatementIntrinsic( k ) andalso FollowedByAssign( p )) orelse BuiltinNameAssigned_( p, k ) then
             '' A statement intrinsic whose name is being ASSIGNED to is not the

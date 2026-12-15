@@ -49,6 +49,7 @@
 #include once "mir/lowerctx.ti"
 #include once "mir/lowerstr.ti"
 #include once "mir/lowerframe.ti"
+#include once "mir/lowerasync.ti"
 
 namespace Tko.Mir
 
@@ -213,6 +214,7 @@ sub BeginProcFrame_ _
         end if
     end if
 
+    if c.coroOn then c.tikoChecks and= not 6 : c.errFlags and= not 256   '' 0022: no frame record survives a suspension
     fr.traced = ((c.tikoChecks and 2) <> 0)   '' -etrace
     fr.names = ((c.errFlags and 256) <> 0)    '' -elocation, in -exx
     '' ONE tko_ErrorNameSlots FOR ALL THREE: the names at 0 and 1 pointer, the trace chain's head

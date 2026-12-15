@@ -12,6 +12,8 @@
 #include once "codegen/llvmfuse.ti"
 #include once "codegen/llvmprofile.ti"
 #include once "codegen/llvmatomic.ti"
+#include once "codegen/llvmdecls.ti"
+#include once "codegen/llvmcoro.ti"
 
 namespace Tko.Codegen
 
@@ -27,6 +29,7 @@ type EmitCtx
     as IrSink           outp        '' appended to, never re-copied; spilled past a size -- irsink.ti
     as string           ice
     as MirFunction ptr  f
+    as boolean          coroEndVoid   '' llvm.coro.end's form, for this clang (llvmcoro.ti)
     '' A temp that is really a CONSTANT. M_CONST has no LLVM counterpart -- a constant
     '' in LLVM is an operand, not an instruction -- so the instruction emits nothing
     '' and its uses substitute the literal. That produces the IR a C frontend would
@@ -925,6 +928,8 @@ private sub EmitInst( byref e as EmitCtx, byref ins as MirInst )
                  ", ptr " & ValStr( e, ins.b ) & ")" )
     case M_VA_ARG
         EmitVaArg_( e, res, ins, ty )   '' llvmaggcopy.tiko: SysV's int128 is clang's sequence
+    case M_CORO_SIZE, M_CORO_BEGIN, M_CORO_SUSPEND, M_CORO_END   '' llvmcoro.ti
+        e.outp += CoroIr( ins.op, res, iif( ins.a.kind <> MV_NONE, ValStr( e, ins.a ), "" ), ins.imm, e.coroEndVoid, LocSfx_( e ) )
     case M_ATOMIC_LOAD, M_ATOMIC_STORE, M_ATOMIC_RMW, M_CMPXCHG, M_FENCE   '' llvmatomic.ti
         dim as string sa, sb
         if ins.a.kind <> MV_NONE then sa = ValStr( e, ins.a )
@@ -1060,7 +1065,7 @@ private sub EmitBlock _
         '' 'select case' (lowerswitch.tiko). The values were narrowed to the subject's width
         '' when they were lowered, so each prints as the signed literal LLVM expects.
         dim as string sty = ValType( e, b.cond )
-        if (e.optimizing = false) andalso (b.indirectTargets.Count <= SWITCH_CHAIN_MAX) then   '' llvmfuse.ti
+        if (e.optimizing = false) andalso (b.indirectTargets.Count <= SWITCH_CHAIN_MAX) andalso (e.f->isCoro = false) then   '' llvmfuse.ti; a coro.suspend's stays a switch
             e.outp += SwitchAsCompares( bi, sty, ValStr( e, b.cond ), b.switchVals, b.indirectTargets, _
                 b.target2, iif( e.dbg <> nullptr, DbgLocSuffix( *e.dbg, e.dbgLine ), "" ) )
             exit select
@@ -1166,6 +1171,9 @@ private sub EmitFunction( byref e as EmitCtx, byval f as MirFunction ptr )
     end if
 
     if f->isDefinition = false then
+        '' std/async's resume and destroy: DEFINED wherever they are called (llvmcoro.ti).
+        dim as string coroDef = CoroHelperDef( e.names->Spelling( f->name ), e.tgt->objFormat <> OBJ_MACHO )
+        if len( coroDef ) > 0 then e.outp += coroDef : return
         '' returns_twice on setjmp, memory(none) on tko_ErrorNameSlots: llvmrefs.tiko.
         dim as string extra = RtlDeclAttrs( e.names->Spelling( f->name ) )
         e.outp += "declare " & RetExtAttr( *e.tgt, f ) & ret & " " & GlobalName( e, f->name ) & _
@@ -1233,7 +1241,7 @@ private sub EmitFunction( byref e as EmitCtx, byval f as MirFunction ptr )
         e.dbgLine = 0
     end if
     e.outp += "define " & linkage & iif( f->isHidden, "hidden ", "" ) & RetExtAttr( *e.tgt, f ) & ret & " " & GlobalName( e, f->name ) & _
-              "(" & ParamList( e, f, true ) & ") nounwind uwtable(sync)" & FrameAttr_( e ) & cmdt & dbgAttr & " {" & chr( 10 )
+              "(" & ParamList( e, f, true ) & ") nounwind uwtable(sync)" & FrameAttr_( e ) & iif( f->isCoro, " presplitcoroutine", "" ) & cmdt & dbgAttr & " {" & chr( 10 )
 
     '' Per-function value bookkeeping. Sized to nextTemp because that is the highest
     '' temp the function can name.
@@ -1270,102 +1278,6 @@ end sub
 '' known once every function has been emitted. So the body is built first and the
 '' declarations are written ahead of it -- from memory, or ahead of the body's spill file
 '' when it outgrew the threshold (codegen/irsink.ti), byte for byte the same module.
-'' Does this module carry a function of its own under that LINKER NAME?
-''
-'' The intrinsic declarations below are chosen by scanning the emitted TEXT, and
-'' a call the program wrote itself looks exactly like one this emitter made. The
-'' MirFunction table tells them apart.
-private function ModuleDeclares_( byref e as EmitCtx, byref nm as string ) as boolean
-    for i as int32 = 0 to e.m->functions.Count - 1
-        dim as MirFunction ptr f = e.m->functions[i]
-        if f = nullptr then continue for
-        if e.names->Spelling( f->name ) = nm then return true
-    next
-    return false
-end function
-
-private function Called_( byref found as containers.Set( of string ), byref nm as string ) as boolean
-    return found.Contains( nm )
-end function
-
-'' 'called' is every name the body calls (CalledNames), gathered over its spilled chunks
-'' and what stayed in memory.
-private function IntrinsicDecls _
-    ( byref e as EmitCtx, byref called as containers.Set( of string ) ) as string
-    dim as string r = McountDecls( called )   '' -profile's (llvmprofile.ti)
-    '' The full set this emitter can produce, each declared only if it appears. A
-    '' declaration that is never called is harmless but noisy, and noise in emitted IR
-    '' is what makes a real difference hard to see in a golden diff.
-    dim as string names_( ... ) = { _
-        "llvm.floor.float", "llvm.floor.double", _
-        "llvm.sqrt.float", "llvm.sqrt.double", _
-        "llvm.sin.float", "llvm.sin.double", _
-        "llvm.cos.float", "llvm.cos.double", _
-        "llvm.log.float", "llvm.log.double", _
-        "llvm.exp.float", "llvm.exp.double", _
-        "llvm.fabs.float", "llvm.fabs.double", _
-        "llvm.nearbyint.float", "llvm.nearbyint.double" }
-    for i as int32 = lbound( names_ ) to ubound( names_ )
-        dim as string n = names_( i )
-        if Called_( called, n ) = false then continue for
-        dim as string t = "double"
-        if right( n, 6 ) = ".float" then t = "float"
-        r += "declare " & t & " @" & n & "(" & t & ") nounwind" & chr( 10 )
-    next
-
-    dim as string ints( ... ) = { "i8", "i16", "i32", "i64" }
-    for i as int32 = lbound( ints ) to ubound( ints )
-        dim as string t = ints( i )
-        if Called_( called, "llvm.abs." & t ) = false then continue for
-        r += "declare " & t & " @llvm.abs." & t & "(" & t & ", i1) nounwind" & chr( 10 )
-    next
-
-    dim as string vas( ... ) = { "va_start", "va_end" }
-    for i as int32 = lbound( vas ) to ubound( vas )
-        if Called_( called, "llvm." & vas( i ) ) = false then continue for
-        r += "declare void @llvm." & vas( i ) & "(ptr) nounwind" & chr( 10 )
-    next
-    if Called_( called, "llvm.memcpy.p0.p0.i64" ) then
-        r += "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1) nounwind" & chr( 10 )
-    end if
-    if Called_( called, "llvm.va_copy" ) then
-        r += "declare void @llvm.va_copy(ptr, ptr) nounwind" & chr( 10 )
-    end if
-    if Called_( called, "llvm.trap" ) then r += "declare void @llvm.trap() cold noreturn nounwind" & chr( 10 )
-    dim as string ovk( ... ) = { "sadd", "ssub", "smul" }   '' -eoverflow's, at each integer width
-    for i as int32 = lbound( ovk ) to ubound( ovk )
-        for j as int32 = lbound( ints ) to ubound( ints )
-            dim as string n = "llvm." & ovk( i ) & ".with.overflow." & ints( j )
-            if Called_( called, n ) then r += "declare {" & ints( j ) & ", i1} @" & n & "(" & ints( j ) & ", " & ints( j ) & ") nounwind" & chr( 10 )
-        next
-    next
-
-    '' The four libm functions with no intrinsic. Declared with their real signatures
-    '' so that LLVM does not invent one from the call.
-    dim as string libm( ... ) = { "tan", "asin", "acos", "atan" }
-    for i as int32 = lbound( libm ) to ubound( libm )
-        dim as string n = libm( i )
-        '' ...UNLESS THE MODULE DECLARES IT ITSELF. A program may write
-        '' 'declare function asinf cdecl alias "asinf"( byval as single ) as single'
-        '' and call it -- optimizations/inline-ops.bas does, to check tiko's own
-        '' ASIN against libm's -- and then there are TWO declarations of one name:
-        '' 'invalid redefinition of function asinf'. The module's own is the one
-        '' that stays: it is what its call sites were emitted against.
-        '' The call first: ModuleDeclares_ walks every function, and most modules call none.
-        if Called_( called, chr( 34 ) & n ) then
-            if ModuleDeclares_( e, n ) = false then
-                r += "declare double @""" & n & """(double) nounwind" & chr( 10 )
-            end if
-        end if
-        if Called_( called, chr( 34 ) & n & "f" ) then
-            if ModuleDeclares_( e, n & "f" ) = false then
-                r += "declare float @""" & n & "f""(float) nounwind" & chr( 10 )
-            end if
-        end if
-    next
-    return r
-end function
-
 #include once "codegen/llvmstructors.tiko"
 
 '' A MODULE'S OWN VARIABLE NAMED LIKE A FUNCTION IS RENAMED, fbc's way: 'dim shared pow'
@@ -1396,7 +1308,7 @@ function EmitLlvm _
     dim as EmitCtx e
     e.m = @m : e.asan = sanitizeAddress : e.optSize = optSize : e.optimizing = optimizing : e.profile = profile
     e.names = @names
-    e.tgt = @target
+    e.tgt = @target : e.coroEndVoid = CoroEndVoid( m, iif( dfe <> nullptr, dfe->coroEndForm, cptr( int32 ptr, 0 ) ), target.triple )
     if m.abiLowered = false then Ice( e, "the module reached the emitter without the ABI pass" )
     dim as DebugInfo dbg
     if debugInfo then
@@ -1483,7 +1395,7 @@ function EmitLlvm _
     '' them out in that order. Never joined here: the join was one more copy of the module.
     dim as string rest = e.outp.Finish( )
     CalledNames( rest, e.outp.called )
-    res.text = hdr & IntrinsicDecls( e, e.outp.called ) & chr( 10 )
+    res.text = hdr & IntrinsicDecls( e.m, e.names, e.outp.called ) & CoroDecls( m, e.coroEndVoid ) & chr( 10 )
     res.bodyPath = e.outp.spillPath
     swap res.tail, rest
     if e.dbg <> nullptr then res.tail += DbgFinish( dbg )

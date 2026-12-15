@@ -754,7 +754,7 @@ private sub CheckAutoRef_ ( byref c as Ctx, byval id as NodeId )
             c.ast->BinaryOf( id )
         CheckAutoRef_( c, bp->lhs )
         CheckAutoRef_( c, bp->rhs )
-    case N_UNARY, N_ADDROF, N_DEREF
+    case N_UNARY, N_ADDROF, N_DEREF, N_AWAIT
         dim as UnaryPayload ptr up = _
             c.ast->UnaryOf( id )
         CheckAutoRef_( c, up->operand )
@@ -1269,7 +1269,7 @@ sub Walk_ _
     if k = N_CALL then CheckProcPtrArgs_( c, id )
     if k = N_INTRINSIC then CheckSwapOperands_( c, id ) : CheckArraySwap_( c, id )
     if (k = N_INTRINSIC) orelse (k = N_CALL) then CheckCvaUse_( c, id, k )   '' semcva.tiko
-    if k = N_PROC then CheckAbstractBody_( c, id )
+    if k = N_PROC then CheckAbstractBody_( c, id ) else CheckTaskBorrow_( c, id, k )   '' else: a stored async-method task, semasync.tiko
     if k = N_PROC then
         '' One report per statement: the definition's own agreement rules go first.
         dim as int32 defErr0 = c.diags->ErrorCount( )
@@ -1315,7 +1315,7 @@ sub Walk_ _
             '' to the same symbol -- walking it would report the same access twice.
             Walk_( c, mp->lhs, inner, innerByref, innerConst, innerWith, innerResult )
             return
-        case N_UNARY, N_ADDROF, N_DEREF
+        case N_UNARY, N_ADDROF, N_DEREF, N_AWAIT
             dim as UnaryPayload ptr up = _
                 c.ast->UnaryOf( id )
             Walk_( c, up->operand, inner, innerByref, innerConst, innerWith, innerResult )

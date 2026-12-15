@@ -301,7 +301,7 @@ function CompileUnit _
     p.pos = 0
     p.recordDecls = (ctx.unit.modFileCount > 0)
     p.testMode = Tko.Modules.UnitTestMode( ctx )     '' 'test' blocks: parser/testblock.tiko
-    p.ifaceChains = @ctx.ifaceChains
+    p.ifaceChains = @ctx.ifaceChains : p.selfChain = ctx.unit.modChain
     '' The target's default convention, which the '...' rule needs. See
     '' ParserState.fbcallConv.
     p.fbcallConv = iif( Tko.TargetIsWindows( ctx.options.target ), _
@@ -743,7 +743,7 @@ function CompileUnit _
             dim as Tko.Codegen.DebugFrontend dfe
             dfe.types = @ctx.types : dfe.syms = @syms
             dfe.udts = @udts : dfe.names = @ctx.names
-            dfe.triple = td.triple : dfe.staticsForm = @ctx.dbgStaticsForm
+            dfe.triple = td.triple : dfe.staticsForm = @ctx.dbgStaticsForm : dfe.coroEndForm = @ctx.coroEndForm
             dim as containers.Map( of uint32, uint32 ) dalias
             if ctx.options.debugInfo then DeclAliases_( ast, syms, info, dalias )
             dfe.declAlias = @dalias

@@ -1,0 +1,45 @@
+'' lowerasync.ti -- an 'async' procedure as one LLVM switched-resume coroutine (tiko-lang
+'' decision record 0022, sections 5 and 9.3). lowerasync.tiko defines these; lowerproc.tiko,
+'' lowerframe.tiko and lowerexpr.tiko call them.
+
+#ifndef __TKO_LOWERASYNC_BI__
+#define __TKO_LOWERASYNC_BI__
+
+#include once "mir/lowerctx.ti"
+
+namespace Tko.Mir
+
+    '' What CoroBegin_ displaced, for CoroEnd_ to put back: a lambda is lowered inside the
+    '' procedure that holds it.
+    type CoroSave_
+        as boolean    on_
+        as int32      prom
+        as MirValue   hdl
+        as int32      exit_
+        as Tko.TypeId resT
+    end type
+
+    '' The ramp's opening, at the top of the entry block: the frame, the header, the Task the
+    '' caller gets. 'rt' comes in as Task( of T ) and goes out as T, the body's result.
+    declare sub CoroBegin_ _
+        ( byref c as Ctx, byval id as Tko.NodeId, byref rt as Tko.TypeId, byref sv as CoroSave_ )
+    '' Where a T returned through a hidden pointer lands: the header's result field.
+    declare function CoroSret_( byref c as Ctx, byref param0 as MirValue ) as MirValue
+    '' The initial suspension, before the body: a call runs nothing (section 5.4).
+    declare sub CoroInitialSuspend_( byref c as Ctx, byval id as Tko.NodeId )
+    '' Every 'ret' becomes the completion, and the exit block is written.
+    declare sub CoroEnd_( byref c as Ctx, byref sv as CoroSave_ )
+    '' 'await e' (section 6.1).
+    '' 'await e' wanted by address -- an object initialised from it, a member read off it: its
+    '' value in a temporary, as TryTemp_ does for 'x?' (lowertry.tiko). False for another node.
+    declare function AwaitTemp_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
+    '' A string's 'await' as a string term: Result( )'s temporary descriptor (lowerterm.tiko).
+    declare function AwaitStrTerm_ _
+        ( byref c as Ctx, byref args as containers.Array( of uint32 ), byval term as Tko.NodeId ) as boolean
+    declare function LowerAwait_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+    '' lowertry.tiko: the statement's temporaries, destroyed on a path that leaves early.
+    declare sub ReleaseStmtTempsHere_( byref c as Ctx )
+
+end namespace
+
+#endif

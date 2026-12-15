@@ -996,6 +996,7 @@ private function Declaration_( byref p as Tko.ParserState ) as Tko.NodeId
     case Tko.TK_IDENT
         if InterfaceHere( p ) then return MarkPrivate( p, ParseInterfaceDecl_( p ), visKw )
         if PartialTypeHere( p ) then return ParsePartialType_( p, visKw )
+        if AsyncHere( p ) then return MarkPrivate( p, ParseProc( p, false ), procVis )   '' async.tiko
 
     case Tko.KW_ENUM
         dim as Tko.NodeId en = ParseEnumDecl( p )
@@ -1068,7 +1069,7 @@ end function
 '' ...and, in a module unit, where each one's tokens are (RFC-0004 §3).
 function Declaration( byref p as Tko.ParserState ) as Tko.NodeId
     dim as int32 tok0 = p.pos
-    dim as Tko.NodeId n = Declaration_( p )
+    dim as Tko.NodeId n = Declaration_( p ) : AsyncTaskRef( p, n )   '' async.tiko
     if p.recordDecls andalso (n <> Tko.NODE_NONE) andalso (p.pos > tok0) then
         p.ast->declRanges.Push( cast( uint32, n ) )
         p.ast->declRanges.Push( cast( uint32, tok0 ) )

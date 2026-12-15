@@ -158,7 +158,9 @@ private sub Classify_( byref toks as FmtTokVec, byref ix as containers.Array( of
 
     '' ---- openers
     dim as int32 i = 0
-    while (i < n) andalso (K_( i ) = FT_WORD) andalso IsModifier_( W_( i ) )
+    '' 'async' only directly before 'sub' or 'function' (0022): elsewhere it is a name
+    while (i < n) andalso (K_( i ) = FT_WORD) andalso (IsModifier_( W_( i ) ) orelse _
+          ((W_( i ) = "async") andalso (i + 1 < n) andalso (K_( i + 1 ) = FT_WORD) andalso IsProcWord_( W_( i + 1 ) )))
         i += 1
     wend
     dim as string w = iif( (i < n) andalso (K_( i ) = FT_WORD), W_( i ), "" )
@@ -280,9 +282,12 @@ private sub Classify_( byref toks as FmtTokVec, byref ix as containers.Array( of
             p0 += 1
         end if
         if (p0 >= n) orelse (T_( p0 ) <> "(") then continue for
-        dim as string pv = T_( k - 1 )
+        '' 'async function( ... )': an async lambda (0022), judged by what precedes 'async'
+        dim as int32 pk = k - 1
+        if (pk >= 1) andalso (K_( pk ) = FT_WORD) andalso (W_( pk ) = "async") then pk -= 1
+        dim as string pv = T_( pk )
         dim as boolean expr_ = (pv = "=") orelse (pv = "(") orelse (pv = ",") orelse _
-                               ((K_( k - 1 ) = FT_WORD) andalso (W_( k - 1 ) = "return"))
+                               ((K_( pk ) = FT_WORD) andalso (W_( pk ) = "return"))
         '' ...and only when its body follows: after the ')' at most 'as <type>' to the end of
         '' the statement. 'cptr( sub( ) ptr, p )' and 'as function( ) as integer )' are types.
         if expr_ then

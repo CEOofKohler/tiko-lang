@@ -1,0 +1,76 @@
+'' llvmcoro.tiko -- see llvmcoro.ti.
+
+#import "std/containers"
+#include once "codegen/llvmcoro.ti"
+#include once "codegen/toolchain.ti"
+
+namespace Tko.Codegen
+
+function CoroHelperDef( byref nm as string, byval comdats as boolean ) as string
+    dim as string intr
+    select case nm
+    case "__tko_coro_resume"  : intr = "llvm.coro.resume"
+    case "__tko_coro_destroy" : intr = "llvm.coro.destroy"
+    case else                 : return ""
+    end select
+    dim as string nl = chr( 10 )
+    dim as string r, cmdt
+    if comdats then
+        r = "$" & nm & " = comdat any" & nl
+        cmdt = " comdat"
+    end if
+    r &= "declare void @" & intr & "(ptr)" & nl
+    r &= "define linkonce_odr hidden void @" & nm & "(ptr %h) nounwind" & cmdt & " {" & nl
+    r &= "  call void @" & intr & "(ptr %h)" & nl
+    r &= "  ret void" & nl
+    r &= "}" & nl
+    return r
+end function
+
+private function AnyCoro_( byref m as Tko.Mir.MirModule ) as boolean
+    for i as int32 = 0 to m.functions.Count - 1
+        if m.functions[i]->isCoro then return true
+    next
+    return false
+end function
+
+function CoroEndVoid( byref m as Tko.Mir.MirModule, byval form as int32 ptr, _
+                      byref triple as string ) as boolean
+    if AnyCoro_( m ) = false then return false
+    if form = nullptr then return CoroEndIsVoid( triple )
+    if *form < 0 then *form = iif( CoroEndIsVoid( triple ), 1, 0 )
+    return (*form = 1)
+end function
+
+function CoroDecls( byref m as Tko.Mir.MirModule, byval endVoid as boolean ) as string
+    if AnyCoro_( m ) = false then return ""
+    dim as string nl = chr( 10 )
+    return "declare token @llvm.coro.id(i32, ptr, ptr, ptr)" & nl & _
+           "declare i64 @llvm.coro.size.i64()" & nl & _
+           "declare ptr @llvm.coro.begin(token, ptr)" & nl & _
+           "declare i8 @llvm.coro.suspend(token, i1)" & nl & _
+           "declare " & iif( endVoid, "void", "i1" ) & " @llvm.coro.end(ptr, i1, token)" & nl
+end function
+
+'' P0'S SHAPE (docs/tiko-async/probes in claude-docs): the id names the promise, so CoroSplit
+'' puts it at a fixed place in the frame -- 16 bytes in, where std/async finds the header from the
+'' handle. No coro.save: a task is resumed only from its loop, never before its suspend returns.
+function CoroIr( byval op as uint16, byref res as string, byref sa as string, _
+                 byval imm as int64, byval endVoid as boolean, byref loc as string ) as string
+    dim as string nl = chr( 10 )
+    select case cast( Tko.Mir.MirOp, op )
+    case Tko.Mir.M_CORO_SIZE
+        return "  %coro.id = call token @llvm.coro.id(i32 16, ptr " & sa & ", ptr null, ptr null)" & loc & nl & _
+               "  " & res & " = call i64 @llvm.coro.size.i64()" & loc & nl
+    case Tko.Mir.M_CORO_BEGIN
+        return "  " & res & " = call ptr @llvm.coro.begin(token %coro.id, ptr " & sa & ")" & loc & nl
+    case Tko.Mir.M_CORO_SUSPEND
+        return "  " & res & " = call i8 @llvm.coro.suspend(token none, i1 " & iif( imm <> 0, "true", "false" ) & ")" & loc & nl
+    case Tko.Mir.M_CORO_END
+        if endVoid then return "  call void @llvm.coro.end(ptr " & sa & ", i1 false, token none)" & loc & nl
+        return "  %coro.end = call i1 @llvm.coro.end(ptr " & sa & ", i1 false, token none)" & loc & nl
+    end select
+    return ""
+end function
+
+end namespace

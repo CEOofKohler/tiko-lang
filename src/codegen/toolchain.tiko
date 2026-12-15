@@ -412,6 +412,34 @@ function DebugStaticsInSubprogram( byref triple as string ) as boolean
     return wants
 end function
 
+'' LLVM.CORO.END'S RESULT IS THE CLANG'S TOO: i1 through LLVM 21 (the NDK's clang, Apple's 21),
+'' void from 23, and each rejects the other -- clang 18 aborts on the void form (tiko-lang decision
+'' record 0022 section 16.2; docs/tiko-async/probes in claude-docs). Asked as the statics form is:
+'' a module calling the void form is compiled back to IR, and it is the form if that succeeds.
+function CoroEndIsVoid( byref triple as string ) as boolean
+    dim as string clang_ = FoundClang( )
+    if len( clang_ ) = 0 then return true
+    dim as fs.FsResultUStr td = fs.CreateTempDir( "tiko-coroprobe" )
+    if td.IsOk( ) = false then return true
+    dim as string dir_ = td.Value( )
+    dim as string src_ = dir_ & "/p.ll", out_ = dir_ & "/p.out.ll"
+    dim as int32 fh = freefile
+    if open( src_ for output as #fh ) <> 0 then
+        TKO_DISCARD fs.RemoveDirAll( dir_ )
+        return true
+    end if
+    print #fh, "declare void @llvm.coro.end(ptr, i1, token)" & chr( 10 ) & _
+               "define void @f(ptr %h) {" & chr( 10 ) & _
+               "  call void @llvm.coro.end(ptr %h, i1 false, token none)" & chr( 10 ) & _
+               "  ret void" & chr( 10 ) & "}"
+    close #fh
+    dim as Tko.Spawn.Proc p = Tko.Spawn.Start( clang_, "-target " & Q( triple ) & _
+        " -Wno-override-module -S -emit-llvm " & Q( src_ ) & " -o " & Q( out_ ), true )
+    dim as boolean isVoid = (Tko.Spawn.Wait( p ) = 0)
+    TKO_DISCARD fs.RemoveDirAll( dir_ )
+    return isVoid
+end function
+
 '' True the first time 'key' is offered, false after. A SET: it was one string of
 '' NUL-closed keys searched with instr per library, and libraries repeat hundreds of
 '' times each (2026-10-21).

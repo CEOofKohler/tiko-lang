@@ -74,6 +74,7 @@
 - [tkControls](Category-tkControls)
 - [sys/win](Category-Sys-Win)
 - [Goroutines and Channels](Category-Goroutines-and-Channels)
+- [Async and Await](Category-Async-Await)
 - [LLVM Backend](Category-LLVM-Backend)
 - [tiko build](Category-Tiko-Build)
 - [tiko test](Category-Tiko-Test)

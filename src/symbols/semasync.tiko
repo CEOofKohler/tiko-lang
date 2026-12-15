@@ -1,0 +1,53 @@
+'' semasync.tiko -- TKO1401 (tiko-lang decision record 0022, W01): the task of an async INSTANCE
+'' method borrows its object -- 'this' is a pointer the frame keeps -- so a task STORED, in a
+'' 'dim' or an assignment, must not outlive the object. Awaited where it is made, it cannot.
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+'' The async instance method a call names, or nullptr.
+private function BorrowingCallee_( byref c as Ctx, byval e as NodeId ) as Symbol ptr
+    while (e <> NODE_NONE) andalso (c.ast->Kind( e ) = N_PAREN)
+        dim as ListPayload ptr pl = c.ast->ListOf( e )
+        if pl->count <> 1 then return nullptr
+        e = cast( NodeId, c.ast->ChildSlot( pl->first ) )
+    wend
+    if (e = NODE_NONE) orelse (c.ast->Kind( e ) <> N_CALL) then return nullptr
+    dim as NodeId tn = c.ast->ListOf( e )->target
+    if (tn = NODE_NONE) orelse (c.ast->Kind( tn ) <> N_MEMBER) then return nullptr
+    dim as Symbol ptr ps = c.syms->SymbolAt( c.info->RefOf( e ) )
+    if ps = nullptr then ps = c.syms->SymbolAt( c.info->RefOf( tn ) )
+    if ps = nullptr then ps = c.syms->SymbolAt( c.info->RefOf( c.ast->BinaryOf( tn )->rhs ) )
+    if (ps = nullptr) orelse (ps->kind <> cast( uint8, SYM_PROC )) then return nullptr
+    dim as NodeId pn = cast( NodeId, ps->payload )
+    if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return nullptr
+    dim as StmtPayload ptr sp = c.ast->StmtOf( pn )
+    if (sp->extra and PF_ASYNC) = 0 then return nullptr
+    if (sp->extra and PF_STATIC) <> 0 then return nullptr
+    if ProcOwner_( c, pn ) = TYPE_NONE then return nullptr
+    return ps
+end function
+
+sub CheckTaskBorrow_( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+    dim as NodeId v = NODE_NONE
+    select case k
+    case N_VAR_ITEM
+        v = c.ast->StmtOf( id )->b
+    case N_AMBIGUOUS
+        if c.ast->StmtOf( id )->op <> 0 then v = c.ast->StmtOf( id )->b
+    case else
+        return
+    end select
+    dim as Symbol ptr ps = BorrowingCallee_( c, v )
+    if ps = nullptr then return
+    c.diags->Report( TKO1401, PointRange( c.ast->Loc( v ) ), c.names->Spelling( ps->name ) )
+end sub
+
+end namespace
