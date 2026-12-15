@@ -301,6 +301,12 @@ sub CheckConstStrInit_ ( byref c as Ctx, byval id as NodeId )
                 continue for
             end if
         end if
-        c.diags->Report( cid, PointRange( c.ast->Loc( bad ) ) )
+        if (ms <> nullptr) andalso (cid = TKO0605) andalso (ms->kind = cast( uint8, SYM_PROC )) then   '' 0022 A09
+            dim as NodeId apn = cast( NodeId, ms->payload )
+            if (apn <> NODE_NONE) andalso (c.ast->Kind( apn ) = N_PROC) then
+                if (c.ast->StmtOf( apn )->extra and PF_ASYNC) <> 0 then cid = TKO1398
+            end if
+        end if
+        if cid = TKO1398 then c.diags->Report( cid, PointRange( c.ast->Loc( bad ) ), c.names->Spelling( ms->name ) ) else c.diags->Report( cid, PointRange( c.ast->Loc( bad ) ) )
     next
 end sub

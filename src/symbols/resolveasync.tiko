@@ -44,6 +44,9 @@ sub CheckAsyncProc_( byref c as Ctx, byval id as Tko.NodeId )
     case Tko.KW_DESTRUCTOR  : what = "destructor"
     case Tko.KW_OPERATOR    : what = "operator"
     case Tko.KW_PROPERTY    : what = "property"
+    case else
+        '' A REFERENCE RESULT would outlive the frame it points into.
+        if (c.ast->Flags( id ) and Tko.NF_BYREF) <> 0 then what = "function returning 'byref'"
     end select
     if len( what ) > 0 then
         c.diags->Report( Tko.TKO1391, Tko.PointRange( c.ast->Loc( id ) ), what )
@@ -60,6 +63,21 @@ sub CheckAsyncProc_( byref c as Ctx, byval id as Tko.NodeId )
         '' An array parameter is passed by its descriptor: a reference too.
         if (c.ast->Flags( prm ) and (Tko.NF_BYREF or Tko.NF_ARRAY)) = 0 then continue for
         c.diags->Report( Tko.TKO1399, Tko.PointRange( c.ast->Loc( prm ) ), pnm )
+    next
+end sub
+
+sub CheckAwaitNames_( byref c as Ctx, byval id as Tko.NodeId )
+    dim as Tko.Symbol ptr ps = c.syms->SymbolAt( c.currentProc )
+    if ps = nullptr then return
+    dim as Tko.NodeId pn = cast( Tko.NodeId, ps->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return
+    if (StmtOf( c, pn )->extra and Tko.PF_ASYNC) = 0 then return
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    for i as int32 = 0 to sp->count - 1
+        dim as Tko.NodeId it = c.ast->ChildAt( sp->first, i )
+        if c.ast->Kind( it ) <> Tko.N_VAR_ITEM then continue for
+        dim as string nm = c.names->Spelling( StmtOf( c, it )->name )
+        if lcase( nm ) = "await" then c.diags->Report( Tko.TKO1393, Tko.PointRange( c.ast->Loc( it ) ), nm )
     next
 end sub
 
