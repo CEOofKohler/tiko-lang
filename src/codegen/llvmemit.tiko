@@ -29,6 +29,7 @@ type EmitCtx
     as IrSink           outp        '' appended to, never re-copied; spilled past a size -- irsink.ti
     as string           ice
     as MirFunction ptr  f
+    as boolean          coroEndVoid   '' llvm.coro.end's form, for this clang (llvmcoro.ti)
     '' A temp that is really a CONSTANT. M_CONST has no LLVM counterpart -- a constant
     '' in LLVM is an operand, not an instruction -- so the instruction emits nothing
     '' and its uses substitute the literal. That produces the IR a C frontend would
@@ -927,6 +928,8 @@ private sub EmitInst( byref e as EmitCtx, byref ins as MirInst )
                  ", ptr " & ValStr( e, ins.b ) & ")" )
     case M_VA_ARG
         EmitVaArg_( e, res, ins, ty )   '' llvmaggcopy.tiko: SysV's int128 is clang's sequence
+    case M_CORO_SIZE, M_CORO_BEGIN, M_CORO_SUSPEND, M_CORO_END   '' llvmcoro.ti
+        e.outp += CoroIr( ins.op, res, iif( ins.a.kind <> MV_NONE, ValStr( e, ins.a ), "" ), ins.imm, e.coroEndVoid, LocSfx_( e ) )
     case M_ATOMIC_LOAD, M_ATOMIC_STORE, M_ATOMIC_RMW, M_CMPXCHG, M_FENCE   '' llvmatomic.ti
         dim as string sa, sb
         if ins.a.kind <> MV_NONE then sa = ValStr( e, ins.a )
@@ -1062,7 +1065,7 @@ private sub EmitBlock _
         '' 'select case' (lowerswitch.tiko). The values were narrowed to the subject's width
         '' when they were lowered, so each prints as the signed literal LLVM expects.
         dim as string sty = ValType( e, b.cond )
-        if (e.optimizing = false) andalso (b.indirectTargets.Count <= SWITCH_CHAIN_MAX) then   '' llvmfuse.ti
+        if (e.optimizing = false) andalso (b.indirectTargets.Count <= SWITCH_CHAIN_MAX) andalso (e.f->isCoro = false) then   '' llvmfuse.ti; a coro.suspend's stays a switch
             e.outp += SwitchAsCompares( bi, sty, ValStr( e, b.cond ), b.switchVals, b.indirectTargets, _
                 b.target2, iif( e.dbg <> nullptr, DbgLocSuffix( *e.dbg, e.dbgLine ), "" ) )
             exit select
@@ -1238,7 +1241,7 @@ private sub EmitFunction( byref e as EmitCtx, byval f as MirFunction ptr )
         e.dbgLine = 0
     end if
     e.outp += "define " & linkage & iif( f->isHidden, "hidden ", "" ) & RetExtAttr( *e.tgt, f ) & ret & " " & GlobalName( e, f->name ) & _
-              "(" & ParamList( e, f, true ) & ") nounwind uwtable(sync)" & FrameAttr_( e ) & cmdt & dbgAttr & " {" & chr( 10 )
+              "(" & ParamList( e, f, true ) & ") nounwind uwtable(sync)" & FrameAttr_( e ) & iif( f->isCoro, " presplitcoroutine", "" ) & cmdt & dbgAttr & " {" & chr( 10 )
 
     '' Per-function value bookkeeping. Sized to nextTemp because that is the highest
     '' temp the function can name.
@@ -1305,7 +1308,7 @@ function EmitLlvm _
     dim as EmitCtx e
     e.m = @m : e.asan = sanitizeAddress : e.optSize = optSize : e.optimizing = optimizing : e.profile = profile
     e.names = @names
-    e.tgt = @target
+    e.tgt = @target : e.coroEndVoid = CoroEndVoid( m, iif( dfe <> nullptr, dfe->coroEndForm, cptr( int32 ptr, 0 ) ), target.triple )
     if m.abiLowered = false then Ice( e, "the module reached the emitter without the ABI pass" )
     dim as DebugInfo dbg
     if debugInfo then
@@ -1392,7 +1395,7 @@ function EmitLlvm _
     '' them out in that order. Never joined here: the join was one more copy of the module.
     dim as string rest = e.outp.Finish( )
     CalledNames( rest, e.outp.called )
-    res.text = hdr & IntrinsicDecls( e.m, e.names, e.outp.called ) & chr( 10 )
+    res.text = hdr & IntrinsicDecls( e.m, e.names, e.outp.called ) & CoroDecls( m, e.coroEndVoid ) & chr( 10 )
     res.bodyPath = e.outp.spillPath
     swap res.tail, rest
     if e.dbg <> nullptr then res.tail += DbgFinish( dbg )

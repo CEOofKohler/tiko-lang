@@ -319,7 +319,7 @@ sub LowerProc _
     '' never recorded at all, which is what left 'declare i32 @F()' for every function
     '' this module does not define.
 
-    c.curBlock = NewBlock( c, "entry" )
+    c.curBlock = NewBlock( c, "entry" ) : dim as CoroSave_ csv : CoroBegin_( c, id, rt, csv )   '' lowerasync.tiko: rt is T after
     '' The scope this procedure's body lives in -- see the field's comment.
     dim as Tko.ScopeId savedProcScope = c.procScope
     c.procScope = c.info->ScopeOf( id )
@@ -442,7 +442,7 @@ sub LowerProc _
         sins.op = cast( uint16, M_STORE )
         sins.ty = cast( uint8, MT_VOID )
         sins.a = sa
-        sins.b = spv
+        sins.b = CoroSret_( c, spv )   '' an async procedure's T lands in its task header
         Emit( c, sins )
 
         '' THE RESULT IS DEFAULT-CONSTRUCTED AT ENTRY unless the body leaves through
@@ -539,7 +539,7 @@ sub LowerProc _
     '' hidden pointer, RCX is the pointer and RDX is 'this', and a later double lands
     '' in XMM3 rather than XMM1.
     dim as int32 pidx = 0
-    if c.sretParam >= 0 then
+    if (c.sretParam >= 0) orelse c.coroOn then   '' an async procedure's is its Task's
         f->AddParam( MT_PTR )
         f->hasSretParam = true
         pidx = 1
@@ -759,7 +759,7 @@ sub LowerProc _
     '' Depths are recorded relative to the scope just opened for the body, which is the
     '' depth a label written directly in the procedure sees.
     c.labelBase = scopeDepthIn + 1
-    ScanLabels( c, sp->b, scopeDepthIn + 1 )
+    ScanLabels( c, sp->b, scopeDepthIn + 1 ) : CoroInitialSuspend_( c )   '' lowerasync.tiko
     LowerBlock( c, sp->b )
     CloseScope( c )
     '' Every scope opened must have been closed. An imbalance means some exit path
@@ -830,7 +830,7 @@ sub LowerProc _
     next
 
 
-    c.f = savedF
+    CoroEnd_( c, csv ) : c.f = savedF
     c.curProcSym = savedSym
     c.curBlock = savedB
     c.udtResult = savedUdtRes

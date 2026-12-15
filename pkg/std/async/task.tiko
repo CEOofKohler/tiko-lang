@@ -23,7 +23,7 @@
 ''                  destroy; the loop writes the rest
 ''     12  refs     Task handles; the ramp's handle is the first
 ''     16  loop     the EventLoop that first resumed it, never changed after (section 6.3)
-''     24  onDone   called by the body at its end, before its final suspend, when not null
+''     24  onDone   reserved: the loop sees DONE when resume returns, and calls Done_ itself
 ''     32  awaiter  the task to resume when this one is done
 ''     40  flags    TF_*, the loop's own
 ''     48  the result, a T, written by 'return' and destroyed by the frame's final destroy
@@ -127,7 +127,8 @@ private sub Schedule_( byval h as TaskHeader ptr )
     lp->ready.Push( h )
 end sub
 
-'' The body calls this at its end, before its final suspension (onDone).
+'' A task's end, seen by Resume_ when the body's final suspension returns: its awaiter goes on
+'' the ready queue.
 private sub Done_( byval h as TaskHeader ptr )
     dim as TaskHeader ptr aw = h->awaiter
     h->awaiter = 0
@@ -143,10 +144,13 @@ private sub Resume_( byval h as TaskHeader ptr )
         error 1
     end select
     if h->loop = 0 then h->loop = curLoop_
-    h->onDone = @Done_
     h->state = TS_RUNNING
     __tko_coro_resume( h->frame )
-    if h->state = TS_RUNNING then h->state = TS_SUSPENDED
+    '' DONE IS WRITTEN BY THE BODY, just before its final suspension returns here.
+    select case h->state
+    case TS_RUNNING : h->state = TS_SUSPENDED
+    case TS_DONE    : Done_( h )
+    end select
     if (h->state = TS_SUSPENDED) andalso ((h->flags and TF_CANCELREQ) <> 0) then Destroy_( h )
 end sub
 
@@ -196,6 +200,7 @@ private sub RunTimers_( byval lp as EventLoop ptr, byval block as boolean )
     lp->timers[best] = lp->timers[lp->timers.Count - 1]
     lp->timers.Pop( )
     if h->state = TS_SUSPENDED then Schedule_( h )
+    TaskRelease( h )                       '' the timer's reference (DelayAwaiter.Suspend)
 end sub
 
 '' Runs 'root' -- cold, or already started -- and everything it starts, until it is done or
@@ -220,6 +225,10 @@ public sub RunLoop( byval root as TaskHeader ptr )
         end if
         RunTimers_( @lp, false )
     wend
+    '' Timers still pending hold their tasks: the root is done and nothing else will run them.
+    for i as int32 = 0 to lp.timers.Count - 1
+        TaskRelease( lp.timers[i].h )
+    next
     curLoop_ = outer
 end sub
 
@@ -239,7 +248,7 @@ end sub
 
 '' THE COMMON PART OF AWAITING A TASK. A cold one runs here and now, inline, until it first
 '' suspends or finishes -- 'await F( )' costs no trip through the queue (section 5.5).
-public function TaskSuspend( byval h as TaskHeader ptr, byval k as Resumer ) as boolean
+public function TaskSuspend( byval h as TaskHeader ptr, byref k as Resumer ) as boolean
     if h->state = TS_DONE then return false
     if h->state = TS_CANCELLED then TaskCancel( k.h ) : return true
     if h->awaiter <> 0 then error 1      '' one awaiter per task
@@ -256,7 +265,7 @@ end function
 public type TaskAwaiter( of T )
     as TaskHeader ptr h
     declare function IsReady( ) as boolean
-    declare function Suspend( byval k as Resumer ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
     declare function Result( ) as T
 end type
 
@@ -264,7 +273,7 @@ function TaskAwaiter( of T ).IsReady( ) as boolean
     return this.h->state = TS_DONE
 end function
 
-function TaskAwaiter( of T ).Suspend( byval k as Resumer ) as boolean
+function TaskAwaiter( of T ).Suspend( byref k as Resumer ) as boolean
     return TaskSuspend( this.h, k )
 end function
 
@@ -276,7 +285,7 @@ end function
 public type TaskAwaiter0
     as TaskHeader ptr h
     declare function IsReady( ) as boolean
-    declare function Suspend( byval k as Resumer ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
     declare sub Result( )
 end type
 
@@ -284,7 +293,7 @@ function TaskAwaiter0.IsReady( ) as boolean
     return this.h->state = TS_DONE
 end function
 
-function TaskAwaiter0.Suspend( byval k as Resumer ) as boolean
+function TaskAwaiter0.Suspend( byref k as Resumer ) as boolean
     return TaskSuspend( this.h, k )
 end function
 
@@ -421,19 +430,20 @@ public sub RunSub( byval t as Task0 )
 end sub
 
 '' Schedules 't' on the current loop -- it runs from the loop's next turn -- and gives it back.
+'' A GENERIC'S BODY IS COMPILED WHERE IT IS USED, so what it calls is public.
+public sub TaskStart( byval h as TaskHeader ptr )
+    if h->state <> TS_COLD then return
+    h->flags or= TF_LOOPOWNED
+    Schedule_( h )
+end sub
+
 public function Start( of T )( byval t as Task( of T ) ) as Task( of T )
-    if t.h->state = TS_COLD then
-        t.h->flags or= TF_LOOPOWNED
-        Schedule_( t.h )
-    end if
+    TaskStart( t.h )
     return t
 end function
 
 public function StartSub( byval t as Task0 ) as Task0
-    if t.h->state = TS_COLD then
-        t.h->flags or= TF_LOOPOWNED
-        Schedule_( t.h )
-    end if
+    TaskStart( t.h )
     return t
 end function
 
@@ -442,7 +452,7 @@ public type DelayAwaiter
     as int32 ms
     declare function GetAwaiter( ) as DelayAwaiter
     declare function IsReady( ) as boolean
-    declare function Suspend( byval k as Resumer ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
     declare sub Result( )
 end type
 
@@ -454,11 +464,12 @@ function DelayAwaiter.IsReady( ) as boolean
     return this.ms <= 0
 end function
 
-function DelayAwaiter.Suspend( byval k as Resumer ) as boolean
+function DelayAwaiter.Suspend( byref k as Resumer ) as boolean
     dim as EventLoop ptr lp = cast( EventLoop ptr, k.h->loop )
     dim as TimerEntry te
     te.due = timer( ) + this.ms / 1000.0
     te.h = k.h
+    k.h->refs += 1                         '' a cancelled task is not freed under its timer
     lp->timers.Push( te )
     return true
 end function
@@ -477,7 +488,7 @@ public type YieldAwaiter
     as int32 unused_
     declare function GetAwaiter( ) as YieldAwaiter
     declare function IsReady( ) as boolean
-    declare function Suspend( byval k as Resumer ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
     declare sub Result( )
 end type
 
@@ -489,7 +500,7 @@ function YieldAwaiter.IsReady( ) as boolean
     return false
 end function
 
-function YieldAwaiter.Suspend( byval k as Resumer ) as boolean
+function YieldAwaiter.Suspend( byref k as Resumer ) as boolean
     k.h->state = TS_SUSPENDED
     Schedule_( k.h )
     return true

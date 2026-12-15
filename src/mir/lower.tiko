@@ -223,6 +223,7 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
 
     case Tko.N_AMBIGUOUS
         dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+        if c.ast->Kind( sp->a ) = Tko.N_AWAIT then LowerExpr( c, sp->a ) : exit select   '' 'await e' alone: lowerasync.tiko
         select case c.info->AmbiguousOf( id )
         case Tko.AMB_RESULT
             '' BASIC's result assignment, both spellings: 'function = expr' and

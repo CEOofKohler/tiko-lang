@@ -215,6 +215,18 @@ namespace Tko.Mir
         OP( M_ATOMIC_RMW,   "atomic.rmw",   2, true  )
         OP( M_CMPXCHG,      "cmpxchg",      2, true  )
         OP( M_FENCE,        "fence",        0, false )
+        '' AN ASYNC PROCEDURE (tiko-lang decision record 0022, section 9.3) is one LLVM
+        '' switched-resume coroutine: mir/lowerasync.tiko builds it, codegen/llvmcoro.tiko
+        '' writes it. MIR has no token type, so llvm.coro.id lives in the emitter.
+        ''   coro.size    %promise  -> the frame's size, i64 (llvm.coro.id is written first)
+        ''   coro.begin   %mem      -> the frame handle
+        ''   coro.suspend           -> i8: 0 resumed, 1 destroyed, else suspended; imm 1 is the
+        ''                             final suspension. An MTERM_SWITCH on it ends the block.
+        ''   coro.end     %handle
+        OP( M_CORO_SIZE,    "coro.size",    1, true  )
+        OP( M_CORO_BEGIN,   "coro.begin",   1, true  )
+        OP( M_CORO_SUSPEND, "coro.suspend", 0, true  )
+        OP( M_CORO_END,     "coro.end",     1, false )
     #endmacro
 
     '' MEMORY ORDERS, as RFC-0001's FB.MemoryOrder numbers them (inc/fbatomic.bi). Packed in
@@ -588,6 +600,8 @@ namespace Tko.Mir
         '' the type instead of the callee gets the second answer for the first case
         '' and passes an argument nothing declared.
         as boolean  hasSretParam
+        '' AN ASYNC PROCEDURE: LLVM's 'presplitcoroutine' (mir/lowerasync.tiko).
+        as boolean  isCoro
         as boolean  isVariadic
         '' cdecl / stdcall / pascal. All three collapse on x86-64 and the emitted IR is the
         '' same, but the convention is still carried: it is part of the signature, win32 is

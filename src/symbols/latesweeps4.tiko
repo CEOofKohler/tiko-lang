@@ -893,7 +893,7 @@ private sub CheckSubAsValue_ ( byref c as Ctx, byval id as NodeId )
     case SYM_PROC
         dim as NodeId pn = cast( NodeId, s->payload )
         if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return
-        isSub = (c.ast->StmtOf( pn )->op = cast( uint16, KW_SUB ))
+        isSub = (c.ast->StmtOf( pn )->op = cast( uint16, KW_SUB )) andalso ((c.ast->StmtOf( pn )->extra and PF_ASYNC) = 0)   '' an async sub's call is a Task0
     case SYM_VARIABLE, SYM_PARAMETER, SYM_FIELD
         dim as TypeId pt = c.types->Unqualify( s->type_ )
         if c.types->Kind( pt ) = TK_REFERENCE then pt = c.types->Unqualify( c.types->Inner( pt ) )
