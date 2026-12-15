@@ -1,7 +1,7 @@
 '' checkeach.tiko -- FOR EACH, validated.
 ''
-'' Split out of check.tiko at the 1500-line cap and included from it, inside its
-'' namespace, exactly as checkconv.tiko is.
+'' Split out of check.tiko at the 1500-line cap; its own unit since 0022 P1, sharing Check's
+'' context through checkctx.ti.
 ''
 '' Until this ran, a FOR EACH THAT CANNOT WORK SAID NOTHING: the lowering declined the
 '' statement and the count went up by one, which is the same thing it reports for a
@@ -11,6 +11,14 @@
 ''
 '' It runs BEFORE the walk, beside the type inference it mirrors, so the diagnostic
 '' lands on the loop rather than on some consequence of it three statements later.
+
+#import "std/containers"
+#include once "symbols/checkctx.ti"
+#include once "symbols/mangle.ti"
+#include once "symbols/checkslice.ti"
+#include once "support/irtext.ti"
+
+namespace Tko.Check
 
 '' THE 'for each' LOOP VARIABLE, where Resolve could not work it out.
 ''
@@ -68,7 +76,7 @@ end function
 '' typed it late: 'lg.n' compiled, but 'dim as Leg copy = lg' had been checked against an
 '' untyped operand and declined (TKO0994, tracks-2026 TB-009). The caller repeats the
 '' pass until it types nothing more.
-private function InferForEachVarTypes_( byref c as Ctx ) as int32
+function InferForEachVarTypes_( byref c as Ctx ) as int32
     dim as int32 typed = 0
     for i as int32 = 1 to c.ast->Count( )
         dim as Tko.NodeId n = cast( Tko.NodeId, i )
@@ -430,3 +438,5 @@ sub CheckForEach_( byref c as Ctx )
     next
     CheckDestructure_( c )
 end sub
+
+end namespace

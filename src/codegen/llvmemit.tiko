@@ -12,6 +12,7 @@
 #include once "codegen/llvmfuse.ti"
 #include once "codegen/llvmprofile.ti"
 #include once "codegen/llvmatomic.ti"
+#include once "codegen/llvmdecls.ti"
 
 namespace Tko.Codegen
 
@@ -1270,102 +1271,6 @@ end sub
 '' known once every function has been emitted. So the body is built first and the
 '' declarations are written ahead of it -- from memory, or ahead of the body's spill file
 '' when it outgrew the threshold (codegen/irsink.ti), byte for byte the same module.
-'' Does this module carry a function of its own under that LINKER NAME?
-''
-'' The intrinsic declarations below are chosen by scanning the emitted TEXT, and
-'' a call the program wrote itself looks exactly like one this emitter made. The
-'' MirFunction table tells them apart.
-private function ModuleDeclares_( byref e as EmitCtx, byref nm as string ) as boolean
-    for i as int32 = 0 to e.m->functions.Count - 1
-        dim as MirFunction ptr f = e.m->functions[i]
-        if f = nullptr then continue for
-        if e.names->Spelling( f->name ) = nm then return true
-    next
-    return false
-end function
-
-private function Called_( byref found as containers.Set( of string ), byref nm as string ) as boolean
-    return found.Contains( nm )
-end function
-
-'' 'called' is every name the body calls (CalledNames), gathered over its spilled chunks
-'' and what stayed in memory.
-private function IntrinsicDecls _
-    ( byref e as EmitCtx, byref called as containers.Set( of string ) ) as string
-    dim as string r = McountDecls( called )   '' -profile's (llvmprofile.ti)
-    '' The full set this emitter can produce, each declared only if it appears. A
-    '' declaration that is never called is harmless but noisy, and noise in emitted IR
-    '' is what makes a real difference hard to see in a golden diff.
-    dim as string names_( ... ) = { _
-        "llvm.floor.float", "llvm.floor.double", _
-        "llvm.sqrt.float", "llvm.sqrt.double", _
-        "llvm.sin.float", "llvm.sin.double", _
-        "llvm.cos.float", "llvm.cos.double", _
-        "llvm.log.float", "llvm.log.double", _
-        "llvm.exp.float", "llvm.exp.double", _
-        "llvm.fabs.float", "llvm.fabs.double", _
-        "llvm.nearbyint.float", "llvm.nearbyint.double" }
-    for i as int32 = lbound( names_ ) to ubound( names_ )
-        dim as string n = names_( i )
-        if Called_( called, n ) = false then continue for
-        dim as string t = "double"
-        if right( n, 6 ) = ".float" then t = "float"
-        r += "declare " & t & " @" & n & "(" & t & ") nounwind" & chr( 10 )
-    next
-
-    dim as string ints( ... ) = { "i8", "i16", "i32", "i64" }
-    for i as int32 = lbound( ints ) to ubound( ints )
-        dim as string t = ints( i )
-        if Called_( called, "llvm.abs." & t ) = false then continue for
-        r += "declare " & t & " @llvm.abs." & t & "(" & t & ", i1) nounwind" & chr( 10 )
-    next
-
-    dim as string vas( ... ) = { "va_start", "va_end" }
-    for i as int32 = lbound( vas ) to ubound( vas )
-        if Called_( called, "llvm." & vas( i ) ) = false then continue for
-        r += "declare void @llvm." & vas( i ) & "(ptr) nounwind" & chr( 10 )
-    next
-    if Called_( called, "llvm.memcpy.p0.p0.i64" ) then
-        r += "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1) nounwind" & chr( 10 )
-    end if
-    if Called_( called, "llvm.va_copy" ) then
-        r += "declare void @llvm.va_copy(ptr, ptr) nounwind" & chr( 10 )
-    end if
-    if Called_( called, "llvm.trap" ) then r += "declare void @llvm.trap() cold noreturn nounwind" & chr( 10 )
-    dim as string ovk( ... ) = { "sadd", "ssub", "smul" }   '' -eoverflow's, at each integer width
-    for i as int32 = lbound( ovk ) to ubound( ovk )
-        for j as int32 = lbound( ints ) to ubound( ints )
-            dim as string n = "llvm." & ovk( i ) & ".with.overflow." & ints( j )
-            if Called_( called, n ) then r += "declare {" & ints( j ) & ", i1} @" & n & "(" & ints( j ) & ", " & ints( j ) & ") nounwind" & chr( 10 )
-        next
-    next
-
-    '' The four libm functions with no intrinsic. Declared with their real signatures
-    '' so that LLVM does not invent one from the call.
-    dim as string libm( ... ) = { "tan", "asin", "acos", "atan" }
-    for i as int32 = lbound( libm ) to ubound( libm )
-        dim as string n = libm( i )
-        '' ...UNLESS THE MODULE DECLARES IT ITSELF. A program may write
-        '' 'declare function asinf cdecl alias "asinf"( byval as single ) as single'
-        '' and call it -- optimizations/inline-ops.bas does, to check tiko's own
-        '' ASIN against libm's -- and then there are TWO declarations of one name:
-        '' 'invalid redefinition of function asinf'. The module's own is the one
-        '' that stays: it is what its call sites were emitted against.
-        '' The call first: ModuleDeclares_ walks every function, and most modules call none.
-        if Called_( called, chr( 34 ) & n ) then
-            if ModuleDeclares_( e, n ) = false then
-                r += "declare double @""" & n & """(double) nounwind" & chr( 10 )
-            end if
-        end if
-        if Called_( called, chr( 34 ) & n & "f" ) then
-            if ModuleDeclares_( e, n & "f" ) = false then
-                r += "declare float @""" & n & "f""(float) nounwind" & chr( 10 )
-            end if
-        end if
-    next
-    return r
-end function
-
 #include once "codegen/llvmstructors.tiko"
 
 '' A MODULE'S OWN VARIABLE NAMED LIKE A FUNCTION IS RENAMED, fbc's way: 'dim shared pow'
@@ -1483,7 +1388,7 @@ function EmitLlvm _
     '' them out in that order. Never joined here: the join was one more copy of the module.
     dim as string rest = e.outp.Finish( )
     CalledNames( rest, e.outp.called )
-    res.text = hdr & IntrinsicDecls( e, e.outp.called ) & chr( 10 )
+    res.text = hdr & IntrinsicDecls( e.m, e.names, e.outp.called ) & chr( 10 )
     res.bodyPath = e.outp.spillPath
     swap res.tail, rest
     if e.dbg <> nullptr then res.tail += DbgFinish( dbg )

@@ -1,0 +1,35 @@
+'' checkctx.ti -- Check's context, shared by check.tiko and the units split out of it
+'' (checkeach.tiko), with the procedures those units call across the boundary.
+
+#pragma once
+#include once "symbols/check.ti"
+
+namespace Tko.Check
+
+type Ctx
+    as Tko.AstArena ptr         ast
+    as Tko.SymbolTable ptr      syms
+    as Tko.TypeContext ptr      types
+    as Tko.Interner ptr         names
+    as Tko.DiagnosticEngine ptr diags
+    as Tko.SemanticInfo ptr     info
+    as Tko.SourceManager ptr    src     '' a literal's spelling (structpick.tiko LitHasUnicodeEscape)
+    as Stats ptr                st
+    '' How deep the CONST-initialiser chain is. 'const A = B' takes its type from B,
+    '' so a circular pair would recurse until the stack ran out; a compiler must not
+    '' fall over on input fbc merely rejects.
+    as int32                     constDepth
+    '' THE UNTYPED MEMO -- see TypeOf_ (audit F-36).
+    as int32                     typeDepth
+    as uint32                    memoEpoch
+    as containers.Array( of uint32 )     memoEp
+    as containers.Array( of uint32 )     memoVer
+end type
+
+declare function TypeOf_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.TypeId
+declare function UdtMemberSym_( byref c as Ctx, byval t as Tko.TypeId, byref nm as string ) as Tko.SymbolId
+'' checkeach.tiko: FOR EACH's loop-variable inference (repeated to a fixpoint) and its validation.
+declare function InferForEachVarTypes_( byref c as Ctx ) as int32
+declare sub CheckForEach_( byref c as Ctx )
+
+end namespace
