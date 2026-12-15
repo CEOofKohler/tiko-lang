@@ -1066,7 +1066,7 @@ private function ParseProc _
     if isMember then
         p.memberProcNames.Push( cast( uint32, sp.name ) )
     else
-        p.procNames.Push( cast( uint32, sp.name ) )
+        NoteProcName( p, cast( uint32, sp.name ) )         '' and where: parserend.tiko
     end if
     if declareOnly then
         dim as Tko.NodeId dn = MakeStmt( p, Tko.N_PROC, t.loc, sp )
@@ -1085,8 +1085,9 @@ private function ParseProc _
     '' preprocessor, because fbc's 'defined' stops seeing it when the body ends.
     p.procDepth += 1 : dim as boolean outerSL = p.staticLocals : p.staticLocals = ((sp.extra and Tko.PF_STATIC_LOCALS) <> 0) : if p.stream <> nullptr then Tko.PpProcEnter( *cast( Tko.PpStream ptr, p.stream ) )
     if isMember then p.memberDepth += 1
+    dim as string outerBodyNs = p.bodyNs : if qualified then p.bodyNs = BodyNsOf( p, sp.ownerName )
     sp.b = Block( p )
-    if isMember then p.memberDepth -= 1
+    if isMember then p.memberDepth -= 1 : p.bodyNs = outerBodyNs
     p.procDepth -= 1 : p.staticLocals = outerSL : if p.stream <> nullptr then Tko.PpProcLeave( *cast( Tko.PpStream ptr, p.stream ) )
     if inGeneric then
         p.genericDepth -= 1

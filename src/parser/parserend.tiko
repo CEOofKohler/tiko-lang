@@ -472,12 +472,14 @@ const UNDECLARED_RTL_PROCS_ = "|allocate|bin|bload|bsave|callocate|chain|clear|d
     "|pointcoord|reallocate|reset|right|run|screenlist|setdate|settime|space|stop|system" & _
     "|wait|wbin|whex|woct|wspace|"
 
+private declare function SeenProc_( byref p as Tko.ParserState, byval nm as uint32 ) as boolean
+
 function IsLabelHere_( byref p as Tko.ParserState ) as boolean
     if HasTok( p, p.pos + 1 ) = false then return false
     if cast( Tko.TokenKind, p.toks->At( p.pos + 1 ).kind ) <> Tko.TK_EOL then return false
     if (p.toks->At( p.pos + 1 ).flags and Tko.TF_COLON) = 0 then return false
     dim as uint32 nm = cast( uint32, Cur( p ).literal )
-    if KnownProc_( p, false, nm ) then return false
+    if KnownProc_( p, false, nm ) andalso SeenProc_( p, nm ) then return false
     if len( p.preludeProcs ) = 0 then p.preludeProcs = PreludeProcSpellings( )
     dim as string spelled = "|" & p.names->Spelling( cast( Tko.InternId, nm ) ) & "|"
     if instr( p.preludeProcs, spelled ) > 0 then return false
@@ -495,20 +497,102 @@ function IsLabelHere_( byref p as Tko.ParserState ) as boolean
     return true
 end function
 
-'' procNames (member: memberProcNames) holds nm -- through the list's ProcNameIndex, caught
-'' up first. The lists only grow while a parse pushes onto them.
-function KnownProc_( byref p as Tko.ParserState, byval member as boolean, byval nm as uint32 ) as boolean
-    dim as Tko.NodeIdVec ptr names = iif( member, @p.memberProcNames, @p.procNames )
-    dim as Tko.ProcNameIndex ptr ix = iif( member, @p.memberProcIx, @p.procIx )
-    if names->Count < ix->seen then
-        ix->ids.Clear( )
-        ix->seen = 0
+'' names holds nm -- through its ProcNameIndex, caught up first. The lists only grow while a
+'' parse pushes onto them.
+private function InNames_ _
+    ( byref names as Tko.NodeIdVec, byref ix as Tko.ProcNameIndex, byval nm as uint32 ) as boolean
+    if names.Count < ix.seen then
+        ix.ids.Clear( )
+        ix.seen = 0
     end if
-    while ix->seen < names->Count
-        ix->ids.Add( (*names)[ix->seen] )
-        ix->seen += 1
+    while ix.seen < names.Count
+        ix.ids.Add( names[ix.seen] )
+        ix.seen += 1
     wend
-    return ix->ids.Contains( nm )
+    return ix.ids.Contains( nm )
+end function
+
+'' procNames (member: memberProcNames) holds nm.
+function KnownProc_( byref p as Tko.ParserState, byval member as boolean, byval nm as uint32 ) as boolean
+    if member then return InNames_( p.memberProcNames, p.memberProcIx, nm )
+    return InNames_( p.procNames, p.procIx, nm )
+end function
+
+'' A PROCEDURE, NOT A METHOD, declared here: procNames, and where it was declared for
+'' SeenProc_ -- the namespace's folded path, or outside any.
+sub NoteProcName( byref p as Tko.ParserState, byval nm as uint32 )
+    p.procNames.Push( nm )
+    if p.nsDepth > 0 then
+        p.nsProcNames.Push( nm )
+        p.nsProcPaths.Push( p.nsPath )
+    else
+        p.topProcNames.Push( nm )
+    end if
+end sub
+
+'' 'using q', q folded and without leading dots. Is q one of the unit's '#import' aliases? Its
+'' interface's namespace is '__tko_mod_<chain>', and which chain the alias names is the
+'' driver's to say, so an alias reaches every interface's procedures: a call, as before.
+sub NoteUsingVis( byref p as Tko.ParserState, byref q as string )
+    if len( q ) = 0 then return
+    if len( p.usingNs ) = 0 then p.usingNs = "|"
+    if instr( p.usingNs, "|" & q & "|" ) = 0 then p.usingNs &= q & "|"
+    if (p.stream = nullptr) orelse (instr( q, "." ) > 0) then return
+    dim as Tko.PpResult ptr r = cast( Tko.PpStream ptr, p.stream )->outp
+    if r = nullptr then return
+    for i as int32 = 0 to r->imports.Count - 1
+        if Tko.Text.LowerAscii( r->imports[i].alias_ ) = q then p.usingAlias = true
+    next
+end sub
+
+'' 'ns' in 'sub ns.T( )', folded: the namespace that body is read in as well as the cursor's.
+function BodyNsOf( byref p as Tko.ParserState, byval owner as Tko.InternId ) as string
+    if owner = 0 then return ""
+    return Tko.Text.LowerAscii( p.names->Spelling( owner ) )
+end function
+
+'' here is the namespace path, or one inside it.
+private function NsWithin_( byref here as string, byref path as string ) as boolean
+    if here = path then return true
+    return left( here, len( path ) + 1 ) = path & "."
+end function
+
+'' THE NAMESPACE path's procedures are seen by bare name here: from inside it (or a namespace
+'' it encloses), from the body of a procedure qualified with it, and through a 'using'.
+private function NsSeen_( byref p as Tko.ParserState, byref path as string ) as boolean
+    if NsWithin_( p.nsPath, path ) then return true
+    if len( p.bodyNs ) > 0 then
+        if NsWithin_( p.bodyNs, path ) then return true
+        if len( p.nsPath ) > 0 andalso NsWithin_( p.nsPath & "." & p.bodyNs, path ) then return true
+    end if
+    if p.usingAlias andalso (left( path, 10 ) = "__tko_mod_") then return true
+    if len( p.usingNs ) = 0 then return false
+    '' 'using b' names 'a.b' from inside namespace a: any path ending in the one written.
+    dim as int32 i = 2
+    while i < len( p.usingNs )
+        dim as int32 j = instr( i, p.usingNs, "|" )
+        dim as string u = mid( p.usingNs, i, j - i )
+        if (path = u) orelse (right( path, len( u ) + 1 ) = "." & u) then return true
+        i = j + 1
+    wend
+    return false
+end function
+
+'' A PROCEDURE named nm, already known (KnownProc_), is one fbc would SEE at the cursor: so
+'' 'nm :' is a call to it. fbc asks its symbol table (parser-label.bas, cLabel): a procedure
+'' in a namespace the cursor is not in, and that no 'using' reaches, leaves 'nm :' a label --
+'' measured with fbc 1.10.1: 'sub Fail' in 'namespace ns', 'fail :' in a procedure outside
+'' it, is a label, and with 'using ns' a call. An '#import''s interface is such a namespace,
+'' and its names are written 'outcome.Fail', so 'fail :' in the importer is a label.
+'' A name only procNames holds -- a re-parse's copy of the list -- is seen, as it always was.
+private function SeenProc_( byref p as Tko.ParserState, byval nm as uint32 ) as boolean
+    if InNames_( p.nsProcNames, p.nsProcIx, nm ) = false then return true
+    if InNames_( p.topProcNames, p.topProcIx, nm ) then return true
+    for k as int32 = 0 to p.nsProcNames.Count - 1
+        if p.nsProcNames[k] <> nm then continue for
+        if NsSeen_( p, p.nsProcPaths[k] ) then return true
+    next
+    return false
 end function
 
 '' True when the '(' under the cursor closes on a ')' followed by '.' or '->'  (fbc #355): 'redim a( i ).v( n )'. Here for decl.tiko's unit cap.
