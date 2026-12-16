@@ -195,8 +195,6 @@ const TKO_BIO_CTRL_PENDING = 10
 type TkoEng
     as any ptr ctx, ssl
     as any ptr rbio, wbio                 '' owned by ssl once SSL_set_bio ran
-    as ubyte ptr buf                      '' transport transfer buffer
-    as long cap
 end type
 
 private sub hFreeEng( byval e as TkoEng ptr )
@@ -208,7 +206,6 @@ private sub hFreeEng( byval e as TkoEng ptr )
         if( e->wbio <> nullptr ) then tko_BIO_free( e->wbio )
     end if
     if( e->ctx <> nullptr ) then tko_SSL_CTX_free( e->ctx )
-    if( e->buf <> nullptr ) then deallocate( e->buf )
     delete e
 end sub
 
@@ -223,25 +220,28 @@ private function hErrText( byref code as long ) as ustring
     return z
 end function
 
-'' Sends everything the SSL object queued in its write BIO.
-private function hFlush( byref s as TlsStream, byval e as TkoEng ptr, byref err_ as fs.FsError ) as boolean
+'' Moves everything the SSL object queued in its write BIO into c.hOut.
+private sub hFlush( byref c as TlsCore, byval e as TkoEng ptr )
     do
-        dim as long n = tko_BIO_read( e->wbio, e->buf, e->cap )
-        if( n <= 0 ) then return TRUE
-        if( TlsSendAll( s, e->buf, n, err_ ) = FALSE ) then return FALSE
+        dim as integer pend = tko_BIO_ctrl( e->wbio, TKO_BIO_CTRL_PENDING, 0, nullptr )
+        if( pend <= 0 ) then exit sub
+        dim as ubyte tmp( 0 to 16383 )
+        dim as long n = tko_BIO_read( e->wbio, @tmp( 0 ), iif( pend > 16384, 16384, clng( pend ) ) )
+        if( n <= 0 ) then exit sub
+        TlsOutAppend( c, @tmp( 0 ), n )
     loop
-end function
+end sub
 
-'' Reads once from the transport into the read BIO: >0, 0 at the end, -1 with err.
-private function hFill( byref s as TlsStream, byval e as TkoEng ptr, byref err_ as fs.FsError ) as longint
-    dim as fs.FsResultI64 r = s.hT->Read( e->buf, e->cap )
-    if( r.IsOk( ) = FALSE ) then
-        err_ = r.Failure( )
-        return -1
-    end if
-    if( r.Value( ) > 0 ) then tko_BIO_write( e->rbio, e->buf, r.Value( ) )
-    return r.Value( )
-end function
+sub TlsEngFeed( byref c as TlsCore, byval p as const ubyte ptr, byval n as longint )
+    dim as TkoEng ptr e = c.hEng
+    while( n > 0 )
+        dim as long k = iif( n > &h40000000, &h40000000, clng( n ) )
+        dim as long w = tko_BIO_write( e->rbio, cptr( any ptr, p ), k )
+        if( w <= 0 ) then exit sub
+        p += w
+        n -= w
+    wend
+end sub
 
 '' Each PEM block of `pem` read with `reader` (PEM_read_bio_X509 / _PrivateKey).
 private function hPemObjects( byref pem as const string, byval reader as TkoFnPPPP2P, byref objs as Array( of any ptr ) ) as boolean
@@ -269,19 +269,19 @@ private function hMapVerify( byval v as integer ) as TlsErrorCode
     return TLS_CERT_INVALID
 end function
 
-private function hContext( byref s as TlsStream, byval e as TkoEng ptr, byref cfg as const TlsConfig, _
+private function hContext( byref c as TlsCore, byval e as TkoEng ptr, byref cfg as const TlsConfig, _
                            byref op as const ustring ) as TlsResultBool
     dim as long code
-    e->ctx = tko_SSL_CTX_new( iif( s.hServer, tko_TLS_server_method( ), tko_TLS_client_method( ) ) )
+    e->ctx = tko_SSL_CTX_new( iif( c.hServer, tko_TLS_server_method( ), tko_TLS_client_method( ) ) )
     if( e->ctx = nullptr ) then
         dim as ustring t = hErrText( code )
-        return TlsFail( TLS_UNAVAILABLE, code, op, s.hName, t )
+        return TlsFail( TLS_UNAVAILABLE, code, op, c.hName, t )
     end if
     '' SSL_CTX_set_min_proto_version; TLS1_2_VERSION / TLS1_3_VERSION
     tko_SSL_CTX_ctrl( e->ctx, 123, iif( cfg.MinVersion = TLS_VERSION_1_3, &h304, &h303 ), nullptr )
     '' SSL_OP_IGNORE_UNEXPECTED_EOF: a peer closing without close_notify reads as the end
     tko_SSL_CTX_set_options( e->ctx, 1ull shl 7 )
-    if( s.hServer ) then
+    if( c.hServer ) then
         dim as Array( of any ptr ) certs, keys
         if( hPemObjects( cfg.hCertPem, tko_PEM_read_bio_X509, certs ) = FALSE ) then
             return TlsFail( TLS_BAD_PEM, 0, op, "certificate" )
@@ -325,13 +325,10 @@ private function hContext( byref s as TlsStream, byval e as TkoEng ptr, byref cf
     return TlsOk( )
 end function
 
-function TlsEngOpen( byref s as TlsStream, byref cfg as const TlsConfig, byref op as const ustring ) as TlsResultBool
-    if( hLoad( ) = FALSE ) then return TlsFail( TLS_UNAVAILABLE, 0, op, s.hName, TKO_LIBSSL_NAME & " not found" )
+function TlsEngOpen( byref c as TlsCore, byref op as const ustring ) as TlsResultBool
+    if( hLoad( ) = FALSE ) then return TlsFail( TLS_UNAVAILABLE, 0, op, c.hName, TKO_LIBSSL_NAME & " not found" )
     dim as TkoEng ptr e = new TkoEng
-    e->cap = 16384 + 512
-    e->buf = allocate( e->cap )
-    dim as long code
-    dim as TlsResultBool r = hContext( s, e, cfg, op )
+    dim as TlsResultBool r = hContext( c, e, c.hCfg, op )
     if( r.IsOk( ) = FALSE ) then
         hFreeEng( e )
         return r
@@ -341,14 +338,14 @@ function TlsEngOpen( byref s as TlsStream, byref cfg as const TlsConfig, byref o
     e->wbio = tko_BIO_new( tko_BIO_s_mem( ) )
     if( ( e->ssl = nullptr ) orelse ( e->rbio = nullptr ) orelse ( e->wbio = nullptr ) ) then
         hFreeEng( e )
-        return TlsFail( TLS_UNKNOWN, 0, op, s.hName )
+        return TlsFail( TLS_UNKNOWN, 0, op, c.hName )
     end if
     tko_SSL_set_bio( e->ssl, e->rbio, e->wbio )
-    if( s.hServer ) then
+    if( c.hServer ) then
         tko_SSL_set_accept_state( e->ssl )
     else
         tko_SSL_set_connect_state( e->ssl )
-        dim as string host = s.hName
+        dim as string host = c.hName
         if( ( len( host ) >= 2 ) andalso ( left( host, 1 ) = "[" ) ) then host = mid( host, 2, len( host ) - 2 )
         '' A SILENT 0 FROM EITHER SETTER WOULD TURN THE NAME CHECK OFF, and the chain alone would
         '' then accept any certificate a trusted CA issued.  OpenSSL cannot parse an IPv6 zone
@@ -358,106 +355,107 @@ function TlsEngOpen( byref s as TlsStream, byref cfg as const TlsConfig, byref o
         if( TlsIsIpLiteral( host ) ) then
             dim as long zp = instr( host, "%" )
             if( zp > 0 ) then host = left( host, zp - 1 )
-            if( cfg.InsecureSkipVerify = FALSE ) then setOk = tko_X509_VERIFY_PARAM_set1_ip_asc( tko_SSL_get0_param( e->ssl ), strptr( host ) )
+            if( c.hCfg.InsecureSkipVerify = FALSE ) then setOk = tko_X509_VERIFY_PARAM_set1_ip_asc( tko_SSL_get0_param( e->ssl ), strptr( host ) )
         else
             tko_SSL_ctrl( e->ssl, 55, 0, strptr( host ) )             '' SSL_set_tlsext_host_name: SNI
-            if( cfg.InsecureSkipVerify = FALSE ) then setOk = tko_SSL_set1_host( e->ssl, strptr( host ) )
+            if( c.hCfg.InsecureSkipVerify = FALSE ) then setOk = tko_SSL_set1_host( e->ssl, strptr( host ) )
         end if
         if( setOk <> 1 ) then
             hFreeEng( e )
-            return TlsFail( TLS_CERT_NAME_MISMATCH, 0, op, s.hName, "the name cannot be checked" )
+            return TlsFail( TLS_CERT_NAME_MISMATCH, 0, op, c.hName, "the name cannot be checked" )
         end if
     end if
-
-    dim as fs.FsError ferr
-    do
-        tko_ERR_clear_error( )
-        dim as long rc = tko_SSL_do_handshake( e->ssl )
-        if( hFlush( s, e, ferr ) = FALSE ) then
-            hFreeEng( e )
-            return TlsTransportFail( ferr, op, s.hName )
-        end if
-        if( rc = 1 ) then exit do
-        dim as long er = tko_SSL_get_error( e->ssl, rc )
-        if( er = TKO_SSL_ERROR_WANT_READ ) then
-            dim as longint got = hFill( s, e, ferr )
-            if( got < 0 ) then
-                hFreeEng( e )
-                return TlsTransportFail( ferr, op, s.hName )
-            end if
-            if( got = 0 ) then
-                hFreeEng( e )
-                return TlsFail( TLS_TRANSPORT, 0, op, s.hName, "connection closed during the handshake" )
-            end if
-        elseif( er <> TKO_SSL_ERROR_WANT_WRITE ) then
-            dim as integer v = iif( s.hServer, 0, tko_SSL_get_verify_result( e->ssl ) )
-            dim as ustring t = hErrText( code )
-            hFreeEng( e )
-            if( v <> 0 ) then return TlsFail( hMapVerify( v ), v, op, s.hName )
-            return TlsFail( TLS_HANDSHAKE_FAILED, code, op, s.hName, t )
-        end if
-    loop
-    dim as const zstring ptr pv = tko_SSL_get_version( e->ssl )
-    if( pv <> nullptr ) then s.hProto = *pv
-    s.hEng = e
+    c.hEng = e
     return TlsOk( )
 end function
 
-function TlsEngRead( byref s as TlsStream, byval buf as ubyte ptr, byval n as longint ) as fs.FsResultI64
-    dim as TkoEng ptr e = s.hEng
-    dim as fs.FsError ferr
+function TlsEngHandshake( byref c as TlsCore ) as TlsStep
+    dim as TkoEng ptr e = c.hEng
+    dim as long code
+    do
+        tko_ERR_clear_error( )
+        dim as long rc = tko_SSL_do_handshake( e->ssl )
+        hFlush( c, e )
+        if( rc = 1 ) then exit do
+        dim as long er = tko_SSL_get_error( e->ssl, rc )
+        if( er = TKO_SSL_ERROR_WANT_READ ) then
+            if( c.hInEof = FALSE ) then return TLS_STEP_WANT_READ
+            c.hErr = TlsError( TLS_TRANSPORT, 0, c.hOp, c.hName, "connection closed during the handshake" )
+            return TLS_STEP_FAILED
+        elseif( er <> TKO_SSL_ERROR_WANT_WRITE ) then
+            dim as integer v = iif( c.hServer, 0, tko_SSL_get_verify_result( e->ssl ) )
+            dim as ustring t = hErrText( code )
+            if( v <> 0 ) then
+                c.hErr = TlsError( hMapVerify( v ), v, c.hOp, c.hName )
+            else
+                c.hErr = TlsError( TLS_HANDSHAKE_FAILED, code, c.hOp, c.hName, t )
+            end if
+            return TLS_STEP_FAILED
+        end if
+    loop
+    dim as const zstring ptr pv = tko_SSL_get_version( e->ssl )
+    if( pv <> nullptr ) then c.hProto = *pv
+    return TLS_STEP_DONE
+end function
+
+function TlsEngDecrypt( byref c as TlsCore, byval buf as ubyte ptr, byval n as longint, byref got as longint ) as TlsStep
+    dim as TkoEng ptr e = c.hEng
     if( n > &h40000000 ) then n = &h40000000
     do
-        if( s.hEof ) then return Ok( of longint, fs.FsError )( 0 )
+        if( c.hEof ) then
+            got = 0
+            return TLS_STEP_DONE
+        end if
         tko_ERR_clear_error( )
         dim as long rc = tko_SSL_read( e->ssl, buf, n )
-        if( rc > 0 ) then return Ok( of longint, fs.FsError )( clngint( rc ) )
+        if( rc > 0 ) then
+            got = rc
+            return TLS_STEP_DONE
+        end if
         dim as long er = tko_SSL_get_error( e->ssl, rc )
         '' a post-handshake message may want an answer (a key update)
-        if( hFlush( s, e, ferr ) = FALSE ) then return Fail( of longint, fs.FsError )( ferr )
+        hFlush( c, e )
         select case er
         case TKO_SSL_ERROR_WANT_READ
-            dim as longint got = hFill( s, e, ferr )
-            if( got < 0 ) then return Fail( of longint, fs.FsError )( ferr )
-            if( got = 0 ) then s.hEof = TRUE                 '' closed without close_notify: the end too
+            if( c.hInEof = FALSE ) then return TLS_STEP_WANT_READ
+            c.hEof = TRUE                                     '' closed without close_notify: the end too
         case TKO_SSL_ERROR_ZERO_RETURN
-            s.hEof = TRUE                                     '' close_notify
+            c.hEof = TRUE                                     '' close_notify
         case TKO_SSL_ERROR_WANT_WRITE
         case else
             dim as long code
             hErrText( code )
-            return Fail( of longint, fs.FsError )( fs.FsError( fs.FS_INVALID_DATA, code, "Read", "" ) )
+            c.hIoErr = fs.FsError( fs.FS_INVALID_DATA, code, "Read", "" )
+            return TLS_STEP_FAILED
         end select
     loop
 end function
 
-function TlsEngWrite( byref s as TlsStream, byval buf as const ubyte ptr, byval n as longint ) as fs.FsResultI64
-    dim as TkoEng ptr e = s.hEng
-    dim as fs.FsError ferr
+function TlsEngEncrypt( byref c as TlsCore, byval buf as const ubyte ptr, byval n as longint ) as longint
+    dim as TkoEng ptr e = c.hEng
     if( n > &h40000000 ) then n = &h40000000
     tko_ERR_clear_error( )
     dim as long rc = tko_SSL_write( e->ssl, cptr( any ptr, buf ), n )
     if( rc <= 0 ) then
         dim as long code
         hErrText( code )
-        return Fail( of longint, fs.FsError )( fs.FsError( fs.FS_UNKNOWN, code, "Write", "" ) )
+        c.hIoErr = fs.FsError( fs.FS_UNKNOWN, code, "Write", "" )
+        return -1
     end if
-    if( hFlush( s, e, ferr ) = FALSE ) then return Fail( of longint, fs.FsError )( ferr )
-    return Ok( of longint, fs.FsError )( clngint( rc ) )
+    hFlush( c, e )
+    return rc
 end function
 
-sub TlsEngClose( byref s as TlsStream )
-    dim as TkoEng ptr e = s.hEng
-    if( e = nullptr ) then exit sub
+sub TlsEngClose( byref c as TlsCore )
+    dim as TkoEng ptr e = c.hEng
     tko_SSL_shutdown( e->ssl )
-    dim as fs.FsError ferr
-    hFlush( s, e, ferr )
+    hFlush( c, e )
     tko_ERR_clear_error( )
 end sub
 
-sub TlsEngFree( byref s as TlsStream )
-    hFreeEng( s.hEng )
-    s.hEng = nullptr
+sub TlsEngFree( byref c as TlsCore )
+    hFreeEng( c.hEng )
+    c.hEng = nullptr
 end sub
 
 #endif

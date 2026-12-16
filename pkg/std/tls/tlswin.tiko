@@ -205,6 +205,8 @@ type TktEng
     as any ptr cert                    '' Accept: the leaf's CERT_CONTEXT
     as any ptr store                   '' Accept: the chain's memory store
     as string peer                     '' Connect, verified: the server leaf's DER, held for a renegotiation
+    as boolean needMore                '' the next SSPI call needs more records first (TlsEngFeed clears it)
+    as boolean reneg                   '' Decrypt: a post-handshake exchange is under way
 end type
 
 private function hW( byref s as const ustring ) as ustring
@@ -221,17 +223,14 @@ private sub hGrowRecv( byval e as TktEng ptr, byval need as long )
     e->rcap = c
 end sub
 
-'' Reads more records into rbuf: >0 bytes, 0 at the end of the transport, -1 with err.
-private function hRecvMore( byref s as TlsStream, byval e as TktEng ptr, byref err_ as fs.FsError ) as longint
-    if( e->rlen >= e->rcap ) then hGrowRecv( e, e->rlen + 1 )
-    dim as fs.FsResultI64 r = s.hT->Read( e->rbuf + e->rlen, e->rcap - e->rlen )
-    if( r.IsOk( ) = FALSE ) then
-        err_ = r.Failure( )
-        return -1
-    end if
-    e->rlen += r.Value( )
-    return r.Value( )
-end function
+sub TlsEngFeed( byref c as TlsCore, byval p as const ubyte ptr, byval n as longint )
+    dim as TktEng ptr e = c.hEng
+    if( n <= 0 ) then exit sub
+    hGrowRecv( e, e->rlen + n )
+    TlsMemcpy( e->rbuf + e->rlen, p, n )
+    e->rlen += n
+    e->needMore = FALSE
+end sub
 
 '' Keeps the SECBUFFER_EXTRA tail of rbuf (the bytes SSPI did not consume).
 private sub hKeepExtra( byval e as TktEng ptr, byref b as TktSecBuffer )
@@ -347,12 +346,12 @@ end function
 
 '' The client's check of the server: the system roots first; if the chain does not
 '' end at one of them and the config adds roots, again with those as the only roots.
-private function hVerify( byref s as TlsStream, byval e as TktEng ptr, byref cfg as const TlsConfig, _
+private function hVerify( byref c as TlsCore, byval e as TktEng ptr, byref cfg as const TlsConfig, _
                           byref op as const ustring ) as TlsResultBool
     dim as TktCertContext ptr leaf = nullptr
     dim as long st = tkt_QueryContextAttributesW( @e->ctx, &h53, @leaf )     '' SECPKG_ATTR_REMOTE_CERT_CONTEXT
-    if( ( st <> 0 ) orelse ( leaf = nullptr ) ) then return TlsFail( TLS_CERT_INVALID, st, op, s.hName )
-    dim as ulong rc = hPolicy( nullptr, leaf, leaf->hCertStore, s.hName )
+    if( ( st <> 0 ) orelse ( leaf = nullptr ) ) then return TlsFail( TLS_CERT_INVALID, st, op, c.hName )
+    dim as ulong rc = hPolicy( nullptr, leaf, leaf->hCertStore, c.hName )
     if( ( hMapPolicy( rc ) = TLS_CERT_UNTRUSTED ) andalso ( rc <> 0 ) andalso ( cfg.hRoots.Count( ) > 0 ) ) then
         dim as Array( of string ) pems_ = cfg.hRoots   '' a copy: cfg is const, the parameter byref
         dim as any ptr roots = hStoreFromPem( pems_ )
@@ -365,7 +364,7 @@ private function hVerify( byref s as TlsStream, byval e as TktEng ptr, byref cfg
             ec.hExclusiveRoot = roots
             dim as any ptr eng = nullptr
             if( tkt_CertCreateCertificateChainEngine( @ec, @eng ) <> 0 ) then
-                rc = hPolicy( eng, leaf, leaf->hCertStore, s.hName )
+                rc = hPolicy( eng, leaf, leaf->hCertStore, c.hName )
                 tkt_CertFreeCertificateChainEngine( eng )
             end if
             tkt_CertCloseStore( roots, 0 )
@@ -376,7 +375,7 @@ private function hVerify( byref s as TlsStream, byval e as TktEng ptr, byref cfg
         TlsMemcpy( strptr( e->peer ), leaf->pbCertEncoded, leaf->cbCertEncoded )
     end if
     tkt_CertFreeCertificateContext( leaf )
-    if( rc <> 0 ) then return TlsFail( hMapPolicy( rc ), rc, op, s.hName )
+    if( rc <> 0 ) then return TlsFail( hMapPolicy( rc ), rc, op, c.hName )
     return TlsOk( )
 end function
 
@@ -442,14 +441,13 @@ end function
 
 '' -------------------------------------------------------------- handshake
 
-private function hSendToken( byref s as TlsStream, byref b as TktSecBuffer, byref err_ as fs.FsError ) as boolean
-    dim as boolean ok_ = TRUE
-    if( ( b.pv <> nullptr ) andalso ( b.cb > 0 ) ) then ok_ = TlsSendAll( s, b.pv, b.cb, err_ )
+'' Queues an SSPI output token for the peer and frees it.
+private sub hTakeToken( byref c as TlsCore, byref b as TktSecBuffer )
+    if( ( b.pv <> nullptr ) andalso ( b.cb > 0 ) ) then TlsOutAppend( c, b.pv, b.cb )
     if( b.pv <> nullptr ) then tkt_FreeContextBuffer( b.pv )
     b.pv = nullptr
     b.cb = 0
-    return ok_
-end function
+end sub
 
 private function hHsFail( byval st as long, byref op as const ustring, byref subj as const ustring ) as TlsResultBool
     select case cast( ulong, st )
@@ -462,30 +460,31 @@ private function hHsFail( byval st as long, byref op as const ustring, byref sub
     return TlsFail( TLS_HANDSHAKE_FAILED, st, op, subj )
 end function
 
-'' Runs ISC/ASC until the context is complete, starting with what is already in
-'' rbuf.  `fresh` is TRUE for the first client call, which has no input.
-private function hHandshake( byref s as TlsStream, byval e as TktEng ptr, byval fresh as boolean, _
-                             byval readFirst as boolean, byref op as const ustring ) as TlsResultBool
-    dim as ustring target = hW( s.hName )
-    dim as fs.FsError ferr
+'' Runs ISC/ASC until the context is complete, from what is in rbuf: DONE, WANT_READ when
+'' SSPI needs more records (e->needMore), or FAILED with c.hErr.  A client's first call has
+'' no input.  Decrypt runs it too, for TLS 1.3's post-handshake messages.
+private function hHsStep( byref c as TlsCore, byval e as TktEng ptr, byref op as const ustring ) as TlsStep
+    dim as ustring target = hW( c.hName )
     dim as ulong attr = 0
-    dim as boolean needRead = readFirst andalso ( e->rlen = 0 )
-    if( fresh ) then
+    if( ( c.hServer = FALSE ) andalso ( e->haveCtx = FALSE ) ) then
         dim as TktSecBuffer ob( 0 to 0 )
         ob( 0 ).type_ = TKT_SECBUFFER_TOKEN
         dim as TktSecBufferDesc od = ( 0, 1, @ob( 0 ) )
         dim as long st = tkt_InitializeSecurityContextW( @e->cred, nullptr, cptr( const ushort ptr, strptr( target ) ), _
             TKT_ISC_REQ, 0, 0, nullptr, 0, @e->ctx, @od, @attr, nullptr )
-        if( st <> TKT_SEC_I_CONTINUE_NEEDED ) then return hHsFail( st, op, s.hName )
+        if( st <> TKT_SEC_I_CONTINUE_NEEDED ) then
+            c.hErr = hHsFail( st, op, c.hName ).Failure( )
+            return TLS_STEP_FAILED
+        end if
         e->haveCtx = TRUE
-        if( hSendToken( s, ob( 0 ), ferr ) = FALSE ) then return TlsTransportFail( ferr, op, s.hName )
-        needRead = TRUE
+        hTakeToken( c, ob( 0 ) )
+        e->needMore = TRUE
     end if
     do
-        if( needRead ) then
-            dim as longint got = hRecvMore( s, e, ferr )
-            if( got < 0 ) then return TlsTransportFail( ferr, op, s.hName )
-            if( got = 0 ) then return TlsFail( TLS_TRANSPORT, 0, op, s.hName, "connection closed during the handshake" )
+        if( e->needMore ) then
+            if( c.hInEof = FALSE ) then return TLS_STEP_WANT_READ
+            c.hErr = TlsError( TLS_TRANSPORT, 0, op, c.hName, "connection closed during the handshake" )
+            return TLS_STEP_FAILED
         end if
         dim as TktSecBuffer ib( 0 to 1 )
         ib( 0 ).type_ = TKT_SECBUFFER_TOKEN
@@ -498,7 +497,7 @@ private function hHandshake( byref s as TlsStream, byval e as TktEng ptr, byval 
         ob( 1 ).type_ = TKT_SECBUFFER_ALERT
         dim as TktSecBufferDesc od = ( 0, 2, @ob( 0 ) )
         dim as long st
-        if( s.hServer ) then
+        if( c.hServer ) then
             dim as TktSecHandle ptr pctx = nullptr
             if( e->haveCtx ) then pctx = @e->ctx
             st = tkt_AcceptSecurityContext( @e->cred, pctx, @id_, TKT_ASC_REQ, 0, _
@@ -511,29 +510,26 @@ private function hHandshake( byref s as TlsStream, byval e as TktEng ptr, byval 
         if( ob( 1 ).pv <> nullptr ) then tkt_FreeContextBuffer( ob( 1 ).pv )
         if( st = TKT_SEC_E_INCOMPLETE_MESSAGE ) then
             if( ob( 0 ).pv <> nullptr ) then tkt_FreeContextBuffer( ob( 0 ).pv )
-            needRead = TRUE
+            e->needMore = TRUE
             continue do
         end if
         '' a failing call may still carry an alert for the peer
-        if( hSendToken( s, ob( 0 ), ferr ) = FALSE ) then
-            if( ( st = TKT_SEC_E_OK ) orelse ( st = TKT_SEC_I_CONTINUE_NEEDED ) ) then
-                return TlsTransportFail( ferr, op, s.hName )
-            end if
-        end if
+        hTakeToken( c, ob( 0 ) )
         select case st
         case TKT_SEC_E_OK
             hKeepExtra( e, ib( 1 ) )
-            return TlsOk( )
+            return TLS_STEP_DONE
         case TKT_SEC_I_CONTINUE_NEEDED, TKT_SEC_I_INCOMPLETE_CREDENTIALS
             hKeepExtra( e, ib( 1 ) )
-            needRead = ( e->rlen = 0 )
+            e->needMore = ( e->rlen = 0 )
         case else
-            return hHsFail( st, op, s.hName )
+            c.hErr = hHsFail( st, op, c.hName ).Failure( )
+            return TLS_STEP_FAILED
         end select
     loop
 end function
 
-private function hCredential( byref s as TlsStream, byval e as TktEng ptr, byref cfg as const TlsConfig, _
+private function hCredential( byref c as TlsCore, byval e as TktEng ptr, byref cfg as const TlsConfig, _
                               byref op as const ustring ) as TlsResultBool
     dim as TktTlsParameters tp
     '' SP_PROT_*: everything below the minimum, both directions
@@ -543,7 +539,7 @@ private function hCredential( byref s as TlsStream, byval e as TktEng ptr, byref
     sc.cTlsParameters = 1
     sc.pTlsParameters = @tp
     dim as any ptr certs( 0 to 0 )
-    if( s.hServer ) then
+    if( c.hServer ) then
         dim as TlsResultBool r = hIdentity( e, cfg, op )
         if( r.IsOk( ) = FALSE ) then return r
         certs( 0 ) = e->cert
@@ -555,42 +551,57 @@ private function hCredential( byref s as TlsStream, byval e as TktEng ptr, byref
     end if
     dim as ustring pkg = hW( "Microsoft Unified Security Protocol Provider" )
     dim as long st = tkt_AcquireCredentialsHandleW( nullptr, cptr( const ushort ptr, strptr( pkg ) ), _
-        iif( s.hServer, 1ul, 2ul ), nullptr, @sc, nullptr, nullptr, @e->cred, nullptr )
+        iif( c.hServer, 1ul, 2ul ), nullptr, @sc, nullptr, nullptr, @e->cred, nullptr )
     if( st <> 0 ) then
-        if( s.hServer ) then return TlsFail( TLS_BAD_KEY, st, op, "", "AcquireCredentialsHandle" )
-        return TlsFail( TLS_UNAVAILABLE, st, op, s.hName )
+        if( c.hServer ) then return TlsFail( TLS_BAD_KEY, st, op, "", "AcquireCredentialsHandle" )
+        return TlsFail( TLS_UNAVAILABLE, st, op, c.hName )
     end if
     e->haveCred = TRUE
     return TlsOk( )
 end function
 
-function TlsEngOpen( byref s as TlsStream, byref cfg as const TlsConfig, byref op as const ustring ) as TlsResultBool
+function TlsEngOpen( byref c as TlsCore, byref op as const ustring ) as TlsResultBool
     dim as TktEng ptr e = new TktEng
-    dim as TlsResultBool r = hCredential( s, e, cfg, op )
-    if( r.IsOk( ) ) then r = hHandshake( s, e, ( s.hServer = FALSE ), TRUE, op )
-    if( r.IsOk( ) andalso ( s.hServer = FALSE ) andalso ( cfg.InsecureSkipVerify = FALSE ) ) then r = hVerify( s, e, cfg, op )
-    if( r.IsOk( ) ) then
-        dim as long st = tkt_QueryContextAttributesW( @e->ctx, 4, @e->sizes )     '' SECPKG_ATTR_STREAM_SIZES
-        if( st <> 0 ) then r = TlsFail( TLS_UNKNOWN, st, op, s.hName )
-    end if
+    dim as TlsResultBool r = hCredential( c, e, c.hCfg, op )
     if( r.IsOk( ) = FALSE ) then
         hFreeEng( e )
         return r
     end if
+    e->needMore = c.hServer                             '' a server waits for the ClientHello
+    c.hEng = e
+    return TlsOk( )
+end function
+
+function TlsEngHandshake( byref c as TlsCore ) as TlsStep
+    dim as TktEng ptr e = c.hEng
+    dim as TlsStep r = hHsStep( c, e, c.hOp )
+    if( r <> TLS_STEP_DONE ) then return r
+    if( ( c.hServer = FALSE ) andalso ( c.hCfg.InsecureSkipVerify = FALSE ) ) then
+        dim as TlsResultBool v = hVerify( c, e, c.hCfg, c.hOp )
+        if( v.IsOk( ) = FALSE ) then
+            c.hErr = v.Failure( )
+            return TLS_STEP_FAILED
+        end if
+    end if
+    dim as long st = tkt_QueryContextAttributesW( @e->ctx, 4, @e->sizes )     '' SECPKG_ATTR_STREAM_SIZES
+    if( st <> 0 ) then
+        c.hErr = TlsError( TLS_UNKNOWN, st, c.hOp, c.hName )
+        return TLS_STEP_FAILED
+    end if
     dim as TktConnInfo ci
     if( tkt_QueryContextAttributesW( @e->ctx, &h5A, @ci ) = 0 ) then             '' SECPKG_ATTR_CONNECTION_INFO
         if( ( ci.dwProtocol and &h3000 ) <> 0 ) then
-            s.hProto = "TLSv1.3"
+            c.hProto = "TLSv1.3"
         elseif( ( ci.dwProtocol and &hC00 ) <> 0 ) then
-            s.hProto = "TLSv1.2"
+            c.hProto = "TLSv1.2"
         else
-            s.hProto = "TLS"
+            c.hProto = "TLS"
         end if
     end if
     e->wcap = e->sizes.cbHeader + e->sizes.cbMaximumMessage + e->sizes.cbTrailer
     e->wbuf = allocate( e->wcap )
-    s.hEng = e
-    return TlsOk( )
+    e->needMore = FALSE
+    return TLS_STEP_DONE
 end function
 
 '' -------------------------------------------------------------- records
@@ -609,70 +620,85 @@ private sub hKeepPlain( byval e as TktEng ptr, byval p as const ubyte ptr, byval
     e->plen += n
 end sub
 
-function TlsEngRead( byref s as TlsStream, byval buf as ubyte ptr, byval n as longint ) as fs.FsResultI64
-    dim as TktEng ptr e = s.hEng
-    dim as fs.FsError ferr
+function TlsEngDecrypt( byref c as TlsCore, byval buf as ubyte ptr, byval n as longint, byref got as longint ) as TlsStep
+    dim as TktEng ptr e = c.hEng
     do
         if( e->plen > e->ppos ) then
             dim as longint k = e->plen - e->ppos
             if( k > n ) then k = n
             TlsMemcpy( buf, e->pbuf + e->ppos, k )
             e->ppos += k
-            return Ok( of longint, fs.FsError )( k )
+            got = k
+            return TLS_STEP_DONE
         end if
-        if( s.hEof ) then return Ok( of longint, fs.FsError )( 0 )
-        dim as boolean needRead = ( e->rlen = 0 )
-        if( needRead = FALSE ) then
-            dim as TktSecBuffer b( 0 to 3 )
-            b( 0 ).type_ = TKT_SECBUFFER_DATA
-            b( 0 ).cb = e->rlen
-            b( 0 ).pv = e->rbuf
-            dim as TktSecBufferDesc d = ( 0, 4, @b( 0 ) )
-            dim as long st = tkt_DecryptMessage( @e->ctx, @d, 0, nullptr )
-            select case st
-            case TKT_SEC_E_OK, TKT_SEC_I_RENEGOTIATE, TKT_SEC_I_CONTEXT_EXPIRED
-                dim as TktSecBuffer ptr extra = nullptr
-                for i as long = 1 to 3
-                    if( b( i ).type_ = TKT_SECBUFFER_DATA ) then hKeepPlain( e, b( i ).pv, b( i ).cb )
-                    if( b( i ).type_ = TKT_SECBUFFER_EXTRA ) then extra = @b( i )
-                next
-                if( extra <> nullptr ) then
-                    hKeepExtra( e, *extra )
-                else
-                    e->rlen = 0
+        if( c.hEof ) then
+            got = 0
+            return TLS_STEP_DONE
+        end if
+        if( e->reneg ) then
+            '' TLS 1.3 post-handshake messages (a session ticket, a key update): SSPI wants
+            '' them fed back through the handshake call
+            dim as TlsStep h = hHsStep( c, e, "Read" )
+            if( h = TLS_STEP_WANT_READ ) then return h
+            e->reneg = FALSE
+            if( h = TLS_STEP_FAILED ) then
+                c.hIoErr = fs.FsError( fs.FS_INVALID_DATA, 0, "Read", "" )
+                return TLS_STEP_FAILED
+            end if
+            '' UNDER TLS 1.2 THIS IS A REAL RENEGOTIATION, and with manual validation SChannel
+            '' checks nothing: the server may present another certificate.  It must be the
+            '' very one verified at the handshake.  (TLS 1.3 cannot change it.)
+            if( ( len( e->peer ) > 0 ) andalso ( c.hProto <> "TLSv1.3" ) ) then
+                if( hSamePeer( e ) = FALSE ) then
+                    c.hIoErr = fs.FsError( fs.FS_INVALID_DATA, 0, "Read", c.hName )
+                    return TLS_STEP_FAILED
                 end if
-                if( st = TKT_SEC_I_CONTEXT_EXPIRED ) then
-                    s.hEof = TRUE                       '' close_notify
-                elseif( st = TKT_SEC_I_RENEGOTIATE ) then
-                    '' TLS 1.3 post-handshake messages (a session ticket, a key
-                    '' update): SSPI wants them fed back through the handshake call
-                    dim as TlsResultBool h = hHandshake( s, e, FALSE, FALSE, "Read" )
-                    if( h.IsOk( ) = FALSE ) then return fs.FsFail( of longint )( fs.FS_INVALID_DATA, "Read", "" )
-                    '' UNDER TLS 1.2 THIS IS A REAL RENEGOTIATION, and with manual validation SChannel
-                    '' checks nothing: the server may present another certificate.  It must be the
-                    '' very one verified at the handshake.  (TLS 1.3 cannot change it.)
-                    if( ( len( e->peer ) > 0 ) andalso ( s.hProto <> "TLSv1.3" ) ) then
-                        if( hSamePeer( e ) = FALSE ) then
-                            return Fail( of longint, fs.FsError )( fs.FsError( fs.FS_INVALID_DATA, 0, "Read", s.hName ) )
-                        end if
-                    end if
-                end if
-            case TKT_SEC_E_INCOMPLETE_MESSAGE
-                needRead = TRUE
-            case else
-                return Fail( of longint, fs.FsError )( fs.FsError( fs.FS_INVALID_DATA, st, "Read", "" ) )
-            end select
+            end if
+            continue do
         end if
-        if( needRead ) then
-            dim as longint got = hRecvMore( s, e, ferr )
-            if( got < 0 ) then return Fail( of longint, fs.FsError )( ferr )
-            if( got = 0 ) then s.hEof = TRUE           '' closed without close_notify: the end too
+        if( e->needMore orelse ( e->rlen = 0 ) ) then
+            if( c.hInEof ) then
+                c.hEof = TRUE                               '' closed without close_notify: the end too
+                continue do
+            end if
+            e->needMore = TRUE
+            return TLS_STEP_WANT_READ
         end if
+        dim as TktSecBuffer b( 0 to 3 )
+        b( 0 ).type_ = TKT_SECBUFFER_DATA
+        b( 0 ).cb = e->rlen
+        b( 0 ).pv = e->rbuf
+        dim as TktSecBufferDesc d = ( 0, 4, @b( 0 ) )
+        dim as long st = tkt_DecryptMessage( @e->ctx, @d, 0, nullptr )
+        select case st
+        case TKT_SEC_E_OK, TKT_SEC_I_RENEGOTIATE, TKT_SEC_I_CONTEXT_EXPIRED
+            dim as TktSecBuffer ptr extra = nullptr
+            for i as long = 1 to 3
+                if( b( i ).type_ = TKT_SECBUFFER_DATA ) then hKeepPlain( e, b( i ).pv, b( i ).cb )
+                if( b( i ).type_ = TKT_SECBUFFER_EXTRA ) then extra = @b( i )
+            next
+            if( extra <> nullptr ) then
+                hKeepExtra( e, *extra )
+            else
+                e->rlen = 0
+            end if
+            if( st = TKT_SEC_I_CONTEXT_EXPIRED ) then
+                c.hEof = TRUE                               '' close_notify
+            elseif( st = TKT_SEC_I_RENEGOTIATE ) then
+                e->reneg = TRUE
+                e->needMore = FALSE
+            end if
+        case TKT_SEC_E_INCOMPLETE_MESSAGE
+            e->needMore = TRUE
+        case else
+            c.hIoErr = fs.FsError( fs.FS_INVALID_DATA, st, "Read", "" )
+            return TLS_STEP_FAILED
+        end select
     loop
 end function
 
-function TlsEngWrite( byref s as TlsStream, byval buf as const ubyte ptr, byval n as longint ) as fs.FsResultI64
-    dim as TktEng ptr e = s.hEng
+function TlsEngEncrypt( byref c as TlsCore, byval buf as const ubyte ptr, byval n as longint ) as longint
+    dim as TktEng ptr e = c.hEng
     dim as long k = iif( n > e->sizes.cbMaximumMessage, e->sizes.cbMaximumMessage, n )
     dim as TktSecBuffer b( 0 to 3 )
     b( 0 ).type_ = TKT_SECBUFFER_STREAM_HEADER
@@ -688,17 +714,17 @@ function TlsEngWrite( byref s as TlsStream, byval buf as const ubyte ptr, byval 
     TlsMemcpy( b( 1 ).pv, buf, k )
     dim as TktSecBufferDesc d = ( 0, 4, @b( 0 ) )
     dim as long st = tkt_EncryptMessage( @e->ctx, 0, @d, 0 )
-    if( st <> 0 ) then return Fail( of longint, fs.FsError )( fs.FsError( fs.FS_UNKNOWN, st, "Write", "" ) )
-    dim as fs.FsError ferr
-    if( TlsSendAll( s, e->wbuf, b( 0 ).cb + b( 1 ).cb + b( 2 ).cb, ferr ) = FALSE ) then
-        return Fail( of longint, fs.FsError )( ferr )
+    if( st <> 0 ) then
+        c.hIoErr = fs.FsError( fs.FS_UNKNOWN, st, "Write", "" )
+        return -1
     end if
-    return Ok( of longint, fs.FsError )( clngint( k ) )
+    TlsOutAppend( c, e->wbuf, b( 0 ).cb + b( 1 ).cb + b( 2 ).cb )
+    return k
 end function
 
-sub TlsEngClose( byref s as TlsStream )
-    dim as TktEng ptr e = s.hEng
-    if( e = nullptr ) then exit sub
+sub TlsEngClose( byref c as TlsCore )
+    dim as TktEng ptr e = c.hEng
+    if( e->wbuf = nullptr ) then exit sub               '' never opened: nothing to close
     dim as ulong tok = 1                                '' SCHANNEL_SHUTDOWN
     dim as TktSecBuffer cb( 0 to 0 )
     cb( 0 ).type_ = TKT_SECBUFFER_TOKEN
@@ -710,20 +736,19 @@ sub TlsEngClose( byref s as TlsStream )
     ob( 0 ).type_ = TKT_SECBUFFER_TOKEN
     dim as TktSecBufferDesc od = ( 0, 1, @ob( 0 ) )
     dim as ulong attr = 0
-    if( s.hServer ) then
+    if( c.hServer ) then
         tkt_AcceptSecurityContext( @e->cred, @e->ctx, nullptr, TKT_ASC_REQ, 0, nullptr, @od, @attr, nullptr )
     else
-        dim as ustring target = hW( s.hName )
+        dim as ustring target = hW( c.hName )
         tkt_InitializeSecurityContextW( @e->cred, @e->ctx, cptr( const ushort ptr, strptr( target ) ), TKT_ISC_REQ, _
             0, 0, nullptr, 0, nullptr, @od, @attr, nullptr )
     end if
-    dim as fs.FsError ferr
-    hSendToken( s, ob( 0 ), ferr )
+    hTakeToken( c, ob( 0 ) )
 end sub
 
-sub TlsEngFree( byref s as TlsStream )
-    hFreeEng( s.hEng )
-    s.hEng = nullptr
+sub TlsEngFree( byref c as TlsCore )
+    hFreeEng( c.hEng )
+    c.hEng = nullptr
 end sub
 
 #endif

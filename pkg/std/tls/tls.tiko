@@ -324,6 +324,172 @@ const function TlsConfig.HasIdentity( ) as boolean
     return ( len( this.hCertPem ) > 0 )
 end function
 
+'' -------------------------------------------------------------- the core
+
+'' THE TLS CORE never touches a socket: it takes the ciphertext a driver read (TlsCoreFeed)
+'' and leaves what must be sent in hOut. Two drivers run it -- TlsStream below, over a
+'' blocking fs.Stream, and aio.TlsStream, over an awaited aio.TcpStream -- each in the same
+'' loop: call a step; send hOut whole; on TLS_STEP_WANT_READ read the transport, feed it,
+'' and call the step again. A driver sends hOut after a failed step too: it may hold an
+'' alert for the peer.
+public enum TlsStep
+    TLS_STEP_DONE = 0          '' the handshake is complete; or Decrypt gave bytes, 0 at the end
+    TLS_STEP_WANT_READ         '' more ciphertext first: read, TlsCoreFeed, and call again
+    TLS_STEP_FAILED            '' hErr (a handshake) or hIoErr (a record) says why
+end enum
+
+public type TlsCore
+    declare constructor( )
+    declare destructor( )
+
+    '' Internal: the engine's state (tlswin.tiko / tlsunix.tiko) and the drivers' buffers.
+    as any ptr hEng                          '' nullptr when not open
+    as boolean hServer
+    as boolean hInEof                        '' the transport has ended (TlsCoreFeed with n = 0)
+    as boolean hEof                          '' the stream has ended: close_notify, or the transport's end
+    as ustring hName, hProto, hOp
+    as TlsConfig hCfg                        '' a copy, for the checks the handshake makes
+    as Array( of ubyte ) hOut                '' ciphertext to send, in order
+    as TlsError hErr                         '' a failed handshake's reason
+    as fs.FsError hIoErr                     '' a failed record's reason
+private:
+    declare constructor( byref other as const TlsCore )
+    declare operator let( byref other as const TlsCore )
+end type
+
+'' The engine, one per OS; each works on c.hEng and c.hOut only.
+declare function TlsEngOpen( byref c as TlsCore, byref op as const ustring ) as TlsResultBool
+declare function TlsEngHandshake( byref c as TlsCore ) as TlsStep
+declare sub TlsEngFeed( byref c as TlsCore, byval p as const ubyte ptr, byval n as longint )
+declare function TlsEngDecrypt( byref c as TlsCore, byval buf as ubyte ptr, byval n as longint, byref got as longint ) as TlsStep
+declare function TlsEngEncrypt( byref c as TlsCore, byval buf as const ubyte ptr, byval n as longint ) as longint
+declare sub TlsEngClose( byref c as TlsCore )            '' close_notify into hOut
+declare sub TlsEngFree( byref c as TlsCore )
+
+constructor TlsCore( )
+    this.hEng = nullptr
+end constructor
+
+destructor TlsCore( )
+    if( this.hEng <> nullptr ) then TlsEngFree( this )
+end destructor
+
+'' Appends n bytes to c.hOut, growing it by doubling.
+sub TlsOutAppend( byref c as TlsCore, byval p as const ubyte ptr, byval n as long )
+    if( n <= 0 ) then exit sub
+    dim as long k = c.hOut.Count( )
+    if( c.hOut.Capacity( ) < k + n ) then
+        dim as long cap = iif( c.hOut.Capacity( ) < 4096, 4096, c.hOut.Capacity( ) * 2 )
+        while( cap < k + n )
+            cap *= 2
+        wend
+        c.hOut.Reserve( cap )
+    end if
+    TlsMemcpy( c.hOut.Data( ) + k, p, n )
+    c.hOut.SetCount( k + n )
+end sub
+
+'' Opens the engine as a client of `nm` or a server; the handshake is TlsCoreHandshake's.
+'' The checks TlsStream makes are made here too, so every driver gets them.
+public function TlsCoreOpen( byref c as TlsCore, byref cfg as const TlsConfig, byref op as const ustring, _
+                             byval server as boolean, byref nm as const ustring ) as TlsResultBool
+    if( c.hEng <> nullptr ) then return TlsFail( TLS_ALREADY_OPEN, 0, op, nm )
+    if( server ) then
+        if( cfg.HasIdentity( ) = FALSE ) then return TlsFail( TLS_NO_IDENTITY, 0, op, "" )
+    else
+        if( len( nm ) = 0 ) then return TlsFail( TLS_INVALID_ARGUMENT, 0, op, "" )
+        '' EMPTY ONCE ITS BRACKETS ARE GONE is empty too (TlsStream.Connect says why).
+        if( ( len( nm ) = 2 ) andalso ( left( nm, 1 ) = "[" ) ) then return TlsFail( TLS_INVALID_ARGUMENT, 0, op, nm )
+    end if
+    c.hServer = server
+    c.hInEof = FALSE
+    c.hEof = FALSE
+    c.hName = nm
+    c.hProto = ""
+    c.hOp = op
+    c.hCfg = cfg
+    c.hOut.SetCount( 0 )
+    dim as TlsResultBool r = TlsEngOpen( c, op )
+    if( r.IsOk( ) = FALSE ) then
+        c.hEng = nullptr
+        c.hName = ""
+    end if
+    return r
+end function
+
+'' One handshake step: DONE, WANT_READ, or FAILED with c.hErr.
+public function TlsCoreHandshake( byref c as TlsCore ) as TlsStep
+    if( c.hEng = nullptr ) then
+        c.hErr = TlsError( TLS_CLOSED, 0, c.hOp, c.hName )
+        return TLS_STEP_FAILED
+    end if
+    return TlsEngHandshake( c )
+end function
+
+'' Hands the core n bytes read from the transport; n = 0 says the transport has ended.
+public sub TlsCoreFeed( byref c as TlsCore, byval p as const ubyte ptr, byval n as longint )
+    if( c.hEng = nullptr ) then exit sub
+    if( n <= 0 ) then
+        c.hInEof = TRUE
+    else
+        TlsEngFeed( c, p, n )
+    end if
+end sub
+
+'' Up to n bytes of plaintext into buf: DONE with got > 0, or got = 0 at the end of the
+'' stream; WANT_READ; or FAILED with c.hIoErr.
+public function TlsCoreDecrypt( byref c as TlsCore, byval buf as ubyte ptr, byval n as longint, _
+                                byref got as longint ) as TlsStep
+    got = 0
+    if( c.hEng = nullptr ) then
+        c.hIoErr = fs.FsError( fs.FS_CLOSED, 0, "Read", "" )
+        return TLS_STEP_FAILED
+    end if
+    return TlsEngDecrypt( c, buf, n, got )
+end function
+
+'' Encrypts up to n bytes into c.hOut: how many it took (at least 1 when n > 0), or -1
+'' with c.hIoErr.
+public function TlsCoreEncrypt( byref c as TlsCore, byval buf as const ubyte ptr, byval n as longint ) as longint
+    if( c.hEng = nullptr ) then
+        c.hIoErr = fs.FsError( fs.FS_CLOSED, 0, "Write", "" )
+        return -1
+    end if
+    if( n <= 0 ) then return 0
+    return TlsEngEncrypt( c, buf, n )
+end function
+
+'' close_notify into c.hOut, best effort.
+public sub TlsCoreCloseNotify( byref c as TlsCore )
+    if( c.hEng <> nullptr ) then TlsEngClose( c )
+end sub
+
+public sub TlsCoreFree( byref c as TlsCore )
+    if( c.hEng <> nullptr ) then TlsEngFree( c )
+    c.hEng = nullptr
+    c.hProto = ""
+    c.hOut.SetCount( 0 )
+end sub
+
+public function TlsCoreIsOpen( byref c as const TlsCore ) as boolean
+    return ( c.hEng <> nullptr )
+end function
+
+'' A transport failure during a handshake, as a TlsError.
+function TlsTransportFail( byref e as fs.FsError, byref op as const ustring, byref subj as const ustring ) as TlsResultBool
+    if( e.Code( ) = fs.FS_TIMED_OUT ) then return TlsFail( TLS_TIMED_OUT, e.OsCode( ), op, subj )
+    return TlsFail( TLS_TRANSPORT, e.OsCode( ), op, subj, e.Message( ) )
+end function
+
+'' TRUE when name is an IPv4 or IPv6 literal (with or without brackets).
+function TlsIsIpLiteral( byref nm as const ustring ) as boolean
+    dim as ustring n = nm
+    if( ( len( n ) >= 2 ) andalso ( left( n, 1 ) = "[" ) andalso ( right( n, 1 ) = "]" ) ) then
+        n = mid( n, 2, len( n ) - 2 )
+    end if
+    return net.ParseIp( n ).IsOk( )
+end function
+
 '' -------------------------------------------------------------- stream
 
 public type TlsStream extends fs.Stream
@@ -349,60 +515,21 @@ public type TlsStream extends fs.Stream
     '' by Connect and Accept, whose transport the caller owns and must keep alive.
     as net.TcpStream Tcp
 
-    '' Internal: the engine's state (tlswin.tiko / tlsunix.tiko).
-    as fs.Stream ptr hT                      '' the transport; nullptr when closed
-    as any ptr hEng
-    as boolean hServer, hEof
-    as ustring hName, hProto
+    '' Internal: the transport (nullptr when closed) and the core it drives.
+    as fs.Stream ptr hT
+    as TlsCore hCore
 private:
     declare constructor( byref other as const TlsStream )
     declare operator let( byref other as const TlsStream )
 end type
 
-'' The engine (one per OS): handshake over s.hT, which is set; on failure the engine
-'' has released whatever it made.
-declare function TlsEngOpen( byref s as TlsStream, byref cfg as const TlsConfig, byref op as const ustring ) as TlsResultBool
-declare function TlsEngRead( byref s as TlsStream, byval buf as ubyte ptr, byval n as longint ) as fs.FsResultI64
-declare function TlsEngWrite( byref s as TlsStream, byval buf as const ubyte ptr, byval n as longint ) as fs.FsResultI64
-declare sub TlsEngClose( byref s as TlsStream )          '' close_notify, best effort
-declare sub TlsEngFree( byref s as TlsStream )
-
-'' Writes all n bytes to the transport: TRUE, or FALSE with err filled.
-function TlsSendAll( byref s as TlsStream, byval p as const ubyte ptr, byval n as longint, byref err_ as fs.FsError ) as boolean
-    if( n <= 0 ) then return TRUE
-    dim as fs.FsResultBool r = s.hT->WriteAll( p, n )
-    if( r.IsOk( ) = FALSE ) then
-        err_ = r.Failure( )
-        return FALSE
-    end if
-    return TRUE
-end function
-
-'' A transport failure during a handshake, as a TlsError.
-function TlsTransportFail( byref e as fs.FsError, byref op as const ustring, byref subj as const ustring ) as TlsResultBool
-    if( e.Code( ) = fs.FS_TIMED_OUT ) then return TlsFail( TLS_TIMED_OUT, e.OsCode( ), op, subj )
-    return TlsFail( TLS_TRANSPORT, e.OsCode( ), op, subj, e.Message( ) )
-end function
-
-'' TRUE when name is an IPv4 or IPv6 literal (with or without brackets).
-function TlsIsIpLiteral( byref nm as const ustring ) as boolean
-    dim as ustring n = nm
-    if( ( len( n ) >= 2 ) andalso ( left( n, 1 ) = "[" ) andalso ( right( n, 1 ) = "]" ) ) then
-        n = mid( n, 2, len( n ) - 2 )
-    end if
-    return net.ParseIp( n ).IsOk( )
-end function
-
 constructor TlsStream( )
     this.hT = nullptr
-    this.hEng = nullptr
 end constructor
 
 destructor TlsStream( )
-    if( this.hT <> nullptr ) then
-        TlsEngFree( this )
-        this.hT = nullptr
-    end if
+    TlsCoreFree( this.hCore )
+    this.hT = nullptr
 end destructor
 
 const function TlsStream.IsOpen( ) as boolean
@@ -410,11 +537,11 @@ const function TlsStream.IsOpen( ) as boolean
 end function
 
 const function TlsStream.Protocol( ) as ustring
-    return this.hProto
+    return this.hCore.hProto
 end function
 
 const function TlsStream.ServerName( ) as ustring
-    return this.hName
+    return this.hCore.hName
 end function
 
 const function TlsStream.CanRead( ) as boolean
@@ -433,18 +560,58 @@ function TlsStream.Flush( ) as fs.FsResultBool
     return Ok( of boolean, fs.FsError )( TRUE )
 end function
 
+'' THE BLOCKING DRIVER: sends what the core queued, whole.
+private function hSendOut( byref s as TlsStream, byref err_ as fs.FsError ) as boolean
+    dim as long n = s.hCore.hOut.Count( )
+    if( n = 0 ) then return TRUE
+    dim as fs.FsResultBool r = s.hT->WriteAll( s.hCore.hOut.Data( ), n )
+    s.hCore.hOut.SetCount( 0 )
+    if( r.IsOk( ) = FALSE ) then
+        err_ = r.Failure( )
+        return FALSE
+    end if
+    return TRUE
+end function
+
+'' Reads once from the transport into the core (0 bytes: the transport's end).
+private function hPull( byref s as TlsStream, byref err_ as fs.FsError ) as boolean
+    dim as ubyte tmp( 0 to 16383 )
+    dim as fs.FsResultI64 r = s.hT->Read( @tmp( 0 ), 16384 )
+    if( r.IsOk( ) = FALSE ) then
+        err_ = r.Failure( )
+        return FALSE
+    end if
+    TlsCoreFeed( s.hCore, @tmp( 0 ), r.Value( ) )
+    return TRUE
+end function
+
 private function hStart( byref s as TlsStream, byref transport as fs.Stream, byref nm as const ustring, _
                          byval server as boolean, byref cfg as const TlsConfig, byref op as const ustring ) as TlsResultBool
+    dim as TlsResultBool r = TlsCoreOpen( s.hCore, cfg, op, server, nm )
+    if( r.IsOk( ) = FALSE ) then return r
     s.hT = @transport
-    s.hServer = server
-    s.hEof = FALSE
-    s.hName = nm
-    s.hProto = ""
-    dim as TlsResultBool r = TlsEngOpen( s, cfg, op )
+    do
+        dim as TlsStep st = TlsCoreHandshake( s.hCore )
+        dim as fs.FsError ferr
+        dim as boolean sent = hSendOut( s, ferr )
+        if( st = TLS_STEP_FAILED ) then
+            r = Fail( of boolean, TlsError )( s.hCore.hErr )
+            exit do
+        end if
+        if( sent = FALSE ) then
+            r = TlsTransportFail( ferr, op, nm )
+            exit do
+        end if
+        if( st = TLS_STEP_DONE ) then exit do
+        if( hPull( s, ferr ) = FALSE ) then
+            r = TlsTransportFail( ferr, op, nm )
+            exit do
+        end if
+    loop
     if( r.IsOk( ) = FALSE ) then
+        TlsCoreFree( s.hCore )
+        s.hCore.hName = ""
         s.hT = nullptr
-        s.hEng = nullptr
-        s.hName = ""
     end if
     return r
 end function
@@ -452,20 +619,16 @@ end function
 function TlsStream.Connect( byref transport as fs.Stream, byref server as const ustring, _
                             byref cfg as const TlsConfig ) as TlsResultBool
     if( this.hT <> nullptr ) then return TlsFail( TLS_ALREADY_OPEN, 0, "Connect", server )
-    if( len( server ) = 0 ) then return TlsFail( TLS_INVALID_ARGUMENT, 0, "Connect", "" )
     '' EMPTY ONCE ITS BRACKETS ARE GONE is empty too. Each engine strips '[...]' from an IPv6
     '' literal before it checks the name, and "[]" became "", which OpenSSL reads as "check
     '' no name": any certificate from a trusted CA was accepted (security review, Nov 2026).
     '' The engines cut the first and last character of any name starting '[', so "[x" too.
-    if( ( len( server ) = 2 ) andalso ( left( server, 1 ) = "[" ) ) then
-        return TlsFail( TLS_INVALID_ARGUMENT, 0, "Connect", server )
-    end if
+    '' TlsCoreOpen refuses both, and an empty name.
     return hStart( this, transport, server, FALSE, cfg, "Connect" )
 end function
 
 function TlsStream.Accept( byref transport as fs.Stream, byref cfg as const TlsConfig ) as TlsResultBool
     if( this.hT <> nullptr ) then return TlsFail( TLS_ALREADY_OPEN, 0, "Accept", "" )
-    if( cfg.HasIdentity( ) = FALSE ) then return TlsFail( TLS_NO_IDENTITY, 0, "Accept", "" )
     return hStart( this, transport, "", TRUE, cfg, "Accept" )
 end function
 
@@ -487,11 +650,11 @@ end function
 
 function TlsStream.Close( ) as TlsResultBool
     if( this.hT = nullptr ) then return TlsFail( TLS_CLOSED, 0, "Close", "" )
-    TlsEngClose( this )
-    TlsEngFree( this )
+    TlsCoreCloseNotify( this.hCore )
+    dim as fs.FsError ferr
+    hSendOut( this, ferr )                                '' best effort
+    TlsCoreFree( this.hCore )
     this.hT = nullptr
-    this.hEng = nullptr
-    this.hProto = ""
     if( this.Tcp.IsOpen( ) ) then discard this.Tcp.Close( )
     return TlsOk( )
 end function
@@ -502,7 +665,16 @@ function TlsStream.Read( byval buf as ubyte ptr, byval n as longint ) as fs.FsRe
         return fs.FsFail( of longint )( fs.FS_INVALID_ARGUMENT, "Read", "" )
     end if
     if( n = 0 ) then return Ok( of longint, fs.FsError )( 0 )
-    return TlsEngRead( this, buf, n )
+    do
+        dim as longint got
+        dim as TlsStep st = TlsCoreDecrypt( this.hCore, buf, n, got )
+        dim as fs.FsError ferr
+        '' a post-handshake message may want an answer (a key update)
+        if( hSendOut( this, ferr ) = FALSE ) then return Fail( of longint, fs.FsError )( ferr )
+        if( st = TLS_STEP_DONE ) then return Ok( of longint, fs.FsError )( got )
+        if( st = TLS_STEP_FAILED ) then return Fail( of longint, fs.FsError )( this.hCore.hIoErr )
+        if( hPull( this, ferr ) = FALSE ) then return Fail( of longint, fs.FsError )( ferr )
+    loop
 end function
 
 function TlsStream.Write( byval buf as const ubyte ptr, byval n as longint ) as fs.FsResultI64
@@ -511,5 +683,9 @@ function TlsStream.Write( byval buf as const ubyte ptr, byval n as longint ) as 
         return fs.FsFail( of longint )( fs.FS_INVALID_ARGUMENT, "Write", "" )
     end if
     if( n = 0 ) then return Ok( of longint, fs.FsError )( 0 )
-    return TlsEngWrite( this, buf, n )
+    dim as longint k = TlsCoreEncrypt( this.hCore, buf, n )
+    if( k < 0 ) then return Fail( of longint, fs.FsError )( this.hCore.hIoErr )
+    dim as fs.FsError ferr
+    if( hSendOut( this, ferr ) = FALSE ) then return Fail( of longint, fs.FsError )( ferr )
+    return Ok( of longint, fs.FsError )( k )
 end function
