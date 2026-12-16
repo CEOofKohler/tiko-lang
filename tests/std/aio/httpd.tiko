@@ -1,0 +1,310 @@
+'' std/http's Server (decision record 0022, P5b), no -mt: one loop runs the server and a client
+'' that writes raw bytes -- keep-alive, Content-Length and chunked request bodies, HEAD, 204,
+'' Expect: 100-continue, Connection: close and HTTP/1.0, the refusals (400, 413, 431, 501), a
+'' handler's bad reply (500), 1000 requests on one connection, the idle timeout, Close with a
+'' handler in flight, and the same over TLS.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#import "std/tls"
+#import "std/http"
+
+using containers
+
+#include once "../../codegen/src/std-tls-pki.ti"
+
+dim shared as int32 passed_, failed_
+dim shared as int32 slowDefer_           '' /slow's defer ran
+dim shared as int32 slowEnded_           '' /slow got past its delay
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+'' -------------------------------------------------------------- the handler
+
+async function Handle( byval req as http.ServerRequest ) as http.Response
+    dim as http.Response r
+    dim as ustring p = req.Path( )
+    select case p
+    case "/hello"
+        r.StatusCode = 200
+        r.SetBody( "hello " & req.Method & " " & p & " q=" & req.Query( ) )
+    case "/echo"
+        r.StatusCode = 200
+        r.SetBodyBytes( req.Body )
+        r.Header.Add( "X-Peer", left( req.Peer, 10 ) )
+    case "/slow"
+        defer slowDefer_ += 1
+        await async.Delay( 5000 )
+        slowEnded_ += 1
+        r.StatusCode = 200
+    case "/none"
+        r.StatusCode = 204
+    case "/bad"                                  '' no status: 500
+    case "/badhdr"
+        r.StatusCode = 200
+        r.Header.Add( "X-Bad", !"a\r\nInjected: 1" )
+    case else
+        r.StatusCode = 404
+        r.Reason = "Nowhere"
+    end select
+    return r
+end function
+
+'' -------------------------------------------------------------- a raw client
+
+type Raw
+    as aio.TcpStream tcp
+    as aio.TlsStream ptr t
+    as string buf                                '' received, not yet taken
+end type
+
+async function RawRead_( byval c as Raw ptr ) as int32
+    dim as Array( of ubyte ) b
+    b.Reserve( 16384 )
+    dim as aio.BufResult r
+    if c->t <> 0 then
+        r = await c->t->Read( move( b ) )
+    else
+        r = await c->tcp.Read( move( b ) )
+    end if
+    if r.IsOk( ) = false then return -1
+    dim as Array( of ubyte ) got = r.Value( )
+    for i as int32 = 0 to got.Count( ) - 1
+        c->buf &= chr( got[i] )
+    next
+    return got.Count( )
+end function
+
+async function RawWrite_( byval c as Raw ptr, byval s as string ) as boolean
+    dim as Array( of ubyte ) b
+    for i as int32 = 0 to len( s ) - 1
+        b.Push( s[i] )
+    next
+    dim as aio.BufResult r
+    if c->t <> 0 then
+        r = await c->t->WriteAll( move( b ) )
+    else
+        r = await c->tcp.WriteAll( move( b ) )
+    end if
+    return r.IsOk( )
+end function
+
+'' One response: its head and its Content-Length body, or "" when the connection ended first.
+async function RawResp_( byval c as Raw ptr, byval isHead as boolean ) as string
+    do while instr( c->buf, !"\r\n\r\n" ) = 0
+        dim as int32 n = await RawRead_( c )
+        if n <= 0 then return ""
+    loop
+    dim as int32 e = instr( c->buf, !"\r\n\r\n" ) + 3
+    dim as string head = left( c->buf, e )
+    dim as int32 cl = 0
+    dim as int32 k = instr( lcase( head ), !"\r\ncontent-length: " )
+    if k > 0 then cl = valint( mid( head, k + 18 ) )
+    if isHead orelse left( head, 12 ) = "HTTP/1.1 100" then cl = 0
+    do while len( c->buf ) < e + cl
+        dim as int32 n = await RawRead_( c )
+        if n <= 0 then return ""
+    loop
+    dim as string whole = left( c->buf, e + cl )
+    c->buf = mid( c->buf, e + cl + 1 )
+    return whole
+end function
+
+'' The connection ends (a read gives 0 or fails) with nothing more sent.
+async function RawEnds_( byval c as Raw ptr ) as boolean
+    if len( c->buf ) > 0 then return false
+    dim as int32 n = await RawRead_( c )
+    return n <= 0 andalso len( c->buf ) = 0
+end function
+
+async function RawOpen_( byval port as int32, byval c as Raw ptr, byval secure as boolean ) as boolean
+    dim as net.NetResultAddr a = net.ParseSocketAddress( "127.0.0.1:" & port )
+    dim as aio.StreamResult r = await aio.Connect( a.Value( ) )
+    if r.IsOk( ) = false then return false
+    c->tcp = r.Value( )
+    if secure then
+        dim as tls.TlsConfig roots
+        discard roots.AddRootPem( CA_PEM )
+        c->t = new aio.TlsStream
+        dim as tls.TlsResultBool h = await c->t->Connect( c->tcp, "localhost", roots )
+        if h.IsOk( ) = false then return false
+    end if
+    return true
+end function
+
+sub RawClose_( byval c as Raw ptr )
+    if c->t <> 0 then
+        c->t->Abort( )
+        delete c->t
+        c->t = 0
+    end if
+    c->tcp.Close( )
+end sub
+
+function Body_( byref resp as const string ) as string
+    return mid( resp, instr( resp, !"\r\n\r\n" ) + 4 )
+end function
+
+function Has_( byref resp as const string, byref what as const string ) as boolean
+    return instr( lcase( resp ), lcase( what ) ) > 0
+end function
+
+'' -------------------------------------------------------------- the checks
+
+'' One request on a fresh connection that the server must refuse with `code` and then close.
+async function Refused_( byval port as int32, byval req as string, byval code as string ) as boolean
+    dim as Raw c
+    if await RawOpen_( port, @c, false ) = false then return false
+    discard await RawWrite_( @c, req )
+    dim as string r = await RawResp_( @c, false )
+    dim as boolean ok = ( left( r, 12 ) = "HTTP/1.1 " & code ) andalso Has_( r, !"connection: close\r\n" )
+    ok = ok andalso await RawEnds_( @c )
+    RawClose_( @c )
+    return ok
+end function
+
+async sub Plain( byval srv as http.Server ptr, byval secure as boolean )
+    dim as ustring tag = iif( secure, "tls ", "" )
+    dim as int32 port = srv->Port( )
+    dim as Raw c
+    Check( await RawOpen_( port, @c, secure ), tag & "connect" )
+
+    discard await RawWrite_( @c, !"GET /hello?x=1 HTTP/1.1\r\nHost: a\r\n\r\n" )
+    dim as string r = await RawResp_( @c, false )
+    Check( left( r, 15 ) = "HTTP/1.1 200 OK", tag & "GET status: " & left( r, 20 ) )
+    Check( Body_( r ) = "hello GET /hello q=x=1", tag & "GET body: " & Body_( r ) )
+    Check( Has_( r, !"content-length: 22\r\n" ) andalso Has_( r, "connection:" ) = false, tag & "GET head" )
+
+    discard await RawWrite_( @c, !"POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc" )
+    r = await RawResp_( @c, false )
+    Check( Body_( r ) = "abc" andalso Has_( r, !"x-peer: 127.0.0.1:" ), tag & "length body, same connection" )
+
+    discard await RawWrite_( @c, !"POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n3;x=y\r\nabc\r\n0\r\nT: 1\r\n\r\n" )
+    r = await RawResp_( @c, false )
+    Check( Body_( r ) = "helloabc", tag & "chunked body: " & Body_( r ) )
+
+    discard await RawWrite_( @c, !"HEAD /hello HTTP/1.1\r\nHost: a\r\n\r\n" )
+    r = await RawResp_( @c, true )
+    Check( Has_( r, !"content-length: 20\r\n" ) andalso Body_( r ) = "", tag & "HEAD: length, no body" )
+
+    discard await RawWrite_( @c, !"GET /none HTTP/1.1\r\nHost: a\r\n\r\n" )
+    r = await RawResp_( @c, false )
+    Check( left( r, 12 ) = "HTTP/1.1 204" andalso Has_( r, "content-length" ) = false, tag & "204 without a length" )
+
+    discard await RawWrite_( @c, !"GET /bad HTTP/1.1\r\nHost: a\r\n\r\n" )
+    r = await RawResp_( @c, false )
+    Check( left( r, 12 ) = "HTTP/1.1 500", tag & "no status: 500" )
+    discard await RawWrite_( @c, !"GET /badhdr HTTP/1.1\r\nHost: a\r\n\r\n" )
+    r = await RawResp_( @c, false )
+    Check( left( r, 12 ) = "HTTP/1.1 500" andalso Has_( r, "injected" ) = false, tag & "a header with CR LF: 500" )
+    discard await RawWrite_( @c, !"GET /zz HTTP/1.1\r\nHost: a\r\n\r\n" )
+    r = await RawResp_( @c, false )
+    Check( left( r, 21 ) = "HTTP/1.1 404 Nowhere" & !"\r", tag & "a reason of its own" )
+
+    discard await RawWrite_( @c, !"POST /echo HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n" )
+    r = await RawResp_( @c, false )
+    Check( left( r, 12 ) = "HTTP/1.1 100", tag & "100 Continue first" )
+    discard await RawWrite_( @c, "ok" )
+    r = await RawResp_( @c, false )
+    Check( Body_( r ) = "ok", tag & "then the reply" )
+
+    dim as int32 good = 0
+    for i as int32 = 1 to iif( secure, 200, 1000 )
+        discard await RawWrite_( @c, !"GET /hello?n=" & i & !" HTTP/1.1\r\nHost: a\r\n\r\n" )
+        r = await RawResp_( @c, false )
+        if Body_( r ) = "hello GET /hello q=n=" & i then good += 1
+    next
+    Check( good = iif( secure, 200, 1000 ), tag & "requests on one connection: " & good )
+
+    discard await RawWrite_( @c, !"GET /hello HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n" )
+    r = await RawResp_( @c, false )
+    Check( Has_( r, !"connection: close\r\n" ), tag & "Connection: close answered" )
+    Check( await RawEnds_( @c ), tag & "then the connection ends" )
+    RawClose_( @c )
+
+    if secure then exit sub
+    dim as Raw d
+    discard await RawOpen_( port, @d, false )
+    discard await RawWrite_( @d, !"GET /hello HTTP/1.0\r\n\r\n" )
+    r = await RawResp_( @d, false )
+    Check( Has_( r, !"connection: close\r\n" ) andalso await RawEnds_( @d ), "HTTP/1.0 closes" )
+    RawClose_( @d )
+    discard await RawOpen_( port, @d, false )
+    discard await RawWrite_( @d, !"GET /hello HTTP/1.0\r\nConnection: keep-alive\r\n\r\n" )
+    r = await RawResp_( @d, false )
+    discard await RawWrite_( @d, !"GET /hello HTTP/1.0\r\nConnection: keep-alive\r\n\r\n" )
+    r = await RawResp_( @d, false )
+    Check( Body_( r ) = "hello GET /hello q=", "HTTP/1.0 keep-alive" )
+    RawClose_( @d )
+
+    Check( await Refused_( port, !"GARBAGE\r\n\r\n", "400" ), "malformed: 400" )
+    Check( await Refused_( port, !"GET / HTTP/1.1\r\nHost: a\r\nX-Big: " & string( 20000, "a" ) & !"\r\n\r\n", "431" ), "head too large: 431" )
+    Check( await Refused_( port, !"POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 200000\r\n\r\n", "413" ), "length too large: 413" )
+    Check( await Refused_( port, !"POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n30D40\r\n" & string( 200000, "z" ), "413" ), "chunked too large: 413" )
+    Check( await Refused_( port, !"POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip\r\n\r\n", "501" ), "a coding: 501" )
+    Check( await Refused_( port, !"POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n", "400" ), "both lengths: 400" )
+    Check( await Refused_( port, !"POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\n", "400" ), "a bad chunk: 400" )
+end sub
+
+'' A connection that sends nothing is closed after IdleTimeoutMs.
+async sub Idle( byval srv as http.Server ptr )
+    dim as Raw c
+    discard await RawOpen_( srv->Port( ), @c, false )
+    await async.Delay( 100 )
+    Check( srv->ConnectionCount( ) >= 1, "idle connection open" )
+    Check( await RawEnds_( @c ), "idle connection closed by the server" )
+    RawClose_( @c )
+end sub
+
+async sub Main( )
+    dim as http.Server srv
+    srv.Handler = @Handle
+    srv.MaxBodyBytes = 100000
+    srv.IdleTimeoutMs = 400
+    dim as http.HttpResultBool b = srv.Listen( "127.0.0.1:0" )
+    Check( b.IsOk( ) andalso srv.Port( ) > 0, "Listen" )
+    dim as async.Task0 st = async.StartSub( srv.Serve( ) )
+
+    await Plain( @srv, false )
+    await Idle( @srv )
+
+    '' TLS: a second server, same handler.
+    dim as http.Server ts
+    ts.Handler = @Handle
+    Check( ts.Tls.SetIdentityPem( LEAF_PEM, LEAF_KEY ).IsOk( ), "identity" )
+    discard ts.Listen( "127.0.0.1:0" )
+    dim as async.Task0 tt = async.StartSub( ts.Serve( ) )
+    await Plain( @ts, true )
+    ts.Close( )
+    await tt
+    Check( tt.IsDone( ), "tls Serve returned" )
+
+    '' Close with a handler in flight: the handler is cancelled, its defer runs, Serve returns.
+    dim as Raw c
+    discard await RawOpen_( srv.Port( ), @c, false )
+    discard await RawWrite_( @c, !"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n" )
+    await async.Delay( 100 )
+    srv.Close( )
+    await st
+    Check( st.IsDone( ), "Serve returned after Close" )
+    Check( slowDefer_ = 1 andalso slowEnded_ = 0, "the handler in flight cancelled" )
+    Check( await RawEnds_( @c ), "its connection closed" )
+    Check( srv.ConnectionCount( ) = 0, "no connection left" )
+    RawClose_( @c )
+    dim as Raw z
+    Check( await RawOpen_( srv.Port( ), @z, false ) = false, "no longer listening" )
+    RawClose_( @z )
+end sub
+
+async.RunSub( Main( ) )
+print "httpd: "; passed_; " passed,"; failed_; " failed"
+end iif( failed_ = 0, 0, 1 )

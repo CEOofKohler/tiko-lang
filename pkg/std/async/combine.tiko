@@ -139,6 +139,7 @@ end sub
 '' 't' if it finishes within 'ms', else None -- and then 't' has been cancelled.
 public async function WithTimeout( of T )( byval ms as int32, byval t as Task( of T ) ) as Optional( of T )
     TaskStart( t.h )
+    defer t.Cancel( )                   '' WithTimeout cancelled: so is t (started, so nothing else would); done: a no-op
     dim as Task0 d = StartSub( SleepTask( ms ) )
     defer d.Cancel( )
     dim as AnyWait w

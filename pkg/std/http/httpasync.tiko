@@ -26,8 +26,9 @@
 '' Response: there is no awaited ResponseStream yet (async streams are 0022's P7).
 
 '' __TIKO_ASYNC__: the seed that builds tiko itself (src/driver/pkghttp.tiko imports std/http, under
-'' -mt) predates async; it skips this file.
-#if defined( __TIKO_ASYNC__ ) andalso __FB_MT__
+'' -mt) predates async; it skips this file. The connection below is the server's too
+'' (httpserver.tiko), which needs no -mt; the client does.
+#if defined( __TIKO_ASYNC__ )
 
 #import "std/async"
 #import "std/aio"
@@ -48,6 +49,96 @@ const AHEAD_MAX = 65536                 '' the status line and headers together,
 const AREAD = 16384
 const AINTERIM_MAX = 16
 const AREDIRECT_BODY_MAX = 65536        '' a redirect's body read to reuse its connection, then dropped
+
+
+'' -------------------------------------------------------------- one connection
+
+'' The client's and the server's (httpserver.tiko): module-level, so both files see them.
+
+type AConn_
+    as aio.TcpStream tcp
+    as aio.TlsStream ptr tlsS           '' https
+    as ustring key                      '' "https://host:port": what may reuse it
+    as Array( of ubyte ) buf            '' received; buf[pos ..) not yet consumed
+    as int32 pos
+end type
+
+sub AConnFree_( byval c as AConn_ ptr )
+    if c = 0 then return
+    if c->tlsS <> 0 then
+        c->tlsS->Abort( )
+        delete c->tlsS
+    end if
+    c->tcp.Close( )
+    delete c
+end sub
+
+sub AAppend_( byref dst as Array( of ubyte ), byval p as const ubyte ptr, byval n as int64 )
+    if n <= 0 then return
+    dim as int64 old = dst.Count( )
+    if old + n > dst.Capacity( ) then
+        dim as int64 want = dst.Capacity( ) * 2
+        if want < old + n then want = old + n
+        dst.Reserve( want )
+    end if
+    dst.SetCount( old + n )
+    HttpMemcpy( dst.Data( ) + old, p, n )
+end sub
+
+function ANetFail_( of T )( byref e as net.NetError, byref op as const ustring, byref url as const ustring ) as Result( of T, HttpError )
+    if e.Code( ) = net.NET_TIMED_OUT then return HttpFail( of T )( HTTP_TIMED_OUT, e.OsCode( ), op, url )
+    return HttpFail( of T )( HTTP_IO, e.OsCode( ), op, url, e.Message( ) )
+end function
+
+async function ARead_( byval c as AConn_ ptr, byval b as Array( of ubyte ) ) as aio.BufResult
+    if c->tlsS <> 0 then return await c->tlsS->Read( move( b ) )
+    return await c->tcp.Read( move( b ) )
+end function
+
+async function AWrite_( byval c as AConn_ ptr, byval b as Array( of ubyte ) ) as aio.BufResult
+    if c->tlsS <> 0 then return await c->tlsS->WriteAll( move( b ) )
+    return await c->tcp.WriteAll( move( b ) )
+end function
+
+'' More bytes onto c->buf: how many, 0 when the peer has ended, or the failure -- NET_TIMED_OUT
+'' once `ms` have passed.
+async function ARecv_( byval c as AConn_ ptr, byval ms as int32 ) as net.NetResultI64
+    if c->pos > 0 then
+        dim as int64 rest = c->buf.Count( ) - c->pos
+        if rest > 0 then HttpMemmove( c->buf.Data( ), c->buf.Data( ) + c->pos, rest )
+        c->buf.SetCount( rest )
+        c->pos = 0
+    end if
+    dim as Array( of ubyte ) b
+    b.Reserve( AREAD )
+    dim as aio.BufResult r
+    if ms > 0 then
+        dim as Optional( of aio.BufResult ) o = await async.WithTimeout( ms, ARead_( c, move( b ) ) )
+        if o.HasValue( ) = false then return Fail( of longint, net.NetError )( net.NetError( net.NET_TIMED_OUT, 0, "Read", "" ) )
+        r = o.Value( )
+    else
+        r = await ARead_( c, move( b ) )
+    end if
+    if r.IsOk( ) = false then return Fail( of longint, net.NetError )( r.Failure( ) )
+    dim as Array( of ubyte ) got = r.Value( )
+    AAppend_( c->buf, got.Data( ), got.Count( ) )
+    return Ok( of longint, net.NetError )( got.Count( ) )
+end function
+
+async function ASendAll_( byval c as AConn_ ptr, byval b as Array( of ubyte ), byval ms as int32 ) as net.NetResultBool
+    dim as aio.BufResult r
+    if ms > 0 then
+        dim as Optional( of aio.BufResult ) o = await async.WithTimeout( ms, AWrite_( c, move( b ) ) )
+        if o.HasValue( ) = false then return Fail( of boolean, net.NetError )( net.NetError( net.NET_TIMED_OUT, 0, "Write", "" ) )
+        r = o.Value( )
+    else
+        r = await AWrite_( c, move( b ) )
+    end if
+    if r.IsOk( ) = false then return Fail( of boolean, net.NetError )( r.Failure( ) )
+    return Ok( of boolean, net.NetError )( true )
+end function
+
+#if __FB_MT__
 
 public type AsyncClient
     declare constructor( )
@@ -74,91 +165,6 @@ private:
     declare constructor( byref other as const AsyncClient )
     declare operator let( byref other as const AsyncClient )
 end type
-
-'' -------------------------------------------------------------- one connection
-
-type AConn_
-    as aio.TcpStream tcp
-    as aio.TlsStream ptr tlsS           '' https
-    as ustring key                      '' "https://host:port": what may reuse it
-    as Array( of ubyte ) buf            '' received; buf[pos ..) not yet consumed
-    as int32 pos
-end type
-
-private sub AConnFree_( byval c as AConn_ ptr )
-    if c = 0 then return
-    if c->tlsS <> 0 then
-        c->tlsS->Abort( )
-        delete c->tlsS
-    end if
-    c->tcp.Close( )
-    delete c
-end sub
-
-private sub AAppend_( byref dst as Array( of ubyte ), byval p as const ubyte ptr, byval n as int64 )
-    if n <= 0 then return
-    dim as int64 old = dst.Count( )
-    if old + n > dst.Capacity( ) then
-        dim as int64 want = dst.Capacity( ) * 2
-        if want < old + n then want = old + n
-        dst.Reserve( want )
-    end if
-    dst.SetCount( old + n )
-    HttpMemcpy( dst.Data( ) + old, p, n )
-end sub
-
-private function ANetFail_( of T )( byref e as net.NetError, byref op as const ustring, byref url as const ustring ) as Result( of T, HttpError )
-    if e.Code( ) = net.NET_TIMED_OUT then return HttpFail( of T )( HTTP_TIMED_OUT, e.OsCode( ), op, url )
-    return HttpFail( of T )( HTTP_IO, e.OsCode( ), op, url, e.Message( ) )
-end function
-
-private async function ARead_( byval c as AConn_ ptr, byval b as Array( of ubyte ) ) as aio.BufResult
-    if c->tlsS <> 0 then return await c->tlsS->Read( move( b ) )
-    return await c->tcp.Read( move( b ) )
-end function
-
-private async function AWrite_( byval c as AConn_ ptr, byval b as Array( of ubyte ) ) as aio.BufResult
-    if c->tlsS <> 0 then return await c->tlsS->WriteAll( move( b ) )
-    return await c->tcp.WriteAll( move( b ) )
-end function
-
-'' More bytes onto c->buf: how many, 0 when the peer has ended, or the failure -- NET_TIMED_OUT
-'' once `ms` have passed.
-private async function ARecv_( byval c as AConn_ ptr, byval ms as int32 ) as net.NetResultI64
-    if c->pos > 0 then
-        dim as int64 rest = c->buf.Count( ) - c->pos
-        if rest > 0 then HttpMemmove( c->buf.Data( ), c->buf.Data( ) + c->pos, rest )
-        c->buf.SetCount( rest )
-        c->pos = 0
-    end if
-    dim as Array( of ubyte ) b
-    b.Reserve( AREAD )
-    dim as aio.BufResult r
-    if ms > 0 then
-        dim as Optional( of aio.BufResult ) o = await async.WithTimeout( ms, ARead_( c, move( b ) ) )
-        if o.HasValue( ) = false then return Fail( of longint, net.NetError )( net.NetError( net.NET_TIMED_OUT, 0, "Read", "" ) )
-        r = o.Value( )
-    else
-        r = await ARead_( c, move( b ) )
-    end if
-    if r.IsOk( ) = false then return Fail( of longint, net.NetError )( r.Failure( ) )
-    dim as Array( of ubyte ) got = r.Value( )
-    AAppend_( c->buf, got.Data( ), got.Count( ) )
-    return Ok( of longint, net.NetError )( got.Count( ) )
-end function
-
-private async function ASendAll_( byval c as AConn_ ptr, byval b as Array( of ubyte ), byval ms as int32 ) as net.NetResultBool
-    dim as aio.BufResult r
-    if ms > 0 then
-        dim as Optional( of aio.BufResult ) o = await async.WithTimeout( ms, AWrite_( c, move( b ) ) )
-        if o.HasValue( ) = false then return Fail( of boolean, net.NetError )( net.NetError( net.NET_TIMED_OUT, 0, "Write", "" ) )
-        r = o.Value( )
-    else
-        r = await AWrite_( c, move( b ) )
-    end if
-    if r.IsOk( ) = false then return Fail( of boolean, net.NetError )( r.Failure( ) )
-    return Ok( of boolean, net.NetError )( true )
-end function
 
 private type AConnResult_ as Result( of any ptr, HttpError )
 
@@ -476,5 +482,7 @@ public async function PostAsync( byval url as ustring, byval contentType as ustr
     dim as AsyncClient c
     return await c.Post( url, contentType, body )
 end function
+
+#endif
 
 #endif

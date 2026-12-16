@@ -244,6 +244,70 @@ no such file or directory
 
 The results and errors are std/fs's. `ReadAllBytes( path )` gives an `aio.FileResult`, the bytes in an `Array( of ubyte )`; `WriteAllBytes( path, move( b ) )` takes the buffer. The bytes are copied to the pool and back.
 
+## TLS and HTTP
+
+`aio.TlsStream` is TLS over an `aio.TcpStream`: `await t.Connect( tcp, "example.com", cfg )` or `await t.Accept( tcp, cfg )`, then `Read` and `WriteAll` with owned buffers, as the stream's own. The handshake reports `tls.TlsError`; reads and writes report `net.NetError`. One read and one write may be under way at once. A cancelled write closes the stream, since half a record cannot be taken back.
+
+std/http has two awaited sides:
+- **`http.AsyncClient`** has the `Client`'s settings and rules, with `Send`, `Fetch`, `Head` and `Post` awaited; `http.FetchAsync` and `http.PostAsync` are the shorthands. It needs `-mt`, because a host name is looked up on the pool.
+- **`http.Server`** needs no `-mt`: each connection is a task on the loop that runs `Serve`. Its `Handler` is an async function that takes the request by value and gives a `Response`.
+
+```freebasic
+#import "std/async"
+#import "std/http"
+
+async function Greet( byval req as http.ServerRequest ) as http.Response
+    dim as http.Response r
+    if req.Path( ) = "/hello" then
+        r.StatusCode = 200
+        dim as ustring who = req.Query( )
+        if len( who ) = 0 then who = "world"
+        r.SetBody( "hello, " & who )
+    elseif req.Method = "POST" then
+        r.StatusCode = 201
+        r.SetBody( "stored " & req.Body.Count( ) & " bytes" )
+    else
+        r.StatusCode = 404
+    end if
+    return r
+end function
+
+async sub Main( )
+    dim as http.Server srv
+    srv.Handler = @Greet
+    dim as http.HttpResultBool b = srv.Listen( "127.0.0.1:0" )        ' port 0: any free port
+    if b.IsOk( ) = false then print b.Failure( ).Message( ) : return
+    dim as async.Task0 serving = async.StartSub( srv.Serve( ) )
+
+    dim as ustring url = "http://127.0.0.1:" & srv.Port( )
+    dim as http.AsyncClient c
+    dim as http.HttpResultResponse r = await c.Fetch( url & "/hello?tiko" )
+    if r.IsOk( ) then print r.Value( ).StatusCode; " "; r.Value( ).Text( )
+    r = await c.Post( url & "/notes", "text/plain", "buy milk" )
+    if r.IsOk( ) then print r.Value( ).StatusCode; " "; r.Value( ).Text( )
+    r = await c.Fetch( url & "/missing" )
+    if r.IsOk( ) then print r.Value( ).StatusCode
+
+    srv.Close( )
+    await serving
+end sub
+
+async.RunSub( Main( ) )
+```
+
+```
+ 200 hello, tiko
+ 201 stored 8 bytes
+ 404
+```
+
+Built with `-mt` for the client. The three requests share one connection.
+- The server reads each request whole before the handler runs.
+- It refuses what it cannot take: 400, 413, 431 or 501, and 500 for a reply it cannot send.
+- `Close` stops it, and cancels any handler still running.
+
+[HTTP and TLS](Category-Http#async-asyncclient-and-server) has the details.
+
 ## UI loops
 
 A UI thread waits in its own message loop, not in `async.Run`. So the loop is **hosted**: the UI's pump drives it, a handler starts a task with `async.Start`, and the code after each `await` runs on the UI thread again -- free to touch the windows.

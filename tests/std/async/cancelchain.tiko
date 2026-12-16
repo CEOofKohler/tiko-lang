@@ -1,9 +1,12 @@
 '' std/async: cancelling a task that awaits a chain of tasks (decision record 0022, section 5.6).
 '' Each level's defer must run exactly once -- a chain three deep, a method chain two deep, a
-'' child kept by its timer, a started child that keeps running -- and nothing may be resumed or
-'' cancelled after its awaiter is gone (found in P5: the outer frame was destroyed twice).
+'' child kept by its timer, a started child that keeps running, a child under WithTimeout -- and
+'' nothing may be resumed or cancelled after its awaiter is gone (found in P5: the outer frame was
+'' destroyed twice; and WithTimeout, cancelled, left the task it had started running).
 
 #import "std/async"
+#import "std/outcome"
+using outcome
 
 dim shared as int32 passed_, failed_
 dim shared as int32 ran_( 0 to 9 )
@@ -52,6 +55,13 @@ async function ViaMethod( byval t as Thing ptr ) as int32
     return await t->Go( )
 end function
 
+'' WithTimeout starts its task; cancelled, it must cancel it too.
+async function Timed( byval k as int32 ) as int32
+    defer ran_( k + 1 ) += 1
+    dim as Optional( of int32 ) o = await async.WithTimeout( 5000, Leaf( k ) )
+    return iif( o.HasValue( ), 1, 0 )
+end function
+
 '' A child started before it is awaited is not the awaiter's to cancel: it runs to its end.
 async function Starter( ) as int32
     dim as async.Task( of int32 ) c = async.Start( Leaf( 9 ) )
@@ -64,12 +74,14 @@ async function Main( ) as int32
     th.k = 3
     dim as async.Task( of int32 ) b = async.Start( ViaMethod( @th ) )
     dim as async.Task( of int32 ) s = async.Start( Starter( ) )
+    dim as async.Task( of int32 ) w = async.Start( Timed( 6 ) )
     await async.Delay( 50 )
     a.Cancel( )
     b.Cancel( )
     s.Cancel( )
-    Check( a.IsCancelled( ) andalso b.IsCancelled( ) andalso s.IsCancelled( ), "all three cancelled" )
-    for i as int32 = 0 to 5
+    w.Cancel( )
+    Check( a.IsCancelled( ) andalso b.IsCancelled( ) andalso s.IsCancelled( ) andalso w.IsCancelled( ), "all four cancelled" )
+    for i as int32 = 0 to 7
         Check( ran_( i ) = 1, "level " & i & "'s defer ran once: " & ran_( i ) )
     next
     Check( ran_( 9 ) = 0, "the started child is still running" )

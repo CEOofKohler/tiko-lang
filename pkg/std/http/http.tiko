@@ -7,7 +7,7 @@
 #import "std/codec"
 using containers
 using outcome
-'' std/http -- an HTTP/1.1 client over std/net and std/tls
+'' std/http -- an HTTP/1.1 client over std/net and std/tls; awaited, a client and a server
 ''
 ''     #import "std/http"
 ''
@@ -29,6 +29,11 @@ using outcome
 ''   Response      a value: StatusCode, Reason, Proto, Url (after redirects),
 ''                 Header, Body, Text( ).
 ''   Headers       an ordered multimap; names compare without regard to case.
+''
+'' AWAITED (decision record 0022, P5; std/async and std/aio): AsyncClient, FetchAsync and
+'' PostAsync (httpasync.tiko, -mt) are the Client's, awaited; Server, ServerRequest and
+'' RequestHandler (httpserver.tiko, no -mt) are a minimal HTTP/1.1 server. httpwire.tiko parses
+'' and writes heads and chunked bodies for all three, with no I/O.
 ''
 '' WHAT IT DOES.  http and https URLs; persistent connections (one request at a
 '' time on each); Content-Length, chunked and read-to-close bodies; redirects
@@ -357,6 +362,9 @@ public type Response
     as Array( of ubyte ) Body
     declare const function Text( ) as ustring            '' Body decoded as UTF-8; bad bytes become U+FFFD
     declare const function IsSuccess( ) as boolean       '' 200 to 299
+    '' A server's reply (httpserver.tiko): the body, and Content-Type unless contentType is "".
+    declare sub SetBody( byref s as const ustring, byref contentType as const ustring = "text/plain; charset=utf-8" )
+    declare sub SetBodyBytes( byref b as Array( of ubyte ), byref contentType as const ustring = "application/octet-stream" )
 end type
 
 public type HttpResultResponse as Result( of Response, HttpError )
@@ -364,6 +372,22 @@ public type HttpResultResponse as Result( of Response, HttpError )
 constructor Response( )
     this.StatusCode = 0
 end constructor
+
+sub Response.SetBody( byref s as const ustring, byref contentType as const ustring = "text/plain; charset=utf-8" )
+    dim as string b = s
+    this.Body.Clear( )
+    this.Body.Reserve( len( b ) )
+    if( len( b ) > 0 ) then
+        this.Body.SetCount( len( b ) )
+        HttpMemcpy( this.Body.Data( ), strptr( b ), len( b ) )
+    end if
+    if( len( contentType ) > 0 ) then this.Header.SetValue( "Content-Type", contentType )
+end sub
+
+sub Response.SetBodyBytes( byref b as Array( of ubyte ), byref contentType as const ustring = "application/octet-stream" )
+    this.Body = b
+    if( len( contentType ) > 0 ) then this.Header.SetValue( "Content-Type", contentType )
+end sub
 
 const function Response.Text( ) as ustring
     if( this.Body.Count( ) = 0 ) then return ""

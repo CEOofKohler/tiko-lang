@@ -2,7 +2,7 @@
 
 # HTTP and TLS: Web Requests and Encrypted Connections
 
-Two modules work together here. `std/http` is an HTTP/1.1 client: it fetches `http` and `https` URLs, follows redirects and reuses connections. `std/tls` is the encryption underneath it, and it can be used on its own to talk TLS over any connected stream.
+Two modules work together here. `std/http` is an HTTP/1.1 client: it fetches `http` and `https` URLs, follows redirects and reuses connections. It also has an awaited client and a small server, both for [async code](Category-Async-Await). `std/tls` is the encryption underneath it, and it can be used on its own to talk TLS over any connected stream.
 
 ```freebasic
 #import "std/http"
@@ -158,9 +158,56 @@ A `TlsConfig` is a value:
 
 **On each system.** Windows uses its own TLS (SChannel), on Windows 10 1809 or later; a server's private key is put into the user's key store for the life of the connection and deleted afterwards. Linux uses OpenSSL 3, loaded when the first handshake starts: a program that never uses TLS does not need it, and without `libssl.so.3` every handshake fails with `TLS_UNAVAILABLE`. macOS uses OpenSSL 3 the same way, from Homebrew's `openssl@3`.
 
+## Async: AsyncClient And Server
+
+These are for code running on a [std/async](Category-Async-Await) loop. [TLS and HTTP](Category-Async-Await#tls-and-http) has a program that uses both.
+
+**`http.AsyncClient`** has the `Client`'s settings and its behaviour:
+- `TimeoutMs`, `MaxRedirects`, `MaxBodyBytes`, `KeepAlive`, `MaxIdle`, `UserAgent`, `DefaultHeader` and `TlsOptions`;
+- redirects and the rule for dropping credentials, basic authentication, 1xx skipped, and one retry on a reused connection.
+
+Its `Send`, `Fetch`, `Head` and `Post` are awaited, and `http.FetchAsync( url )` and `http.PostAsync( url, type, body )` are the shorthands.
+- `TimeoutMs` bounds the connect, the handshake and each read or write; the step it beats is cancelled.
+- Cancelling a `Send` closes its connection.
+- The body is always read whole: there is no awaited `ResponseStream`.
+- It needs `-mt`, because a host name is looked up on the goroutine pool.
+
+**`http.Server`** answers HTTP/1.1 and 1.0 on one loop, with no `-mt`:
+
+| Field or call | Does |
+|---|---|
+| `Handler` | an async function, `( byval req as http.ServerRequest ) as http.Response` |
+| `Tls` | a `tls.TlsConfig`: the server speaks TLS once it has an identity (`SetIdentityPem`) |
+| `MaxHeadBytes`, `MaxBodyBytes` | 16 KiB and 8 MiB; beyond them the reply is 431 or 413 |
+| `TimeoutMs`, `IdleTimeoutMs` | 30 s each: a read or write in a request, and the wait for a request to begin |
+| `Listen( "ip:port" )`, `Port( )` | binds the address; port 0 picks one, and `Port( )` says which |
+| `await Serve( )` | serves until `Close( )`; each connection is a task |
+| `Close( )` | stops accepting and cancels every connection, a handler in flight included; `Serve` then returns |
+
+A `ServerRequest` has `Method`, `Target`, `Proto`, `Header`, `Body` (read whole) and `Peer`, and `Path( )`, `Query( )` and `Text( )`. The handler fills in a `Response`: `StatusCode`, `Reason` (left empty, the usual phrase is sent), `Header`, and `SetBody( text )` or `SetBodyBytes( bytes )`.
+
+The server writes `Content-Length` itself:
+- It writes none for 204 and 304.
+- A `HEAD` reply has the length but no body.
+- `Connection: close` goes out when the connection is about to end.
+
+Request bodies may come with `Content-Length` or chunked, and `Expect: 100-continue` is answered.
+
+What it refuses, closing the connection after the reply:
+- a malformed request: 400;
+- a head that is too large: 431;
+- a body that is too large: 413;
+- a transfer coding other than chunked: 501.
+
+A reply it cannot send is replaced by 500: no status, or a header containing a line break.
+
+It does no routing, chunked replies, compression or HTTP/2.
+
+`aio.TlsStream` is TLS over an `aio.TcpStream`, for protocols of your own.
+
 ## Blocking And Threads
 
-Every call blocks until it finishes or its timeout runs out, as [Net](Category-Net)'s do. A `Client` and a `TlsStream` belong to one thread at a time; give each thread its own. OpenSSL's handshake needs more stack than a thread's minimum, so give a thread that uses TLS a stack of a megabyte or so (`threadcreate( @proc, arg, 1024 * 1024 )`).
+Every call of `Client`, `TlsStream` and the module's `Fetch` and `Post` blocks until it finishes or its timeout runs out, as [Net](Category-Net)'s do. A `Client` and a `TlsStream` belong to one thread at a time; give each thread its own. OpenSSL's handshake needs more stack than a thread's minimum, so give a thread that uses TLS a stack of a megabyte or so (`threadcreate( @proc, arg, 1024 * 1024 )`).
 
 ## Errors
 
