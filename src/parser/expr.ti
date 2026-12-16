@@ -156,6 +156,9 @@ namespace Tko
         '' call argument -- 'peek( typeof( b ), pb )'. See TypeKeywordCalled.
         as boolean              typeofOk
         as NodeIdVec            lambdas
+        '' 'await spawn''s thunk and make procedure, AFTER every lambda: Resolve builds their frame
+        '' at the await, which may be in a lambda (parser/spawn.tiko MakeAwaitSpawn_).
+        as NodeIdVec            lateProcs
         as int32                 lambdaSeq
         '' An instantiation's re-parse: the instance's key (generic.tiko InstLambdaKey_), which names its
         '' lambdas in place of lambdaSeq, the same in every unit (lambdatag.tiko).
@@ -334,6 +337,9 @@ declare function ArgOrElided _
     declare sub LeaveCoro( byref p as Tko.ParserState, byval saved as int32 )
     declare function AwaitHere( byref p as Tko.ParserState ) as boolean
     declare function AwaitExpr( byref p as Tko.ParserState ) as Tko.NodeId
+    '' 'await spawn f( ... )': the operand, and the N_SPAWN Resolve builds the frame from (spawn.tiko).
+    declare function MakeAwaitSpawn_( byref p as Tko.ParserState, byref t as Tko.Token, _
+        byval callNode as Tko.NodeId, byref spawnN as Tko.NodeId ) as Tko.NodeId
     '' Primary, or an 'async function( ... )' lambda.
     declare function AsyncPrimary( byref p as Tko.ParserState ) as Tko.NodeId
     '' 'on error' or 'resume' in an async body, after the keyword: TKO1396.

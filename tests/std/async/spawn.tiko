@@ -1,0 +1,130 @@
+'' 'await spawn F( a, ... )' (decision record 0022, section 6.4; P3b): F runs as a goroutine and
+'' the task waits for its result, the loop free meanwhile -- a function and a sub, arguments and
+'' results with destructors, many at once, from an async lambda, and a task cancelled while its
+'' goroutine runs. -mt.
+
+#import "std/async"
+#import "std/tasks"
+
+using tasks
+
+dim shared as int32 passed_, failed_
+dim shared as int32 lives_                '' Payloads alive, across threads
+dim shared as int32 bumps_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+type Payload
+    as ustring text
+    declare constructor( )
+    declare constructor( byref o as const Payload )
+    declare destructor( )
+end type
+
+constructor Payload( )
+    discard __tko_atomic_fetchadd( @lives_, 1, 5 )
+end constructor
+
+constructor Payload( byref o as const Payload )
+    this.text = o.text
+    discard __tko_atomic_fetchadd( @lives_, 1, 5 )
+end constructor
+
+destructor Payload( )
+    discard __tko_atomic_fetchadd( @lives_, -1, 5 )
+end destructor
+
+'' A generic in the unit: Resolve runs twice, and the frame must be built once.
+function Twice( of T )( byval v as T ) as T
+    return v + v
+end function
+
+function Square( byval n as int32 ) as int32
+    sleep 5, 1
+    return n * n
+end function
+
+function Shout( byval p as Payload, byval times as int32 ) as Payload
+    dim as Payload r
+    for i as int32 = 1 to times
+        r.text &= ucase( p.text )
+    next
+    return r
+end function
+
+sub Bump( byval by as int32 )
+    discard __tko_atomic_fetchadd( @bumps_, by, 5 )
+end sub
+
+function Nap( byval ms as int32 ) as int32
+    sleep ms, 1
+    return ms
+end function
+
+function Seven( ) as int32
+    return 7
+end function
+
+async function Sum( byval n as int32 ) as int32
+    return await spawn Square( n )
+end function
+
+async function Sleeper( ) as int32
+    return await spawn Nap( 150 )
+end function
+
+async function Main( ) as int32
+    '' 1. A function's result, a sub, and no parentheses.
+    Check( await spawn Square( 12 ) = 144, "a function's result" )
+    await spawn Bump( 5 )
+    Check( bumps_ = 5, "a sub ran before the await ended" )
+    Check( await spawn Seven = 7, "no parentheses" )
+    Check( Twice( 21 ) = 42, "the generic" )
+
+    '' 2. Arguments and results that own memory: copied in, copied out, every copy freed.
+    scope
+        dim as Payload p
+        p.text = "héllo"
+        dim as Payload q = await spawn Shout( p, 2 )
+        Check( q.text = "HÉLLOHÉLLO", "a UDT through: " & q.text )
+    end scope
+    Check( lives_ = 0, "every Payload freed: " & lives_ )
+
+    '' 3. Many at once: the loop runs the tasks while the pool runs their goroutines.
+    dim as async.Task( of int32 ) ts( 0 to 39 )
+    for i as int32 = 0 to 39
+        ts( i ) = async.Start( Sum( i ) )
+    next
+    dim as int32 total = 0
+    for i as int32 = 0 to 39
+        total += await ts( i )
+    next
+    Check( total = 20540, "forty at once: " & total )
+
+    '' 4. From an async lambda.
+    var f = async function( byval k as int32 ) as int32
+        return await spawn Square( k ) + 1
+    end function
+    Check( await f( 9 ) = 82, "from an async lambda" )
+
+    '' 5. Cancelled while its goroutine sleeps: the task ends now, the goroutine later, and the
+    ''    frame is freed by whichever is last -- here the goroutine.
+    dim as async.Task( of int32 ) t5 = async.Start( Sleeper( ) )
+    await async.Delay( 20 )
+    dim as double t0 = timer( )
+    t5.Cancel( )
+    Check( t5.IsCancelled( ), "cancelled" )
+    Check( timer( ) - t0 < 0.1, "at once, not after the goroutine" )
+    await async.Delay( 250 )                  '' the goroutine ends, finds nobody, frees its frame
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "spawn: "; passed_; " passed,"; failed_; " failed"

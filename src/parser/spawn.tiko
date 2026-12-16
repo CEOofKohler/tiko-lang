@@ -322,6 +322,239 @@ function MakeSpawn_ _
     return MakeStmt( p, Tko.N_SPAWN, t.loc, ssp )
 end function
 
+'' 'a.b' -- a member of a plain variable, for the make procedure's 'sa.fr = ...'.
+private function SpDot_ _
+    ( byref p as Tko.ParserState, byval baseNm as Tko.InternId, _
+      byval fieldNm as Tko.InternId, byval loc as Tko.SourceLoc ) as Tko.NodeId
+    dim as Tko.BinaryPayload mb
+    mb.op = cast( uint16, Tko.TK_DOT )
+    mb.lhs = SpIdent_( p, baseNm, loc )
+    mb.rhs = SpIdent_( p, fieldNm, loc )
+    p.ast->PushBinary( mb )
+    dim as Tko.NodeId mem = NewNodeAt( p, Tko.N_BINARY, loc, p.ast->BinaryPoolCount( ) - 1 )
+    p.ast->SetKind( mem, cast( uint16, Tko.N_MEMBER ) )
+    return mem
+end function
+
+'' 'dim as <ty> <nm> = <init>' -- one declarator.
+private function SpDim_ _
+    ( byref p as Tko.ParserState, byval nm as Tko.InternId, byval tyN as Tko.NodeId, _
+      byval initN as Tko.NodeId, byval loc as Tko.SourceLoc ) as Tko.NodeId
+    dim as Tko.StmtPayload vi
+    vi.name = nm
+    vi.a = tyN
+    vi.b = initN
+    dim as Tko.NodeId viN = MakeStmt( p, Tko.N_VAR_ITEM, loc, vi )
+    dim as Tko.StmtPayload vs
+    vs.op = cast( uint16, Tko.KW_DIM )
+    vs.first = p.ast->ChildPoolCount( )
+    vs.count = 1
+    p.ast->PushChild( cast( uint32, viN ) )
+    return MakeStmt( p, Tko.N_VAR, loc, vs )
+end function
+
+'' '<lhs> = <rhs>' as a statement, or a bare call statement when 'rhs' is NODE_NONE.
+private function SpLet_ _
+    ( byref p as Tko.ParserState, byval lhs as Tko.NodeId, byval rhs as Tko.NodeId, _
+      byval loc as Tko.SourceLoc ) as Tko.NodeId
+    dim as Tko.StmtPayload asn
+    asn.a = lhs
+    asn.b = rhs
+    if rhs <> Tko.NODE_NONE then asn.op = cast( uint16, Tko.TK_EQ )
+    return MakeStmt( p, Tko.N_AMBIGUOUS, loc, asn )
+end function
+
+'' '<TasksNs>.SpawnAwaiter( of <frame>, <res> )' -- built once per use: a node has one parent.
+private function SpAwaiterRef_ _
+    ( byref p as Tko.ParserState, byval frmNm as Tko.InternId, byval resNm as Tko.InternId, _
+      byval loc as Tko.SourceLoc ) as Tko.NodeId
+    dim as Tko.NodeId fa = SpTypeRef_( p, frmNm, loc, false )
+    dim as Tko.NodeId ra = SpTypeRef_( p, resNm, loc, false )
+    dim as Tko.StmtPayload tr
+    tr.ownerName = p.names->Fold( p.names->GetString( TasksNs( p ) ) )
+    tr.name = p.names->Fold( p.names->GetString( "SpawnAwaiter" ) )
+    tr.first = p.ast->ChildPoolCount( )
+    tr.count = 2
+    p.ast->PushChild( cast( uint32, fa ) )
+    p.ast->PushChild( cast( uint32, ra ) )
+    dim as Tko.NodeId tn = MakeStmt( p, Tko.N_TYPEREF, loc, tr )
+    TasksQual( p, tn, 0 )
+    return tn
+end function
+
+'' 'AWAIT SPAWN f( a0, ... )' (0022 section 6.4, P3b): f runs as a goroutine and the task waits
+'' for its result. 'spawn''s desugaring with a result, and in an expression, where the site's
+'' statements cannot go -- so they go in a hoisted MAKE procedure whose parameters have f's
+'' parameter types, and the site is a call of it:
+''
+''   sub __tko_spawnfn_TAG( byval __tko_sfp as any ptr )            '' the pool's
+''       dim as <frame> ptr __tko_sf = __tko_sfp
+''       (*__tko_sf).__RES = f( (*__tko_sf).__ARG_0, ... )        '' a call, for a sub
+''       <TasksNs>.SpawnEnd( __tko_sf )
+''   end sub
+''   function __tko_spawnmake_TAG( byval __tko_a0 as __tko_spawnarg_TAG_0, ... ) as <awaiter>
+''       dim as <frame> ptr __tko_sf = new <frame>
+''       (*__tko_sf).__ARG_0 = __tko_a0 ...
+''       dim as <awaiter> __tko_sa
+''       __tko_sa.fr = __tko_sf : __tko_sa.fn = @__tko_spawnfn_TAG
+''       return __tko_sa
+''   end function
+''   ... await __tko_spawnmake_TAG( a0, ... ) ...
+''
+'' <awaiter> is std/tasks' SpawnAwaiter( of <frame>, __tko_spawnres_TAG ). The frame, the two
+'' kinds of alias and the sub's rewrite are Resolve's, from the N_SPAWN returned in 'spawnN' and
+'' recorded beside the await (ast.awaitSpawn): resolvesynth.tiko AwaitSpawn_. A callee that is
+'' not a plain name gets a bare N_SPAWN, which Resolve refuses as it refuses 'spawn''s (TKO0943).
+function MakeAwaitSpawn_ _
+    ( byref p as Tko.ParserState, byref t as Tko.Token, _
+      byval callNode as Tko.NodeId, byref spawnN as Tko.NodeId ) as Tko.NodeId
+    spawnN = Tko.NODE_NONE
+    if callNode = Tko.NODE_NONE then return Tko.NODE_NONE
+    dim as boolean bareName = (p.ast->Kind( callNode ) = Tko.N_IDENT)
+    dim as boolean plain = bareName
+    if p.ast->Kind( callNode ) = Tko.N_CALL then
+        dim as Tko.NodeId tg = p.ast->ListOf( callNode )->target
+        plain = (tg <> Tko.NODE_NONE) andalso (p.ast->Kind( tg ) = Tko.N_IDENT)
+    end if
+    if plain = false then
+        dim as Tko.StmtPayload bs
+        bs.a = callNode
+        spawnN = MakeStmt( p, Tko.N_SPAWN, t.loc, bs )
+        return callNode
+    end if
+
+    dim as uint32 shash = 0
+    dim as Tko.DecodedLoc sd = p.src->Decode( t.loc )
+    dim as Tko.SourceFile ptr sf = p.src->FileAt( sd.file )
+    if sf <> nullptr then shash = sf->contentHash
+    dim as string tag = hex( shash ) & "_" & trim( str( p.lambdaSeq ) )
+    p.lambdaSeq += 1
+    dim as Tko.InternId frmNm = p.names->Fold( p.names->GetString( "__tko_spawnframe_" & tag ) )
+    dim as Tko.InternId fnNm = p.names->Fold( p.names->GetString( "__tko_spawnfn_" & tag ) )
+    dim as Tko.InternId mkNm = p.names->Fold( p.names->GetString( "__tko_spawnmake_" & tag ) )
+    dim as Tko.InternId resNm = p.names->Fold( p.names->GetString( "__tko_spawnres_" & tag ) )
+    dim as Tko.InternId sfpNm = p.names->Fold( p.names->GetString( "__tko_sfp" ) )
+    dim as Tko.InternId sfNm = p.names->Fold( p.names->GetString( "__tko_sf" ) )
+    dim as Tko.InternId saNm = p.names->Fold( p.names->GetString( "__tko_sa" ) )
+    dim as Tko.InternId resF = p.names->Fold( p.names->GetString( "__RES" ) )
+
+    '' READ OUT FIRST: 'cp' points into the list pool, which everything below grows.
+    dim as int32 argc = 0
+    dim as int32 argFirst = 0
+    dim as Tko.NodeId calleeN = callNode
+    if bareName = false then
+        dim as Tko.ListPayload ptr cp = p.ast->ListOf( callNode )
+        argc = cp->count
+        argFirst = cp->first
+        calleeN = cp->target
+    end if
+    if bareName then MarkCallTarget_( p, calleeN )
+
+    '' ---- the thunk
+    dim as Tko.NodeIdVec body
+    body.Push( cast( uint32, SpDim_( p, sfNm, SpTypeRef_( p, frmNm, t.loc, true ), SpIdent_( p, sfpNm, t.loc ), t.loc ) ) )
+    dim as Tko.NodeIdVec cargs
+    for k as int32 = 0 to argc - 1
+        cargs.Push( cast( uint32, SpMember_( p, sfNm, SpawnArgFieldName( *p.names, k ), t.loc ) ) )
+    next
+    dim as Tko.NodeId inner = MakeList( p, Tko.N_CALL, t.loc, calleeN, cargs )
+    dim as Tko.NodeId resAsn = SpLet_( p, SpMember_( p, sfNm, resF, t.loc ), inner, t.loc )
+    body.Push( cast( uint32, resAsn ) )
+    dim as Tko.BinaryPayload qb
+    qb.op = cast( uint16, Tko.TK_DOT )
+    qb.lhs = SpIdent_( p, p.names->Fold( p.names->GetString( TasksNs( p ) ) ), t.loc )
+    TasksQual( p, qb.lhs, 0 )
+    qb.rhs = SpIdent_( p, p.names->Fold( p.names->GetString( "SpawnEnd" ) ), t.loc )
+    p.ast->PushBinary( qb )
+    dim as Tko.NodeId qn = NewNodeAt( p, Tko.N_BINARY, t.loc, p.ast->BinaryPoolCount( ) - 1 )
+    p.ast->SetKind( qn, cast( uint16, Tko.N_MEMBER ) )
+    dim as Tko.NodeIdVec eargs
+    eargs.Push( cast( uint32, SpIdent_( p, sfNm, t.loc ) ) )
+    body.Push( cast( uint32, SpLet_( p, MakeList( p, Tko.N_CALL, t.loc, qn, eargs ), Tko.NODE_NONE, t.loc ) ) )
+
+    dim as Tko.StmtPayload pp0
+    pp0.name = sfpNm
+    pp0.a = SpTypeRef_( p, 0, t.loc, true, Tko.KW_ANY )
+    dim as Tko.NodeId prm = MakeStmt( p, Tko.N_PARAM, t.loc, pp0 )
+    p.ast->OrFlags( prm, Tko.NF_BYVAL_WRITTEN )
+    dim as Tko.StmtPayload fp
+    fp.name = fnNm
+    fp.rawName = fnNm
+    fp.op = cast( uint16, Tko.KW_SUB )
+    fp.first = p.ast->ChildPoolCount( )
+    fp.count = 1
+    p.ast->PushChild( cast( uint32, prm ) )
+    fp.b = MakeList( p, Tko.N_BLOCK, t.loc, Tko.NODE_NONE, body )
+    dim as Tko.NodeId thN = MakeStmt( p, Tko.N_PROC, t.loc, fp )
+    p.lateProcs.Push( cast( uint32, thN ) )
+
+    '' ---- the make procedure
+    dim as Tko.NodeIdVec mparams
+    dim as Tko.NodeIdVec mbody
+    dim as Tko.NodeIdVec noArgs
+    dim as Tko.NodeId newN = MakeList( p, Tko.N_NEW, t.loc, SpTypeRef_( p, frmNm, t.loc, false ), noArgs )
+    mbody.Push( cast( uint32, SpDim_( p, sfNm, SpTypeRef_( p, frmNm, t.loc, true ), newN, t.loc ) ) )
+    for k as int32 = 0 to argc - 1
+        dim as Tko.InternId akNm = p.names->Fold( p.names->GetString( "__tko_a" & trim( str( k ) ) ) )
+        dim as Tko.InternId atNm = p.names->Fold( p.names->GetString( "__tko_spawnarg_" & tag & "_" & trim( str( k ) ) ) )
+        dim as Tko.StmtPayload pk
+        pk.name = akNm
+        pk.a = SpTypeRef_( p, atNm, t.loc, false )
+        dim as Tko.NodeId pkN = MakeStmt( p, Tko.N_PARAM, t.loc, pk )
+        p.ast->OrFlags( pkN, Tko.NF_BYVAL_WRITTEN )
+        mparams.Push( cast( uint32, pkN ) )
+        mbody.Push( cast( uint32, SpLet_( p, SpMember_( p, sfNm, SpawnArgFieldName( *p.names, k ), t.loc ), _
+            SpIdent_( p, akNm, t.loc ), t.loc ) ) )
+    next
+    mbody.Push( cast( uint32, SpDim_( p, saNm, SpAwaiterRef_( p, frmNm, resNm, t.loc ), Tko.NODE_NONE, t.loc ) ) )
+    mbody.Push( cast( uint32, SpLet_( p, SpDot_( p, saNm, p.names->Fold( p.names->GetString( "fr" ) ), t.loc ), _
+        SpIdent_( p, sfNm, t.loc ), t.loc ) ) )
+    dim as Tko.UnaryPayload ap
+    ap.op = cast( uint16, Tko.TK_AT )
+    ap.operand = SpIdent_( p, fnNm, t.loc )
+    MarkCallTarget_( p, ap.operand )
+    p.ast->PushUnary( ap )
+    dim as Tko.NodeId adr = NewNodeAt( p, Tko.N_ADDROF, t.loc, p.ast->UnaryPoolCount( ) - 1 )
+    mbody.Push( cast( uint32, SpLet_( p, SpDot_( p, saNm, p.names->Fold( p.names->GetString( "fn" ) ), t.loc ), adr, t.loc ) ) )
+    dim as Tko.StmtPayload rs
+    rs.a = SpIdent_( p, saNm, t.loc )
+    mbody.Push( cast( uint32, MakeStmt( p, Tko.N_RETURN, t.loc, rs ) ) )
+    dim as Tko.StmtPayload mp
+    mp.name = mkNm
+    mp.rawName = mkNm
+    mp.op = cast( uint16, Tko.KW_FUNCTION )
+    mp.a = SpAwaiterRef_( p, frmNm, resNm, t.loc )
+    mp.first = p.ast->ChildPoolCount( )
+    mp.count = argc
+    for k as int32 = 0 to argc - 1
+        p.ast->PushChild( mparams[k] )
+    next
+    mp.b = MakeList( p, Tko.N_BLOCK, t.loc, Tko.NODE_NONE, mbody )
+    dim as Tko.NodeId mkN = MakeStmt( p, Tko.N_PROC, t.loc, mp )
+    p.lateProcs.Push( cast( uint32, mkN ) )
+
+    '' ---- what Resolve needs: frame, thunk, callee, arity, the make procedure, the callee node,
+    '' the thunk's assignment (a call, for a sub), the thunk, and the tag the aliases are named by.
+    dim as Tko.StmtPayload ssp
+    ssp.name = frmNm
+    ssp.rawName = fnNm
+    ssp.aliasName = p.ast->IdentOf( calleeN )->name
+    ssp.extra = cast( uint16, argc )
+    ssp.a = resAsn
+    ssp.b = mkN
+    ssp.c = calleeN
+    ssp.ownerName = p.names->Fold( p.names->GetString( tag ) )
+    ssp.first = thN                   '' the thunk, whose body Resolve empties if it refuses
+    spawnN = MakeStmt( p, Tko.N_SPAWN, t.loc, ssp )
+
+    '' ---- the operand: the make procedure called with the arguments as written
+    dim as Tko.NodeIdVec margs
+    for k as int32 = 0 to argc - 1
+        margs.Push( p.ast->ChildSlot( argFirst + k ) )
+    next
+    return MakeList( p, Tko.N_CALL, t.loc, SpIdent_( p, mkNm, t.loc ), margs )
+end function
+
 '' WHERE 'spawn' AND 'select' NAME THEIR RUNTIME: Spawn, SelectCtx and the rest are std/tasks',
 '' reached through its interface namespace, '__tko_mod_std_tasks', once the unit has read
 '' that interface -- asked at the statement, because the token stream is lazy and the

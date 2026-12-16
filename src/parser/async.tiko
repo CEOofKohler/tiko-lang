@@ -139,6 +139,16 @@ function AwaitExpr( byref p as Tko.ParserState ) as Tko.NodeId
     '' CLEANUP CANNOT SUSPEND: a destroy edge runs the defers. (A 'select channel' in an async
     '' body awaits its own wait, so a case body may await too: TKO1397 is retired, P3b.)
     if p.awaitBan = 1 then p.diags->Report( Tko.TKO1395, Tko.PointRange( t.loc ) )
+    '' 'await spawn f( ... )': a goroutine whose result the task waits for (spawn.tiko).
+    if IdentSpelledAt( p, p.pos, "spawn" ) andalso HasTok( p, p.pos + 1 ) andalso (p.toks->At( p.pos + 1 ).kind = Tko.TK_IDENT) then
+        Advance( p )
+        dim as Tko.NodeId sn = Tko.NODE_NONE
+        dim as Tko.NodeId so = MakeAwaitSpawn_( p, t, Expression( p, Tko.PREC_POSTFIX ), sn )
+        if so = Tko.NODE_NONE then return Tko.NODE_NONE
+        dim as Tko.NodeId saw = MakeAwait_( p, t.loc, so )
+        if sn <> Tko.NODE_NONE then p.ast->awaitSpawn.Push( cast( uint32, saw ) ) : p.ast->awaitSpawn.Push( cast( uint32, sn ) )
+        return saw
+    end if
     dim as Tko.NodeId operand = Expression( p, Tko.PREC_POSTFIX )
     if operand = Tko.NODE_NONE then return Tko.NODE_NONE
 

@@ -1,0 +1,16 @@
+'' 'await spawn f( s, n )' in MIR (0022 section 6.4, P3b): the thunk stores f's result in the frame
+'' and hands the frame to SpawnEnd; the make procedure allocates the frame -- '__STATE' at 0,
+'' '__K' at 8, the ustring at 16, the int32 at 40, '__RES' at 44: 48 bytes -- and returns the
+'' awaiter.
+'' TEST: cli
+'' ARGS: -mt --dump-ir tests/mir/src/await-spawn.bas
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: verify: ok
+'' EXPECT-OUT: 0 statements not lowered
+'' EXPECT-OUT-SEQ: func void __TKO_SPAWNFN_
+'' EXPECT-OUT-SEQ: %16 = call i32 F(@$tmp2, %8)
+'' EXPECT-OUT-SEQ: store %5, %16
+'' EXPECT-OUT-SEQ: call void _ZN3STD5TASKS8SpawnEndI28__TKO_SPAWNFRAME_
+'' EXPECT-OUT-SEQ: func ptr __TKO_SPAWNMAKE_
+'' EXPECT-OUT-SEQ: call.rtl ptr calloc(48, 1)
+'' EXPECT-OUT-SEQ: func i32 _ZN3STD5TASKS12SpawnAwaiterI28__TKO_SPAWNFRAME_
