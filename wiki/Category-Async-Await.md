@@ -125,6 +125,95 @@ An async method's task keeps `this`, a pointer to the object. Awaiting it in the
 
 `err` belongs to the task that set it. It reads 0 after a task resumes, whatever another task left in it. `on error` and `resume` are refused in an async procedure (TKO1396), because a handler is thread state that a suspension would hand to the next task. Use [`?`](Category-Error-Propagation) and `Result` instead.
 
+## Sockets: std/aio
+
+`std/aio` has the async versions of std/net's sockets: `aio.TcpListener`, `aio.TcpStream` and `aio.UdpSocket`. They wait on the loop's own reactor -- IOCP on Windows, epoll on Linux and Android, kqueue on macOS -- so one thread serves every connection.
+
+```freebasic
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+' Echoes everything back until the client closes.
+async sub Serve( byval c as aio.TcpStream )
+    dim as Array( of ubyte ) b
+    while true
+        dim as aio.BufResult r = await c.Read( move( b ) )   ' the buffer goes in...
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )                                       ' ...and comes back filled
+        if b.Count( ) = 0 then exit while                    ' 0 bytes: the peer closed
+        r = await c.WriteAll( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )
+        b.SetCount( 0 )
+    wend
+end sub
+
+async sub AcceptAll( byval l as aio.TcpListener )
+    while true
+        dim as aio.StreamResult r = await l.Accept( )
+        if r.IsOk( ) then discard async.StartSub( Serve( r.Value( ) ) )
+    wend
+end sub
+
+async function Main( ) as int32
+    dim as aio.TcpListener l
+    if l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1   ' port 0: the system picks
+    dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
+    dim as async.Task0 server = async.StartSub( AcceptAll( l ) )
+
+    dim as aio.TcpStream c = ( await aio.Connect( addr ) ).Value( )
+    dim as Array( of ubyte ) msg
+    for each ch as ubyte in "hello"
+        msg.Push( ch )
+    next
+    dim as aio.BufResult w = await c.WriteAll( move( msg ) )
+    dim as aio.BufResult r = await c.Read( Array( of ubyte )( ) )
+    if r.IsOk( ) = false then return 1
+    dim as Array( of ubyte ) back = r.Value( )
+    for i as int32 = 0 to back.Count( ) - 1
+        print chr( back[i] );
+    next
+    print                                                    ' hello
+    server.Cancel( )                                         ' the accept loop ends here
+    return 0
+end function
+
+async.Run( Main( ) )
+```
+
+**The buffer is moved into the call and handed back in the result.** While the operation is pending the operating system may be writing into it, so no one else may hold it. If the task is cancelled at that `await`, its frame goes at once, but the buffer stays with the operation until the operating system is done with it. Nothing is ever written into freed memory.
+
+| | |
+|---|---|
+| `l.Bind( addr )`, `await l.Accept( )` | a listening socket; each accept is an `aio.StreamResult` |
+| `await aio.Connect( addr )` | a connection to an address |
+| `await aio.ConnectHost( host, port )` | the name resolved, then each address tried (`-mt` only) |
+| `await s.Read( move( b ) )` | reads up to `b`'s capacity (64 KiB if it has none); 0 bytes is end of stream |
+| `await s.WriteAll( move( b ) )` | writes all of `b` |
+| `s.Shutdown( )`, `s.SetNoDelay( )`, `s.LocalAddress( )`, `s.PeerAddress( )`, `s.Close( )` | as std/net's |
+| `u.Bind( addr )`, `await u.SendTo( move( b ), addr )` | UDP |
+| `await u.ReceiveFrom( move( b ) )` | an `aio.Datagram`: `Bytes` and `Sender`. A datagram longer than `b` is `NET_MESSAGE_TOO_LONG` |
+
+Errors are std/net's `NetError`, in a `Result`.
+
+## Blocking calls: Offload
+
+A call that blocks -- a file read, a database driver, a name lookup -- would stop every task on the loop. With `-mt`, `async.Offload` runs it on the goroutine pool and resumes the task with its result:
+
+```freebasic
+function CountLines( byval path as ustring ) as int64
+    ' ... ordinary blocking file reads ...
+end function
+
+dim as int64 n = await async.Offload( of int64, ustring )( @CountLines, "big.log" )
+```
+
+The argument is copied in and the result copied out. A task cancelled while its call runs ends at once; the call itself cannot be stopped, so it finishes on the pool and its result is dropped.
+
 ## Writing an awaitable
 
 Anything with this shape can be awaited:
@@ -140,17 +229,20 @@ end type
 
 `Suspend` keeps `k` and calls `k.Resume( )` once, later, to put the task back on its loop. A second `Resume` is runtime error 1, and so is resuming a task that has finished.
 
+To resume from **another thread**, call `k.Hold( )` in `Suspend` first: the loop then waits for that task even when it has nothing else to do, and `k.Resume( )` may come from any thread. A held task that is cancelled instead calls `k.Unhold( )` from its awaiter's destructor.
+
 ## Limits
 
 - One loop thread per process: `async.Run` is not re-entered from two threads.
-- No async I/O yet; `Delay` and `Yield` are the built-in awaitables.
+- No async files or Unix-domain sockets yet: use `Offload` for files.
 - No async generators (`for each await`). A plain [generator](Category-Iterators#generators) -- `generator function` and `yield` -- is the same coroutine driven by `for each`.
-- A task is not resumed on another thread; there are no bridges to goroutines yet.
+- A task always runs on its loop's thread. `Offload` and a held `Resumer` reach other threads; `await spawn` and async channels do not exist yet.
 
 ## See Also
 
 - [Async and Await Tutorial](Modern-Async-Await-Tutorial)
 - [Goroutines and Channels](Category-Goroutines-and-Channels)
+- [Networking](Category-Net)
 - [Defer](Category-Defer)
 - [Error Propagation](Category-Error-Propagation)
 - [Lambdas](Category-Lambdas)
