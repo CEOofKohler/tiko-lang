@@ -144,7 +144,7 @@ end type
 
 - One loop thread per process: `async.Run` is not re-entered from two threads.
 - No async I/O yet; `Delay` and `Yield` are the built-in awaitables.
-- No async generators (`for each await`).
+- No async generators (`for each await`). A plain [generator](Category-Iterators#generators) -- `generator function` and `yield` -- is the same coroutine driven by `for each`.
 - A task is not resumed on another thread; there are no bridges to goroutines yet.
 
 ## See Also
@@ -154,3 +154,4 @@ end type
 - [Defer](Category-Defer)
 - [Error Propagation](Category-Error-Propagation)
 - [Lambdas](Category-Lambdas)
+- [Generators](Category-Iterators#generators)

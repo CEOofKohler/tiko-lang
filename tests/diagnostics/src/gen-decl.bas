@@ -24,3 +24,10 @@ type Holder
     as int32 x
     declare generator constructor( )
 end type
+
+generator function G overload( byval n as int32 ) as int32
+    yield n
+end function
+function G overload( byval n as int32 ) as int32
+    return n
+end function
