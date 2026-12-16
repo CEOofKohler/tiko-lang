@@ -16,7 +16,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 EXE=
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) TGT=windows-x86_64; OSN="Windows 11"; EXE=.exe
-                          CPU=$(powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name" 2>/dev/null | tr -d '\r') ;;
+                          CPU=$(powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name" 2>/dev/null | tr -d '\r' | sed 's/ *$//') ;;
     Linux)  TGT=linux-$( [ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64 )
             OSN=$( grep -qi microsoft /proc/version 2>/dev/null && echo "Linux (WSL2)" || echo Linux )
             CPU=$(grep -m1 "model name" /proc/cpuinfo | sed 's/.*: //') ;;
