@@ -17,6 +17,7 @@ namespace Tko.Mir
         as MirValue   hdl
         as int32      exit_
         as Tko.TypeId resT
+        as Tko.TypeId elemT
     end type
 
     '' The ramp's opening, at the top of the entry block: the frame, the header, the Task the
@@ -37,6 +38,8 @@ namespace Tko.Mir
     declare function AwaitStrTerm_ _
         ( byref c as Ctx, byref args as containers.Array( of uint32 ), byval term as Tko.NodeId ) as boolean
     declare function LowerAwait_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+    '' 'yield e' in a generator (section 5.8): e into the header's value slot, then a suspension.
+    declare function LowerYield_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
     '' lowertry.tiko: the statement's temporaries, destroyed on a path that leaves early.
     declare sub ReleaseStmtTempsHere_( byref c as Ctx )
 

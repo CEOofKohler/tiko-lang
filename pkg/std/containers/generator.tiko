@@ -1,0 +1,164 @@
+#module "containers"
+'' std/containers: generator -- what a 'generator function' returns (tiko-lang decision record
+'' 0022 section 5.8)
+''
+''     #import "std/containers"
+''
+''     generator function Countdown( byval n as int32 ) as int32
+''         for i as int32 = n to 1 step -1
+''             yield i
+''         next
+''     end function
+''
+''     for each k as int32 in Countdown( 3 )     '' 3 2 1
+''         print k;
+''     next
+''
+'' A CALL RUNS NOTHING. It returns a Generator( of T ) holding the suspended body; walking it --
+'' 'for each', or GetIterator( ) and the iterator protocol by hand -- runs the body up to each
+'' 'yield' in turn, and the value yielded is the element. The body ends at its 'end function' or at
+'' a bare 'return'; it has no result of its own ('return x' is TKO1404).
+''
+'' LEAVING EARLY RUNS THE CLEANUP. 'exit for' -- or dropping a generator that was never walked to
+'' its end -- destroys the body where it is suspended: every live local's destructor and every
+'' 'defer' it has passed run, exactly as a 'return' from that 'yield' would. A generator that was
+'' never started runs nothing but its parameters' cleanup.
+''
+'' ONE SHOT. A Generator is a handle: copies share the one body, and a second 'for each' over the
+'' same generator goes on from where the first stopped. Call the generator function again for a
+'' fresh walk. The body is freed when the last handle -- the Generator or an iterator from it --
+'' goes.
+''
+'' THE ELEMENT is valid until the walk moves on: Value( ) and Current( ) return it by reference,
+'' and the next step destroys it. Copy it ('for each v as T' does) to keep it.
+''
+'' A generator composes with the lazy adaptors (lazy.tiko) like any iterable:
+''
+''     for each sq as int32 in containers.MapIter( Countdown( 5 ), function( byref x as int32 ) as int32 : return x * x : end function )
+''
+'' The body's frame is one allocation per call. A generator is not thread-safe: walk it from one
+'' thread at a time, and never from inside its own body.
+
+extern "C"
+    declare sub __tko_coro_resume( byval frame as any ptr )
+    declare sub __tko_coro_destroy( byval frame as any ptr )
+end extern
+
+public const GEN_COLD     = 0    '' created, never run
+public const GEN_RUNNING  = 2    '' resumed, between two 'yield's
+public const GEN_YIELDED  = 3    '' suspended at a 'yield': the element is in the header
+public const GEN_DONE     = 4    '' the body has ended
+
+const GEN_VALUE_OFFSET = 48
+
+'' THE HEADER the compiler writes at the frame's start, std/async's TaskHeader layout: the frame
+'' handle, the state, the handle count, and at offset 48 the yielded value. The middle is the
+'' task's and unused here.
+public type GenHeader
+    as any ptr          frame
+    as int32            state
+    as int32            refs
+    as any ptr          reserved_( 0 to 3 )
+end type
+
+#assert sizeof( GenHeader ) = GEN_VALUE_OFFSET
+
+'' ------------------------------------------------------------------ the iterator
+
+'' A HANDLE on the body, and the walk. Every coroutine call is in a member here, so nothing of
+'' this file is in a program that walks no generator.
+public type GenIter( of T )
+    as GenHeader ptr h
+    declare constructor( )
+    declare constructor( byref rhs as GenIter( of T ) )
+    declare operator let( byref rhs as GenIter( of T ) )
+    declare destructor( )
+    declare function IsValid( ) as boolean
+    declare function Value( ) byref as T
+    declare sub MoveNext( )
+    '' To the next 'yield', or to the end -- from a 'yield', or from before the first.
+    declare sub Resume( )
+    '' One handle fewer. THE LAST ONE GOING destroys the body where it is -- its cleanup runs --
+    '' and frees it.
+    declare sub Release( )
+end type
+
+constructor GenIter( of T )( )
+    this.h = 0
+end constructor
+
+constructor GenIter( of T )( byref rhs as GenIter( of T ) )
+    this.h = rhs.h
+    if this.h <> 0 then this.h->refs += 1
+end constructor
+
+operator GenIter( of T ).let( byref rhs as GenIter( of T ) )
+    if rhs.h <> 0 then rhs.h->refs += 1
+    this.Release( )
+    this.h = rhs.h
+end operator
+
+destructor GenIter( of T )( )
+    this.Release( )
+end destructor
+
+sub GenIter( of T ).Resume( )
+    if this.h = 0 then return
+    if (this.h->state <> GEN_COLD) andalso (this.h->state <> GEN_YIELDED) then return
+    this.h->state = GEN_RUNNING
+    __tko_coro_resume( this.h->frame )
+end sub
+
+sub GenIter( of T ).Release( )
+    dim as GenHeader ptr g = this.h
+    this.h = 0
+    if g = 0 then return
+    g->refs -= 1
+    if g->refs > 0 then return
+    if g->state = GEN_RUNNING then return    '' let go from inside its own body: leaked, not torn
+    __tko_coro_destroy( g->frame )
+    deallocate( g->frame )                   '' the ramp's malloc; the header is inside it
+end sub
+
+function GenIter( of T ).IsValid( ) as boolean
+    if this.h = 0 then return false
+    return this.h->state = GEN_YIELDED
+end function
+
+function GenIter( of T ).Value( ) byref as T
+    return *cast( T ptr, cast( ubyte ptr, this.h ) + GEN_VALUE_OFFSET )
+end function
+
+sub GenIter( of T ).MoveNext( )
+    if this.h = 0 then return
+    if this.h->state = GEN_YIELDED then this.Resume( )
+end sub
+
+'' ------------------------------------------------------------------ the generator
+
+'' What a 'generator function ... as T' returns: the compiler names it, as 'async' names Task.
+'' One field, the handle -- the ramp writes the header's address there -- so copying, assigning
+'' and destroying a Generator are its GenIter's.
+public type Generator( of T )
+    as GenIter( of T ) it
+    '' The walk from where the body is: a generator never run is run to its first 'yield'.
+    declare function GetIterator( ) as GenIter( of T )
+    '' The element the body is suspended at; only while it is at one (not IsDone( )).
+    declare function Current( ) byref as T
+    '' Whether the body has ended -- or there is none.
+    declare function IsDone( ) as boolean
+end type
+
+function Generator( of T ).GetIterator( ) as GenIter( of T )
+    if (this.it.h <> 0) andalso (this.it.h->state = GEN_COLD) then this.it.Resume( )
+    return this.it
+end function
+
+function Generator( of T ).Current( ) byref as T
+    return this.it.Value( )
+end function
+
+function Generator( of T ).IsDone( ) as boolean
+    if this.it.h = 0 then return true
+    return this.it.h->state = GEN_DONE
+end function

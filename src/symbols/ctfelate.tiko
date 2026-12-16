@@ -305,8 +305,9 @@ sub CheckConstStrInit_ ( byref c as Ctx, byval id as NodeId )
             dim as NodeId apn = cast( NodeId, ms->payload )
             if (apn <> NODE_NONE) andalso (c.ast->Kind( apn ) = N_PROC) then
                 if (c.ast->StmtOf( apn )->extra and PF_ASYNC) <> 0 then cid = TKO1398
+                if (c.ast->StmtOf( apn )->extra and PF_GENERATOR) <> 0 then cid = TKO1408
             end if
         end if
-        if cid = TKO1398 then c.diags->Report( cid, PointRange( c.ast->Loc( bad ) ), c.names->Spelling( ms->name ) ) else c.diags->Report( cid, PointRange( c.ast->Loc( bad ) ) )
+        if (cid = TKO1398) orelse (cid = TKO1408) then c.diags->Report( cid, PointRange( c.ast->Loc( bad ) ), c.names->Spelling( ms->name ) ) else c.diags->Report( cid, PointRange( c.ast->Loc( bad ) ) )
     next
 end sub

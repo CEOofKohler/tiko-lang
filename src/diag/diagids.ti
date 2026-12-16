@@ -42,7 +42,7 @@
 ''                 docs/tiko-comparison/PACKAGES-0.2.1.md §8)
 ''     1380-1389   the '__tko_atomic_*' builtins behind FB.Atomic( of T ) (claude-docs
 ''                 docs/tiko-comparison/HIGH-0.2.1.md §3; symbols/intratomic.tiko)
-''     1390-1409   'async' and 'await' (tiko-lang decision record 0022 section 10; parser/async.tiko,
+''     1390-1409   'async', 'await' and generators (tiko-lang decision record 0022 section 10; parser/async.tiko,
 ''                 symbols/resolveasync.tiko, symbols/checkasync.tiko)
 ''
 '' FORMAT STRINGS use %0, %1, %2 for the arguments passed to Report( ). A '%' that is
@@ -1395,18 +1395,26 @@
     '' 'zstring * true + 8' -- symbols/ctfelate.tiko StrLenBad_. A semantic id, at the end of the list.
     DIAG( TKO0861, SEV_ERROR,   "the length in '%0 * N' must be a number of 1 or more; this one is %1" )
     '' ASYNC AND AWAIT (decision record 0022 section 10): 0022's TKO-A01..A11 and TKO-W01, in order.
-    DIAG( TKO1390, SEV_ERROR,   "'%0' has an overload that differs from this one only in 'async'" )
+    DIAG( TKO1390, SEV_ERROR,   "'%0' has an overload that differs from this one only in '%1'" )
     DIAG( TKO1391, SEV_ERROR,   "a %0 cannot be 'async'" )
     DIAG( TKO1392, SEV_ERROR,   "an 'async' procedure needs '#import ""std/async""' in this file" )
     DIAG( TKO1393, SEV_ERROR,   "'%0' cannot name a variable or a parameter inside an async procedure, where it is a keyword" )
     DIAG( TKO1394, SEV_ERROR,   "'%0' cannot be awaited: %1" )
     DIAG( TKO1395, SEV_ERROR,   "'await' cannot be used inside 'defer': cleanup cannot suspend" )
-    DIAG( TKO1396, SEV_ERROR,   "an async procedure cannot use 'on error' or 'resume'" )
+    DIAG( TKO1396, SEV_ERROR,   "an async procedure or a generator cannot use 'on error' or 'resume'" )
     DIAG( TKO1397, SEV_ERROR,   "'await' cannot be used inside 'select channel', which would block the loop's thread" )
     DIAG( TKO1398, SEV_ERROR,   "the async procedure '%0' cannot be called while compiling: there is no loop at compile time" )
     DIAG( TKO1399, SEV_ERROR,   "parameter '%0' of an async procedure must be 'byval': the task may outlive what a reference points to" )
-    DIAG( TKO1400, SEV_ERROR,   "an async lambda captures by value only; '%0' is captured 'byref'" )
+    DIAG( TKO1400, SEV_ERROR,   "an async or generator lambda captures by value only; '%0' is captured 'byref'" )
     DIAG( TKO1401, SEV_WARNING, "the task of '%0' borrows its object: it is stored here, so the object must outlive it" )
+    DIAG( TKO1402, SEV_ERROR,   "a 'generator function' needs '#import ""std/containers""' in this file" )
+    DIAG( TKO1403, SEV_ERROR,   "a %0 cannot be a 'generator': only a function can" )
+    DIAG( TKO1404, SEV_ERROR,   "a generator's 'return' takes no value: 'yield' gives its values" )
+    DIAG( TKO1405, SEV_ERROR,   "'%0' cannot name a variable or a parameter inside a generator, where it is a keyword" )
+    DIAG( TKO1406, SEV_ERROR,   "'yield' cannot be used inside '%0'" )
+    DIAG( TKO1407, SEV_ERROR,   "parameter '%0' of a generator must be 'byval': the generator may outlive what a reference points to" )
+    DIAG( TKO1408, SEV_ERROR,   "the generator '%0' cannot be called while compiling" )
+    DIAG( TKO1409, SEV_ERROR,   "an 'async generator' (an async stream) is not supported yet" )
 
 #endmacro
 

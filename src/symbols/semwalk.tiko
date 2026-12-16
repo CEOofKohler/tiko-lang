@@ -754,7 +754,7 @@ private sub CheckAutoRef_ ( byref c as Ctx, byval id as NodeId )
             c.ast->BinaryOf( id )
         CheckAutoRef_( c, bp->lhs )
         CheckAutoRef_( c, bp->rhs )
-    case N_UNARY, N_ADDROF, N_DEREF, N_AWAIT
+    case N_UNARY, N_ADDROF, N_DEREF, N_AWAIT, N_YIELD
         dim as UnaryPayload ptr up = _
             c.ast->UnaryOf( id )
         CheckAutoRef_( c, up->operand )
@@ -1241,7 +1241,7 @@ sub Walk_ _
     if k = N_RETURN then CheckByrefResultValue_( c, id, innerByref ) : CheckByrefResultType_( c, id, innerByref, innerResult )   '' byrefcheck.tiko
     if k = N_RETURN then CheckMoveReturn_( c, id, innerResult, innerByref, here )   '' checkmove.tiko (RFC 0018 V4)
     if k = N_AMBIGUOUS then CheckConstUdtField_( c, id ) : CheckMustUse_( c, id )   '' TKO1151: mustuse.tiko
-    if (k = N_AMBIGUOUS) orelse (k = N_RETURN) then CheckStringNumberAssign_( c, id, innerResult ) : RetypeBareTypeLit_( c, id, innerResult )
+    if (k = N_AMBIGUOUS) orelse (k = N_RETURN) orelse (k = N_YIELD) then CheckStringNumberAssign_( c, id, innerResult ) : RetypeBareTypeLit_( c, id, innerResult )
     if k = N_VAR_ITEM then CheckPtrFloatInit_( c, id )
     if k = N_VAR_ITEM then CheckPtrInit_( c, id ) : CheckArrayInit_( c, id )   '' arrresult.tiko
     if (k = N_VAR_ITEM) orelse (k = N_AMBIGUOUS) orelse (k = N_RETURN) orelse (k = N_CALL) then CheckSliceConst_( c, id, innerResult )   '' semslice.tiko
@@ -1315,7 +1315,7 @@ sub Walk_ _
             '' to the same symbol -- walking it would report the same access twice.
             Walk_( c, mp->lhs, inner, innerByref, innerConst, innerWith, innerResult )
             return
-        case N_UNARY, N_ADDROF, N_DEREF, N_AWAIT
+        case N_UNARY, N_ADDROF, N_DEREF, N_AWAIT, N_YIELD
             dim as UnaryPayload ptr up = _
                 c.ast->UnaryOf( id )
             Walk_( c, up->operand, inner, innerByref, innerConst, innerWith, innerResult )

@@ -700,7 +700,7 @@ private function ParseProc _
         case Tko.KW_STATIC   : sp.extra or= Tko.PF_STATIC
         case Tko.KW_ABSTRACT : sp.extra or= Tko.PF_ABSTRACT
         case Tko.KW_VIRTUAL  : sp.extra or= Tko.PF_VIRTUAL
-        case Tko.TK_IDENT    : if AsyncHere( p ) then sp.extra or= Tko.PF_ASYNC else exit do   '' async.tiko
+        case Tko.TK_IDENT    : if CoroHere( p ) then sp.extra or= CoroFlagHere( p ) else exit do   '' 'async' / 'generator': async.tiko
         case else            : exit do
         end select
         if (mk = Tko.KW_ABSTRACT) orelse (mk = Tko.KW_VIRTUAL) then
@@ -1084,12 +1084,12 @@ private function ParseProc _
     end if
     '' See ParserState.procDepth: nothing declared inside a body is told to the
     '' preprocessor, because fbc's 'defined' stops seeing it when the body ends.
-    p.procDepth += 1 : dim as boolean outerSL = p.staticLocals, outerAsync = p.inAsync : p.inAsync = ((sp.extra and Tko.PF_ASYNC) <> 0) : p.staticLocals = ((sp.extra and Tko.PF_STATIC_LOCALS) <> 0) : if p.stream <> nullptr then Tko.PpProcEnter( *cast( Tko.PpStream ptr, p.stream ) )
+    p.procDepth += 1 : dim as boolean outerSL = p.staticLocals : dim as int32 outerCoro = EnterCoro( p, sp.extra ) : p.staticLocals = ((sp.extra and Tko.PF_STATIC_LOCALS) <> 0) : if p.stream <> nullptr then Tko.PpProcEnter( *cast( Tko.PpStream ptr, p.stream ) )
     if isMember then p.memberDepth += 1
     dim as string outerBodyNs = p.bodyNs : if qualified then p.bodyNs = BodyNsOf( p, sp.ownerName )
     sp.b = Block( p )
     if isMember then p.memberDepth -= 1 : p.bodyNs = outerBodyNs
-    p.procDepth -= 1 : p.staticLocals = outerSL : p.inAsync = outerAsync : if p.stream <> nullptr then Tko.PpProcLeave( *cast( Tko.PpStream ptr, p.stream ) )
+    p.procDepth -= 1 : p.staticLocals = outerSL : LeaveCoro( p, outerCoro ) : if p.stream <> nullptr then Tko.PpProcLeave( *cast( Tko.PpStream ptr, p.stream ) )
     if inGeneric then
         p.genericDepth -= 1
         p.genericParams.Pop( )

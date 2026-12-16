@@ -1,5 +1,9 @@
 '' async.tiko -- 'async sub' / 'async function' and 'await e' (tiko-lang decision record 0022,
-'' sections 5.1 and 5.2).
+'' sections 5.1 and 5.2), and 'generator function' / 'yield e' (section 5.8).
+''
+'' A GENERATOR IS THE SAME TRANSFORM with another driver: 'generator' is a modifier read where
+'' 'async' is, 'yield' a keyword only inside a generator's body, as 'await' is inside an async one.
+'' A call gives a std/containers Generator( of T ), which 'for each' walks (generator.tiko).
 ''
 '' BOTH WORDS ARE CONTEXTUAL. 'async' is a keyword only directly before 'sub' or 'function' (in a
 '' definition, a 'declare', a TYPE body's 'declare'); 'await' only inside an async body. Everywhere
@@ -30,9 +34,48 @@ function AsyncHere( byref p as Tko.ParserState ) as boolean
     select case cast( Tko.TokenKind, p.toks->At( p.pos + 1 ).kind )
     case Tko.KW_SUB, Tko.KW_FUNCTION, Tko.KW_CONSTRUCTOR, Tko.KW_DESTRUCTOR, Tko.KW_OPERATOR, Tko.KW_PROPERTY
         return true   '' the last four only to be refused, TKO1391 (resolveasync.tiko)
+    case Tko.TK_IDENT
+        '' 'async generator function': an async stream, P7 -- read, then refused (TKO1409).
+        if IdentSpelledAt( p, p.pos + 1, "generator" ) = false then return false
+        if HasTok( p, p.pos + 2 ) = false then return false
+        return p.toks->At( p.pos + 2 ).kind = Tko.KW_FUNCTION
     end select
     return false
 end function
+
+'' 'generator' followed by 'function' at the cursor -- or by what Resolve refuses (TKO1403): a sub,
+'' a constructor, a destructor, an operator or a property.
+function GeneratorHere( byref p as Tko.ParserState ) as boolean
+    if IdentSpelledAt( p, p.pos, "generator" ) = false then return false
+    if HasTok( p, p.pos + 1 ) = false then return false
+    select case cast( Tko.TokenKind, p.toks->At( p.pos + 1 ).kind )
+    case Tko.KW_SUB, Tko.KW_FUNCTION, Tko.KW_CONSTRUCTOR, Tko.KW_DESTRUCTOR, Tko.KW_OPERATOR, Tko.KW_PROPERTY
+        return true
+    end select
+    return false
+end function
+
+function CoroHere( byref p as Tko.ParserState ) as boolean
+    return AsyncHere( p ) orelse GeneratorHere( p )
+end function
+
+function CoroFlagHere( byref p as Tko.ParserState ) as uint32
+    if AsyncHere( p ) then return Tko.PF_ASYNC
+    if GeneratorHere( p ) then return Tko.PF_GENERATOR
+    return 0
+end function
+
+function EnterCoro( byref p as Tko.ParserState, byval pf as uint32 ) as int32
+    dim as int32 saved = iif( p.inAsync, 1, 0 ) or iif( p.inGen, 2, 0 )
+    p.inAsync = ((pf and Tko.PF_ASYNC) <> 0)
+    p.inGen = ((pf and Tko.PF_GENERATOR) <> 0)
+    return saved
+end function
+
+sub LeaveCoro( byref p as Tko.ParserState, byval saved as int32 )
+    p.inAsync = ((saved and 1) <> 0)
+    p.inGen = ((saved and 2) <> 0)
+end sub
 
 '' 'await' at the cursor, inside an async body.
 function AwaitHere( byref p as Tko.ParserState ) as boolean
@@ -49,8 +92,25 @@ private function MakeAwait_ _
     return NewNodeAt( p, Tko.N_AWAIT, loc, p.ast->UnaryPoolCount( ) - 1 )
 end function
 
+'' 'yield e' inside a generator body: a statement, parsed where 'await e' is (section 5.8).
+private function YieldExpr_( byref p as Tko.ParserState ) as Tko.NodeId
+    dim as Tko.Token t = Cur( p )
+    Advance( p )                                      '' past 'yield'
+    '' CLEANUP CANNOT SUSPEND, and a channel select's state is not the generator's to keep.
+    if p.awaitBan = 1 then p.diags->Report( Tko.TKO1406, Tko.PointRange( t.loc ), "defer" )
+    if p.awaitBan = 2 then p.diags->Report( Tko.TKO1406, Tko.PointRange( t.loc ), "select channel" )
+    dim as Tko.NodeId operand = Expression( p )
+    if operand = Tko.NODE_NONE then return Tko.NODE_NONE
+    dim as Tko.UnaryPayload up
+    up.op = cast( uint16, Tko.TK_IDENT )
+    up.operand = operand
+    p.ast->PushUnary( up )
+    return NewNodeAt( p, Tko.N_YIELD, t.loc, p.ast->UnaryPoolCount( ) - 1 )
+end function
+
 function AsyncPrimary( byref p as Tko.ParserState ) as Tko.NodeId
-    if AsyncHere( p ) then
+    if p.inGen andalso IdentSpelledAt( p, p.pos, "yield" ) then return YieldExpr_( p )
+    if CoroHere( p ) then
         dim as Tko.NodeId lam = TryLambdaExpr( p )
         if lam <> Tko.NODE_NONE then return PostfixChain( p, lam )
     end if
@@ -114,21 +174,32 @@ namespace Tko.Parse
 '' procedure's own result typeref stays T, so 'return' and '?' inside the body judge against T.
 '' Without '#import "std/async"' the namespace is not there to name: the typeref is recorded in
 '' ast.tasksQual as construct 2, and undeclared.tiko reports TKO1392 for it once.
+'' A GENERATOR'S IS std/containers' Generator( of T ) (construct 3, TKO1402). A 'generator sub' has no
+'' T to give one: Resolve refuses it (TKO1403), and it gets no call type here.
 sub AsyncTaskRef( byref p as Tko.ParserState, byval n as Tko.NodeId )
     if n = Tko.NODE_NONE then return
     if p.ast->Kind( n ) <> Tko.N_PROC then return
-    if (p.ast->StmtOf( n )->extra and Tko.PF_ASYNC) = 0 then return
+    dim as uint32 pf = p.ast->StmtOf( n )->extra
+    if (pf and (Tko.PF_ASYNC or Tko.PF_GENERATOR)) = 0 then return
+    dim as boolean gen = ((pf and Tko.PF_GENERATOR) <> 0)
     dim as Tko.NodeId res = p.ast->StmtOf( n )->a
+    if gen andalso (res = Tko.NODE_NONE) then return
+    dim as string chain_ = iif( gen, "std.containers", "std.async" )
     dim as boolean haveAsync = false
     if p.ifaceChains <> nullptr then
         for k as int32 = 0 to p.ifaceChains->Count - 1
-            if (*p.ifaceChains)[k] = "std.async" then haveAsync = true
+            if (*p.ifaceChains)[k] = chain_ then haveAsync = true
         next
     end if
     dim as Tko.StmtPayload tr
-    '' INSIDE std/async ITSELF the module's own namespace is the one being declared: unqualified.
-    if p.selfChain = "std.async" then haveAsync = true else tr.ownerName = p.names->Fold( p.names->GetString( "__tko_mod_std_async" ) )
-    if res = Tko.NODE_NONE then
+    '' INSIDE THE MODULE ITSELF its own namespace is the one being declared: unqualified.
+    if p.selfChain = chain_ then haveAsync = true else tr.ownerName = p.names->Fold( p.names->GetString( iif( gen, "__tko_mod_std_containers", "__tko_mod_std_async" ) ) )
+    if gen then
+        tr.name = p.names->Fold( p.names->GetString( "Generator" ) )
+        tr.first = p.ast->ChildPoolCount( )
+        tr.count = 1
+        p.ast->PushChild( res )
+    elseif res = Tko.NODE_NONE then
         tr.name = p.names->Fold( p.names->GetString( "Task0" ) )
     else
         tr.name = p.names->Fold( p.names->GetString( "Task" ) )
@@ -141,7 +212,7 @@ sub AsyncTaskRef( byref p as Tko.ParserState, byval n as Tko.NodeId )
     p.ast->asyncTask.Push( cast( uint32, tn ) )
     if haveAsync = false then
         p.ast->tasksQual.Push( cast( uint32, tn ) )
-        p.ast->tasksQual.Push( 2 )
+        p.ast->tasksQual.Push( iif( gen, 3, 2 ) )
     end if
 end sub
 

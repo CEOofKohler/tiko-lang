@@ -389,7 +389,8 @@ end sub
 sub CheckPtrReturn_ ( byref c as Ctx, byval id as NodeId, byval resultType as TypeId, byval byrefResult as boolean = false )
     if resultType = TYPE_NONE then return
     if c.types->Kind( resultType ) = TK_REFERENCE then return
-    dim as NodeId e = c.ast->StmtOf( id )->a
+    '' ...and 'yield e' against a generator's T, the same question (assigncheck.tiko).
+    dim as NodeId e = iif( c.ast->Kind( id ) = N_YIELD, c.ast->UnaryOf( id )->operand, c.ast->StmtOf( id )->a )
     if e = NODE_NONE then return
     if TypeLitTextBad_( c, resultType, e, false ) then return  '' tupleconv.tiko (T30)
     if TupleConvBad_( c, resultType, e, 0 ) then return  '' tupleconv.tiko

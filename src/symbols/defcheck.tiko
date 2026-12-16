@@ -348,7 +348,7 @@ sub CheckDefinitionAgrees_ ( byref c as Ctx, byval id as NodeId )
     dim as uint16 rd = c.ast->Flags( decl ) and NF_BYREF
     dim as uint16 rf = c.ast->Flags( id ) and NF_BYREF
     if rd <> rf then return
-    if (DefSameType_( c, dp->a, sp->a ) = false) orelse (((dp->extra xor sp->extra) and (PF_ARRAY_RESULT or PF_ASYNC)) <> 0) then   '' 'as T( )', or 'async', on one and not the other
+    if (DefSameType_( c, dp->a, sp->a ) = false) orelse (((dp->extra xor sp->extra) and (PF_ARRAY_RESULT or PF_ASYNC or PF_GENERATOR)) <> 0) then   '' 'as T( )', 'async' or 'generator' on one and not the other
         c.diags->Report( TKO0793, PointRange( c.ast->Loc( id ) ), _
                          DefName_( c, sp ) )
         c.diags->AddNote( TKO0901, PointRange( c.ast->Loc( decl ) ) )

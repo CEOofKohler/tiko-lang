@@ -780,6 +780,7 @@ declare function StrPtrMismatch_ _
 '' already right, and is left alone.
 sub RetypeBareTypeLit_ _
     ( byref c as Ctx, byval id as NodeId, byval resultType as TypeId = TYPE_NONE )
+    if c.ast->Kind( id ) = N_YIELD then return   '' a UnaryPayload: CheckStringNumberAssign_'s only
     dim as StmtPayload ptr sp = c.ast->StmtOf( id )
     dim as NodeId v = sp->b
     dim as TypeId dt = TYPE_NONE
@@ -810,6 +811,21 @@ end sub
 
 sub CheckStringNumberAssign_ _
     ( byref c as Ctx, byval id as NodeId, byval resultType as TypeId = TYPE_NONE )
+    '' 'yield v' IS THE SAME QUESTION against a generator's declared T (0022 section 5.8): the
+    '' walk carries T as the result type, which the procedure's symbol -- Generator( of T ) -- is not.
+    if c.ast->Kind( id ) = N_YIELD then
+        dim as NodeId yv = c.ast->UnaryOf( id )->operand
+        if (resultType = TYPE_NONE) orelse (yv = NODE_NONE) then return
+        if c.types->Kind( c.types->Unqualify( resultType ) ) = TK_ARRAY then return
+        if StrNumMismatch_( c, resultType, c.info->TypeOf_( yv ), NODE_NONE, yv ) then
+            c.diags->Report( TKO0702, PointRange( c.ast->Loc( id ) ) )
+        elseif StrPtrMismatch_( c, resultType, c.info->TypeOf_( yv ), yv ) then
+            c.diags->Report( TKO0689, PointRange( c.ast->Loc( id ) ) )
+        else
+            CheckPtrReturn_( c, id, resultType )   '' ptrwarn.tiko: a UDT, a pointer, a tuple
+        end if
+        return
+    end if
     dim as StmtPayload ptr sp = _
         c.ast->StmtOf( id )
     '' THE FUNCTION'S RESULT, set three ways -- 'return v', 'function = v' and 'F = v'
