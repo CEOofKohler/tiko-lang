@@ -1,0 +1,13 @@
+'' 'return this' OUT OF A TYPE WITH A DESTRUCTOR AND ONLY THE IMPLICIT COPY CONSTRUCTOR came
+'' back holding the RECEIVER'S ADDRESS and garbage (an awaiter's GetAwaiter, 0022 P3b).
+'' SretCopyResult_ took a destroy-only type only for a bare variable name; 'this' is not one,
+'' and the generic path stored the pointer 'this' holds as the result. fbc 1.10.1 prints
+'' 'b3 5678 7': '__builtin_memcpy( tmp$2$1, THIS$1, 16 )'.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/sret-return-this-dtor-run.tiko -o tests/mir/rethisdtor.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/rethisdtor.exe
+'' RUN: tests/mir/rethisdtor.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: b3 5678 7
