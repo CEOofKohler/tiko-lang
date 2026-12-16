@@ -1,0 +1,34 @@
+'' A string field initialised from a concatenation of a shared variable and a literal.
+'' The ustring field's arm passed the whole chain to EmitStrTerm as ONE term, which read
+'' its terms as narrow: 'as ustring s = g & "-a"' printed '[x -]'. It goes through
+'' LowerStringAssignTo now, as a variable's assignment does.
+
+dim shared as ustring g
+dim shared as ustring gw
+dim shared as string gs
+g = "x"
+gw = "héllo"
+gs = "y"
+
+type T
+    as ustring s = g & "-a"
+    as ustring pre = "p-" & g
+    as ustring three = g & "-" & g
+    as ustring wide = gw & "-ü"
+    as ustring fromNarrow = gs & "-b"
+    as string n = gs & "-c"
+    as string npre = "q-" & gs
+end type
+
+dim as T v
+print "[" & v.s & "] " & len( v.s )
+print "[" & v.pre & "] " & len( v.pre )
+print "[" & v.three & "] " & len( v.three )
+print "[" & v.wide & "] " & len( v.wide )
+print "[" & v.fromNarrow & "] " & len( v.fromNarrow )
+print "[" & v.n & "] " & len( v.n )
+print "[" & v.npre & "] " & len( v.npre )
+
+dim as T ptr h = new T
+print "[" & h->s & "] [" & h->n & "]"
+delete h

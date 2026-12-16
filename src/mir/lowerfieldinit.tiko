@@ -513,6 +513,15 @@ sub EmitFieldInit_ _
         '' InitMember_ first, so this is the assignment form; a term that is not neutral
         '' or UTF-16 converts, as it does for a local -- see LowerStringInitToSlot.
         if (sk = 0) andalso IsUStringType( c, ft ) then
+            '' A CONCATENATION IS A VARIABLE'S ASSIGNMENT, not one term: EmitStrTerm read
+            '' 'g & "-a"' (g a ustring) as one narrow term and the field printed 'x -'.
+            '' LowerStringAssignTo flattens the chain and picks each term's entry point.
+            dim as containers.Array( of uint32 ) chain
+            FlattenConcat( c, init, chain )
+            if chain.Count >= 2 then
+                if LowerStringAssignTo( c, addr, Tko.NODE_NONE, init, 1 ) = false then SkipHere( c )
+                return
+            end if
             dim as int32 tfU = StrTermFlavour_( c, init )
             if (tfU <> STF_NEUTRAL) andalso (tfU <> STF_UTF16) then
                 if LowerStrConvertTerm( c, addr, true, init, false ) = false then SkipHere( c )

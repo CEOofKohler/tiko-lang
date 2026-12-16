@@ -1,0 +1,22 @@
+'' A ustring field initialised from a concatenation ('as ustring s = g & "-a"', g a shared
+'' ustring "x") printed '[x -]': EmitFieldInit_'s ustring arm (mir/lowerfieldinit.tiko) passed
+'' the whole chain to EmitStrTerm as one term, read as narrow. A chain now goes through
+'' LowerStringAssignTo, as a variable's assignment does. Covered: a ustring variable first and
+'' last, a three-term chain, non-ASCII terms, a narrow chain into a ustring, two string fields,
+'' and the same type built by 'new'. No fbc ground truth for the ustring lines: fbc has no
+'' ustring; the two string fields, probed alone with fbc 1.10.1 (gas64), print [y-c] 3, [q-y] 3
+'' and [y-c] from 'new', as here.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/field-init-concat-run.tiko -o tests/mir/fieldinitconcatrun.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/fieldinitconcatrun.exe
+'' RUN: tests/mir/fieldinitconcatrun.exe
+'' EXPECT-RUN-OUT: [x-a] 3
+'' EXPECT-RUN-OUT: [p-x] 3
+'' EXPECT-RUN-OUT: [x-x] 3
+'' EXPECT-RUN-OUT: [héllo-ü] 7
+'' EXPECT-RUN-OUT: [y-b] 3
+'' EXPECT-RUN-OUT: [y-c] 3
+'' EXPECT-RUN-OUT: [q-y] 3
+'' EXPECT-RUN-OUT: [x-a] [y-c]
