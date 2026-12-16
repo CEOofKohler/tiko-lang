@@ -39,8 +39,7 @@ const HOST_BUDGET = 256                     '' resumes per drain, so a busy loop
 
 '' THE LAST LOOP HostClose ENDED, kept: an aio socket held in a global outlives its loop -- it is
 '' destroyed at the program's end -- and its destructor still reads the loop, finding the reactor
-'' closed (react = 0) and doing nothing. The one before it is freed.
-dim shared as EventLoop ptr hostSpent_
+'' closed (react = 0) and doing nothing. The one before it is freed. Per thread: AsyncTls_.spent.
 
 '' Asks the host for a drain, once until it begins. Any thread.
 sub RequestDrain_( byval lp as EventLoop ptr )
@@ -55,13 +54,13 @@ end sub
 '' HostClose run there.
 public function HostOpen( byval wake as HostWakeFn, byval arg as any ptr ) as EventLoop ptr
     if wake = 0 then error 1
-    if curLoop_ <> 0 then error 1           '' a loop is already current on this thread
+    if CurLoop_( ) <> 0 then error 1           '' a loop is already current on this thread
     dim as EventLoop ptr lp = new EventLoop
     lp->sweepAt = 64
     LoopInit_( lp )
     lp->hostArg = arg
     lp->hostWake = cast( any ptr, wake )
-    curLoop_ = lp
+    SetCurLoop_( lp )
     return lp
 end function
 
@@ -72,8 +71,8 @@ public function HostDrain( byval lp as EventLoop ptr ) as int32
     if lp = 0 then return -1
     __tko_atomic_store( @lp->posted, 0, HO_RELEASE )
     lp->draining += 1
-    dim as EventLoop ptr outer = curLoop_
-    curLoop_ = lp
+    dim as EventLoop ptr outer = CurLoop_( )
+    SetCurLoop_( lp )
     DrainRemote_( lp )
     WatchTake_( lp )
     FireTimers_( lp )
@@ -88,7 +87,7 @@ public function HostDrain( byval lp as EventLoop ptr ) as int32
         budget -= 1
     wend
     if lp->owned.Count >= lp->sweepAt then SweepOwned_( lp )
-    curLoop_ = outer
+    SetCurLoop_( outer )
     lp->draining -= 1
     if lp->head < lp->ready.Count then RequestDrain_( lp )
     return NextTimeout_( lp )
@@ -104,13 +103,14 @@ public sub HostClose( byval lp as EventLoop ptr )
     if OnLoopThread_( lp ) = false then error 1
     __tko_atomic_store( @lp->hostWake, cast( any ptr, 0 ), HO_RELEASE )
     if lp->watch <> 0 then WatchStop_( lp )
-    dim as EventLoop ptr outer = curLoop_
-    curLoop_ = lp
+    dim as EventLoop ptr outer = CurLoop_( )
+    SetCurLoop_( lp )
     DrainRemote_( lp )
     '' A WAKE STILL TO COME needs something to wait in now that the host's is gone.
     if (lp->react = 0) andalso ((lp->holds > 0) orelse (lp->inflight > 0)) then ReactOpen_( lp )
     EndLoop_( lp )
-    curLoop_ = iif( outer = lp, cast( EventLoop ptr, 0 ), outer )
-    if hostSpent_ <> 0 then delete hostSpent_
-    hostSpent_ = lp
+    SetCurLoop_( iif( outer = lp, cast( EventLoop ptr, 0 ), outer ) )
+    dim as AsyncTls_ ptr t = TlsAsync_( )
+    if t->spent <> 0 then delete t->spent
+    t->spent = lp
 end sub

@@ -1,0 +1,130 @@
+'' async.RunLoops and async.Post: four loops on four threads, each its own current loop across
+'' awaits, IsCancelled per thread, a Post from one loop to another that runs there and starts a
+'' task there, a Post to the loop itself, and RunLoops( 0 ) (decision record 0022, section 6.7;
+'' P6). -mt.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -mt tests/std/async/loops.tiko -o tests/std/async/loops.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/std/async/loops.exe
+'' RUN: tests/std/async/loops.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: loops:  15 passed, 0 failed
+#import "std/async"
+
+dim shared as int32 passed_, failed_
+dim shared as any ptr lock_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    mutexlock( lock_ )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+    mutexunlock( lock_ )
+end sub
+
+const NLOOPS = 4
+
+dim shared as async.EventLoop ptr loops_( 0 to NLOOPS - 1 )   '' each loop's, published by itself
+dim shared as async.Task( of int32 ) self_( 0 to NLOOPS - 1 )
+dim shared as int32 sameAfter_, ownLoop_, cancelSeen_, cancelLeak_
+dim shared as int32 postOnLoop_, postTaskOnLoop_, selfPost_, ran_
+
+function Loaded( byval i as int32 ) as async.EventLoop ptr
+    return __tko_atomic_load( @loops_( i ), 2 )
+end function
+
+'' Cancels itself while it runs: IsCancelled is true here, and false on the other loops' roots.
+async function SelfCancel( byval i as int32 ) as int32
+    self_( i ).Cancel( )
+    if async.IsCancelled( ) then discard __tko_atomic_fetchadd( @cancelSeen_, 1, 5 )
+    await async.Yield( )                       '' destroyed here
+    discard __tko_atomic_fetchadd( @cancelLeak_, 1, 5 )
+    return 0
+end function
+
+'' Started by a Post on loop 3: it runs on loop 3.
+async sub PostedTask( )
+    await async.Yield( )
+    if async.CurrentLoop( ) = Loaded( 3 ) then __tko_atomic_store( @postTaskOnLoop_, 1, 3 )
+end sub
+
+sub OnPost( byval arg as any ptr )
+    if (async.CurrentLoop( ) = Loaded( 3 )) andalso (cast( integer, arg ) = 42) then
+        __tko_atomic_store( @postOnLoop_, 1, 3 )
+    end if
+    discard async.StartSub( PostedTask( ) )
+end sub
+
+sub OnSelfPost( byval arg as any ptr )
+    *cast( int32 ptr, arg ) += 1
+end sub
+
+async function Entry( byval i as int32 ) as int32
+    dim as async.EventLoop ptr me = async.CurrentLoop( )
+    __tko_atomic_store( @loops_( i ), me, 3 )
+    for k as int32 = 1 to 5
+        await async.Delay( 2 )
+        if async.CurrentLoop( ) <> me then return -1
+    next
+    discard __tko_atomic_fetchadd( @sameAfter_, 1, 5 )
+    for j as int32 = 0 to NLOOPS - 1           '' every loop published: none is another's
+        while Loaded( j ) = 0
+            await async.Delay( 1 )
+        wend
+        if (j <> i) andalso (Loaded( j ) = me) then return -2
+    next
+    discard __tko_atomic_fetchadd( @ownLoop_, 1, 5 )
+    self_( i ) = async.Start( SelfCancel( i ) )
+    await async.Delay( 5 )
+    Check( async.IsCancelled( ) = false, "IsCancelled on root " & i )
+    '' A POST TO ITSELF runs at the next turn, not inside Post.
+    dim as int32 n = 0
+    async.Post( me, @OnSelfPost, @n )
+    if n = 0 then
+        await async.Yield( )
+        if n = 1 then discard __tko_atomic_fetchadd( @selfPost_, 1, 5 )
+    end if
+    select case i
+    case 0
+        async.Post( Loaded( 3 ), @OnPost, cast( any ptr, 42 ) )
+    case 3
+        dim as int32 waited = 0
+        while (__tko_atomic_load( @postTaskOnLoop_, 2 ) = 0) andalso (waited < 5000)
+            await async.Delay( 1 )
+            waited += 1
+        wend
+    end select
+    return iif( i = 2, 7, 0 )
+end function
+
+async function Small( byval i as int32 ) as int32
+    discard __tko_atomic_fetchadd( @ran_, 1, 5 )
+    await async.Yield( )
+    return 0
+end function
+
+lock_ = mutexcreate( )
+dim as int32 r = async.RunLoops( NLOOPS, @Entry )
+Check( r = 7, "RunLoops gives the first non-zero result: " & r )
+Check( sameAfter_ = NLOOPS, "each loop its own current loop across awaits" )
+Check( ownLoop_ = NLOOPS, "four distinct loops" )
+Check( cancelSeen_ = NLOOPS, "IsCancelled in a task that cancelled itself, per loop" )
+Check( cancelLeak_ = 0, "a self-cancelled task stops at its next await" )
+Check( selfPost_ = NLOOPS, "a Post to the loop itself runs at its next turn" )
+Check( postOnLoop_ = 1, "a Post from loop 0 runs on loop 3's thread" )
+Check( postTaskOnLoop_ = 1, "a task a Post starts runs on that loop" )
+Check( async.CurrentLoop( ) = 0, "no current loop once RunLoops returns" )
+Check( async.LoopCount( ) >= 1, "LoopCount" )
+dim as int32 r0 = async.RunLoops( 0, @Small )
+Check( (r0 = 0) andalso (ran_ = async.LoopCount( )), "RunLoops( 0 ) runs one per hardware thread: " & ran_ )
+dim as async.Task( of int32 ) none
+for i as int32 = 0 to NLOOPS - 1
+    self_( i ) = none
+next
+mutexdestroy( lock_ )
+print "loops: "; passed_; " passed,"; failed_; " failed"
+if failed_ <> 0 then end 1
