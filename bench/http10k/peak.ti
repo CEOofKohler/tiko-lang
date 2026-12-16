@@ -1,0 +1,28 @@
+'' The process's peak resident memory, in MiB: PeakWorkingSetSize on Windows, ru_maxrss elsewhere
+'' (KiB on Linux, bytes on macOS).
+#if defined( TIKO_OS_WINDOWS )
+extern "Windows"
+    declare function bk_GetProcessMemoryInfo alias "K32GetProcessMemoryInfo" ( byval h as any ptr, _
+        byval p as any ptr, byval cb as uint32 ) as long
+end extern
+function PeakMb( ) as float64
+    dim as ubyte pmc( 0 to 79 )
+    *cast( uint32 ptr, @pmc( 0 ) ) = 72                 '' PROCESS_MEMORY_COUNTERS on x64
+    if bk_GetProcessMemoryInfo( cast( any ptr, -1 ), @pmc( 0 ), 72 ) = 0 then return 0
+    return *cast( uinteger ptr, @pmc( 8 ) ) / 1048576.0  '' PeakWorkingSetSize
+end function
+#else
+extern "C"
+    declare function bk_getrusage alias "getrusage" ( byval who as int32, byval p as any ptr ) as int32
+end extern
+function PeakMb( ) as float64
+    dim as ubyte ru( 0 to 255 )
+    if bk_getrusage( 0, @ru( 0 ) ) <> 0 then return 0
+    dim as integer maxrss = *cast( integer ptr, @ru( 32 ) )   '' after two timevals
+  #if defined( TIKO_OS_MACOS )
+    return maxrss / 1048576.0
+  #else
+    return maxrss / 1024.0
+  #endif
+end function
+#endif

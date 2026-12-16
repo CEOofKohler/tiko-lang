@@ -1,0 +1,40 @@
+'' The 10k-connection bench's server (decision record 0022, P6): std/http's Server on N loops
+'' answering every GET with "hello, world" (13 bytes); GET /quit closes it, and it prints its
+'' peak memory as it exits.
+''
+''     server <loops> <port>
+#import "std/async"
+#import "std/http"
+
+#include once "peak.ti"
+
+dim shared as http.Server ptr srv_
+
+async function Handle( byval req as http.ServerRequest ) as http.Response
+    dim as http.Response r
+    if req.Path( ) = "/quit" then srv_->Close( )
+    r.StatusCode = 200
+    r.SetBody( !"hello, world\n" )
+    return r
+end function
+
+async function Main( ) as int32
+    dim as http.Server srv
+    srv.Handler = @Handle
+    srv.Loops = valint( command( 1 ) )
+    srv.IdleTimeoutMs = 0                       '' a connection waits through the client's ramp
+    srv.TimeoutMs = 0
+    srv_ = @srv
+    dim as http.HttpResultBool b = srv.Listen( "127.0.0.1:" & command( 2 ) )
+    if b.IsOk( ) = false then
+        print "server: "; b.Failure( ).Message( )
+        return 1
+    end if
+    print "listening loops="; srv.Loops
+    await srv.Serve( )
+    return 0
+end function
+
+dim as int32 rc = async.Run( Main( ) )
+print using "peak__mb=####.#"; PeakMb( )
+end rc

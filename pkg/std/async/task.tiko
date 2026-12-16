@@ -113,10 +113,11 @@ public type EventLoop
     as any ptr                    inbox    '' Post's stack top, a PostNode_ ptr; atomic (loop.tiko)
 end type
 
-'' THE THREAD'S OWN (P6): the runtime's per-thread context for key 8, zeroed when made and freed
-'' when the thread ends (fb_TlsFreeCtxTb). Without -mt it is one static slot. A read never makes
-'' one (tkort_TlsPeekCtx), so a thread that only asks has nothing to free.
-const TKA_TLSKEY_ASYNC as int32 = 8
+'' THE THREAD'S OWN (P6): the runtime's per-thread context for its key FB_TLSKEY_ASYNC, zeroed when
+'' made and freed when the thread ends (fb_TlsFreeCtxTb). Without -mt it is one static slot. A
+'' read never makes one (tkort_TlsPeekCtx), so a thread that only asks has nothing to free. THE
+'' KEY IS THE RUNTIME'S ANSWER (tkort_TlsAsyncKey): a runtime from before P6 has no such slot, and
+'' then the program does not link -- a hard-coded 8 read past its key table (found in P6).
 
 type AsyncTls_
     as EventLoop ptr loop                  '' the current loop: Run's, or a host's
@@ -127,22 +128,23 @@ extern "C"
     declare function tka_TlsGetCtx alias "fb_TlsGetCtx" ( byval idx as int32, byval length as uinteger, _
         byval dtor as any ptr ) as any ptr
     declare function tka_TlsPeekCtx alias "tkort_TlsPeekCtx" ( byval idx as int32 ) as any ptr
+    declare function tka_TlsAsyncKey alias "tkort_TlsAsyncKey" ( ) as int32
 end extern
 
 function TlsAsync_( ) as AsyncTls_ ptr
-    dim as AsyncTls_ ptr t = tka_TlsGetCtx( TKA_TLSKEY_ASYNC, sizeof( AsyncTls_ ), 0 )
+    dim as AsyncTls_ ptr t = tka_TlsGetCtx( tka_TlsAsyncKey( ), sizeof( AsyncTls_ ), 0 )
     if t = 0 then error 1
     return t
 end function
 
 function CurLoop_( ) as EventLoop ptr
-    dim as AsyncTls_ ptr t = tka_TlsPeekCtx( TKA_TLSKEY_ASYNC )
+    dim as AsyncTls_ ptr t = tka_TlsPeekCtx( tka_TlsAsyncKey( ) )
     if t = 0 then return 0
     return t->loop
 end function
 
 sub SetCurLoop_( byval lp as EventLoop ptr )
-    if (lp = 0) andalso (tka_TlsPeekCtx( TKA_TLSKEY_ASYNC ) = 0) then return
+    if (lp = 0) andalso (tka_TlsPeekCtx( tka_TlsAsyncKey( ) ) = 0) then return
     TlsAsync_( )->loop = lp
 end sub
 
