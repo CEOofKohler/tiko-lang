@@ -7,7 +7,8 @@
 '' that drain has taken the events (ReactWait_ with no wait) and written the pipe back. The
 '' events are only ever taken on the UI thread.
 ''
-'' It runs no tiko runtime code -- poll, read, two atomics, the host's wake -- so it needs no -mt.
+'' Its own code calls no tiko runtime -- poll, read, two atomics, the host's wake -- so it needs no
+'' -mt. (The wake is the host's code: see tkw_TlsFreeCtxTb.)
 '' It is stopped by its flag and a reactor wake (the eventfd, EVFILT_USER), which makes the
 '' descriptor readable, and by a byte on the pipe if it is waiting there.
 
@@ -31,6 +32,16 @@ extern "C"
         byval proc as any ptr, byval arg as any ptr ) as int32
     declare function tkw_pthread_join alias "pthread_join" ( byval t as uinteger, byval ret as any ptr ptr ) as int32
 end extern
+
+'' THE HOST'S WAKE IS ITS CODE, run on this thread, and a wake written in the program itself keeps
+'' -elocation's names in the thread's error context (default checks). Under -mt that context is
+'' per thread and allocated on first use, so the watcher frees it as it ends, as a runtime thread
+'' does; without -mt it is the process's own, and nothing is allocated.
+#if __FB_MT__
+extern "C"
+    declare sub tkw_TlsFreeCtxTb alias "fb_TlsFreeCtxTb" ( )
+end extern
+#endif
 
 type HostWatch_
     as uinteger thread
@@ -56,6 +67,9 @@ private function WatchMain_( byval arg as any ptr ) as any ptr
         tkw_read( w->fds( 0 ), @b, 1 )
         if __tko_atomic_load( @w->stop, 1 ) <> 0 then exit do
     loop
+#if __FB_MT__
+    tkw_TlsFreeCtxTb( )
+#endif
     return 0
 end function
 

@@ -19,8 +19,9 @@
 ''
 '' I/O UNDER A HOSTED LOOP is watched by a raw OS thread, started with the loop's reactor: it waits
 '' where the UI thread cannot -- on the completion port, the epoll or kqueue descriptor -- asks for
-'' a drain, and waits until that drain has taken the events (hostwatch*.tiko). It runs no tiko
-'' runtime code, so it needs no -mt.
+'' a drain, and waits until that drain has taken the events (hostwatch*.tiko). Its own code calls
+'' no tiko runtime, so it needs no -mt; under -mt it frees the runtime context a program's own
+'' wake may have given it (-elocation's names), as a runtime thread does when it ends.
 ''
 '' A DRAIN INSIDE A DRAIN is allowed: a task that runs a modal loop (a message box) without
 '' awaiting lets the UI's pump call HostDrain again, and the other tasks go on there, as a nested

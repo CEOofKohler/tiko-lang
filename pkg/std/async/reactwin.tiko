@@ -90,8 +90,19 @@ end sub
 
 '' A COMPLETION PORT CANNOT BE WAITED ON WITHOUT DEQUEUING, so under a hosted loop (host.tiko) the
 '' watcher dequeues: it waits on the port, keeps what arrived in 'ents', asks the host for a drain,
-'' and waits on 'taken' until that drain has dispatched them on the UI thread. It runs no tiko
-'' runtime code -- the port, two atomics, the host's wake -- so it needs no -mt.
+'' and waits on 'taken' until that drain has dispatched them on the UI thread. Its own code calls
+'' no tiko runtime -- the port, two atomics, the host's wake -- so it needs no -mt. (The wake is the
+'' host's code: see tka_TlsFreeCtxTb.)
+'' THE HOST'S WAKE IS ITS CODE, run on this thread, and a wake written in the program itself keeps
+'' -elocation's names in the thread's error context (default checks). Under -mt that context is
+'' per thread and allocated on first use, so the watcher frees it as it ends, as a runtime thread
+'' does; without -mt it is the process's own, and nothing is allocated.
+#if __FB_MT__
+extern "C"
+    declare sub tka_TlsFreeCtxTb alias "fb_TlsFreeCtxTb" ( )
+end extern
+#endif
+
 type HostWatch_
     as any ptr     thread
     as any ptr     taken                    '' auto-reset: the loop has dispatched 'ents'
@@ -116,6 +127,9 @@ private function WatchMain_( byval arg as any ptr ) as uint32
         tka_WaitForSingleObject( w->taken, &hFFFFFFFFul )
         if __tko_atomic_load( @w->stop, 1 ) <> 0 then exit do
     loop
+#if __FB_MT__
+    tka_TlsFreeCtxTb( )
+#endif
     return 0
 end function
 
