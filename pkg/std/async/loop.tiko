@@ -42,6 +42,7 @@ sub TimerPush_( byval lp as EventLoop ptr, byval due as float64, byval h as Task
         i = up
     wend
     lp->timers[i] = te
+    if (lp->hostWake <> 0) andalso (lp->draining = 0) then RequestDrain_( lp )
 end sub
 
 private sub TimerPopTop_( byval lp as EventLoop ptr )
@@ -97,6 +98,7 @@ public sub TimerAdd( byval lp as EventLoop ptr, byval ms as int32, _
         i = up
     wend
     lp->timers[i] = te
+    if (lp->hostWake <> 0) andalso (lp->draining = 0) then RequestDrain_( lp )
 end sub
 
 '' Milliseconds until the next timer, rounded up so the wait never ends just short of it; 0 when
@@ -124,7 +126,8 @@ sub HoldTask_( byval h as TaskHeader ptr )
     if lp = 0 then error 1                 '' not a task some loop runs
     if OnLoopThread_( lp ) = false then error 1
     if h->armed <> 0 then error 1          '' held twice
-    if lp->react = 0 then ReactOpen_( lp )
+    '' A HOSTED LOOP needs no reactor for a hold: its wake is the host's (host.tiko).
+    if (lp->react = 0) andalso (lp->hostWake = 0) then ReactOpen_( lp )
     h->refs += 1
     lp->holds += 1
     __tko_atomic_store( @h->armed, 1, AO_RELEASE )
@@ -155,7 +158,11 @@ sub ResumeHeld_( byval h as TaskHeader ptr )
     do
         h->remNext = top
     loop until __tko_atomic_cas( @lp->remote, @top, h, 1, AO_RELEASE, AO_RELAXED )
-    ReactWake_( lp )
+    if __tko_atomic_load( @lp->hostWake, AO_ACQUIRE ) <> 0 then
+        RequestDrain_( lp )
+    elseif lp->react <> 0 then
+        ReactWake_( lp )
+    end if
 end sub
 
 '' Every task resumed from another thread since the last turn. The stack is newest first; it is

@@ -51,7 +51,13 @@ sub ReactOpen_( byval lp as EventLoop ptr )
     ev.data_ = 0
     if tka_epoll_ctl( st->ep, EPOLL_CTL_ADD, st->efd, @ev ) <> 0 then error 1
     lp->react = st
+    if lp->hostWake <> 0 then WatchStart_( lp )
 end sub
+
+'' The descriptor a hosted loop's watcher polls (hostwatch.tiko): readable when an event waits.
+function ReactPollFd_( byval lp as EventLoop ptr ) as int32
+    return cast( ReactLinux_ ptr, lp->react )->ep
+end function
 
 sub ReactClose_( byval lp as EventLoop ptr )
     dim as ReactLinux_ ptr st = lp->react

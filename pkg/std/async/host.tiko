@@ -1,0 +1,109 @@
+#module "async"
+'' std/async: host -- a loop a UI's own pump drives (decision record 0022, section 6.6; P4).
+''
+'' A UI THREAD CANNOT BLOCK IN Run: its pump waits in SDL_WaitEvent or GetMessage. So the loop is
+'' HOSTED instead. HostOpen makes it the thread's current loop, and from then on async.Start in an
+'' event handler schedules a task on it, and whatever the tasks wait for -- a timer, another
+'' thread's Resume, an I/O completion -- asks the host for a drain:
+''
+''     lp = async.HostOpen( @Wake, arg )    '' Wake( arg ) queues a call to HostDrain on the UI thread
+''     ...
+''     ms = async.HostDrain( lp )           '' on the UI thread: runs what is ready; ms to the next
+''                                           '' timer (-1: none), which the host arms a timer for
+''     ...
+''     async.HostClose( lp )                '' what is still pending is cancelled: its cleanup runs
+''
+'' THE WAKE runs on any thread -- the loop's own, a goroutine resuming a task, the reactor's
+'' watcher -- so it only queues: tkApp_RunOnUI, PostMessage. It is asked for at most once until
+'' the drain it asked for begins (the 'posted' word).
+''
+'' I/O UNDER A HOSTED LOOP is watched by a raw OS thread, started with the loop's reactor: it waits
+'' where the UI thread cannot -- on the completion port, the epoll or kqueue descriptor -- asks for
+'' a drain, and waits until that drain has taken the events (hostwatch*.tiko). It runs no tiko
+'' runtime code, so it needs no -mt.
+''
+'' A DRAIN INSIDE A DRAIN is allowed: a task that runs a modal loop (a message box) without
+'' awaiting lets the UI's pump call HostDrain again, and the other tasks go on there, as a nested
+'' message pump runs continuations in C#. The task that opened the modal loop is running, so it is
+'' never resumed twice.
+
+public type HostWakeFn as sub( byval arg as any ptr )
+
+const HO_RELAXED = 0
+const HO_ACQUIRE = 1
+const HO_RELEASE = 2
+const HO_ACQREL  = 4
+
+const HOST_BUDGET = 256                     '' resumes per drain, so a busy loop leaves the UI room
+
+'' Asks the host for a drain, once until it begins. Any thread.
+sub RequestDrain_( byval lp as EventLoop ptr )
+    if __tko_atomic_xchg( @lp->posted, 1, HO_ACQREL ) <> 0 then return
+    dim as any ptr w = __tko_atomic_load( @lp->hostWake, HO_ACQUIRE )
+    if w = 0 then return                    '' closing
+    dim as HostWakeFn wake = cast( HostWakeFn, w )
+    wake( lp->hostArg )
+end sub
+
+'' Makes a hosted loop this thread's current one. The thread is the UI's: every HostDrain and the
+'' HostClose run there.
+public function HostOpen( byval wake as HostWakeFn, byval arg as any ptr ) as EventLoop ptr
+    if wake = 0 then error 1
+    if curLoop_ <> 0 then error 1           '' a loop is already current on this thread
+    dim as EventLoop ptr lp = new EventLoop
+    lp->sweepAt = 64
+    LoopInit_( lp )
+    lp->hostArg = arg
+    lp->hostWake = cast( any ptr, wake )
+    curLoop_ = lp
+    return lp
+end function
+
+'' Runs what is ready: tasks woken from other threads, the reactor's events, due timers, then
+'' ready tasks up to HOST_BUDGET resumes -- past that another drain is asked for. Returns the
+'' milliseconds to the next timer, 0 when one is due, -1 when there is none.
+public function HostDrain( byval lp as EventLoop ptr ) as int32
+    if lp = 0 then return -1
+    __tko_atomic_store( @lp->posted, 0, HO_RELEASE )
+    lp->draining += 1
+    dim as EventLoop ptr outer = curLoop_
+    curLoop_ = lp
+    DrainRemote_( lp )
+    WatchTake_( lp )
+    FireTimers_( lp )
+    dim as int32 budget = HOST_BUDGET
+    while (lp->head < lp->ready.Count) andalso (budget > 0)
+        dim as TaskHeader ptr h = lp->ready[lp->head]
+        lp->head += 1
+        if lp->head = lp->ready.Count then lp->ready.Clear( ) : lp->head = 0
+        h->flags and= not TF_QUEUED
+        if h->state = TS_SCHEDULED then Resume_( h )
+        Finalize_( h )
+        budget -= 1
+    wend
+    if lp->owned.Count >= lp->sweepAt then SweepOwned_( lp )
+    curLoop_ = outer
+    lp->draining -= 1
+    if lp->head < lp->ready.Count then RequestDrain_( lp )
+    return NextTimeout_( lp )
+end function
+
+'' Ends a hosted loop, on its own thread and outside any drain: the watcher is stopped, every task
+'' still pending is cancelled -- its destructors and defers run -- and what the kernel still owns
+'' is waited for, as at the end of Run. A wake already on its way when the loop closes may still
+'' reach the host, so the host's drain checks that its loop is still open.
+public sub HostClose( byval lp as EventLoop ptr )
+    if lp = 0 then return
+    if lp->draining <> 0 then error 1
+    if OnLoopThread_( lp ) = false then error 1
+    __tko_atomic_store( @lp->hostWake, cast( any ptr, 0 ), HO_RELEASE )
+    if lp->watch <> 0 then WatchStop_( lp )
+    dim as EventLoop ptr outer = curLoop_
+    curLoop_ = lp
+    DrainRemote_( lp )
+    '' A WAKE STILL TO COME needs something to wait in now that the host's is gone.
+    if (lp->react = 0) andalso ((lp->holds > 0) orelse (lp->inflight > 0)) then ReactOpen_( lp )
+    EndLoop_( lp )
+    curLoop_ = iif( outer = lp, cast( EventLoop ptr, 0 ), outer )
+    delete lp
+end sub
