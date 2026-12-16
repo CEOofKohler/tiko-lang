@@ -15,6 +15,7 @@
 #ifdef __FB_WIN32__
 
 const REACT_KEY_WAKE = 1
+const REACT_KEY_STOP = 2                    '' ends a hosted loop's watcher
 const REACT_BATCH = 64
 
 '' OVERLAPPED_ENTRY, windows-x86_64.
@@ -38,6 +39,12 @@ extern "Windows"
         byval bytes as uint32, byval key as uinteger, byval ov as any ptr ) as long
     declare function tka_CloseHandle alias "CloseHandle" ( byval h as any ptr ) as long
     declare function tka_GetCurrentThreadId alias "GetCurrentThreadId" ( ) as uint32
+    declare function tka_CreateThread alias "CreateThread" ( byval attrs as any ptr, byval stack as uinteger, _
+        byval proc as any ptr, byval arg as any ptr, byval flags as uint32, byval id as uint32 ptr ) as any ptr
+    declare function tka_CreateEventW alias "CreateEventW" ( byval attrs as any ptr, byval manual as long, _
+        byval initial as long, byval name_ as any ptr ) as any ptr
+    declare function tka_SetEvent alias "SetEvent" ( byval h as any ptr ) as long
+    declare function tka_WaitForSingleObject alias "WaitForSingleObject" ( byval h as any ptr, byval ms as uint32 ) as uint32
 end extern
 
 function ThreadId_( ) as uinteger
@@ -48,6 +55,7 @@ sub ReactOpen_( byval lp as EventLoop ptr )
     dim as any ptr port = tka_CreateIoCompletionPort( cast( any ptr, -1 ), 0, 0, 1 )
     if port = 0 then error 1               '' no completion port: nothing could ever wake the loop
     lp->react = port
+    if lp->hostWake <> 0 then WatchStart_( lp )
 end sub
 
 sub ReactClose_( byval lp as EventLoop ptr )
@@ -58,19 +66,102 @@ sub ReactWake_( byval lp as EventLoop ptr )
     tka_PostQueuedCompletionStatus( lp->react, 0, REACT_KEY_WAKE, 0 )
 end sub
 
+'' Runs onEvent for each completion dequeued; a wake or a stop carries no operation.
+sub ReactDispatch_( byval lp as EventLoop ptr, byval ents as ReactEntry_ ptr, byval n as uint32 )
+    for i as int32 = 0 to cint( n ) - 1
+        if ents[i].key <> 0 then continue for
+        dim as ReactorOp ptr op = cast( ReactorOp ptr, ents[i].ov )
+        if op = 0 then continue for
+        lp->inflight -= 1
+        op->onEvent( op, ents[i].bytes, cast( int32, ents[i].internal_ ) )
+    next
+end sub
+
 '' Waits up to 'ms' (-1: no limit) and runs onEvent for every completion that arrived.
 sub ReactWait_( byval lp as EventLoop ptr, byval ms as int32 )
     dim as ReactEntry_ ents( 0 to REACT_BATCH - 1 )
     dim as uint32 n = 0
     dim as uint32 t = iif( ms < 0, &hFFFFFFFFul, cuint( ms ) )
     if tka_GetQueuedCompletionStatusEx( lp->react, @ents( 0 ), REACT_BATCH, @n, t, 0 ) = 0 then return
-    for i as int32 = 0 to cint( n ) - 1
-        if ents( i ).key = REACT_KEY_WAKE then continue for
-        dim as ReactorOp ptr op = cast( ReactorOp ptr, ents( i ).ov )
-        if op = 0 then continue for
-        lp->inflight -= 1
-        op->onEvent( op, ents( i ).bytes, cast( int32, ents( i ).internal_ ) )
-    next
+    ReactDispatch_( lp, @ents( 0 ), n )
+end sub
+
+'' ------------------------------------------------------------------ a hosted loop's watcher
+
+'' A COMPLETION PORT CANNOT BE WAITED ON WITHOUT DEQUEUING, so under a hosted loop (host.tiko) the
+'' watcher dequeues: it waits on the port, keeps what arrived in 'ents', asks the host for a drain,
+'' and waits on 'taken' until that drain has dispatched them on the UI thread. Its own code calls
+'' no tiko runtime -- the port, two atomics, the host's wake -- so it needs no -mt. (The wake is the
+'' host's code: see tka_TlsFreeCtxTb.)
+'' THE HOST'S WAKE IS ITS CODE, run on this thread, and a wake written in the program itself keeps
+'' -elocation's names in the thread's error context (default checks). Under -mt that context is
+'' per thread and allocated on first use, so the watcher frees it as it ends, as a runtime thread
+'' does; without -mt it is the process's own, and nothing is allocated.
+#if __FB_MT__
+extern "C"
+    declare sub tka_TlsFreeCtxTb alias "fb_TlsFreeCtxTb" ( )
+end extern
+#endif
+
+type HostWatch_
+    as any ptr     thread
+    as any ptr     taken                    '' auto-reset: the loop has dispatched 'ents'
+    as int32       stop
+    as int32       pending                  '' 'ents' are handed over and not yet dispatched; atomic
+    as uint32      n
+    as ReactEntry_ ents( 0 to REACT_BATCH - 1 )
+end type
+
+private function WatchMain_( byval arg as any ptr ) as uint32
+    dim as EventLoop ptr lp = arg
+    dim as HostWatch_ ptr w = lp->watch
+    do
+        dim as uint32 n = 0
+        dim as long ok = tka_GetQueuedCompletionStatusEx( lp->react, @w->ents( 0 ), REACT_BATCH, @n, &hFFFFFFFFul, 0 )
+        if ok = 0 then n = 0
+        w->n = n
+        if n > 0 then __tko_atomic_store( @w->pending, 1, 2 )
+        if __tko_atomic_load( @w->stop, 1 ) <> 0 then exit do
+        if n = 0 then continue do
+        RequestDrain_( lp )
+        tka_WaitForSingleObject( w->taken, &hFFFFFFFFul )
+        if __tko_atomic_load( @w->stop, 1 ) <> 0 then exit do
+    loop
+#if __FB_MT__
+    tka_TlsFreeCtxTb( )
+#endif
+    return 0
+end function
+
+sub WatchStart_( byval lp as EventLoop ptr )
+    dim as HostWatch_ ptr w = callocate( sizeof( HostWatch_ ) )
+    w->taken = tka_CreateEventW( 0, 0, 0, 0 )
+    lp->watch = w
+    w->thread = tka_CreateThread( 0, 0, cast( any ptr, @WatchMain_ ), lp, 0, 0 )
+    if (w->taken = 0) orelse (w->thread = 0) then error 1
+end sub
+
+'' In a drain: what the watcher handed over is dispatched, and the watcher waits again.
+sub WatchTake_( byval lp as EventLoop ptr )
+    dim as HostWatch_ ptr w = lp->watch
+    if w = 0 then return
+    if __tko_atomic_xchg( @w->pending, 0, 4 ) <> 1 then return
+    ReactDispatch_( lp, @w->ents( 0 ), w->n )
+    tka_SetEvent( w->taken )
+end sub
+
+'' At HostClose: the watcher ends, and what it still held is dispatched here.
+sub WatchStop_( byval lp as EventLoop ptr )
+    dim as HostWatch_ ptr w = lp->watch
+    __tko_atomic_store( @w->stop, 1, 2 )
+    tka_PostQueuedCompletionStatus( lp->react, 0, REACT_KEY_STOP, 0 )
+    tka_SetEvent( w->taken )
+    tka_WaitForSingleObject( w->thread, &hFFFFFFFFul )
+    tka_CloseHandle( w->thread )
+    if __tko_atomic_xchg( @w->pending, 0, 4 ) = 1 then ReactDispatch_( lp, @w->ents( 0 ), w->n )
+    tka_CloseHandle( w->taken )
+    deallocate( w )
+    lp->watch = 0
 end sub
 
 '' Ties a socket (or any overlapped handle) to the loop's port: every overlapped operation on it

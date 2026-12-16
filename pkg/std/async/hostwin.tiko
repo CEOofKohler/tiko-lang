@@ -1,0 +1,111 @@
+#module "async"
+'' std/async: hostwin -- a hosted loop for a raw Win32 program (decision record 0022, section 6.6;
+'' P4). The program keeps its own GetMessage loop and changes nothing else:
+''
+''     dim as async.EventLoop ptr lp = async.Win32Open( )   '' on the UI thread, before the loop
+''     ...                                                   '' handlers call async.Start
+''     while GetMessage( @m, 0, 0, 0 ) > 0 : TranslateMessage( @m ) : DispatchMessage( @m ) : wend
+''     async.Win32Close( )                                   '' pending tasks are cancelled
+''
+'' A MESSAGE-ONLY WINDOW (HWND_MESSAGE) is the loop's: its wake is a PostMessage to it, safe from
+'' any thread, and its procedure drains on WM_APP_ASYNC and on its timer, which is re-armed after
+'' every drain for the next deadline. Modal loops -- MessageBox, a dialog -- dispatch to it too, so
+'' tasks go on while one is open.
+''
+'' User32 only, declared here: std may not include the Windows headers.
+
+#ifdef TIKO_OS_WINDOWS
+
+const HW_WM_TIMER = &h0113
+const HW_WM_APP_ASYNC = &h8000 + &h1A5      '' WM_APP + 421
+const HW_TIMER_ID = 1
+const HW_MESSAGE = -3                       '' HWND_MESSAGE
+
+'' WNDCLASSEXA, windows-x86_64.
+type HostWndClass_
+    as uint32   cbSize
+    as uint32   style
+    as any ptr  wndProc
+    as int32    clsExtra
+    as int32    wndExtra
+    as any ptr  hInstance
+    as any ptr  hIcon
+    as any ptr  hCursor
+    as any ptr  hbrBackground
+    as any ptr  menuName
+    as any ptr  className
+    as any ptr  hIconSm
+end type
+
+#assert sizeof( HostWndClass_ ) = 80
+
+extern "Windows"
+    declare function tkh_RegisterClassExA alias "RegisterClassExA" ( byval wc as HostWndClass_ ptr ) as uint16
+    declare function tkh_CreateWindowExA alias "CreateWindowExA" ( byval exStyle as uint32, byval cls as any ptr, _
+        byval title as any ptr, byval style as uint32, byval x as int32, byval y as int32, byval w as int32, _
+        byval h as int32, byval parent as any ptr, byval menu as any ptr, byval inst as any ptr, _
+        byval param as any ptr ) as any ptr
+    declare function tkh_DefWindowProcA alias "DefWindowProcA" ( byval hwnd as any ptr, byval msg as uint32, _
+        byval wp as uinteger, byval lp as integer ) as integer
+    declare function tkh_DestroyWindow alias "DestroyWindow" ( byval hwnd as any ptr ) as long
+    declare function tkh_PostMessageA alias "PostMessageA" ( byval hwnd as any ptr, byval msg as uint32, _
+        byval wp as uinteger, byval lp as integer ) as long
+    declare function tkh_SetTimer alias "SetTimer" ( byval hwnd as any ptr, byval id as uinteger, _
+        byval ms as uint32, byval proc as any ptr ) as uinteger
+    declare function tkh_KillTimer alias "KillTimer" ( byval hwnd as any ptr, byval id as uinteger ) as long
+    declare function tkh_GetModuleHandleA alias "GetModuleHandleA" ( byval name_ as any ptr ) as any ptr
+end extern
+
+dim shared as zstring * 16 hostWinClass_ = "tikoAsyncHost"
+dim shared as boolean hostWinRegistered_
+dim shared as any ptr hostWinHwnd_
+dim shared as EventLoop ptr hostWinLoop_
+
+'' The wake: any thread. 'arg' is the window.
+private sub HostWinWake_( byval arg as any ptr )
+    tkh_PostMessageA( arg, HW_WM_APP_ASYNC, 0, 0 )
+end sub
+
+private function HostWinProc_( byval hwnd as any ptr, byval msg as uint32, byval wp as uinteger, _
+        byval lp as integer ) as integer
+    if (msg = HW_WM_APP_ASYNC) orelse ((msg = HW_WM_TIMER) andalso (wp = HW_TIMER_ID)) then
+        if hostWinLoop_ = 0 then return 0   '' a wake that arrived after Win32Close
+        tkh_KillTimer( hwnd, HW_TIMER_ID )
+        dim as int32 ms = HostDrain( hostWinLoop_ )
+        if (ms >= 0) andalso (hostWinLoop_ <> 0) then tkh_SetTimer( hwnd, HW_TIMER_ID, cuint( iif( ms < 1, 1, ms ) ), 0 )
+        return 0
+    end if
+    return tkh_DefWindowProcA( hwnd, msg, wp, lp )
+end function
+
+'' Opens this thread's hosted loop, driven by its message loop. Once per process at a time.
+public function Win32Open( ) as EventLoop ptr
+    if hostWinLoop_ <> 0 then error 1
+    dim as any ptr inst = tkh_GetModuleHandleA( 0 )
+    if hostWinRegistered_ = false then
+        dim as HostWndClass_ wc
+        wc.cbSize = sizeof( HostWndClass_ )
+        wc.wndProc = cast( any ptr, @HostWinProc_ )
+        wc.hInstance = inst
+        wc.className = @hostWinClass_
+        if tkh_RegisterClassExA( @wc ) = 0 then error 1
+        hostWinRegistered_ = true
+    end if
+    hostWinHwnd_ = tkh_CreateWindowExA( 0, @hostWinClass_, 0, 0, 0, 0, 0, 0, cast( any ptr, HW_MESSAGE ), 0, inst, 0 )
+    if hostWinHwnd_ = 0 then error 1
+    hostWinLoop_ = HostOpen( @HostWinWake_, hostWinHwnd_ )
+    return hostWinLoop_
+end function
+
+'' Ends it: every task still pending is cancelled and its cleanup runs (HostClose).
+public sub Win32Close( )
+    if hostWinLoop_ = 0 then return
+    dim as EventLoop ptr lp = hostWinLoop_
+    hostWinLoop_ = 0
+    tkh_KillTimer( hostWinHwnd_, HW_TIMER_ID )
+    HostClose( lp )
+    tkh_DestroyWindow( hostWinHwnd_ )
+    hostWinHwnd_ = 0
+end sub
+
+#endif

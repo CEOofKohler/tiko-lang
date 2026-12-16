@@ -103,6 +103,12 @@ public type EventLoop
     as int32                      turns    '' resumes since the reactor was last polled
     as TaskHeader ptr             remote   '' the remote stack's top; atomic (loop.tiko)
     as any ptr                    thread   '' the thread running the loop, under -mt
+    '' A HOSTED LOOP (host.tiko): a UI's pump drives it through HostDrain instead of RunLoop.
+    as any ptr                    hostWake '' a HostWakeFn: asks the host for a drain; any thread; 0 = not hosted
+    as any ptr                    hostArg
+    as int32                      posted   '' a drain is asked for and not yet begun; atomic
+    as int32                      draining '' HostDrain is running
+    as any ptr                    watch    '' the reactor's watcher thread (host*.tiko)
 end type
 
 dim shared as EventLoop ptr curLoop_
@@ -119,7 +125,7 @@ end sub
 '' A HANDLE-LESS TASK AT REST is finished with here: a cold one is destroyed (its arguments'
 '' cleanup), a suspended one that nothing started is cancelled, a done or cancelled one freed.
 '' A queued or running one is left for the loop, and a suspended started one keeps running.
-private sub Finalize_( byval h as TaskHeader ptr )
+sub Finalize_( byval h as TaskHeader ptr )
     if h->refs > 0 then return
     if (h->flags and TF_QUEUED) <> 0 then return
     select case h->state
@@ -147,6 +153,7 @@ private sub Schedule_( byval h as TaskHeader ptr )
     if (h->flags and TF_QUEUED) <> 0 then return
     h->flags or= TF_QUEUED
     lp->ready.Push( h )
+    if (lp->hostWake <> 0) andalso (lp->draining = 0) then RequestDrain_( lp )
 end sub
 
 '' A task's end, seen by Resume_ when the body's final suspension returns: its awaiter goes on
@@ -159,7 +166,7 @@ end sub
 
 '' RESUMING A DONE OR DESTROYED FRAME IS RUNTIME ERROR 1 (section 6.2): ASan does not catch it, and
 '' at -O2 the body silently ran again (P0, section 16.3).
-private sub Resume_( byval h as TaskHeader ptr )
+sub Resume_( byval h as TaskHeader ptr )
     select case h->state
     case TS_COLD, TS_SCHEDULED, TS_SUSPENDED
     case else
@@ -235,7 +242,7 @@ end sub
 '' cancelled.
 '' THE LOOP'S REFERENCES TO WHAT IT STARTED are let go once those have settled: all at once
 '' when owned has doubled since the last sweep, so a long-running loop does not keep them.
-private sub SweepOwned_( byval lp as EventLoop ptr )
+sub SweepOwned_( byval lp as EventLoop ptr )
     dim as Array( of TaskHeader ptr ) all_ = lp->owned
     lp->owned.Clear( )
     for i as int32 = 0 to all_.Count - 1
@@ -253,7 +260,7 @@ end sub
 '' THE LOOP ENDS WITH ITS ROOT, and what is still pending can never run again: it is cancelled
 '' -- its destructors and defers run -- and every reference the loop held is let go. A
 '' reference is taken on each queued task first, so nothing is freed while it is still listed.
-private sub EndLoop_( byval lp as EventLoop ptr )
+sub EndLoop_( byval lp as EventLoop ptr )
     for i as int32 = lp->head to lp->ready.Count - 1
         lp->ready[i]->flags and= not TF_QUEUED
         lp->ready[i]->refs += 1

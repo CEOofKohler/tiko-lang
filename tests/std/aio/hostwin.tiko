@@ -1,0 +1,125 @@
+'' async.Win32Open (decision record 0022, section 6.6; P4): a hosted loop driven by a plain
+'' GetMessage loop through its message-only window. Covers:
+''   - Start before the pump runs;
+''   - a Delay on the window's timer;
+''   - TCP on the loopback, the completion port watched off the UI thread;
+''   - a task that ends the message loop;
+''   - Win32Close cancelling what is pending.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+type HostMsg_
+    as any ptr  hwnd
+    as uint32   message
+    as uinteger wParam
+    as integer  lParam
+    as uint32   time_
+    as int32    x, y
+    as uint32   private_
+end type
+
+extern "Windows"
+    declare function GetMessageA( byval m as HostMsg_ ptr, byval hwnd as any ptr, byval lo as uint32, byval hi as uint32 ) as long
+    declare function TranslateMessage( byval m as HostMsg_ ptr ) as long
+    declare function DispatchMessageA( byval m as HostMsg_ ptr ) as integer
+    declare sub PostQuitMessage( byval code as long )
+end extern
+
+dim shared as int32 passed_, failed_
+dim shared as int32 cleaned_, echoed_
+dim shared as float64 delayed_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+type Counted
+    as int32 dummy
+    declare destructor( )
+end type
+destructor Counted( )
+    cleaned_ += 1
+end destructor
+
+async sub Serve( byval l as aio.TcpListener )
+    dim as aio.StreamResult a = await l.Accept( )
+    if a.IsOk( ) = false then return
+    dim as aio.TcpStream c = a.Value( )
+    dim as Array( of ubyte ) b
+    b.Reserve( 4096 )
+    dim as aio.BufResult r = await c.Read( move( b ) )
+    if r.IsOk( ) = false then return
+    b = r.Value( )
+    r = await c.WriteAll( move( b ) )
+end sub
+
+async sub Main( byval addr as net.SocketAddress )
+    dim as float64 t0 = timer( )
+    await async.Delay( 40 )
+    delayed_ = timer( ) - t0
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk( ) then
+        dim as aio.TcpStream c = cr.Value( )
+        dim as Array( of ubyte ) out_
+        for i as int32 = 1 to 1000
+            out_.Push( cubyte( i mod 251 ) )
+        next
+        dim as aio.BufResult w = await c.WriteAll( move( out_ ) )
+        while echoed_ < 1000
+            dim as Array( of ubyte ) b
+            b.Reserve( 4096 )
+            dim as aio.BufResult r = await c.Read( move( b ) )
+            if r.IsOk( ) = false then exit while
+            b = r.Value( )
+            if b.Count( ) = 0 then exit while
+            echoed_ += b.Count( )
+        wend
+    end if
+    PostQuitMessage( 0 )
+end sub
+
+async sub Forever( )
+    dim as Counted c
+    await async.Delay( 100000 )
+end sub
+
+async sub Watchdog( )
+    await async.Delay( 10000 )
+    print "FAIL: the watchdog ended the message loop"
+    PostQuitMessage( 1 )
+end sub
+
+dim as async.EventLoop ptr lp = async.Win32Open( )
+Check( (lp <> 0) andalso (async.CurrentLoop( ) = lp), "Win32Open makes the loop current" )
+
+dim as aio.TcpListener l
+discard l.Bind( net.SocketAddress( net.Loopback( ), 0 ) )
+dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
+discard async.StartSub( Serve( l ) )
+discard async.StartSub( Main( addr ) )
+discard async.StartSub( Forever( ) )
+discard async.StartSub( Watchdog( ) )
+
+dim as HostMsg_ m
+while GetMessageA( @m, 0, 0, 0 ) > 0
+    TranslateMessage( @m )
+    DispatchMessageA( @m )
+wend
+
+Check( delayed_ >= 0.035, "a Delay on the window's timer: " & delayed_ )
+Check( echoed_ = 1000, "1000 bytes echoed through the completion port: " & echoed_ )
+async.Win32Close( )
+Check( cleaned_ = 1, "Win32Close ran a pending task's cleanup: " & cleaned_ )
+Check( async.CurrentLoop( ) = 0, "no loop is current after Win32Close" )
+
+print "hostwin: "; passed_; " passed,"; failed_; " failed"

@@ -20,6 +20,7 @@ screenshot.
 | --- | --- |
 | `tpad` | the Notepad Tutorial on tkControls; `tpad --selftest` |
 | `tkApp`, `tkHost`, `tkPaint`, `tkTheme`, `tkKeys` | the framework and the core |
+| `tkAsync` | an async click handler: timers, loopback TCP and a file awaited on the UI thread; `demo --auto` runs it unattended |
 | every other `tk*` | one control each |
 | `tools/` | `run-all.sh` (the Windows battery), `run-linux.sh` (X11 + Wayland under WSLg), `run-mac.sh` (cocoa, run on the Mac), `shots.sh` + `bmpdiff.py` (screenshots), `build-linux-libs.sh` |
 

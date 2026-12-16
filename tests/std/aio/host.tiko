@@ -1,0 +1,178 @@
+'' A hosted loop (decision record 0022, section 6.6; P4): a fake UI pump on the test's own thread
+'' drives it through HostDrain, as tkAsync and Win32Open do. Covers:
+''   - a Start outside a drain asking for one, once;
+''   - a Delay's deadline;
+''   - a wake from another thread (Offload);
+''   - TCP on the loopback through the reactor's watcher;
+''   - the drain budget;
+''   - a nested Run;
+''   - HostClose cancelling what is pending.
+'' -mt for the Offload.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+dim shared as int32 passed_, failed_
+dim shared as int32 wakeFlag_, wakes_
+dim shared as int32 ran_, delayed_, offloaded_, echoed_, cleaned_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+'' THE FAKE HOST: its wake only raises a flag, from whatever thread; its pump drains when the flag
+'' is up or the deadline HostDrain gave has passed.
+sub FakeWake( byval arg as any ptr )
+    __tko_atomic_store( @wakeFlag_, 1, 2 )
+    discard __tko_atomic_fetchadd( @wakes_, 1, 5 )
+end sub
+
+sub PumpUntil( byval lp as async.EventLoop ptr, byval p as int32 ptr, byval want as int32, byval limitMs as int32 )
+    dim as float64 due = -1
+    dim as float64 stopAt = timer( ) + limitMs / 1000.0
+    while (*p < want) andalso (timer( ) < stopAt)
+        dim as boolean go = __tko_atomic_xchg( @wakeFlag_, 0, 4 ) <> 0
+        if (due >= 0) andalso (timer( ) >= due) then go = true
+        if go then
+            dim as int32 ms = async.HostDrain( lp )
+            due = iif( ms < 0, -1.0, timer( ) + ms / 1000.0 )
+        else
+            sleep 1, 1
+        end if
+    wend
+end sub
+
+type Counted
+    as int32 dummy
+    declare destructor( )
+end type
+destructor Counted( )
+    cleaned_ += 1
+end destructor
+
+async sub Quick( )
+    ran_ += 1
+end sub
+
+async sub Later( )
+    await async.Delay( 40 )
+    delayed_ = 1
+end sub
+
+function Twice( byval n as int32 ) as int32
+    sleep 20, 1
+    return n * 2
+end function
+
+async sub OffTo( )
+    offloaded_ = await async.Offload( of int32, int32 )( @Twice, 21 )
+end sub
+
+async sub Serve( byval l as aio.TcpListener )
+    dim as aio.StreamResult a = await l.Accept( )
+    if a.IsOk( ) = false then return
+    dim as aio.TcpStream c = a.Value( )
+    dim as Array( of ubyte ) b
+    b.Reserve( 4096 )
+    dim as aio.BufResult r = await c.Read( move( b ) )
+    if r.IsOk( ) = false then return
+    b = r.Value( )
+    r = await c.WriteAll( move( b ) )
+end sub
+
+async sub Ask( byval addr as net.SocketAddress )
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk( ) = false then echoed_ = -1 : return
+    dim as aio.TcpStream c = cr.Value( )
+    dim as Array( of ubyte ) out_
+    for i as int32 = 1 to 1000
+        out_.Push( cubyte( i mod 251 ) )
+    next
+    dim as aio.BufResult w = await c.WriteAll( move( out_ ) )
+    dim as int32 got = 0
+    while got < 1000
+        dim as Array( of ubyte ) b
+        b.Reserve( 4096 )
+        dim as aio.BufResult r = await c.Read( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )
+        if b.Count( ) = 0 then exit while
+        got += b.Count( )
+    wend
+    echoed_ = got
+end sub
+
+async sub Forever( )
+    dim as Counted c
+    await async.Delay( 100000 )
+end sub
+
+async function Inner( ) as int32
+    await async.Delay( 5 )
+    return 7
+end function
+
+dim as async.EventLoop ptr lp = async.HostOpen( @FakeWake, 0 )
+Check( async.CurrentLoop( ) = lp, "HostOpen makes the loop current" )
+
+'' 1. Two Starts outside a drain ask for one drain.
+discard async.StartSub( Quick( ) )
+discard async.StartSub( Quick( ) )
+Check( (wakes_ = 1) andalso (ran_ = 0), "two Starts, one wake: " & wakes_ )
+PumpUntil( lp, @ran_, 2, 2000 )
+Check( ran_ = 2, "both ran in the drain" )
+
+'' 2. A Delay: the drain hands back its deadline, and the pump comes back for it.
+dim as float64 t0 = timer( )
+discard async.StartSub( Later( ) )
+PumpUntil( lp, @delayed_, 1, 2000 )
+Check( (delayed_ = 1) andalso (timer( ) - t0 >= 0.035), "a Delay on the host's timer" )
+
+'' 3. A wake from another thread: Offload's result arrives through the wake.
+discard async.StartSub( OffTo( ) )
+PumpUntil( lp, @offloaded_, 1, 3000 )
+Check( offloaded_ = 42, "Offload resumes through the host: " & offloaded_ )
+
+'' 4. TCP through the watcher: the pump never waits in the reactor itself.
+'' A GLOBAL ON PURPOSE: it outlives HostClose, and its destructor at the end must find the
+'' closed loop still readable (host.tiko's hostSpent_), not freed.
+dim as aio.TcpListener l
+discard l.Bind( net.SocketAddress( net.Loopback( ), 0 ) )
+dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
+discard async.StartSub( Serve( l ) )
+discard async.StartSub( Ask( addr ) )
+PumpUntil( lp, @echoed_, 1, 5000 )
+Check( echoed_ = 1000, "1000 bytes echoed through the watcher: " & echoed_ )
+
+'' 5. The budget: 300 ready tasks take two drains, and the first asks for the second.
+ran_ = 0
+for i as int32 = 1 to 300
+    discard async.StartSub( Quick( ) )
+next
+__tko_atomic_store( @wakeFlag_, 0, 2 )
+discard async.HostDrain( lp )
+Check( (ran_ = 256) andalso (wakeFlag_ = 1), "a drain stops at 256 and asks again: " & ran_ )
+PumpUntil( lp, @ran_, 300, 2000 )
+Check( ran_ = 300, "the rest in the next drain" )
+
+'' 6. A Run inside the host's code has a loop of its own, and gives the hosted one back.
+Check( async.Run( Inner( ) ) = 7, "a nested Run" )
+Check( async.CurrentLoop( ) = lp, "the hosted loop is current again" )
+
+'' 7. HostClose cancels what is pending: its cleanup runs.
+discard async.StartSub( Forever( ) )
+PumpUntil( lp, @wakeFlag_, 99, 50 )
+async.HostClose( lp )
+Check( cleaned_ = 1, "HostClose ran a pending task's cleanup: " & cleaned_ )
+Check( async.CurrentLoop( ) = 0, "no loop is current after HostClose" )
+
+print "host: "; passed_; " passed,"; failed_; " failed"

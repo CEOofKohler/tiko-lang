@@ -1,0 +1,103 @@
+' tkAsync self-test. Real windows, real SDL event queue: tasks started on the UI thread await a
+' timer and a loopback TCP exchange, and come back on the UI thread each time; tkApp_Run's
+' shutdown cancels what is still pending.
+'
+'   selftest            exit code = number of failures
+#import "vendor/tkControls/tkApp"
+#import "vendor/tkControls/tkAsync"
+#import "vendor/tkControls/tkTest"
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+using tkApp
+using tkAsync
+using tkTest
+using tkHost
+using containers
+
+dim shared as double gDelayed
+dim shared as boolean gDelayOnUI, gEchoOnUI, gTimedOut
+dim shared as long gEchoed, gCleaned
+
+type Counted
+    as long dummy
+    declare destructor()
+end type
+destructor Counted()
+    gCleaned += 1
+end destructor
+
+async sub Serve( byval l as aio.TcpListener )
+    dim as aio.StreamResult a = await l.Accept()
+    if a.IsOk() = false then exit sub
+    dim as aio.TcpStream c = a.Value()
+    dim as Array( of ubyte ) b
+    b.Reserve( 4096 )
+    dim as aio.BufResult r = await c.Read( move( b ) )
+    if r.IsOk() = false then exit sub
+    b = r.Value()
+    r = await c.WriteAll( move( b ) )
+end sub
+
+async sub Forever()
+    dim as Counted c
+    await async.Delay( 100000 )
+end sub
+
+async sub Flow( byval addr as net.SocketAddress )
+    dim as double t0 = timer()
+    await async.Delay( 30 )
+    gDelayed = timer() - t0
+    gDelayOnUI = tkApp_IsUIThread()
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk() then
+        dim as aio.TcpStream c = cr.Value()
+        dim as Array( of ubyte ) out_
+        for i as long = 1 to 1000
+            out_.Push( cubyte( i mod 251 ) )
+        next
+        dim as aio.BufResult w = await c.WriteAll( move( out_ ) )
+        while gEchoed < 1000
+            dim as Array( of ubyte ) b
+            b.Reserve( 4096 )
+            dim as aio.BufResult r = await c.Read( move( b ) )
+            if r.IsOk() = false then exit while
+            b = r.Value()
+            if b.Count() = 0 then exit while
+            gEchoed += b.Count()
+        wend
+        gEchoOnUI = tkApp_IsUIThread()
+    end if
+    discard async.StartSub( Forever() )
+    await async.Yield()
+    tkApp_Quit( 0 )
+end sub
+
+sub Watchdog( byval id as long, byval payload as any ptr )
+    gTimedOut = true
+    tkApp_Quit( 1 )
+end sub
+
+tkTest_Begin( "tkAsync" )
+tkTest_Check( "Init before tkApp_Init is FALSE", tkAsync_Init() = false )
+if tkApp_Init() = false then print "tkApp_Init failed" : end 1
+tkTest_Check( "Init after tkApp_Init", tkAsync_Init() )
+tkTest_Check( "Init twice is FALSE", tkAsync_Init() = false )
+tkTest_Check( "the loop is the thread's current one", (tkAsync_Loop() <> 0) andalso (async.CurrentLoop() = tkAsync_Loop()) )
+
+dim as TK_FORM ptr f = tkApp_NewForm( "tkAsync selftest", 320, 200 )
+dim as aio.TcpListener l
+discard l.Bind( net.SocketAddress( net.Loopback(), 0 ) )
+dim as net.SocketAddress addr = l.LocalAddress().Value()
+discard async.StartSub( Serve( l ) )
+discard async.StartSub( Flow( addr ) )
+tkApp_SetTimer( 10000, @Watchdog )
+dim as long code = tkApp_Run( f )
+
+tkTest_Check( "tkApp_Run ended by the task, not the watchdog", (gTimedOut = false) andalso (code = 0) )
+tkTest_Check( "a Delay comes back on the UI thread", (gDelayed >= 0.025) andalso gDelayOnUI, "after " & gDelayed )
+tkTest_Check( "TCP through the watcher comes back on the UI thread", (gEchoed = 1000) andalso gEchoOnUI, "bytes " & gEchoed )
+tkTest_Check( "tkApp's shutdown cancelled the pending task: its cleanup ran", gCleaned = 1, "cleaned " & gCleaned )
+tkTest_Check( "no loop after the shutdown", (tkAsync_Loop() = 0) andalso (async.CurrentLoop() = 0) )
+end tkTest_Report( "tkAsync" )

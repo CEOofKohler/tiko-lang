@@ -1,0 +1,107 @@
+#module "async"
+'' std/async: hostwatch -- a hosted loop's reactor watcher on Linux, Android and macOS (decision
+'' record 0022, section 6.6; P4). Windows has its own in reactwin.tiko.
+''
+'' AN EPOLL OR KQUEUE DESCRIPTOR IS ITSELF POLLABLE: it is readable while an event waits in it. So
+'' the watcher polls that one descriptor, asks the host for a drain, and blocks on a pipe until
+'' that drain has taken the events (ReactWait_ with no wait) and written the pipe back. The
+'' events are only ever taken on the UI thread.
+''
+'' Its own code calls no tiko runtime -- poll, read, two atomics, the host's wake -- so it needs no
+'' -mt. (The wake is the host's code: see tkw_TlsFreeCtxTb.)
+'' It is stopped by its flag and a reactor wake (the eventfd, EVFILT_USER), which makes the
+'' descriptor readable, and by a byte on the pipe if it is waiting there.
+
+#if defined( TIKO_OS_LINUX ) or defined( TIKO_OS_ANDROID ) or defined( TIKO_OS_MACOS )
+
+const WATCH_POLLIN = 1                      '' POLLIN: 1 on Linux, Android and macOS alike
+
+type WatchPollFd_
+    as int32 fd
+    as int16 events
+    as int16 revents
+end type
+
+extern "C"
+    declare function tkw_poll alias "poll" ( byval fds as WatchPollFd_ ptr, byval n as uinteger, byval ms as int32 ) as int32
+    declare function tkw_pipe alias "pipe" ( byval fds as int32 ptr ) as int32
+    declare function tkw_read alias "read" ( byval fd as int32, byval p as any ptr, byval n as uinteger ) as integer
+    declare function tkw_write alias "write" ( byval fd as int32, byval p as const any ptr, byval n as uinteger ) as integer
+    declare function tkw_close alias "close" ( byval fd as int32 ) as int32
+    declare function tkw_pthread_create alias "pthread_create" ( byval t as uinteger ptr, byval attr as any ptr, _
+        byval proc as any ptr, byval arg as any ptr ) as int32
+    declare function tkw_pthread_join alias "pthread_join" ( byval t as uinteger, byval ret as any ptr ptr ) as int32
+end extern
+
+'' THE HOST'S WAKE IS ITS CODE, run on this thread, and a wake written in the program itself keeps
+'' -elocation's names in the thread's error context (default checks). Under -mt that context is
+'' per thread and allocated on first use, so the watcher frees it as it ends, as a runtime thread
+'' does; without -mt it is the process's own, and nothing is allocated.
+#if __FB_MT__
+extern "C"
+    declare sub tkw_TlsFreeCtxTb alias "fb_TlsFreeCtxTb" ( )
+end extern
+#endif
+
+type HostWatch_
+    as uinteger thread
+    as int32    fds( 0 to 1 )               '' the handoff: the loop writes fds(1), the watcher reads fds(0)
+    as int32    stop
+    as int32    pending                     '' events wait for a drain to take them; atomic
+end type
+
+private function WatchMain_( byval arg as any ptr ) as any ptr
+    dim as EventLoop ptr lp = arg
+    dim as HostWatch_ ptr w = lp->watch
+    dim as WatchPollFd_ pf
+    pf.fd = ReactPollFd_( lp )
+    pf.events = WATCH_POLLIN
+    do
+        pf.revents = 0
+        dim as int32 r = tkw_poll( @pf, 1, -1 )
+        if __tko_atomic_load( @w->stop, 1 ) <> 0 then exit do
+        if r <= 0 then continue do          '' EINTR
+        __tko_atomic_store( @w->pending, 1, 2 )
+        RequestDrain_( lp )
+        dim as ubyte b
+        tkw_read( w->fds( 0 ), @b, 1 )
+        if __tko_atomic_load( @w->stop, 1 ) <> 0 then exit do
+    loop
+#if __FB_MT__
+    tkw_TlsFreeCtxTb( )
+#endif
+    return 0
+end function
+
+sub WatchStart_( byval lp as EventLoop ptr )
+    dim as HostWatch_ ptr w = callocate( sizeof( HostWatch_ ) )
+    if tkw_pipe( @w->fds( 0 ) ) <> 0 then error 1
+    lp->watch = w
+    if tkw_pthread_create( @w->thread, 0, cast( any ptr, @WatchMain_ ), lp ) <> 0 then error 1
+end sub
+
+'' In a drain: the events the watcher saw are taken here, and the watcher polls again.
+sub WatchTake_( byval lp as EventLoop ptr )
+    dim as HostWatch_ ptr w = lp->watch
+    if w = 0 then return
+    if __tko_atomic_xchg( @w->pending, 0, 4 ) <> 1 then return
+    ReactWait_( lp, 0 )
+    dim as ubyte b = 1
+    tkw_write( w->fds( 1 ), @b, 1 )
+end sub
+
+'' At HostClose. What it saw and did not hand over is still in the reactor, for CloseLoop_.
+sub WatchStop_( byval lp as EventLoop ptr )
+    dim as HostWatch_ ptr w = lp->watch
+    __tko_atomic_store( @w->stop, 1, 2 )
+    ReactWake_( lp )
+    dim as ubyte b = 1
+    tkw_write( w->fds( 1 ), @b, 1 )
+    tkw_pthread_join( w->thread, 0 )
+    tkw_close( w->fds( 0 ) )
+    tkw_close( w->fds( 1 ) )
+    deallocate( w )
+    lp->watch = 0
+end sub
+
+#endif

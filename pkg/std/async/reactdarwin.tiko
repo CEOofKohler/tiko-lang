@@ -51,7 +51,13 @@ sub ReactOpen_( byval lp as EventLoop ptr )
     if st->kq < 0 then error 1
     Change_( st->kq, REACT_USER_IDENT, EVFILT_USER, EV_ADD or EV_CLEAR, 0, 0 )
     lp->react = st
+    if lp->hostWake <> 0 then WatchStart_( lp )
 end sub
+
+'' The descriptor a hosted loop's watcher polls (hostwatch.tiko): readable when an event waits.
+function ReactPollFd_( byval lp as EventLoop ptr ) as int32
+    return cast( ReactDarwin_ ptr, lp->react )->kq
+end function
 
 sub ReactClose_( byval lp as EventLoop ptr )
     dim as ReactDarwin_ ptr st = lp->react

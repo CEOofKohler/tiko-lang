@@ -1,0 +1,188 @@
+' tkAsync demo: an async click handler. Start runs a job that awaits -- timers, a loopback TCP
+' exchange and, built -mt, a file written and read back -- and every line after an await runs on
+' the UI thread again, so it sets the progress bar and the status directly. The text box stays
+' live throughout: type in it while the job runs. Cancel cancels the kept task; its cleanup puts
+' the buttons back either way.
+'
+' THE PATTERN (decision record 0022, section 6.6): disable the control, await, enable it again --
+' a button clicked twice would otherwise start two jobs -- and keep the task to Cancel it.
+'
+'   demo                the window
+'   demo --auto         clicks Start itself and quits when the job ends (exit code 0 = done)
+#import "vendor/tkControls/tkApp"
+#import "vendor/tkControls/tkAsync"
+#import "vendor/tkControls/tkButton"
+#import "vendor/tkControls/tkProgressBar"
+#import "vendor/tkControls/tkTextBox"
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#if __FB_MT__
+#import "std/fs"
+#endif
+using tkApp
+using tkAsync
+using tkButton
+using tkProgressBar
+using tkTextBox
+using tkHost
+using tkPaint
+using tkTheme
+using containers
+
+const IDC_TEXT = 100, IDC_START = 101, IDC_CANCEL = 102, IDC_BAR = 103
+
+dim shared as TK_FORM ptr gMain
+dim shared as TK_WIDGET ptr gText, gBtnStart, gBtnCancel, gBar
+dim shared as ustring gStatus
+dim shared as async.Task0 gJob
+dim shared as boolean gAuto, gDone
+
+sub SetStatus( byref s as const ustring, byval pct as long )
+    gStatus = s
+    if pct >= 0 then tkProgressBar_SetPos( gBar, pct )
+    tkForm_Invalidate( gMain )
+end sub
+
+' THE JOB'S CLEANUP: a local with a destructor runs when the job ends and when it is cancelled
+' at an await -- the buttons come back either way.
+type UiRestore
+    as boolean finished
+    declare destructor()
+end type
+destructor UiRestore()
+    tkWidget_Enable( gBtnStart, true )
+    tkWidget_Enable( gBtnCancel, false )
+    if finished = false then SetStatus( "Cancelled.", -1 )
+    if gAuto then gDone = finished : tkApp_Quit( iif( finished, 0, 1 ) )
+end destructor
+
+' The other end of the loopback: echoes until the client closes.
+async sub Echo( byval l as aio.TcpListener )
+    dim as aio.StreamResult a = await l.Accept()
+    if a.IsOk() = false then exit sub
+    dim as aio.TcpStream c = a.Value()
+    dim as Array( of ubyte ) b
+    b.Reserve( 8192 )
+    while true
+        dim as aio.BufResult r = await c.Read( move( b ) )
+        if r.IsOk() = false then exit while
+        b = r.Value()
+        if b.Count() = 0 then exit while
+        r = await c.WriteAll( move( b ) )
+        if r.IsOk() = false then exit while
+        b = r.Value()
+    wend
+end sub
+
+async sub Job()
+    dim as UiRestore ui
+    dim as double t0 = timer()
+
+    ' 1. Timers: half a second in twenty steps; the window repaints between them.
+    for i as long = 1 to 20
+        await async.Delay( 25 )
+        SetStatus( "Waiting on a timer... " & i & " of 20", i * 2 )
+    next
+
+    ' 2. TCP on the loopback: 64 KiB out in 4 KiB pieces, each awaited back.
+    dim as aio.TcpListener l
+    discard l.Bind( net.SocketAddress( net.Loopback(), 0 ) )
+    dim as net.SocketAddress addr = l.LocalAddress().Value()
+    discard async.StartSub( Echo( l ) )
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk() = false then SetStatus( "Connect failed: " & cr.Failure().Message(), -1 ) : exit sub
+    dim as aio.TcpStream c = cr.Value()
+    dim as long echoed = 0
+    for piece as long = 1 to 16
+        dim as Array( of ubyte ) out_
+        for i as long = 1 to 4096
+            out_.Push( cubyte( (piece + i) and 255 ) )
+        next
+        dim as aio.BufResult w = await c.WriteAll( move( out_ ) )
+        dim as long got = 0
+        while got < 4096
+            dim as Array( of ubyte ) b
+            b.Reserve( 8192 )
+            dim as aio.BufResult r = await c.Read( move( b ) )
+            if r.IsOk() = false then exit while
+            b = r.Value()
+            if b.Count() = 0 then exit while
+            got += b.Count()
+        wend
+        echoed += got
+        await async.Delay( 15 )
+        SetStatus( "Echoed " & (echoed \ 1024) & " KiB over TCP", 40 + piece * 3 )
+    next
+    discard c.Close()
+
+#if __FB_MT__
+    ' 3. A file, written and read back on the goroutine pool.
+    dim as ustring p = fs.PathJoin( fs.TempDir().Value(), "tkasync-demo.txt" )
+    dim as fs.FsResultBool fw = await aio.WriteAllText( p, "written by an await on the UI thread" )
+    dim as fs.FsResultUStr fr = await aio.ReadAllText( p )
+    discard fs.RemoveFile( p )
+    if fr.IsOk() then SetStatus( "Read back " & len( fr.Value() ) & " characters from a file", 95 )
+    await async.Delay( 200 )
+#endif
+
+    ui.finished = true
+    SetStatus( "Done in " & cint( (timer() - t0) * 1000 ) & " ms. Start again, or Cancel midway.", 100 )
+end sub
+
+sub Main_Click( byval hButton as TK_WIDGET ptr, byval id as long )
+    select case id
+    case IDC_START
+        tkWidget_Enable( gBtnStart, false )
+        tkWidget_Enable( gBtnCancel, true )
+        SetStatus( "Starting...", 0 )
+        gJob = async.StartSub( Job() )
+    case IDC_CANCEL
+        gJob.Cancel()
+    end select
+end sub
+
+sub Main_Size( byval f as TK_FORM ptr, byval cx as long, byval cy as long )
+    dim as long m = tkForm_Scale( f, 16 ), bh = tkForm_Scale( f, 30 ), bw = tkForm_Scale( f, 120 )
+    tkWidget_SetPos( gText, m, m, cx - 2 * m, tkForm_Scale( f, 30 ) )
+    dim as long y = m + tkForm_Scale( f, 46 )
+    tkWidget_SetPos( gBtnStart, m, y, bw, bh )
+    tkWidget_SetPos( gBtnCancel, m + bw + m \ 2, y, bw, bh )
+    tkWidget_SetPos( gBar, m, y + bh + m, cx - 2 * m, tkForm_Scale( f, 14 ) )
+end sub
+
+sub Main_Paint( byval f as TK_FORM ptr, byval b as TK_PAINT ptr )
+    dim as TKRECT r
+    tkRect_Set( r, tkForm_Scale( f, 16 ), f->wForm->ch - tkForm_Scale( f, 34 ), f->wForm->cw, f->wForm->ch - tkForm_Scale( f, 8 ) )
+    b->SetFont( tkForm_Font( f, TKFONT_UI ) )
+    b->SetForeColor( tkApp_Theme().Accent )
+    b->PaintText( gStatus, @r, TK_DT_LEFT )
+end sub
+
+sub AutoStart( byval payload as any ptr )
+    Main_Click( gBtnStart, IDC_START )
+end sub
+
+gAuto = (command( 1 ) = "--auto")
+gStatus = "Press Start, then type in the box while the job runs."
+if tkApp_Init() = false then print "tkApp_Init: " & *SDL_GetError() : end 1
+tkAsync_Init()
+gMain = tkApp_NewForm( "tkAsync: an async click handler", 560, 240 )
+tkForm_OnSize( gMain, @Main_Size )
+tkForm_OnPaint( gMain, @Main_Paint )
+gText = tkTextBox_Create( tkForm_Widget( gMain ), IDC_TEXT )
+tkTextBox_SetCueBannerText( gText, "Type here while the job runs: the UI never blocks" )
+gBtnStart = tkButton_Create( tkForm_Widget( gMain ), IDC_START )
+tkButton_SetText( gBtnStart, "Start" )
+tkButton_SetClickCallback( gBtnStart, @Main_Click )
+gBtnCancel = tkButton_Create( tkForm_Widget( gMain ), IDC_CANCEL )
+tkButton_SetText( gBtnCancel, "Cancel" )
+tkButton_SetClickCallback( gBtnCancel, @Main_Click )
+tkWidget_Enable( gBtnCancel, false )
+gBar = tkProgressBar_Create( tkForm_Widget( gMain ), IDC_BAR )
+tkProgressBar_SetRange( gBar, 0, 100 )
+if gAuto then tkApp_RunOnUI( @AutoStart )
+dim as long code = tkApp_Run( gMain )
+if gAuto then print "tkAsync demo: "; iif( gDone, "done", "not done" )
+end code

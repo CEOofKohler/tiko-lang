@@ -1,0 +1,81 @@
+#module "aio"
+'' std/aio: aiofile -- whole files, awaited (decision record 0022, section 8.4; P4):
+''
+''     dim as fs.FsResultUStr t = await aio.ReadAllText( "notes.txt" )
+''     dim as aio.FileResult b = await aio.ReadAllBytes( "photo.jpg" )
+''     dim as fs.FsResultBool w = await aio.WriteAllText( "out.txt", s )
+''     w = await aio.WriteAllBytes( "out.bin", move( buf ) )
+''
+'' Each is std/fs's own call of the same name, run on the goroutine pool through async.Offload,
+'' with fs's results and errors. So under -mt only, as ConnectHost is: a disk read blocks, and
+'' without the pool there is nowhere else to run it. Overlapped file I/O on Windows is for later.
+''
+'' THE BYTES ARE COPIED to the pool and back (Offload copies its argument and its result): a
+'' whole-file call costs one copy more than fs's, and the loop is never blocked by it.
+
+#if __FB_MT__
+
+'' Inside the guard: a build without -mt does not compile std/fs for aio's sake.
+#import "std/async"
+#import "std/containers"
+#import "std/fs"
+#import "std/outcome"
+
+using containers
+using outcome
+
+'' The bytes of a whole file, or why not.
+public type FileResult as Result( of Array( of ubyte ), fs.FsError )
+
+type FileJob_
+    as ustring              path
+    as ustring              text
+    as Array( of ubyte )    bytes
+end type
+
+private function ReadTextOnPool_( byval j as FileJob_ ) as fs.FsResultUStr
+    return fs.ReadAllText( j.path )
+end function
+
+private function ReadBytesOnPool_( byval j as FileJob_ ) as FileResult
+    dim as Array( of ubyte ) b
+    dim as fs.FsResultI64 r = fs.ReadAllBytes( j.path, b )
+    if r.IsOk( ) = false then return Fail( of Array( of ubyte ), fs.FsError )( r.Failure( ) )
+    return Ok( of Array( of ubyte ), fs.FsError )( b )
+end function
+
+private function WriteTextOnPool_( byval j as FileJob_ ) as fs.FsResultBool
+    return fs.WriteAllText( j.path, j.text )
+end function
+
+private function WriteBytesOnPool_( byval j as FileJob_ ) as fs.FsResultBool
+    return fs.WriteAllBytes( j.path, j.bytes )
+end function
+
+public async function ReadAllText( byval path as ustring ) as fs.FsResultUStr
+    dim as FileJob_ j
+    j.path = path
+    return await async.Offload( of fs.FsResultUStr, FileJob_ )( @ReadTextOnPool_, j )
+end function
+
+public async function ReadAllBytes( byval path as ustring ) as FileResult
+    dim as FileJob_ j
+    j.path = path
+    return await async.Offload( of FileResult, FileJob_ )( @ReadBytesOnPool_, j )
+end function
+
+public async function WriteAllText( byval path as ustring, byval text as ustring ) as fs.FsResultBool
+    dim as FileJob_ j
+    j.path = path
+    j.text = text
+    return await async.Offload( of fs.FsResultBool, FileJob_ )( @WriteTextOnPool_, j )
+end function
+
+public async function WriteAllBytes( byval path as ustring, byval bytes as Array( of ubyte ) ) as fs.FsResultBool
+    dim as FileJob_ j
+    j.path = path
+    j.bytes = move( bytes )
+    return await async.Offload( of fs.FsResultBool, FileJob_ )( @WriteBytesOnPool_, j )
+end function
+
+#endif
