@@ -172,7 +172,7 @@ Its `Send`, `Fetch`, `Head` and `Post` are awaited, and `http.FetchAsync( url )`
 - The body is always read whole: there is no awaited `ResponseStream`.
 - It needs `-mt`, because a host name is looked up on the goroutine pool.
 
-**`http.Server`** answers HTTP/1.1 and 1.0 on one loop, with no `-mt`:
+**`http.Server`** answers HTTP/1.1 and 1.0 on one loop with no `-mt`, or on several with `Loops`:
 
 | Field or call | Does |
 |---|---|
@@ -180,9 +180,11 @@ Its `Send`, `Fetch`, `Head` and `Post` are awaited, and `http.FetchAsync( url )`
 | `Tls` | a `tls.TlsConfig`: the server speaks TLS once it has an identity (`SetIdentityPem`) |
 | `MaxHeadBytes`, `MaxBodyBytes` | 16 KiB and 8 MiB; beyond them the reply is 431 or 413 |
 | `TimeoutMs`, `IdleTimeoutMs` | 30 s each: a read or write in a request, and the wait for a request to begin |
+| `Loops` | 1; more needs `-mt`, and 0 is one per hardware thread. Set it before `Listen` |
 | `Listen( "ip:port" )`, `Port( )` | binds the address; port 0 picks one, and `Port( )` says which |
 | `await Serve( )` | serves until `Close( )`; each connection is a task |
-| `Close( )` | stops accepting and cancels every connection, a handler in flight included; `Serve` then returns |
+| `Close( )` | stops accepting and cancels every connection, a handler in flight included; `Serve` then returns. Any of the server's loops may call it |
+| `ConnectionCount( )` | the connections open now, on every loop |
 
 A `ServerRequest` has `Method`, `Target`, `Proto`, `Header`, `Body` (read whole) and `Peer`, and `Path( )`, `Query( )` and `Text( )`. The handler fills in a `Response`: `StatusCode`, `Reason` (left empty, the usual phrase is sent), `Header`, and `SetBody( text )` or `SetBodyBytes( bytes )`.
 
@@ -202,6 +204,8 @@ What it refuses, closing the connection after the reply:
 A reply it cannot send is replaced by 500: no status, or a header containing a line break.
 
 It does no routing, chunked replies, compression or HTTP/2.
+
+**With `Loops` above 1**, `Serve`'s loop is loop 0 and the server starts the others on threads of their own. On Linux and Android each loop has its own listener on the port (`SO_REUSEPORT`) and the kernel spreads the connections. Elsewhere loop 0 accepts them all and hands them round, before their first read, with `async.Post`. A connection stays on one loop for its life. **Handlers run on several threads at once**, so data they share needs a mutex, an atomic or a channel. Measured in `bench/http10k`: 10 000 connections, peaking at four loops, where strings' process-wide lock under `-mt` stops the scaling.
 
 `aio.TlsStream` is TLS over an `aio.TcpStream`, for protocols of your own.
 
