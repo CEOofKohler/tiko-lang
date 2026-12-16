@@ -1,0 +1,82 @@
+'' async.Offload (decision record 0022, section 6.4; P3): blocking calls on the goroutine pool,
+'' their results back on the loop; strings across; a task cancelled while its call runs. -mt.
+
+#import "std/aio"
+#import "std/async"
+#import "std/net"
+
+dim shared as int32 passed_, failed_
+dim shared as int32 ranToEnd_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+function SlowTwice( byval n as int32 ) as int32
+    sleep 20 + (n mod 5) * 5, 1
+    return n * 2
+end function
+
+function Shout( byval s as ustring ) as ustring
+    sleep 10, 1
+    return ucase( s ) & "!"
+end function
+
+function Long_( byval ms as int32 ) as int32
+    sleep ms, 1
+    ranToEnd_ += 1
+    return ms
+end function
+
+async function One( byval n as int32 ) as int32
+    return await async.Offload( of int32, int32 )( @SlowTwice, n )
+end function
+
+async function OneLong( byval ms as int32 ) as int32
+    return await async.Offload( of int32, int32 )( @Long_, ms )
+end function
+
+async function Main( ) as int32
+    '' 1. Twenty calls at once, each back on the loop with its own result.
+    dim as async.TaskGroup( of int32 ) g
+    for i as int32 = 1 to 20
+        g.Start( One( i ) )
+    next
+    await g.JoinAll( )
+    dim as int32 sum = 0
+    for i as int32 = 0 to 19
+        sum += g.Item( i ).Result( )
+    next
+    Check( sum = 420, "twenty results: " & sum )
+
+    '' 2. A ustring there and back.
+    dim as ustring s = await async.Offload( of ustring, ustring )( @Shout, "héllo" )
+    Check( s = "HÉLLO!", "a ustring: " & s )
+
+    '' 3. Cancelled while the call runs: the task ends now, the call later, on its own.
+    dim as async.Task( of int32 ) t = async.Start( OneLong( 150 ) )
+    await async.Delay( 30 )
+    t.Cancel( )
+    Check( t.IsCancelled( ), "the task is cancelled at once" )
+    Check( ranToEnd_ = 0, "its call is still running" )
+    await async.Delay( 250 )
+    Check( ranToEnd_ = 1, "and ran to its end on the pool" )
+
+    '' 4. aio.ConnectHost: "localhost" resolved on the pool, then connected.
+    dim as aio.TcpListener l
+    discard l.Bind( net.SocketAddress( net.Loopback( ), 0 ) )
+    dim as ushort port = l.LocalAddress( ).Value( ).Port
+    dim as aio.StreamResult cr = await aio.ConnectHost( "localhost", port )
+    Check( cr.IsOk( ), "ConnectHost( localhost )" )
+    dim as aio.StreamResult ar = await l.Accept( )
+    Check( ar.IsOk( ), "and the listener accepts it" )
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "offload: "; passed_; " passed,"; failed_; " failed"
