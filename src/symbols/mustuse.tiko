@@ -33,7 +33,8 @@ sub DiscardStmt_( byref c as Ctx, byval id as Tko.NodeId, byval sp as Tko.StmtPa
     dim as Tko.InternId nm = c.names->Fold( c.ast->IdentOf( sp->a )->name )
     if c.names->Spelling( nm ) <> "discard" then exit sub
     dim as Tko.NodeId arg = c.ast->ChildAt( sp->first, 0 )
-    if c.ast->Kind( arg ) <> Tko.N_CALL then exit sub
+    '' ...or 'discard await t' in an async body (0022): the await is the statement.
+    if (c.ast->Kind( arg ) <> Tko.N_CALL) andalso (c.ast->Kind( arg ) <> Tko.N_AWAIT) then exit sub
     if c.syms->LookupTyped( scope_, nm, false ) <> Tko.SYMBOL_NONE then exit sub
     sp->a = arg
     sp->count = 0
