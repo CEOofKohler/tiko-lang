@@ -143,6 +143,8 @@ PumpUntil( lp, @offloaded_, 1, 3000 )
 Check( offloaded_ = 42, "Offload resumes through the host: " & offloaded_ )
 
 '' 4. TCP through the watcher: the pump never waits in the reactor itself.
+'' A GLOBAL ON PURPOSE: it outlives HostClose, and its destructor at the end must find the
+'' closed loop still readable (host.tiko's hostSpent_), not freed.
 dim as aio.TcpListener l
 discard l.Bind( net.SocketAddress( net.Loopback( ), 0 ) )
 dim as net.SocketAddress addr = l.LocalAddress( ).Value( )

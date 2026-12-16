@@ -36,6 +36,11 @@ const HO_ACQREL  = 4
 
 const HOST_BUDGET = 256                     '' resumes per drain, so a busy loop leaves the UI room
 
+'' THE LAST LOOP HostClose ENDED, kept: an aio socket held in a global outlives its loop -- it is
+'' destroyed at the program's end -- and its destructor still reads the loop, finding the reactor
+'' closed (react = 0) and doing nothing. The one before it is freed.
+dim shared as EventLoop ptr hostSpent_
+
 '' Asks the host for a drain, once until it begins. Any thread.
 sub RequestDrain_( byval lp as EventLoop ptr )
     if __tko_atomic_xchg( @lp->posted, 1, HO_ACQREL ) <> 0 then return
@@ -105,5 +110,6 @@ public sub HostClose( byval lp as EventLoop ptr )
     if (lp->react = 0) andalso ((lp->holds > 0) orelse (lp->inflight > 0)) then ReactOpen_( lp )
     EndLoop_( lp )
     curLoop_ = iif( outer = lp, cast( EventLoop ptr, 0 ), outer )
-    delete lp
+    if hostSpent_ <> 0 then delete hostSpent_
+    hostSpent_ = lp
 end sub
