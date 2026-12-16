@@ -132,9 +132,11 @@ private function hIsCredential( byref nm as const ustring ) as boolean
 end function
 
 '' The request head in bytes: request line, headers, blank line.  noCreds: a redirect has
-'' left the original origin, so the client's DefaultHeader credentials are not added.
-private function hHead( byref cl as Client, byref req as const Request, byref u as net.Url, byval secure as boolean, _
-                        byval noCreds as boolean, byref head as string ) as boolean
+'' left the original origin, so the client's DefaultHeader credentials are not added.  The
+'' Client and the AsyncClient both send this.
+function HttpRequestHead( byref dh as const Headers, byref ua as const ustring, byval keepAlive as boolean, _
+                          byref req as const Request, byref u as net.Url, byval secure as boolean, _
+                          byval noCreds as boolean, byref head as string ) as boolean
     dim as ustring target = u.EscapedPath( )
     if( len( target ) = 0 ) then target = "/"
     if( len( u.RawQuery ) > 0 ) then target &= "?" & u.RawQuery
@@ -143,15 +145,15 @@ private function hHead( byref cl as Client, byref req as const Request, byref u 
     if( ( u.Port >= 0 ) andalso ( u.Port <> iif( secure, 443, 80 ) ) ) then host &= ":" & u.Port
     if( ( WireValidWire( target, FALSE ) = FALSE ) orelse ( WireValidWire( host, TRUE ) = FALSE ) ) then return FALSE
     dim as Headers h = req.Header
-    for i as long = 0 to cl.DefaultHeader.Count( ) - 1
-        dim as ustring dn = cl.DefaultHeader.NameAt( i )
+    for i as long = 0 to dh.Count( ) - 1
+        dim as ustring dn = dh.NameAt( i )
         if( noCreds andalso hIsCredential( dn ) ) then continue for
-        if( h.Has( dn ) = FALSE ) then h.Add( dn, cl.DefaultHeader.ValueAt( i ) )
+        if( h.Has( dn ) = FALSE ) then h.Add( dn, dh.ValueAt( i ) )
     next
     if( ( len( u.User ) > 0 ) andalso ( h.Has( "Authorization" ) = FALSE ) ) then
         h.Add( "Authorization", "Basic " & codec.Base64Encode( u.User & ":" & u.Password ) )
     end if
-    if( ( h.Has( "User-Agent" ) = FALSE ) andalso ( len( cl.UserAgent ) > 0 ) ) then h.Add( "User-Agent", cl.UserAgent )
+    if( ( h.Has( "User-Agent" ) = FALSE ) andalso ( len( ua ) > 0 ) ) then h.Add( "User-Agent", ua )
     '' Every header is checked AFTER the merge: DefaultHeader and UserAgent are as able to
     '' carry a CR/LF into the head as the request's own.
     for i as long = 0 to h.Count( ) - 1
@@ -165,7 +167,7 @@ private function hHead( byref cl as Client, byref req as const Request, byref u 
     if( ( req.Body.Count( ) > 0 ) orelse ( m = "POST" ) orelse ( m = "PUT" ) orelse ( m = "PATCH" ) ) then
         h.Add( "Content-Length", str( req.Body.Count( ) ) )
     end if
-    if( cl.KeepAlive = FALSE ) then h.SetValue( "Connection", "close" )
+    if( keepAlive = FALSE ) then h.SetValue( "Connection", "close" )
     head = WireRequestHead( req.Method, target, host, h )
     return TRUE
 end function
@@ -350,7 +352,7 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
     dim as ushort port = iif( u.Port >= 0, u.Port, iif( secure, 443, 80 ) )
     dim as ustring key = scheme & "://" & lcase( u.Host ) & ":" & port
     dim as string head
-    if( hHead( cl, req, u, secure, noCreds, head ) = FALSE ) then
+    if( HttpRequestHead( cl.DefaultHeader, cl.UserAgent, cl.KeepAlive, req, u, secure, noCreds, head ) = FALSE ) then
         return HttpFail( of boolean )( HTTP_INVALID_ARGUMENT, 0, op, url, "header" )
     end if
 
@@ -407,7 +409,7 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
     return HttpFail( of boolean )( HTTP_IO, 0, op, url, "the connection closed with no response" )
 end function
 
-private function hIsRedirect( byval code as long ) as boolean
+function HttpIsRedirect( byval code as long ) as boolean
     select case code
     case 301, 302, 303, 307, 308 : return TRUE
     end select
@@ -433,6 +435,37 @@ private function hOrigin( byref u as const net.Url ) as ustring
     return scheme & "://" & lcase( u.Host ) & ":" & port
 end function
 
+'' THE REQUEST A REDIRECT LEADS TO: req, u, url and noCreds moved on to `loc`, resolved against u.
+'' FALSE, and nothing changed, when it cannot be followed.  The Client and the AsyncClient both
+'' follow redirects by this.
+function HttpRedirectNext( byref req as Request, byref u as net.Url, byref url as ustring, byref noCreds as boolean, _
+                           byval code as long, byref loc as const ustring ) as boolean
+    dim as net.NetResultUrl nu = u.Resolve( loc )
+    if( nu.IsOk( ) = FALSE ) then return FALSE
+    dim as net.Url nxt = nu.Value( )
+    nxt.Fragment = ""
+    '' CREDENTIALS DO NOT FOLLOW a redirect off the origin -- another host, another port on
+    '' the same host (a different service: curl's CVE-2022-27776), or another scheme, which
+    '' covers https down to http where they would cross the wire in the clear.  Once
+    '' dropped they stay dropped for the rest of the chain, and that holds for the
+    '' client's DefaultHeader as well as the request's own headers.
+    if( hOrigin( nxt ) <> hOrigin( u ) ) then
+        req.Header.Remove( "Authorization" )
+        req.Header.Remove( "Proxy-Authorization" )
+        req.Header.Remove( "Cookie" )
+        noCreds = TRUE
+    end if
+    dim as ustring m = ucase( req.Method )
+    if( ( code = 303 andalso m <> "HEAD" ) orelse ( ( code = 301 orelse code = 302 ) andalso m = "POST" ) ) then
+        req.Method = "GET"
+        req.Body.Clear( )
+        req.Header.Remove( "Content-Type" )
+    end if
+    u = nxt
+    url = u.ToString( )
+    return TRUE
+end function
+
 private function hOpen( byref cl as Client, byref req0 as const Request, byref rs as ResponseStream, _
                         byref op as const ustring ) as HttpResultBool
     if( rs.hConn <> nullptr ) then discard rs.Close( )
@@ -449,38 +482,16 @@ private function hOpen( byref cl as Client, byref req0 as const Request, byref r
     do
         dim as HttpResultBool r = hExchange( cl, req, u, url, rs, op, noCreds )
         if( r.IsOk( ) = FALSE ) then return r
-        if( ( hIsRedirect( rs.StatusCode ) = FALSE ) orelse ( cl.MaxRedirects <= 0 ) ) then return r
+        if( ( HttpIsRedirect( rs.StatusCode ) = FALSE ) orelse ( cl.MaxRedirects <= 0 ) ) then return r
         dim as Optional( of ustring ) loc = rs.Header.Get( "Location" )
         if( loc.HasValue( ) = FALSE ) then return r
         if( hops >= cl.MaxRedirects ) then
             discard rs.Close( )
             return HttpFail( of boolean )( HTTP_TOO_MANY_REDIRECTS, 0, op, url )
         end if
-        dim as net.NetResultUrl nu = u.Resolve( loc.Value( ) )
-        if( nu.IsOk( ) = FALSE ) then return r                 '' a Location we cannot follow: the 3xx is the answer
         dim as long code = rs.StatusCode
+        if( HttpRedirectNext( req, u, url, noCreds, code, loc.Value( ) ) = FALSE ) then return r   '' a Location we cannot follow: the 3xx is the answer
         hDiscard( rs )
-        dim as net.Url nxt = nu.Value( )
-        nxt.Fragment = ""
-        '' CREDENTIALS DO NOT FOLLOW a redirect off the origin -- another host, another port on
-        '' the same host (a different service: curl's CVE-2022-27776), or another scheme, which
-        '' covers https down to http where they would cross the wire in the clear.  Once
-        '' dropped they stay dropped for the rest of the chain, and that holds for the
-        '' client's DefaultHeader as well as the request's own headers.
-        if( hOrigin( nxt ) <> hOrigin( u ) ) then
-            req.Header.Remove( "Authorization" )
-            req.Header.Remove( "Proxy-Authorization" )
-            req.Header.Remove( "Cookie" )
-            noCreds = TRUE
-        end if
-        dim as ustring m = ucase( req.Method )
-        if( ( code = 303 andalso m <> "HEAD" ) orelse ( ( code = 301 orelse code = 302 ) andalso m = "POST" ) ) then
-            req.Method = "GET"
-            req.Body.Clear( )
-            req.Header.Remove( "Content-Type" )
-        end if
-        u = nxt
-        url = u.ToString( )
         hops += 1
     loop
 end function
