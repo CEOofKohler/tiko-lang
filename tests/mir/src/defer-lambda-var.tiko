@@ -1,0 +1,52 @@
+'' A declaration inside a 'defer scope' body: Collect walks the deferred statement, so its 'var'
+'' is declared and lowered on every exit edge. A lambda, a string and an async lambda that
+'' awaits (legal in its own body since 0022 P3b).
+#import "std/async"
+
+dim shared as int32 got_
+
+function D( byval n as int32 ) as int32
+    dim as int32 k = n * 10
+    defer scope
+        var f = function( byval v as int32 ) as int32
+            return v + 1
+        end function
+        dim as string s = "exit " & str( n ) & ":"
+        print s; f( k )
+    end scope
+    if n = 1 then return 1
+    for i as int32 = 1 to 2
+        defer scope
+            var g = function( ) as int32
+                return 5
+            end function
+            print "iter"; i; g( )
+        end scope
+        if i = n then exit for
+    next
+    return 0
+end function
+
+async function A( ) as int32
+    defer scope
+        var f = async function( byval k as int32 ) as int32
+            await async.Yield( )
+            got_ = k * 2
+            return got_
+        end function
+        dim as async.Task( of int32 ) t = async.Start( f( 21 ) )
+    end scope
+    await async.Yield( )
+    return 3
+end function
+
+async function B( ) as int32
+    dim as int32 r = await A( )
+    await async.Delay( 10 )
+    return r
+end function
+
+dim as int32 r1 = D( 1 )
+dim as int32 r2 = D( 2 )
+print "D"; r1; r2
+print "async"; async.Run( B( ) ); got_

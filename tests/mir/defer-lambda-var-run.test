@@ -1,0 +1,17 @@
+'' A 'var' inside a 'defer scope' body -- a lambda, a string, an async lambda that awaits -- is
+'' declared and runs on every exit: the return, an 'exit for', falling off a loop body's end.
+'' It was TKO0994 "this N_VAR was not compiled" (TKO0743 on a use): Collect never walked the
+'' deferred statement. defer is tiko's own (wiki Category-Defer); each line checked by hand.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/defer-lambda-var.tiko -o tests/mir/deferlambdavar.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/deferlambdavar.exe
+'' RUN: tests/mir/deferlambdavar.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: exit 1: 11
+'' EXPECT-RUN-OUT: iter 1 5
+'' EXPECT-RUN-OUT: iter 2 5
+'' EXPECT-RUN-OUT: exit 2: 21
+'' EXPECT-RUN-OUT: D 1 0
+'' EXPECT-RUN-OUT: async 3 42
