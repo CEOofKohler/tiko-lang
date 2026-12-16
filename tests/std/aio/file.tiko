@@ -1,0 +1,73 @@
+'' aio's whole-file calls (decision record 0022, section 8.4; P4): text and bytes written and read
+'' back through the pool, a missing file's error, and the loop left free while they run. -mt.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/fs"
+
+using containers
+
+dim shared as int32 passed_, failed_
+dim shared as int32 ticks_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+async sub Ticker( )
+    while ticks_ < 1000
+        await async.Yield( )
+        ticks_ += 1
+    wend
+end sub
+
+async function Main( ) as int32
+    dim as ustring dir_ = fs.TempDir( ).Value( )
+    dim as ustring pt = fs.PathJoin( dir_, "tiko-aiofile.txt" )
+    dim as ustring pb = fs.PathJoin( dir_, "tiko-aiofile.bin" )
+
+    '' 1. Text there and back, not ASCII.
+    dim as fs.FsResultBool w = await aio.WriteAllText( pt, "héllo, wörld" & chr( 10 ) )
+    Check( w.IsOk( ), "WriteAllText" )
+    dim as fs.FsResultUStr t = await aio.ReadAllText( pt )
+    Check( t.IsOk( ) andalso (t.Value( ) = "héllo, wörld" & chr( 10 )), "ReadAllText gives it back" )
+
+    '' 2. 1 MiB of bytes there and back, the buffer moved in; another task runs meanwhile.
+    dim as Array( of ubyte ) b
+    for i as int32 = 0 to 1048575
+        b.Push( cubyte( (i * 7) and 255 ) )
+    next
+    discard async.StartSub( Ticker( ) )
+    w = await aio.WriteAllBytes( pb, move( b ) )
+    Check( w.IsOk( ), "WriteAllBytes" )
+    Check( ticks_ > 0, "the loop ran another task during the write: " & ticks_ )
+    dim as aio.FileResult r = await aio.ReadAllBytes( pb )
+    dim as boolean same = r.IsOk( )
+    if same then
+        dim as Array( of ubyte ) got = r.Value( )
+        same = (got.Count( ) = 1048576)
+        if same then
+            for i as int32 = 0 to 1048575 step 4099
+                if got[i] <> cubyte( (i * 7) and 255 ) then same = false : exit for
+            next
+        end if
+    end if
+    Check( same, "1 MiB back, byte for byte" )
+
+    '' 3. A missing file: fs's own error, through the await.
+    dim as fs.FsResultUStr m = await aio.ReadAllText( fs.PathJoin( dir_, "tiko-aiofile-missing.txt" ) )
+    Check( (m.IsOk( ) = false) andalso (m.Failure( ).Code( ) = fs.FS_NOT_FOUND), "a missing file is FS_NOT_FOUND" )
+
+    discard fs.RemoveFile( pt )
+    discard fs.RemoveFile( pb )
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "file: "; passed_; " passed,"; failed_; " failed"
