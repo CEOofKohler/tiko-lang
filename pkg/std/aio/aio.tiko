@@ -566,3 +566,136 @@ function StreamAwaiter.Result( ) as StreamResult
     OpFree_( op )
     return Ok( of TcpStream, net.NetError )( t )
 end function
+
+'' ------------------------------------------------------------------ UdpSocket
+
+'' One datagram received: its bytes, and who sent it.
+public type Datagram
+    as Array( of ubyte ) Bytes
+    as net.SocketAddress Sender
+end type
+
+public type DatagramResult as Result( of Datagram, net.NetError )
+
+'' 'await u.ReceiveFrom( move( b ) )': a BufAwaiter whose result also names the sender.
+public type DatagramAwaiter
+    as BufAwaiter w
+    declare function GetAwaiter( ) as DatagramAwaiter
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare function Result( ) as DatagramResult
+end type
+
+public type UdpSocket
+    as any ptr s                         '' AioSock: internal
+    declare constructor( )
+    declare constructor( byref other as const UdpSocket )
+    declare operator let( byref other as const UdpSocket )
+    declare destructor( )
+    declare function Bind( byref addr as const net.SocketAddress ) as net.NetResultBool
+    declare function SendTo( byval buf as Array( of ubyte ), byref dest as const net.SocketAddress ) as BufAwaiter
+    declare function ReceiveFrom( byval buf as Array( of ubyte ) ) as DatagramAwaiter
+    declare function LocalAddress( ) as net.NetResultAddr
+    declare const function IsOpen( ) as boolean
+    declare sub Close( )
+end type
+
+constructor UdpSocket( )
+end constructor
+
+constructor UdpSocket( byref other as const UdpSocket )
+    this.s = other.s
+    SockRef_( this.s )
+end constructor
+
+operator UdpSocket.let( byref other as const UdpSocket )
+    if this.s = other.s then return
+    SockRef_( other.s )
+    SockRelease_( this.s )
+    this.s = other.s
+end operator
+
+destructor UdpSocket( )
+    SockRelease_( this.s )
+end destructor
+
+const function UdpSocket.IsOpen( ) as boolean
+    return this.s <> 0
+end function
+
+sub UdpSocket.Close( )
+    SockRelease_( this.s )
+    this.s = 0
+end sub
+
+'' std/net's Bind makes the socket -- on Windows with ICMP port-unreachable resets off -- and aio
+'' takes it over. Port 0 picks one.
+function UdpSocket.Bind( byref addr as const net.SocketAddress ) as net.NetResultBool
+    if this.s <> 0 then
+        return Fail( of boolean, net.NetError )( net.NetError( net.NET_ALREADY_OPEN, 0, "Bind", addr.ToString( ) ) )
+    end if
+    dim as net.UdpSocket nu
+    dim as net.NetResultBool r = nu.Bind( addr )
+    if r.IsOk( ) then
+        this.s = SockNew_( nu.hFd, addr.Ip.IsV6( ), true )
+        nu.hFd = -1
+    end if
+    return r
+end function
+
+function UdpSocket.LocalAddress( ) as net.NetResultAddr
+    dim as net.UdpSocket nu
+    if this.s <> 0 then nu.hFd = cast( AioSock ptr, this.s )->fd
+    dim as net.NetResultAddr r = nu.LocalAddress( )
+    nu.hFd = -1
+    return r
+end function
+
+'' One datagram of all buf's Count bytes to 'dest'; the result gives the buffer back.
+function UdpSocket.SendTo( byval buf as Array( of ubyte ), byref dest as const net.SocketAddress ) as BufAwaiter
+    dim as BufAwaiter w = MakeBufAwaiter_( this.s, OP_SENDTO, buf )
+    w.dest = dest
+    return w
+end function
+
+'' The next datagram, into buf (up to its Capacity; an empty one gets 64 KiB). One larger than
+'' that is NET_MESSAGE_TOO_LONG, and is gone.
+function UdpSocket.ReceiveFrom( byval buf as Array( of ubyte ) ) as DatagramAwaiter
+    dim as DatagramAwaiter d
+    d.w.s = this.s
+    SockRef_( d.w.s )
+    d.w.kind = OP_RECVFROM
+    d.w.buf = move( buf )
+    return d
+end function
+
+function DatagramAwaiter.GetAwaiter( ) as DatagramAwaiter
+    dim as DatagramAwaiter d
+    d.w.s = this.w.s
+    SockRef_( d.w.s )
+    d.w.kind = this.w.kind
+    d.w.buf = move( this.w.buf )
+    return d
+end function
+
+function DatagramAwaiter.IsReady( ) as boolean
+    return this.w.IsReady( )
+end function
+
+function DatagramAwaiter.Suspend( byref k as async.Resumer ) as boolean
+    return this.w.Suspend( k )
+end function
+
+function DatagramAwaiter.Result( ) as DatagramResult
+    dim as net.SocketAddress from_
+    if this.w.op <> 0 then
+        dim as AioOp ptr op = this.w.op
+        if op->err_ = 0 then from_ = net.TknFromSockaddr( @op->addr( 0 ) )
+    end if
+    dim as BufResult r = this.w.Result( )
+    if r.IsOk( ) = false then return Fail( of Datagram, net.NetError )( r.Failure( ) )
+    dim as Datagram d
+    d.Bytes = r.Value( )
+    d.Sender = from_
+    return Ok( of Datagram, net.NetError )( d )
+end function

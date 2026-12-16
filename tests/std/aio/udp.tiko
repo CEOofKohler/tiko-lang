@@ -1,0 +1,78 @@
+'' std/aio udp (decision record 0022, P3): datagrams on the loopback, a receive that waits for one
+'' still to come, the sender's address, and a datagram larger than the buffer.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+dim shared as int32 passed_, failed_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+function Bytes( byval n as int32, byval seed as int32 ) as Array( of ubyte )
+    dim as Array( of ubyte ) b
+    for i as int32 = 0 to n - 1
+        b.Push( cast( ubyte, (i + seed) and 255 ) )
+    next
+    return b
+end function
+
+'' Receives one datagram and sends it back to whoever sent it.
+async sub Echo( byval u as aio.UdpSocket )
+    dim as aio.DatagramResult r = await u.ReceiveFrom( Bytes( 0, 0 ) )
+    if r.IsOk( ) = false then exit sub
+    dim as aio.Datagram d = r.Value( )
+    dim as aio.BufResult w = await u.SendTo( d.Bytes, d.Sender )
+end sub
+
+async function Main( ) as int32
+    dim as aio.UdpSocket a, b
+    Check( a.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ), "bind a" )
+    Check( b.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ), "bind b" )
+    dim as net.SocketAddress aAddr = a.LocalAddress( ).Value( )
+    dim as net.SocketAddress bAddr = b.LocalAddress( ).Value( )
+
+    '' b waits before anything is sent: the receive is armed, then woken.
+    dim as async.Task0 e = async.StartSub( Echo( b ) )
+    await async.Delay( 20 )
+    dim as aio.BufResult s = await a.SendTo( Bytes( 1200, 5 ), bAddr )
+    Check( s.IsOk( ), "send 1200 bytes" )
+    dim as Array( of ubyte ) back
+    back.Reserve( 2048 )
+    dim as aio.DatagramResult r = await a.ReceiveFrom( move( back ) )
+    Check( r.IsOk( ), "the echo comes back" )
+    if r.IsOk( ) then
+        dim as aio.Datagram d = r.Value( )
+        Check( d.Bytes.Count( ) = 1200, "all 1200 bytes: " & d.Bytes.Count( ) )
+        dim as boolean same = true
+        for i as int32 = 0 to d.Bytes.Count( ) - 1
+            if d.Bytes[i] <> cast( ubyte, (i + 5) and 255 ) then same = false
+        next
+        Check( same, "the same bytes" )
+        Check( d.Sender.Port = bAddr.Port, "from b's port" )
+    end if
+    await e
+
+    '' A datagram larger than the buffer is NET_MESSAGE_TOO_LONG.
+    dim as aio.BufResult s2 = await b.SendTo( Bytes( 2000, 1 ), aAddr )
+    Check( s2.IsOk( ), "send 2000 bytes" )
+    dim as Array( of ubyte ) small
+    small.Reserve( 100 )
+    dim as aio.DatagramResult r2 = await a.ReceiveFrom( move( small ) )
+    Check( r2.IsOk( ) = false, "too long for 100 bytes" )
+    if r2.IsOk( ) = false then Check( r2.Failure( ).Code( ) = net.NET_MESSAGE_TOO_LONG, "NET_MESSAGE_TOO_LONG: " & r2.Failure( ).Message( ) )
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "udp: "; passed_; " passed,"; failed_; " failed"

@@ -30,8 +30,6 @@ extern "C"
 #endif
     declare function tkp_recv alias "recv" ( byval fd as long, byval buf as any ptr, byval n as uinteger, byval flags as long ) as integer
     declare function tkp_send alias "send" ( byval fd as long, byval buf as const any ptr, byval n as uinteger, byval flags as long ) as integer
-    declare function tkp_recvfrom alias "recvfrom" ( byval fd as long, byval buf as any ptr, byval n as uinteger, _
-        byval flags as long, byval sa as any ptr, byval sn as socklen_t ptr ) as integer
     declare function tkp_sendto alias "sendto" ( byval fd as long, byval buf as const any ptr, byval n as uinteger, _
         byval flags as long, byval sa as const any ptr, byval sn as socklen_t ) as integer
     declare function tkp_connect alias "connect" ( byval fd as long, byval sa as const any ptr, byval n as socklen_t ) as long
@@ -75,8 +73,10 @@ private function Try_( byval op as AioOp ptr ) as boolean
             n = tkp_recv( fd, op->buf.Data( ), op->buf.Capacity( ), 0 )
             if n >= 0 then op->done_ = n : return true
         case OP_RECVFROM
+            '' std/net's: MSG_TRUNC (Linux) or recvmsg's msg_flags (macOS) say a datagram was cut
             dim as socklen_t sn = 128
-            n = tkp_recvfrom( fd, op->buf.Data( ), op->buf.Capacity( ), 0, @op->addr( 0 ), @sn )
+            n = net.TknRecvDgram( fd, op->buf.Data( ), op->buf.Capacity( ), @op->addr( 0 ), @sn )
+            if n > op->buf.Capacity( ) then op->err_ = EMSGSIZE : return true
             if n >= 0 then op->done_ = n : return true
         case OP_WRITEALL
             if op->done_ >= op->buf.Count( ) then return true
