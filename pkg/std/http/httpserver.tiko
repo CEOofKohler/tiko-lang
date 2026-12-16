@@ -1,0 +1,393 @@
+#module "http"
+'' std/http: httpserver -- a minimal HTTP/1.1 server on std/async (decision record 0022, P5).
+'' No -mt: every connection is a task on the loop that runs Serve.
+''
+''     #import "std/async"
+''     #import "std/http"
+''
+''     async function Hello( byval req as http.ServerRequest ) as http.Response
+''         dim as http.Response r
+''         r.StatusCode = 200
+''         r.SetBody( "hello from " & req.Path( ) )
+''         return r
+''     end function
+''
+''     async sub Main( )
+''         dim as http.Server srv
+''         srv.Handler = @Hello
+''         dim as http.HttpResultBool b = srv.Listen( "127.0.0.1:8080" )
+''         if b.IsOk( ) = false then print b.Failure( ).Message( ) : return
+''         await srv.Serve( )                  '' until srv.Close( )
+''     end sub
+''
+''     async.RunSub( Main( ) )
+''
+''   Server          Handler, Tls, the limits; Listen( "ip:port" ), Port( ), Serve( ), Close( ).
+''   ServerRequest   Method, Target, Proto, Header, Body, Peer; Path( ), Query( ), Text( ).
+''   RequestHandler  an async function taking the ServerRequest by value and giving a Response
+''                   (StatusCode, Reason, Header, Body; SetBody / SetBodyBytes).
+''
+'' WHAT IT DOES. HTTP/1.1 and 1.0; persistent connections (one request at a time on each,
+'' Connection: close and HTTP/1.0's keep-alive honoured); request bodies by Content-Length or
+'' chunked, read whole before the handler runs; Expect: 100-continue answered. The reply gets
+'' Content-Length (none for 1xx, 204 and 304), and Connection: close when the connection ends
+'' after it; a HEAD reply has its length but no body. TLS when Tls has an identity
+'' (SetIdentityPem / SetIdentityFiles). Not done: routing, chunked replies, compression,
+'' HTTP/2, trailers kept, a request body streamed.
+''
+'' REFUSED, and the connection closed: a malformed request 400, a head over MaxHeadBytes 431, a
+'' body over MaxBodyBytes 413, a transfer coding other than chunked 501. A reply the handler
+'' cannot have meant -- no Handler, a status outside 200..999, a header that cannot be sent --
+'' is 500.
+''
+'' TIMEOUTS. IdleTimeoutMs bounds the wait for a request to begin (the first on a connection
+'' too); TimeoutMs bounds the TLS handshake and each read and write once it has.
+''
+'' CLOSE stops accepting and cancels every connection: idle ones close, and a handler still
+'' running is cancelled (its 'defer's run). Serve then returns. Cancelling the task running
+'' Serve does the same. A Server is not copyable, and must outlive its Serve.
+
+#if defined( __TIKO_ASYNC__ )
+
+#import "std/async"
+#import "std/aio"
+#import "std/containers"
+#import "std/outcome"
+#import "std/net"
+#import "std/tls"
+
+using containers
+using outcome
+
+'' A request as the handler gets it: its own copy, the body read whole.
+public type ServerRequest
+    as ustring Method                   '' "GET", as sent
+    as ustring Target                   '' "/path?query", as sent
+    as ustring Proto                    '' "HTTP/1.1" or "HTTP/1.0"
+    as Headers Header
+    as Array( of ubyte ) Body
+    as ustring Peer                     '' the client's address: "127.0.0.1:50123"
+    declare const function Path( ) as ustring          '' Target before any '?'
+    declare const function Query( ) as ustring         '' Target after the '?', or ""
+    declare const function Text( ) as ustring          '' Body decoded as UTF-8
+end type
+
+public type RequestHandler as function( byval req as ServerRequest ) as async.Task( of Response )
+
+public type Server
+    declare constructor( )
+    declare destructor( )
+    as RequestHandler Handler
+    as tls.TlsConfig Tls                '' TLS when it has an identity
+    as int32 MaxHeadBytes               '' 16 KiB: the request line and headers (431 beyond)
+    as int64 MaxBodyBytes               '' 8 MiB (413 beyond)
+    as int32 TimeoutMs                  '' 30000: the handshake, each read and write; <= 0 none
+    as int32 IdleTimeoutMs              '' 30000: waiting for a request to begin; <= 0 none
+    declare function Listen( byref addr as const ustring ) as HttpResultBool
+    declare const function Port( ) as int32                '' the port bound: Listen( "...:0" ) picks one
+    declare async sub Serve( )
+    declare sub Close( )
+    declare const function ConnectionCount( ) as int32     '' open now
+
+    '' Internal.
+    as aio.TcpListener hLis
+    as Array( of async.Task( of int32 ) ) hConns
+    as async.Task( of any ptr ) hAccept         '' the pending accept: an AConn_ ptr, or 0
+    as boolean hClosing, hServing
+    as int32 hPort
+private:
+    declare constructor( byref other as const Server )
+    declare operator let( byref other as const Server )
+end type
+
+'' -------------------------------------------------------------- ServerRequest
+
+const function ServerRequest.Path( ) as ustring
+    dim as long q = instr( this.Target, "?" )
+    if q = 0 then return this.Target
+    return left( this.Target, q - 1 )
+end function
+
+const function ServerRequest.Query( ) as ustring
+    dim as long q = instr( this.Target, "?" )
+    if q = 0 then return ""
+    return mid( this.Target, q + 1 )
+end function
+
+const function ServerRequest.Text( ) as ustring
+    dim as Response r
+    r.Body = this.Body
+    return r.Text( )
+end function
+
+'' -------------------------------------------------------------- one connection
+
+'' A reply with no body the handler made: a refusal, or 500.
+private function SPlain_( byval code as int32 ) as Response
+    dim as Response r
+    r.StatusCode = code
+    r.SetBody( code & " " & WireReason( code ) & !"\n" )
+    return r
+end function
+
+'' Sends `res`. False when it could not be sent; the connection then ends.
+private async function SSend_( byval srv as Server ptr, byval c as AConn_ ptr, byval res as Response, _
+                               byval isHead as boolean, byval keep as boolean ) as boolean
+    dim as int32 code = res.StatusCode
+    dim as boolean ok = ( code >= 200 ) andalso ( code <= 999 )
+    if ok then
+        for i as int32 = 0 to res.Header.Count( ) - 1
+            if WireValidName( res.Header.NameAt( i ) ) = false orelse WireValidValue( res.Header.ValueAt( i ) ) = false then ok = false
+        next
+        if WireValidValue( res.Reason ) = false then ok = false
+    end if
+    if ok = false then res = SPlain_( 500 ) : code = 500
+    dim as boolean noBody = ( code = 204 ) orelse ( code = 304 )
+    res.Header.Remove( "Content-Length" )
+    res.Header.Remove( "Transfer-Encoding" )
+    res.Header.Remove( "Connection" )
+    if noBody = false then res.Header.SetValue( "Content-Length", str( res.Body.Count( ) ) )
+    if keep = false then res.Header.SetValue( "Connection", "close" )
+    dim as ustring reason = res.Reason
+    if len( reason ) = 0 then reason = WireReason( code )
+    dim as string head = WireResponseHead( code, reason, res.Header )
+    dim as Array( of ubyte ) b
+    dim as int64 bodyN = iif( isHead orelse noBody, 0, res.Body.Count( ) )
+    b.Reserve( len( head ) + bodyN )
+    AAppend_( b, cptr( ubyte ptr, strptr( head ) ), len( head ) )
+    if bodyN > 0 then AAppend_( b, res.Body.Data( ), bodyN )
+    dim as net.NetResultBool w = await ASendAll_( c, move( b ), srv->TimeoutMs )
+    return w.IsOk( )
+end function
+
+'' A request's body onto `body`: 0, or the status to refuse it with (413), or -1 when the
+'' connection failed or ended.
+private async function SBody_( byval srv as Server ptr, byval c as AConn_ ptr, byval wb as WireBody, _
+                               byval body as Array( of ubyte ) ptr ) as int32
+    dim as int32 ms = srv->TimeoutMs
+    select case wb.Mode
+    case WIRE_BODY_LENGTH
+        if wb.Length > srv->MaxBodyBytes then return 413
+        body->Reserve( wb.Length )
+        dim as int64 left_ = wb.Length
+        do
+            dim as int64 k = c->buf.Count( ) - c->pos
+            if k > left_ then k = left_
+            AAppend_( *body, c->buf.Data( ) + c->pos, k )
+            c->pos += k
+            left_ -= k
+            if left_ = 0 then return 0
+            dim as net.NetResultI64 g = await ARecv_( c, ms )
+            if g.IsOk( ) = false orelse g.Value( ) = 0 then return -1
+        loop
+    case WIRE_BODY_CHUNKED
+        dim as WireChunks ch
+        do
+            if ch.St = WIRE_CH_DONE then return 0
+            dim as int64 avail = c->buf.Count( ) - c->pos
+            if avail > 0 then
+                if ch.St = WIRE_CH_DATA then
+                    dim as int64 k = iif( avail < ch.Left, avail, ch.Left )
+                    if body->Count( ) + k > srv->MaxBodyBytes then return 413
+                    AAppend_( *body, c->buf.Data( ) + c->pos, k )
+                    WireChunksTook( ch, k )
+                    c->pos += k
+                else
+                    dim as boolean bad
+                    c->pos += WireChunksFeed( ch, c->buf.Data( ) + c->pos, avail, bad )
+                    if bad then return 400
+                end if
+                continue do
+            end if
+            dim as net.NetResultI64 g = await ARecv_( c, ms )
+            if g.IsOk( ) = false orelse g.Value( ) = 0 then return -1
+        loop
+    end select
+    return 0
+end function
+
+'' One connection: requests in turn until either side ends it, a limit is hit, or the server
+'' closes. Its value is unused; a Task( of int32 ) so Serve can watch it with Outcome.
+private async function SConn_( byval srv as Server ptr, byval c as AConn_ ptr ) as int32
+    defer AConnFree_( c )
+    dim as ustring peer
+    dim as net.NetResultAddr pa = c->tcp.PeerAddress( )
+    if pa.IsOk( ) then peer = pa.Value( ).ToString( )
+    if srv->Tls.HasIdentity( ) then
+        c->tlsS = new aio.TlsStream
+        dim as tls.TlsResultBool t
+        if srv->TimeoutMs > 0 then
+            dim as Optional( of tls.TlsResultBool ) o = await async.WithTimeout( srv->TimeoutMs, c->tlsS->Accept( c->tcp, srv->Tls ) )
+            if o.HasValue( ) = false then return 0
+            t = o.Value( )
+        else
+            t = await c->tlsS->Accept( c->tcp, srv->Tls )
+        end if
+        if t.IsOk( ) = false then return 0
+    end if
+    do
+        '' The head. Waiting for its first byte is idle; after that, a request is under way.
+        dim as WireHead h
+        dim as int64 used
+        dim as WireStatus st
+        do
+            st = WireParseHead( h, c->buf.Data( ) + c->pos, c->buf.Count( ) - c->pos, true, srv->MaxHeadBytes, used )
+            if st <> WIRE_NEED_MORE then exit do
+            dim as int32 ms = iif( c->buf.Count( ) = c->pos, srv->IdleTimeoutMs, srv->TimeoutMs )
+            dim as net.NetResultI64 g = await ARecv_( c, ms )
+            if g.IsOk( ) = false orelse g.Value( ) = 0 then return 0
+        loop
+        if st = WIRE_TOO_LARGE then
+            discard await SSend_( srv, c, SPlain_( 431 ), false, false )
+            return 0
+        end if
+        if st = WIRE_BAD then
+            discard await SSend_( srv, c, SPlain_( 400 ), false, false )
+            return 0
+        end if
+        c->pos += used
+
+        '' The body.
+        dim as WireBody wb
+        dim as int32 refuse = WireRequestBody( h, wb )
+        if refuse <> 0 then
+            discard await SSend_( srv, c, SPlain_( refuse ), false, false )
+            return 0
+        end if
+        if wb.Mode = WIRE_BODY_LENGTH andalso wb.Length > srv->MaxBodyBytes then
+            discard await SSend_( srv, c, SPlain_( 413 ), false, false )
+            return 0
+        end if
+        if wb.Mode <> WIRE_BODY_NONE andalso h.Proto = "HTTP/1.1" andalso WireHasToken( h.Header, "Expect", "100-continue" ) then
+            dim as string cont = !"HTTP/1.1 100 Continue\r\n\r\n"
+            dim as Array( of ubyte ) cb
+            AAppend_( cb, cptr( ubyte ptr, strptr( cont ) ), len( cont ) )
+            dim as net.NetResultBool cw = await ASendAll_( c, move( cb ), srv->TimeoutMs )
+            if cw.IsOk( ) = false then return 0
+        end if
+        dim as ServerRequest req
+        refuse = await SBody_( srv, c, wb, @req.Body )
+        if refuse < 0 then return 0
+        if refuse > 0 then
+            discard await SSend_( srv, c, SPlain_( refuse ), false, false )
+            return 0
+        end if
+
+        '' The handler, then the reply.
+        req.Method = h.Method
+        req.Target = h.Target
+        req.Proto = h.Proto
+        req.Header = h.Header
+        req.Peer = peer
+        dim as boolean isHead = ( h.Method = "HEAD" )
+        dim as boolean keep = wb.Reuse andalso ( srv->hClosing = false )
+        dim as Response res
+        if srv->Handler = 0 then
+            res = SPlain_( 500 )
+        else
+            dim as async.Task( of Response ) ht = srv->Handler( move( req ) )
+            res = await ht
+        end if
+        if srv->hClosing then keep = false
+        dim as boolean sent = await SSend_( srv, c, move( res ), isHead, keep )
+        if sent = false orelse keep = false then return 0
+    loop
+end function
+
+'' -------------------------------------------------------------- Server
+
+constructor Server( )
+    this.MaxHeadBytes = 16384
+    this.MaxBodyBytes = 8 * 1024 * 1024
+    this.TimeoutMs = 30000
+    this.IdleTimeoutMs = 30000
+end constructor
+
+destructor Server( )
+    this.Close( )
+    for i as int32 = 0 to this.hConns.Count - 1
+        this.hConns[i].Cancel( )
+    next
+    this.hConns.Clear( )
+    this.hLis.Close( )
+end destructor
+
+function Server.Listen( byref addr as const ustring ) as HttpResultBool
+    dim as net.NetResultAddr a = net.ParseSocketAddress( addr )
+    if a.IsOk( ) = false then return HttpFail( of boolean )( HTTP_INVALID_ARGUMENT, 0, "Listen", addr, a.Failure( ).Message( ) )
+    dim as net.NetResultBool b = this.hLis.Bind( a.Value( ) )
+    if b.IsOk( ) = false then return HttpFail( of boolean )( HTTP_IO, b.Failure( ).OsCode( ), "Listen", addr, b.Failure( ).Message( ) )
+    dim as net.NetResultAddr la = this.hLis.LocalAddress( )
+    if la.IsOk( ) then this.hPort = la.Value( ).Port
+    this.hClosing = false
+    return Ok( of boolean, HttpError )( true )
+end function
+
+const function Server.Port( ) as int32
+    return this.hPort
+end function
+
+const function Server.ConnectionCount( ) as int32
+    dim as int32 n = 0
+    for i as int32 = 0 to this.hConns.Count - 1
+        if this.hConns[i].IsDone( ) = false andalso this.hConns[i].IsCancelled( ) = false then n += 1
+    next
+    return n
+end function
+
+'' The next connection, its stream already in an AConn_ (0 when the accept failed). NOT a
+'' StreamResult: a started task's result lives until the loop sweeps its finished tasks, and a
+'' stream held there would keep the socket open after the connection is done with it.
+private async function SAccept_( byval lis as aio.TcpListener ) as any ptr
+    dim as AConn_ ptr c
+    scope
+        dim as aio.StreamResult r = await lis.Accept( )
+        if r.IsOk( ) = false then return 0
+        c = new AConn_
+        c->tcp = r.Value( )
+    end scope
+    return c
+end function
+
+'' Serve's end, a cancel included: every connection is cancelled, the listener closed.
+private sub SStop_( byval srv as Server ptr )
+    srv->hAccept.Cancel( )
+    for i as int32 = 0 to srv->hConns.Count - 1
+        srv->hConns[i].Cancel( )
+    next
+    srv->hConns.Clear( )
+    srv->hLis.Close( )
+    srv->hServing = false
+end sub
+
+async sub Server.Serve( )
+    if this.hServing orelse this.hLis.IsOpen( ) = false then return
+    this.hServing = true
+    defer SStop_( @this )
+    do while this.hClosing = false
+        this.hAccept = async.Start( SAccept_( this.hLis ) )
+        dim as Optional( of any ptr ) o = await async.Outcome( this.hAccept )
+        if o.HasValue( ) = false then exit do
+        dim as AConn_ ptr c = o.Value( )
+        if this.hClosing then
+            AConnFree_( c )
+            exit do
+        end if
+        if c = 0 then
+            await async.Delay( 10 )     '' a connection reset before it was taken, or out of handles
+            continue do
+        end if
+        for i as int32 = this.hConns.Count - 1 to 0 step -1
+            if this.hConns[i].IsDone( ) orelse this.hConns[i].IsCancelled( ) then this.hConns.RemoveSwap( i )
+        next
+        this.hConns.Push( async.Start( SConn_( @this, c ) ) )
+    loop
+end sub
+
+sub Server.Close( )
+    this.hClosing = true
+    this.hAccept.Cancel( )
+    if this.hServing = false then this.hLis.Close( )
+end sub
+
+#endif

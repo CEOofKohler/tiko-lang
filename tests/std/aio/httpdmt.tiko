@@ -1,0 +1,105 @@
+'' std/http's Server with std/http's own clients (decision record 0022, P5b), -mt: the
+'' AsyncClient on the same loop -- GET, POST, a connection kept and reused, a missing page,
+'' https verified -- and the blocking Client on the goroutine pool through async.Offload, while
+'' the server goes on serving.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/tls"
+#import "std/http"
+
+using containers
+
+#include once "../../codegen/src/std-tls-pki.ti"
+
+dim shared as int32 passed_, failed_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+async function Handle( byval req as http.ServerRequest ) as http.Response
+    dim as http.Response r
+    select case req.Path( )
+    case "/hello"
+        r.StatusCode = 200
+        r.SetBody( "hello " & req.Method )
+    case "/echo"
+        r.StatusCode = 200
+        r.SetBody( "got " & req.Text( ) & " as " & req.Header.Get( "content-type" ).ValueOr( "" ) )
+    case else
+        r.StatusCode = 404
+    end select
+    return r
+end function
+
+'' The blocking Client, on a pool thread.
+function BlockingGet( byval url as ustring ) as ustring
+    dim as http.Client c
+    dim as http.HttpResultResponse r = c.Fetch( url )
+    if r.IsOk( ) = false then return "error " & r.Failure( ).Message( )
+    return r.Value( ).StatusCode & " " & r.Value( ).Text( )
+end function
+
+async sub Main( )
+    dim as http.Server srv
+    srv.Handler = @Handle
+    Check( srv.Listen( "127.0.0.1:0" ).IsOk( ), "Listen" )
+    dim as async.Task0 st = async.StartSub( srv.Serve( ) )
+    dim as ustring base_ = "http://127.0.0.1:" & srv.Port( )
+
+    dim as http.AsyncClient c
+    dim as http.HttpResultResponse r = await c.Fetch( base_ & "/hello" )
+    dim as ustring t
+    if r.IsOk( ) then t = r.Value( ).StatusCode & " " & r.Value( ).Text( )
+    Check( t = "200 hello GET", "async GET: " & t )
+    r = await c.Post( base_ & "/echo", "text/plain", "abc" )
+    t = ""
+    if r.IsOk( ) then t = r.Value( ).Text( )
+    Check( t = "got abc as text/plain", "async POST: " & t )
+    r = await c.Head( base_ & "/hello" )
+    if r.IsOk( ) then
+        Check( r.Value( ).Body.Count( ) = 0 andalso r.Value( ).Header.Get( "content-length" ).ValueOr( "" ) = "10", _
+               "async HEAD: " & r.Value( ).StatusCode & " len=" & r.Value( ).Header.Get( "content-length" ).ValueOr( "?" ) & " body=" & r.Value( ).Body.Count( ) )
+    else
+        Check( false, "async HEAD: " & r.Failure( ).Message( ) )
+    end if
+    r = await c.Fetch( base_ & "/nowhere" )
+    Check( r.IsOk( ) andalso r.Value( ).StatusCode = 404, "async 404" )
+    Check( c.hOpened = 1, "one connection for four requests: " & c.hOpened )
+
+    dim as ustring b = await async.Offload( of ustring, ustring )( @BlockingGet, base_ & "/hello" )
+    Check( b = "200 hello GET", "blocking Client on the pool: " & b )
+
+    '' https, verified by name against the test PKI.
+    dim as http.Server ts
+    ts.Handler = @Handle
+    discard ts.Tls.SetIdentityPem( LEAF_PEM, LEAF_KEY )
+    discard ts.Listen( "127.0.0.1:0" )
+    dim as async.Task0 tt = async.StartSub( ts.Serve( ) )
+    dim as http.AsyncClient sc
+    discard sc.TlsOptions.AddRootPem( CA_PEM )
+    r = await sc.Fetch( "https://localhost:" & ts.Port( ) & "/hello" )
+    Check( r.IsOk( ) andalso r.Value( ).StatusCode = 200, "https GET" )
+    dim as http.AsyncClient untrusting
+    r = await untrusting.Fetch( "https://localhost:" & ts.Port( ) & "/hello" )
+    Check( r.IsOk( ) = false andalso r.Failure( ).Code( ) = http.HTTP_TLS_FAILED, "https untrusted" )
+    ts.Close( )
+    await tt
+
+    c.CloseIdle( )
+    sc.CloseIdle( )
+    srv.Close( )
+    await st
+    Check( st.IsDone( ) andalso tt.IsDone( ), "both Serves returned" )
+end sub
+
+async.RunSub( Main( ) )
+print "httpdmt: "; passed_; " passed,"; failed_; " failed"
+end iif( failed_ = 0, 0, 1 )

@@ -357,6 +357,9 @@ public type Response
     as Array( of ubyte ) Body
     declare const function Text( ) as ustring            '' Body decoded as UTF-8; bad bytes become U+FFFD
     declare const function IsSuccess( ) as boolean       '' 200 to 299
+    '' A server's reply (httpserver.tiko): the body, and Content-Type unless contentType is "".
+    declare sub SetBody( byref s as const ustring, byref contentType as const ustring = "text/plain; charset=utf-8" )
+    declare sub SetBodyBytes( byref b as Array( of ubyte ), byref contentType as const ustring = "application/octet-stream" )
 end type
 
 public type HttpResultResponse as Result( of Response, HttpError )
@@ -364,6 +367,22 @@ public type HttpResultResponse as Result( of Response, HttpError )
 constructor Response( )
     this.StatusCode = 0
 end constructor
+
+sub Response.SetBody( byref s as const ustring, byref contentType as const ustring = "text/plain; charset=utf-8" )
+    dim as string b = s
+    this.Body.Clear( )
+    this.Body.Reserve( len( b ) )
+    if( len( b ) > 0 ) then
+        this.Body.SetCount( len( b ) )
+        HttpMemcpy( this.Body.Data( ), strptr( b ), len( b ) )
+    end if
+    if( len( contentType ) > 0 ) then this.Header.SetValue( "Content-Type", contentType )
+end sub
+
+sub Response.SetBodyBytes( byref b as Array( of ubyte ), byref contentType as const ustring = "application/octet-stream" )
+    this.Body = b
+    if( len( contentType ) > 0 ) then this.Header.SetValue( "Content-Type", contentType )
+end sub
 
 const function Response.Text( ) as ustring
     if( this.Body.Count( ) = 0 ) then return ""
