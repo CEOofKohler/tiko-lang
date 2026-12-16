@@ -697,7 +697,7 @@ function CtfeCallable_ ( byref c as Ctx, byval ps as Symbol ptr ) as boolean
     if ps->kind <> cast( uint8, SYM_PROC ) then return false
     if (ps->flags and SYMF_DEFINED) = 0 then return false
     dim as NodeId apn = cast( NodeId, ps->payload )   '' AN ASYNC PROCEDURE needs a loop: TKO1398 (ctfelate.tiko)
-    if (apn <> NODE_NONE) andalso (c.ast->Kind( apn ) = N_PROC) andalso ((c.ast->StmtOf( apn )->extra and PF_ASYNC) <> 0) then return false
+    if (apn <> NODE_NONE) andalso (c.ast->Kind( apn ) = N_PROC) andalso ((c.ast->StmtOf( apn )->extra and (PF_ASYNC or PF_GENERATOR)) <> 0) then return false
     return (ps->flags and (SYMF_BUILTIN or SYMF_EXTERN)) = 0
 end function
 

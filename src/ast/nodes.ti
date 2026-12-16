@@ -132,6 +132,10 @@ namespace Tko
         '' 'await e' inside an async body (0022 section 5.2, parser/async.tiko): a UnaryPayload, op TK_IDENT,
         '' operand e. Check binds the awaiter protocol (symbols/checkasync.tiko). Last, so no kind moves.
         NODE( N_AWAIT,        NCAT_EXPR )
+        '' 'yield e' inside a generator body (0022 section 5.8, parser/async.tiko): a UnaryPayload, op
+        '' TK_IDENT, operand e. A statement, written as the expression of an N_AMBIGUOUS, as 'await e'
+        '' alone is. lowerasync.tiko suspends the generator with e in its header. Last, so no kind moves.
+        NODE( N_YIELD,        NCAT_EXPR )
     #endmacro
 
     enum NodeCategory
@@ -415,6 +419,9 @@ namespace Tko
     '' N_TYPE: 'type T as view' (docs/tiko-slices RFC-0002 §3) -- a type that may hold string
     '' slices, and lives only where a slice may: a local, a parameter or a result.
     const PF_VIEW_TYPE      as uint32 = &h20000000
+    '' N_PROC: 'generator function' (0022 section 5.8, parser/async.tiko). PF_VIEW_TYPE's bit, which
+    '' only an N_TYPE carries (decltype.tiko, checkslice.tiko).
+    const PF_GENERATOR      as uint32 = &h20000000
     '' N_TYPE: 'type T nomove' (RFC 0018 V5) -- A TIKO EXTENSION: its objects are never relocated,
     '' because their address is known elsewhere. symbols/nomove.tiko reads it.
     const PF_NOMOVE         as uint32 = &h40000000

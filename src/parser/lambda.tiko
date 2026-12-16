@@ -59,7 +59,8 @@ function TryLambdaExpr( byref p as Tko.ParserState ) as Tko.NodeId
     p.silent = true
 
     dim as Tko.StmtPayload probe
-    if AsyncHere( p ) then Advance( p )   '' 'async function( ... )' (0022 section 5.1)
+    if CoroHere( p ) then Advance( p )   '' 'async function( ... )', 'generator function( ... )' (0022)
+    if GeneratorHere( p ) then Advance( p )   '' 'async generator function( ... )', refused (TKO1409)
     dim as Tko.TokenKind kw = Peek( p )
     Advance( p )
     select case Peek( p )
@@ -184,7 +185,7 @@ private function MakeClosure_ _
     pp0.name = selfNm
     pp0.a = TypeRefNamed_( p, clsNm, t.loc )
     dim as Tko.NodeId p0 = MakeStmt( p, Tko.N_PARAM, t.loc, pp0 )
-    p.ast->OrFlags( p0, iif( (sp.extra and Tko.PF_ASYNC) = 0, Tko.NF_BYREF, Tko.NF_BYVAL_WRITTEN ) )   '' an async invoke's task keeps a copy
+    p.ast->OrFlags( p0, iif( (sp.extra and (Tko.PF_ASYNC or Tko.PF_GENERATOR)) = 0, Tko.NF_BYREF, Tko.NF_BYVAL_WRITTEN ) )   '' an async or generator invoke's frame keeps a copy
     prms.Push( cast( uint32, p0 ) )
     for i as int32 = 0 to sp.count - 1
         prms.Push( p.ast->ChildSlot( sp.first + i ) )
@@ -245,8 +246,9 @@ private function LambdaExpr( byref p as Tko.ParserState ) as Tko.NodeId
     '' AN ASYNC LAMBDA is an async procedure like any other, hoisted the same way. Its captures
     '' are COPIED into the task's frame: the closure object is passed byval, and a byref
     '' capture, which the task could outlive, is TKO1400.
-    dim as boolean lamAsync = AsyncHere( p )
-    if lamAsync then Advance( p )
+    dim as boolean lamAsync = AsyncHere( p ), lamGen = GeneratorHere( p )
+    if lamAsync orelse lamGen then Advance( p )
+    if lamAsync andalso GeneratorHere( p ) then lamGen = true : Advance( p )   '' P7's async stream: TKO1409
     dim as Tko.Token t = Cur( p )
     dim as Tko.StmtPayload sp
     dim as Tko.TokenKind kw = Peek( p )
@@ -290,7 +292,7 @@ private function LambdaExpr( byref p as Tko.ParserState ) as Tko.NodeId
                 dim as Tko.NodeId cn = MakeIdent( p, ct )
                 if capByref then
                     p.ast->OrFlags( cn, Tko.NF_BYREF )
-                    if lamAsync then p.diags->Report( Tko.TKO1400, Tko.PointRange( ct.loc ), p.names->Spelling( p.ast->IdentOf( cn )->name ) )
+                    if lamAsync orelse lamGen then p.diags->Report( Tko.TKO1400, Tko.PointRange( ct.loc ), p.names->Spelling( p.ast->IdentOf( cn )->name ) )
                 end if
                 capIdents.Push( cast( uint32, cn ) )
                 Advance( p )
@@ -308,8 +310,8 @@ private function LambdaExpr( byref p as Tko.ParserState ) as Tko.NodeId
     dim as boolean byrefRet = ByrefResult_( p )
     if Accept( p, Tko.KW_AS ) then sp.a = TypeRef( p )
 
-    if lamAsync then sp.extra or= Tko.PF_ASYNC
-    dim as boolean outerAsync = p.inAsync : p.inAsync = lamAsync : sp.b = Block( p ) : p.inAsync = outerAsync   '' 'await' is the lambda's only if it is async
+    sp.extra or= iif( lamAsync, Tko.PF_ASYNC, 0 ) or iif( lamGen, Tko.PF_GENERATOR, 0 )
+    dim as int32 outerCoro = EnterCoro( p, sp.extra ) : sp.b = Block( p ) : LeaveCoro( p, outerCoro )   '' 'await' / 'yield' are the lambda's only if it is async / a generator
     ExpectEnd( p, kw )
 
     '' A CAPTURING LAMBDA IS A CLOSURE OBJECT, and tiko-lang does not build one yet.

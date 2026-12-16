@@ -20,6 +20,10 @@
 '' returns; nothing is called.
 ''
 '' THE FRAME IS NOT FREED HERE. std/async reads the header after a destroy, and frees it.
+''
+'' A GENERATOR (section 5.8) is the same coroutine with another driver: std/containers'
+'' Generator( of T ) in place of the Task, the header's offset 48 the slot each 'yield' fills, and
+'' a body lowered as a sub -- completion is DONE with no value. LowerYield_ is its one suspension.
 
 #import "std/containers"
 #include once "mir/lowerctx.ti"
@@ -28,6 +32,7 @@
 #include once "mir/lowercall.ti"
 #include once "mir/lowerasync.ti"
 #include once "mir/lowerstore.ti"
+#include once "mir/lowerexpr.ti"
 
 namespace Tko.Mir
 
@@ -35,6 +40,7 @@ const HDR_STATE   = 8
 const HDR_REFS    = 12
 const HDR_RESULT  = 48
 const TS_DONE     = 4
+const GS_YIELDED  = 3    '' std/containers/generator.tiko's GEN_YIELDED
 
 private function PromAddr_( byref c as Ctx ) as MirValue
     dim as MirValue a
@@ -123,18 +129,24 @@ sub CoroBegin_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byref rt as Tko.TypeId, byref sv as CoroSave_ )
 
     sv.on_ = c.coroOn : sv.prom = c.coroProm : sv.hdl = c.coroHdl
-    sv.exit_ = c.coroExit : sv.resT = c.coroResT
+    sv.exit_ = c.coroExit : sv.resT = c.coroResT : sv.elemT = c.coroElemT
     c.coroOn = false
-    if (StmtOf( c, id )->extra and Tko.PF_ASYNC) = 0 then return
+    c.coroElemT = Tko.TYPE_NONE
+    dim as boolean gen = ((StmtOf( c, id )->extra and Tko.PF_GENERATOR) <> 0)
+    if ((StmtOf( c, id )->extra and Tko.PF_ASYNC) = 0) andalso (gen = false) then return
     if rt = Tko.TYPE_NONE then return
-    '' T IS Task( of T ).Result( )'s type; a Task0 has none.
+    '' T IS Task( of T ).Result( )'s type; a Task0 has none. A GENERATOR'S is Generator( of T )'s
+    '' Current( ), which returns the slot by reference.
     dim as Tko.TypeId t = Tko.TYPE_NONE
-    dim as Tko.Symbol ptr rs = c.syms->SymbolAt( UdtMemberNamed_( c, c.types->Unqualify( rt ), "result" ) )
+    dim as Tko.Symbol ptr rs = c.syms->SymbolAt( UdtMemberNamed_( c, c.types->Unqualify( rt ), iif( gen, "current", "result" ) ) )
     if rs <> nullptr then t = rs->type_
+    if gen andalso (t <> Tko.TYPE_NONE) andalso (c.types->Kind( t ) = Tko.TK_REFERENCE) then t = c.types->Inner( t )
+    if gen andalso (t = Tko.TYPE_NONE) then return
     dim as int32 tsz = 0
     if t <> Tko.TYPE_NONE then tsz = (SizeOfType( c, t ) + 7) and not 7
     c.coroOn = true
-    c.coroResT = t
+    c.coroResT = iif( gen, Tko.TYPE_NONE, t )
+    if gen then c.coroElemT = t
     c.f->isCoro = true
     c.coroProm = NewTempLocal( c, MT_AGG, HDR_RESULT + tsz )
 
@@ -160,7 +172,7 @@ sub CoroBegin_ _
     c.coroExit = NewBlock( c, "coro.exit" )
     c.f->blocks[c.coroExit].term = cast( uint8, MTERM_UNREACHABLE )   '' written by CoroEnd_
     c.curBlock = back
-    rt = t
+    rt = c.coroResT
 end sub
 
 function CoroSret_( byref c as Ctx, byref param0 as MirValue ) as MirValue
@@ -283,7 +295,7 @@ sub CoroEnd_( byref c as Ctx, byref sv as CoroSave_ )
         c.curBlock = -1
     end if
     c.coroOn = sv.on_ : c.coroProm = sv.prom : c.coroHdl = sv.hdl
-    c.coroExit = sv.exit_ : c.coroResT = sv.resT
+    c.coroExit = sv.exit_ : c.coroResT = sv.resT : c.coroElemT = sv.elemT
 end sub
 
 '' A MEMBER'S MIR RESULT TYPE from its symbol: MemberCallRetTy_ asks the module, which has not
@@ -359,6 +371,66 @@ function LowerAwait_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
 
     c.curBlock = readyB
     return EmitMemberCall( c, resSym, wa, AwaitRetTy_( c, resSym ) )
+end function
+
+'' THE YIELDED VALUE'S DESTRUCTION, and the slot zeroed for the next: a string's descriptor and a
+'' UDT's fields are built afresh by each 'yield'.
+private sub DropElem_( byref c as Ctx )
+    dim as Tko.TypeId t = c.coroElemT
+    dim as MirValue ea = PromField_( c, HDR_RESULT )
+    if IsStringType( c, t ) andalso (c.types->Kind( c.types->Unqualify( t ) ) <> Tko.TK_ARRAY) then
+        dim as containers.Array( of uint32 ) args
+        args.Push( cast( uint32, ea.kind ) ) : args.Push( cast( uint32, ea.id ) )
+        dim as boolean wide = (c.types->BuiltinOf( c.types->Unqualify( t ) ) = Tko.TY_USTRING)
+        EmitRtl( c, iif( wide, RTL_USTR_DELETE, RTL_STR_DELETE ), args )
+    elseif c.types->IsDynArray( t ) then
+        EmitEraseDynAt_( c, ea, t )
+    elseif TypeNeedsDtor_( c, t ) then
+        DestroyUdtAt_( c, t, ea )
+    end if
+    dim as MirValue za = PromField_( c, HDR_RESULT )
+    dim as MirValue z = ConstInt( c, 0, MT_I32 ), n = ConstInt( c, (SizeOfType( c, t ) + 7) and not 7, MT_I64 )
+    dim as containers.Array( of uint32 ) zargs
+    zargs.Push( cast( uint32, za.kind ) ) : zargs.Push( cast( uint32, za.id ) )
+    zargs.Push( cast( uint32, z.kind ) ) : zargs.Push( cast( uint32, z.id ) )
+    zargs.Push( cast( uint32, n.kind ) ) : zargs.Push( cast( uint32, n.id ) )
+    EmitRtl( c, RTL_MEMSET, zargs )
+end sub
+
+'' 'yield e': e constructed in the header's slot, as a field's declared value is (lowerimpl.tiko:
+'' a constructor call or a value of T's own type builds it once; anything else goes on top of the
+'' default initialisation), the state YIELDED, and a suspension. The value is the iterator's
+'' until the next MoveNext( ) resumes: then it is destroyed. A destroy edge destroys it too, and
+'' runs what a 'return' from here would -- 'exit for' over the generator, section 5.8.
+function LowerYield_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+    dim as MirValue none_
+    if (c.coroOn = false) orelse (c.coroElemT = Tko.TYPE_NONE) then return none_
+    dim as Tko.TypeId t = c.coroElemT
+    dim as Tko.NodeId e = c.ast->UnaryOf( id )->operand
+    dim as MirValue sa = PromField_( c, HDR_RESULT )
+    if c.types->Kind( c.types->Unqualify( t ) ) = Tko.TK_UDT then
+        dim as boolean once_ = (c.ast->Kind( e ) = Tko.N_CALL)
+        if once_ = false then once_ = (FieldConvCtorPick_( c, t, e ) <> Tko.SYMBOL_NONE) orelse FieldSameTypeInit_( c, t, e )
+        if (once_ = false) andalso TypeNeedsInit_( c, t ) then InitMember_( c, sa, t )
+    end if
+    '' A STRING IS ASSIGNED into the zeroed descriptor, as a variable is: the field route's
+    '' ustring arm took a concatenation's terms as narrow ('prefix & "-a"' was 'x -').
+    if (c.types->Kind( c.types->Unqualify( t ) ) = Tko.TK_BUILTIN) andalso IsStringType( c, t ) then
+        if LowerStringAssignTo( c, sa, Tko.NODE_NONE, e, iif( IsUStringType( c, t ), 1, 0 ) ) = false then SkipHere( c )
+    else
+        EmitFieldInit_( c, sa, t, e )
+    end if
+    StoreThrough( c, PromField_( c, HDR_STATE ), ConstInt( c, GS_YIELDED, MT_I32 ) )
+
+    dim as int32 resumeB = NewBlock( c, "yield.resume" )
+    dim as int32 cancelB = NewBlock( c, "yield.cancel" )
+    Suspend_( c, false, resumeB, cancelB )
+    c.curBlock = cancelB
+    DropElem_( c )
+    CancelPath_( c, cancelB, true )
+    c.curBlock = resumeB
+    DropElem_( c )
+    return none_
 end function
 
 function AwaitTemp_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean

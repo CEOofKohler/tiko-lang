@@ -1,0 +1,318 @@
+'' std/containers' Generator and the compiler's generator functions (tiko-lang decision record
+'' 0022 section 5.8, P2), run: every check prints nothing when it passes, and the last line counts
+'' them. generator.test runs it at -O0, generator-o2.test at -O2: LLVM splits each coroutine, and
+'' the two must agree.
+
+#import "std/containers"
+
+dim shared as int32 passed_, failed_
+dim shared as ustring log_
+
+sub Check( byval ok as boolean, byref what as ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAILED: "; what
+    end if
+end sub
+
+sub Note( byref s as ustring )
+    log_ &= s & " "
+end sub
+
+'' ------------------------------------------------------------------ element types
+
+generator function Count( byval n as int32 ) as int32
+    for i as int32 = 1 to n
+        yield i
+    next
+end function
+
+generator function Halves( ) as float64
+    yield 0.5
+    yield 1.5
+    yield 3       '' an integer into a float64 element
+end function
+
+generator function Words( byval prefix as ustring ) as ustring
+    yield "lit"
+    yield prefix
+    yield prefix & "-b"
+end function
+
+generator function Narrow( byval s as string ) as string
+    yield s & "1"
+    yield s & "2"
+end function
+
+sub Elements( )
+    dim as ustring got
+    for each k as int32 in Count( 5 )
+        got &= k & ","
+    next
+    Check( got = "1,2,3,4,5,", "int32 elements: " & got )
+
+    dim as float64 sum = 0
+    for each f as float64 in Halves( )
+        sum += f
+    next
+    Check( sum = 5.0, "float64 elements" )
+
+    got = ""
+    for each w as ustring in Words( "x" )
+        got &= "[" & w & "]"
+    next
+    Check( got = "[lit][x][x-b]", "ustring elements: " & got )
+
+    dim as string n
+    for each w as string in Narrow( "s" )
+        n &= w
+    next
+    Check( n = "s1s2", "string elements: " & n )
+
+    dim as int32 k = 0
+    for each v as int32 in Count( 0 )
+        k += 1
+    next
+    Check( k = 0, "a generator that yields nothing" )
+end sub
+
+'' ------------------------------------------------------------------ cleanup
+
+type Noisy
+    as int32 id
+    declare constructor( byval i as int32 )
+    declare constructor( byref r as Noisy )
+    declare destructor( )
+end type
+
+constructor Noisy( byval i as int32 )
+    this.id = i : Note( "+" & i )
+end constructor
+
+constructor Noisy( byref r as Noisy )
+    this.id = r.id : Note( "c" & r.id )
+end constructor
+
+destructor Noisy( )
+    Note( "-" & this.id )
+end destructor
+
+'' Suspends at three points with a different set of destructors and defers live at each.
+generator function Staged( ) as int32
+    dim as Noisy a = Noisy( 1 )
+    yield 1                                    '' point 1: a
+    defer Note( "d1" )
+    dim as Noisy b = Noisy( 2 )
+    yield 2                                    '' point 2: a, d1, b
+    scope
+        dim as Noisy c = Noisy( 3 )
+        yield 3                                '' point 3: a, d1, b, c
+    end scope
+    yield 4
+end function
+
+function ExitAt( byval point_ as int32 ) as ustring
+    log_ = ""
+    for each v as int32 in Staged( )
+        if v = point_ then exit for
+    next
+    return log_
+end function
+
+generator function Things( byval n as int32 ) as Noisy
+    for i as int32 = 1 to n
+        yield Noisy( 10 + i )
+    next
+end function
+
+sub Cleanup( )
+    Check( ExitAt( 1 ) = "+1 -1 ", "exit for at point 1: " & log_ )
+    Check( ExitAt( 2 ) = "+1 +2 -2 d1 -1 ", "exit for at point 2: " & log_ )
+    Check( ExitAt( 3 ) = "+1 +2 +3 -3 -2 d1 -1 ", "exit for at point 3: " & log_ )
+    Check( ExitAt( 99 ) = "+1 +2 +3 -3 -2 d1 -1 ", "walked to the end: " & log_ )
+
+    '' A COLD GENERATOR runs nothing when it is dropped.
+    log_ = ""
+    scope
+        var g = Staged( )
+    end scope
+    Check( log_ = "", "a cold drop runs nothing: " & log_ )
+
+    '' AN ELEMENT WITH A DESTRUCTOR is the iterator's until the next step, and is destroyed then.
+    log_ = ""
+    dim as int32 ids
+    for each t as Noisy in Things( 3 )
+        ids += t.id
+    next
+    Check( ids = 36, "UDT elements" )
+    dim as int32 plus = 0, minus = 0
+    for i as int32 = 1 to len( log_ )
+        if (mid( log_, i, 1 ) = "+") orelse (mid( log_, i, 1 ) = "c") then plus += 1   '' built or copied
+        if mid( log_, i, 1 ) = "-" then minus += 1
+    next
+    Check( (plus > 0) andalso (plus = minus), "every UDT element destroyed: " & log_ )
+
+    log_ = ""
+    for each t as Noisy in Things( 5 )
+        if t.id = 12 then exit for
+    next
+    plus = 0 : minus = 0
+    for i as int32 = 1 to len( log_ )
+        if (mid( log_, i, 1 ) = "+") orelse (mid( log_, i, 1 ) = "c") then plus += 1   '' built or copied
+        if mid( log_, i, 1 ) = "-" then minus += 1
+    next
+    Check( plus = minus, "exit for destroys the element held: " & log_ )
+end sub
+
+'' ------------------------------------------------------------------ handles
+
+function Remember( ) as containers.Generator( of ustring )
+    dim as ustring s = "kept"
+    '' THE PARAMETER IS COPIED INTO THE FRAME: s is gone when the walk runs.
+    return Words( s )
+end function
+
+sub Handles( )
+    '' ONE SHOT: a second walk goes on from the element the first stopped at.
+    var g = Count( 4 )
+    dim as ustring got
+    for each v as int32 in g
+        got &= v & ","
+        if v = 2 then exit for
+    next
+    for each v as int32 in g
+        got &= v & ","
+    next
+    Check( got = "1,2,2,3,4,", "one shot: " & got )
+    Check( g.IsDone( ), "IsDone after the walk" )
+
+    var h = Count( 3 )
+    Check( h.IsDone( ) = false, "IsDone before the walk" )
+    dim as containers.GenIter( of int32 ) it = h.GetIterator( )
+    Check( it.IsValid( ) andalso (it.Value( ) = 1) andalso (h.Current( ) = 1), "GetIterator runs to the first yield" )
+    it.MoveNext( ) : it.MoveNext( ) : it.MoveNext( )
+    Check( it.IsValid( ) = false, "IsValid after the last" )
+
+    '' COPIES SHARE the body: the last handle going is what destroys it.
+    log_ = ""
+    scope
+        var a = Staged( )
+        var b = a
+        for each v as int32 in a
+            if v = 2 then exit for
+        next
+        Check( log_ = "+1 +2 ", "a copy keeps the body: " & log_ )
+    end scope
+    Check( log_ = "+1 +2 -2 d1 -1 ", "the last handle destroys it: " & log_ )
+
+    got = ""
+    for each w as ustring in Remember( )
+        got &= w & ";"
+    next
+    Check( got = "lit;kept;kept-b;", "a byval ustring outlives the caller's: " & got )
+
+    dim as containers.Generator( of int32 ) none_
+    Check( none_.IsDone( ), "a default Generator is done" )
+    dim as int32 k = 0
+    for each v as int32 in none_
+        k += 1
+    next
+    Check( k = 0, "a default Generator walks nothing" )
+end sub
+
+'' ------------------------------------------------------------------ kinds of generator
+
+generator function Repeat( of T )( byval v as T, byval n as int32 ) as T
+    for i as int32 = 1 to n
+        yield v
+    next
+end function
+
+type Bag
+    as int32 base_
+    declare generator function Items( byval n as int32 ) as int32
+end type
+
+generator function Bag.Items( byval n as int32 ) as int32
+    for i as int32 = 1 to n
+        yield this.base_ + i
+    next
+end function
+
+generator function Inner( byval k as int32 ) as int32
+    yield k * 10
+    yield k * 10 + 1
+end function
+
+generator function Outer( ) as int32
+    for k as int32 = 1 to 3
+        for each v as int32 in Inner( k )
+            if v = 21 then continue for
+            yield v
+        next
+    next
+    return
+end function
+
+generator function Fib( ) as int64
+    dim as int64 a = 0, b = 1
+    do
+        yield a
+        dim as int64 t = a + b
+        a = b : b = t
+    loop
+end function
+
+sub Kinds( )
+    dim as ustring got
+    for each v as ustring in Repeat( of ustring )( "ab", 2 )
+        got &= v
+    next
+    Check( got = "abab", "a generic generator: " & got )
+
+    dim as Bag bg : bg.base_ = 40
+    got = ""
+    for each v as int32 in bg.Items( 3 )
+        got &= v & ","
+    next
+    Check( got = "41,42,43,", "a generator method: " & got )
+
+    got = ""
+    for each v as int32 in Outer( )
+        got &= v & ","
+    next
+    Check( got = "10,11,20,30,31,", "nested generators: " & got )
+
+    dim as int32 mul = 3
+    var lam = generator function[ byval mul ]( byval n as int32 ) as int32
+        for i as int32 = 1 to n
+            yield i * mul
+        next
+    end function
+    got = ""
+    for each v as int32 in lam( 4 )
+        got &= v & ","
+    next
+    Check( got = "3,6,9,12,", "a generator lambda: " & got )
+
+    '' AN ENDLESS ONE is fine walked lazily.
+    got = ""
+    for each v as int64 in containers.TakeIter( Fib( ), 10 )
+        got &= v & ","
+    next
+    Check( got = "0,1,1,2,3,5,8,13,21,34,", "an endless generator, taken: " & got )
+
+    got = ""
+    for each sq as int32 in containers.MapIter( Count( 4 ), function( byref x as int32 ) as int32 : return x * x : end function )
+        got &= sq & ","
+    next
+    Check( got = "1,4,9,16,", "MapIter over a generator: " & got )
+end sub
+
+Elements( )
+Cleanup( )
+Handles( )
+Kinds( )
+print "generator: "; passed_; " passed,"; failed_; " failed"

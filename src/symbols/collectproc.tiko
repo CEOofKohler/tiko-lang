@@ -495,7 +495,7 @@ private function RefuseRedeclaration_ _
         '' THE SAME PARAMETERS, ONE OF THEM 'async' (0022 A01): a call could not choose.
         dim as Tko.NodeId ppn = cast( Tko.NodeId, ps->payload )
         if (ppn <> Tko.NODE_NONE) andalso (w.ast->Kind( ppn ) = Tko.N_PROC) then
-            if ((w.ast->StmtOf( ppn )->extra xor sp->extra) and Tko.PF_ASYNC) <> 0 then w.diags->Report( Tko.TKO1390, Tko.PointRange( loc ), shown ) : return prev
+            if ((w.ast->StmtOf( ppn )->extra xor sp->extra) and (Tko.PF_ASYNC or Tko.PF_GENERATOR)) <> 0 then w.diags->Report( Tko.TKO1390, Tko.PointRange( loc ), shown, iif( ((w.ast->StmtOf( ppn )->extra xor sp->extra) and Tko.PF_ASYNC) <> 0, "async", "generator" ) ) : return prev
         end if
         w.diags->Report( Tko.TKO0677, Tko.PointRange( loc ), shown )
     else

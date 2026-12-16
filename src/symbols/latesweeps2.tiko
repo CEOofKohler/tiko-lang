@@ -681,6 +681,7 @@ private sub CheckProcDefinitionShapes_ ( byref c as Ctx, byval id as NodeId )
     end if
     if cast( TokenKind, sp->op ) <> KW_FUNCTION then return
     if (c.ast->Flags( id ) and NF_BYREF) <> 0 then return
+    if (sp->extra and PF_GENERATOR) <> 0 then return   '' its T is what 'yield' builds, in place (0022 section 5.8)
     if c.types->Kind( ru ) <> TK_UDT then return
     '' 'RETURN' CONSTRUCTS THE RESULT IN PLACE and needs no default constructor; only the
     '' implicit result variable that 'function =' assigns into does. Measured, over a type

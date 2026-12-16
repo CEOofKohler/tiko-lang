@@ -1,0 +1,37 @@
+'' A generator's coroutine, in MIR (0022 section 5.8): the async ramp -- frame, coro.begin, the
+'' initial suspension whose destroy edge frees the byval ustring's copy -- then at the 'yield' the
+'' value assigned into the header's slot at 48 and the state YIELDED (3) at 8 before the
+'' suspension. Its destroy edge deletes the value, then runs the defer, the destructor and the
+'' parameter's delete; the resume edge deletes the value. Completion is DONE (4), no value stored.
+'' TEST: cli
+'' ARGS: --dump-ir tests/mir/src/gen-shape.bas
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: verify: ok
+'' EXPECT-OUT-SEQ: func ptr STAGE(ptr $0, ptr $1) {
+'' EXPECT-OUT-SEQ: coro.size @$tmp0
+'' EXPECT-OUT-SEQ: coro.begin
+'' EXPECT-OUT-SEQ: fb_UStrInit(@$tmp2
+'' EXPECT-OUT-SEQ: coro.suspend
+'' EXPECT-OUT-SEQ: field.addr @$tmp0, 48
+'' EXPECT-OUT-SEQ: fb_UStrAssign(
+'' EXPECT-OUT-SEQ: const i32 3
+'' EXPECT-OUT-SEQ: field.addr @$tmp0, 8
+'' EXPECT-OUT-SEQ: coro.suspend
+'' EXPECT-OUT-SEQ: yield.resume4, 1: yield.cancel5
+'' EXPECT-OUT-SEQ: coro.cold3:
+'' EXPECT-OUT-SEQ: call.rtl void fb_UStrDelete(@$tmp2)
+'' EXPECT-OUT-SEQ: yield.resume4:
+'' EXPECT-OUT-SEQ: field.addr @$tmp0, 48
+'' EXPECT-OUT-SEQ: call.rtl void fb_UStrDelete(
+'' EXPECT-OUT-SEQ: yield.cancel5:
+'' EXPECT-OUT-SEQ: field.addr @$tmp0, 48
+'' EXPECT-OUT-SEQ: call.rtl void fb_UStrDelete(
+'' EXPECT-OUT-SEQ: fb_PrintString
+'' EXPECT-OUT-SEQ: call void _ZN5NOISYD1Ev(@a)
+'' EXPECT-OUT-SEQ: call.rtl void fb_UStrDelete(@$tmp2)
+'' EXPECT-OUT-SEQ: br coro.exit1
+'' EXPECT-OUT-SEQ: coro.done6:
+'' EXPECT-OUT-SEQ: const i32 4
+'' EXPECT-OUT-SEQ: coro.suspend
+'' EXPECT-OUT-SEQ: coro.final7:
+'' EXPECT-OUT-SEQ: br coro.exit1

@@ -1107,7 +1107,7 @@ function Statement( byref p as Tko.ParserState ) as Tko.NodeId
         Advance( p )
         dim as Tko.StmtPayload sp
         dim as boolean hasValue = (Peek( p ) <> Tko.TK_EOL) andalso (AtEnd( p ) = false)
-        if hasValue then sp.a = Expression( p )
+        if hasValue then sp.a = Expression( p ) : if p.inGen then p.diags->Report( Tko.TKO1404, Tko.PointRange( t.loc ) )   '' 0022 section 5.8
         n = MakeStmt( p, Tko.N_RETURN, t.loc, sp )
 
     case Tko.KW_GOTO
@@ -1246,7 +1246,7 @@ function Statement( byref p as Tko.ParserState ) as Tko.NodeId
         '' ParseAmbiguous.
         elseif (k = Tko.KW_CONSTRUCTOR) andalso NextTokIs_( p, Tko.TK_LPAREN ) then
             n = ParseAmbiguous( p )
-        elseif (IsDeclarationStart( k ) orelse InterfaceHere( p ) orelse PartialTypeHere( p ) orelse AsyncHere( p )) andalso (IsTypeLiteralHere( p ) = false) then
+        elseif (IsDeclarationStart( k ) orelse InterfaceHere( p ) orelse PartialTypeHere( p ) orelse CoroHere( p )) andalso (IsTypeLiteralHere( p ) = false) then
             n = Declaration( p )
         elseif (Tko.IsStatementIntrinsic( k ) andalso FollowedByAssign( p )) orelse BuiltinNameAssigned_( p, k ) then
             '' A statement intrinsic whose name is being ASSIGNED to is not the
