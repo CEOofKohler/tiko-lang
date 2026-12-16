@@ -1,0 +1,116 @@
+'' Async channels (decision record 0022, section 6.4; P3b): 'await ch.ReceiveAsync( v )' and
+'' 'await ch.SendAsync( v )' against goroutines and against other tasks, buffered and not, a
+'' close while a task waits, and a task cancelled while it waits. -mt.
+
+#import "std/async"
+#import "std/tasks"
+
+using tasks
+
+dim shared as int32 passed_, failed_
+dim shared as int32 drops_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+type Guard
+    as int32 id
+    declare destructor( )
+end type
+
+destructor Guard( )
+    drops_ += 1
+end destructor
+
+sub Producer( byval ch as Channel( of int32 ), byval n as int32 )
+    for i as int32 = 1 to n
+        ch.Send( i )
+    next
+    ch.Close( )
+end sub
+
+sub Consumer( byval ch as Channel( of ustring ), byval done as Channel( of int32 ) )
+    dim as ustring s
+    dim as int32 total = 0
+    while ch.Receive( s )
+        total += len( s )
+    wend
+    done.Send( total )
+end sub
+
+async function SumAll( byval ch as Channel( of int32 ) ) as int32
+    dim as int32 v, sum = 0
+    while await ch.ReceiveAsync( v )
+        sum += v
+    wend
+    return sum
+end function
+
+async sub Feed( byval ch as Channel( of int32 ), byval n as int32 )
+    for i as int32 = 1 to n
+        await ch.SendAsync( i * 10 )
+    next
+    ch.Close( )
+end sub
+
+async function Stuck( byval ch as Channel( of int32 ) ) as int32
+    dim as Guard g
+    dim as int32 v
+    dim as boolean ok = await ch.ReceiveAsync( v )
+    return iif( ok, v, -1 )
+end function
+
+async function Main( ) as int32
+    '' 1. A goroutine sends 1000 values, unbuffered; the task receives them all.
+    dim as Channel( of int32 ) a = Channel( of int32 )( 0 )
+    spawn Producer( a, 1000 )
+    Check( await SumAll( a ) = 500500, "1000 values from a goroutine" )
+
+    '' 2. The task sends ustrings into a buffered channel; a goroutine receives them.
+    dim as Channel( of ustring ) b = Channel( of ustring )( 4 )
+    dim as Channel( of int32 ) done = Channel( of int32 )( 1 )
+    spawn Consumer( b, done )
+    for i as int32 = 1 to 50
+        await b.SendAsync( "héllo" )
+    next
+    b.Close( )
+    dim as int32 total
+    Check( await done.ReceiveAsync( total ), "the goroutine's answer" )
+    Check( total = 250, "50 ustrings across: " & total )
+
+    '' 3. Task to task on one loop, unbuffered: both sides wait in turn.
+    dim as Channel( of int32 ) c = Channel( of int32 )( 0 )
+    dim as async.Task( of int32 ) sum3 = async.Start( SumAll( c ) )
+    await Feed( c, 100 )
+    Check( await sum3 = 50500, "task to task" )
+
+    '' 4. A close wakes a waiting receiver with false.
+    dim as Channel( of int32 ) d = Channel( of int32 )( 0 )
+    dim as async.Task( of int32 ) t4 = async.Start( Stuck( d ) )
+    await async.Delay( 10 )
+    d.Close( )
+    Check( await t4 = -1, "a close ends the wait with false" )
+
+    '' 5. A task cancelled while it waits: its record leaves the queue, so a later send goes to
+    ''    the next receiver, not into the dead frame.
+    dim as Channel( of int32 ) e = Channel( of int32 )( 0 )
+    dim as async.Task( of int32 ) t5 = async.Start( Stuck( e ) )
+    await async.Delay( 10 )
+    t5.Cancel( )
+    Check( t5.IsCancelled( ), "cancelled" )
+    dim as async.Task( of int32 ) t6 = async.Start( Stuck( e ) )
+    await async.Delay( 10 )
+    await e.SendAsync( 77 )
+    Check( await t6 = 77, "the next receiver gets the value" )
+    Check( drops_ = 3, "each waiter's cleanup ran once: " & drops_ )
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "chan: "; passed_; " passed,"; failed_; " failed"
