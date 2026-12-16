@@ -35,6 +35,8 @@ Jump to: [Start a goroutine](#start-a-goroutine) · [Make a channel](#make-a-cha
 | [Channel.TryReceive](Modern-Chan-Channel-TryReceive) | Receives a value only if one is ready; returns false if empty or closed. | `std/tasks` |
 | [Channel.SendFor](Modern-Chan-Channel-SendFor) | Sends a value, waiting at most ms milliseconds; returns false on a timeout. | `std/tasks` |
 | [Channel.ReceiveFor](Modern-Chan-Channel-ReceiveFor) | Receives a value, waiting at most ms milliseconds; false on a timeout or end of stream. | `std/tasks` |
+| [Channel.SendAsync](Modern-Chan-Channel-SendAsync) | Sends a value from an async procedure, the task waiting rather than the thread. | `std/tasks` |
+| [Channel.ReceiveAsync](Modern-Chan-Channel-ReceiveAsync) | Receives a value in an async procedure, the task waiting; false once closed and drained. | `std/tasks` |
 
 ## Close and drain a channel
 
