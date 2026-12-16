@@ -1,0 +1,80 @@
+'    Copyright (C) 2016-2026 Paul Squires, PlanetSquires Software
+'
+'    This Source Code Form is subject to the terms of the Mozilla Public
+'    License, v. 2.0. If a copy of the MPL was not distributed with this
+'    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+'
+' tkAsync -- async/await in a tkControls application (tiko decision record 0022, section 6.6). An
+' event handler starts a task; the task awaits timers, sockets, files, goroutines; and the code
+' after each await runs on the UI thread again, so it may touch the widgets.
+'
+'     tkApp_Init()
+'     tkAsync_Init()                    ' once, after tkApp_Init
+'     ...
+'     sub OnClick( ... )
+'         gJob = async.Start( LoadAsync() )   ' keep it to Cancel it, or discard it
+'     end sub
+'     ...
+'     tkApp_Run( mainForm )             ' its shutdown ends the loop: pending tasks are cancelled
+'
+' HOW: the hosted loop of std/async. Its wake -- from any thread -- is tkApp_RunOnUI of the drain,
+' so tasks run wherever the pump is: tkApp_Run, tkHost_Pump, a modal loop. After every drain one
+' SDL timer is armed for the next deadline. std/async knows nothing of SDL; this module is the
+' whole adapter, and it is the same on Windows, Linux, macOS and Android.
+'
+' RE-ENTRANCY is the hazard, as in any UI: a button clicked twice starts two tasks. Disable the
+' control, await, enable it again -- and keep the task to Cancel it.
+#module "tkAsync"
+
+#import "../tkApp"
+#import "std/async"
+using tkApp
+using tkHost
+
+dim shared as async.EventLoop ptr gLoop
+dim shared as SDL_TimerID gTimer
+
+private sub Drain( byval payload as any ptr )
+    if gLoop = 0 then exit sub          ' a wake that arrived after tkAsync_Done
+    if gTimer <> 0 then SDL_RemoveTimer( gTimer ) : gTimer = 0
+    dim as long ms = async.HostDrain( gLoop )
+    if (ms < 0) orelse (gLoop = 0) then exit sub
+    ' a drain nested in this one (a modal loop in a task) may have armed its own
+    if gTimer <> 0 then SDL_RemoveTimer( gTimer ) : gTimer = 0
+    gTimer = SDL_AddTimer( iif( ms < 1, 1, ms ), @Tick, 0 )
+end sub
+
+' SDL's timer thread: one shot, which queues a drain.
+private function Tick( byval userdata as any ptr, byval timerID as SDL_TimerID, byval interval as Uint32 ) as Uint32
+    tkApp_RunOnUI( @Drain, 0 )
+    return 0
+end function
+
+' The loop's wake, from any thread.
+private sub Wake( byval arg as any ptr )
+    tkApp_RunOnUI( @Drain, 0 )
+end sub
+
+' Ends the loop: every task still pending is cancelled and its cleanup runs, while the forms
+' still exist. tkApp_Shutdown calls it; calling it first is harmless.
+public sub tkAsync_Done()
+    if gLoop = 0 then exit sub
+    if gTimer <> 0 then SDL_RemoveTimer( gTimer ) : gTimer = 0
+    dim as async.EventLoop ptr lp = gLoop
+    gLoop = 0
+    async.HostClose( lp )
+end sub
+
+' Makes the UI thread's loop: async.Start works from any handler from now on. After tkApp_Init,
+' on the UI thread; FALSE before it, or when called again.
+public function tkAsync_Init() as boolean
+    if (gLoop <> 0) orelse (tkApp_IsInit() = false) then return false
+    gLoop = async.HostOpen( @Wake, 0 )
+    tkApp_OnShutdown( @tkAsync_Done )
+    return true
+end function
+
+' The loop, for a library that schedules on it (async.TimerAdd), or 0.
+public function tkAsync_Loop() as async.EventLoop ptr
+    return gLoop
+end function

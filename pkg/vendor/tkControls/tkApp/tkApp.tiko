@@ -91,6 +91,7 @@ public type TKFORM_Sub as sub( byval f as TK_FORM ptr )
 public type TKFORM_ScaleSub as sub( byval f as TK_FORM ptr, byval fOld as single, byval fNew as single )
 public type TKAPP_UIProc as sub( byval payload as any ptr )
 public type TKAPP_TimerProc as sub( byval id as long, byval payload as any ptr )
+public type TKAPP_ShutdownSub as sub()
 
 public type TK_FORM_
     host         as TK_HOST ptr
@@ -492,9 +493,27 @@ public function tkApp_FormCount() as long
     return gnForms
 end function
 
+dim shared as TKAPP_ShutdownSub gShutdownHooks( 0 to 3 )
+
+' Runs s() at the start of tkApp_Shutdown, while every form still exists: how tkAsync cancels
+' its pending tasks before the widgets their cleanup may touch are gone. FALSE when all four
+' slots are taken.
+public function tkApp_OnShutdown( byval s as TKAPP_ShutdownSub ) as boolean
+    for i as long = 0 to ubound( gShutdownHooks )
+        if gShutdownHooks(i) = s then return true
+        if gShutdownHooks(i) = 0 then gShutdownHooks(i) = s : return true
+    next
+    return false
+end function
+
 ' Destroys every form, stops the timers and undoes Init. Run calls it.
 public sub tkApp_Shutdown()
     if gInit = false then exit sub
+    for i as long = 0 to ubound( gShutdownHooks )
+        dim as TKAPP_ShutdownSub s = gShutdownHooks(i)
+        gShutdownHooks(i) = 0
+        if s then s()
+    next
     while gnForms > 0
         tkForm_Destroy( gForms(gnForms - 1) )
     wend
