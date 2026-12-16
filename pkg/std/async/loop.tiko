@@ -1,0 +1,205 @@
+#module "async"
+'' std/async: loop -- the timer heap, a held Resumer's bookkeeping, and the remote stack
+'' (tiko-lang decision record 0022, sections 6.1-6.5; P3).
+''
+'' THE TIMERS ARE A BINARY MIN-HEAP on 'due' in EventLoop.timers: a Delay is O(log n) to add,
+'' and every timer already due fires in the same turn.
+''
+'' A HELD RESUMER is a wake the loop has been promised from outside its own ready queue: an I/O
+'' completion, a goroutine's result, a channel. Hold( ) runs on the loop's thread, in the
+'' awaiter's Suspend: it takes a reference on the task -- a task cancelled meanwhile is not freed
+'' under the wake -- counts the hold on its loop, opens the loop's reactor if this is its first,
+'' and sets the header's 'armed' word to 1. The one Resume( ) or Unhold( ) that ends it swaps
+'' 'armed' back to 0 with an atomic exchange, so a second is seen, from any thread.
+''
+'' FROM ANOTHER THREAD, Resume pushes the task on the loop's REMOTE STACK -- a lock-free
+'' (Treiber) stack linked through the header's remNext word -- and wakes the reactor. The loop
+'' drains the whole stack at the top of every turn: each task is scheduled if it is still
+'' suspended (a task cancelled while its wake was on its way is simply let go) and its hold's
+'' reference dropped. The stack is pushed by many threads and popped -- all at once, with one
+'' exchange -- by the loop's thread alone, so it has no ABA problem.
+
+#import "std/containers"
+
+using containers
+
+const AO_RELAXED = 0
+const AO_ACQUIRE = 1
+const AO_RELEASE = 2
+
+'' ------------------------------------------------------------------ timers
+
+sub TimerPush_( byval lp as EventLoop ptr, byval due as float64, byval h as TaskHeader ptr )
+    dim as TimerEntry te
+    te.due = due
+    te.h = h
+    lp->timers.Push( te )
+    dim as int32 i = lp->timers.Count - 1
+    while i > 0
+        dim as int32 up = (i - 1) \ 2
+        if lp->timers[up].due <= te.due then exit while
+        lp->timers[i] = lp->timers[up]
+        i = up
+    wend
+    lp->timers[i] = te
+end sub
+
+private sub TimerPopTop_( byval lp as EventLoop ptr )
+    dim as int32 n = lp->timers.Count - 1
+    dim as TimerEntry last_ = lp->timers[n]
+    lp->timers.Pop( )
+    if n = 0 then return
+    dim as int32 i = 0
+    while true
+        dim as int32 kid = i * 2 + 1
+        if kid >= n then exit while
+        if (kid + 1 < n) andalso (lp->timers[kid + 1].due < lp->timers[kid].due) then kid += 1
+        if last_.due <= lp->timers[kid].due then exit while
+        lp->timers[i] = lp->timers[kid]
+        i = kid
+    wend
+    lp->timers[i] = last_
+end sub
+
+'' Every timer that is due: its task is scheduled if it still waits, and the timer's reference
+'' (DelayAwaiter.Suspend) let go.
+sub FireTimers_( byval lp as EventLoop ptr )
+    if lp->timers.Count = 0 then return
+    dim as float64 now_ = timer( )
+    while lp->timers.Count > 0
+        if lp->timers[0].due > now_ then exit while
+        dim as TaskHeader ptr h = lp->timers[0].h
+        TimerPopTop_( lp )
+        if h->state = TS_SUSPENDED then TaskSchedule( h )
+        TaskRelease( h )
+    wend
+end sub
+
+'' Milliseconds until the next timer, rounded up so the wait never ends just short of it; 0 when
+'' one is due, -1 when there is none.
+function NextTimeout_( byval lp as EventLoop ptr ) as int32
+    if lp->timers.Count = 0 then return -1
+    dim as float64 wait_ = lp->timers[0].due - timer( )
+    if wait_ <= 0 then return 0
+    return cint( wait_ * 1000 + 0.999 )
+end function
+
+'' ------------------------------------------------------------------ holds and the remote stack
+
+sub LoopInit_( byval lp as EventLoop ptr )
+    lp->thread = cast( any ptr, ThreadId_( ) )
+end sub
+
+function OnLoopThread_( byval lp as EventLoop ptr ) as boolean
+    if lp = 0 then return true
+    return cast( any ptr, ThreadId_( ) ) = lp->thread
+end function
+
+sub HoldTask_( byval h as TaskHeader ptr )
+    dim as EventLoop ptr lp = cast( EventLoop ptr, h->loop )
+    if lp = 0 then error 1                 '' not a task some loop runs
+    if OnLoopThread_( lp ) = false then error 1
+    if h->armed <> 0 then error 1          '' held twice
+    if lp->react = 0 then ReactOpen_( lp )
+    h->refs += 1
+    lp->holds += 1
+    __tko_atomic_store( @h->armed, 1, AO_RELEASE )
+end sub
+
+'' The end of a hold, on the loop's thread: the task goes on if it still waits.
+private sub EndHold_( byval lp as EventLoop ptr, byval h as TaskHeader ptr, byval wake as boolean )
+    lp->holds -= 1
+    if wake andalso (h->state = TS_SUSPENDED) then TaskSchedule( h )
+    TaskRelease( h )
+end sub
+
+sub UnholdTask_( byval h as TaskHeader ptr )
+    dim as EventLoop ptr lp = cast( EventLoop ptr, h->loop )
+    if OnLoopThread_( lp ) = false then error 1
+    if __tko_atomic_xchg( @h->armed, 0, AO_ACQUIRE ) <> 1 then error 1
+    EndHold_( lp, h, false )
+end sub
+
+sub ResumeHeld_( byval h as TaskHeader ptr )
+    dim as EventLoop ptr lp = cast( EventLoop ptr, h->loop )
+    if __tko_atomic_xchg( @h->armed, 0, AO_ACQUIRE ) <> 1 then error 1   '' resumed twice
+    if OnLoopThread_( lp ) then
+        EndHold_( lp, h, true )
+        return
+    end if
+    dim as TaskHeader ptr top = __tko_atomic_load( @lp->remote, AO_RELAXED )
+    do
+        h->remNext = top
+    loop until __tko_atomic_cas( @lp->remote, @top, h, 1, AO_RELEASE, AO_RELAXED )
+    ReactWake_( lp )
+end sub
+
+'' Every task resumed from another thread since the last turn. The stack is newest first; it is
+'' reversed so they are scheduled in the order their wakes arrived.
+sub DrainRemote_( byval lp as EventLoop ptr )
+    if __tko_atomic_load( @lp->remote, AO_RELAXED ) = 0 then return
+    dim as TaskHeader ptr top = __tko_atomic_xchg( @lp->remote, cast( TaskHeader ptr, 0 ), AO_ACQUIRE )
+    dim as TaskHeader ptr fwd = 0
+    while top <> 0
+        dim as TaskHeader ptr nx = top->remNext
+        top->remNext = fwd
+        fwd = top
+        top = nx
+    wend
+    while fwd <> 0
+        dim as TaskHeader ptr nx = fwd->remNext
+        fwd->remNext = 0
+        EndHold_( lp, fwd, true )
+        fwd = nx
+    wend
+end sub
+
+'' THE LOOP'S END: what the kernel still owns is waited for -- a cancelled overlapped read
+'' completes, aborted, and only then is its record and buffer freed (section 6.5) -- then the
+'' reactor is closed. Remote wakes still on their way are drained as they come.
+sub CloseLoop_( byval lp as EventLoop ptr )
+    if lp->react = 0 then return
+    dim as int32 tries = 0
+    while ((lp->inflight > 0) orelse (lp->holds > 0)) andalso (tries < 50)
+        ReactWait_( lp, 100 )
+        DrainRemote_( lp )
+        tries += 1
+    wend
+    ReactClose_( lp )
+    lp->react = 0
+end sub
+
+'' ------------------------------------------------------------------ for std/aio and std/tasks
+
+'' THE RECORD THE REACTOR HANDS BACK, the first field of every I/O operation's own record. On
+'' Windows 'ov' is the operation's OVERLAPPED, which IOCP returns; elsewhere it is unused, and the
+'' record is what an fd's registration points at. onEvent runs on the loop's thread with
+'' 'res' -- the bytes transferred (IOCP), or REACT_READ / REACT_WRITE / REACT_HUP readiness bits
+'' (epoll, kqueue) -- and 'status', IOCP's NTSTATUS (0: success), 0 elsewhere.
+public const REACT_READ  = 1
+public const REACT_WRITE = 2
+public const REACT_HUP   = 4
+
+public type ReactorOp
+    as uinteger ov( 0 to 3 )
+    as sub( byval op as ReactorOp ptr, byval res as int64, byval status as int32 ) onEvent
+end type
+
+'' The loop that runs the task a Resumer wakes.
+public function LoopOf( byref k as Resumer ) as EventLoop ptr
+    return cast( EventLoop ptr, k.h->loop )
+end function
+
+'' The loop Run is running on this thread, or 0.
+public function CurrentLoop( ) as EventLoop ptr
+    return curLoop_
+end function
+
+'' Counts an operation the kernel owns until its completion arrives (IOCP); the reactor counts it
+'' off when onEvent has run. The loop does not end before every one has.
+public sub ReactorIssued( byval lp as EventLoop ptr )
+    if lp->react = 0 then ReactOpen_( lp )
+    lp->inflight += 1
+end sub
+
+'' The OS-specific half -- ReactAttach, ReactArm, ReactDisarm -- is in react*.tiko.
