@@ -1,0 +1,165 @@
+#module "aio"
+'' std/aio: aioposix -- the operations on Linux, Android and macOS: non-blocking sockets on the
+'' loop's epoll or kqueue (decision record 0022, section 6.5; P3).
+''
+'' AN OPERATION IS TRIED AT ONCE. recv, send, accept or connect on the non-blocking socket either
+'' finishes -- the task does not wait at all -- or says EAGAIN / EINPROGRESS: then the operation
+'' becomes the socket's read-side or write-side waiter, the socket is armed for that direction,
+'' and the operation is tried again when the reactor says it is ready. The kernel never holds a
+'' pointer into the buffer between tries, so a cancel frees the record at once.
+''
+'' libc only, declared here; constants from sys/posix.
+
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+#ifdef __FB_UNIX__
+#include once "../../sys/posix/posix.ti"
+using posix
+
+extern "C"
+#ifdef __FB_DARWIN__
+    declare function tkp_errno_location alias "__error" ( ) as long ptr
+#elseif defined( __FB_ANDROID__ )
+    declare function tkp_errno_location alias "__errno" ( ) as long ptr
+#else
+    declare function tkp_errno_location alias "__errno_location" ( ) as long ptr
+#endif
+    declare function tkp_recv alias "recv" ( byval fd as long, byval buf as any ptr, byval n as uinteger, byval flags as long ) as integer
+    declare function tkp_send alias "send" ( byval fd as long, byval buf as const any ptr, byval n as uinteger, byval flags as long ) as integer
+    declare function tkp_recvfrom alias "recvfrom" ( byval fd as long, byval buf as any ptr, byval n as uinteger, _
+        byval flags as long, byval sa as any ptr, byval sn as socklen_t ptr ) as integer
+    declare function tkp_sendto alias "sendto" ( byval fd as long, byval buf as const any ptr, byval n as uinteger, _
+        byval flags as long, byval sa as const any ptr, byval sn as socklen_t ) as integer
+    declare function tkp_connect alias "connect" ( byval fd as long, byval sa as const any ptr, byval n as socklen_t ) as long
+    declare function tkp_getsockopt alias "getsockopt" ( byval fd as long, byval lvl as long, byval nm as long, _
+        byval v as any ptr, byval n as socklen_t ptr ) as long
+    declare function tkp_fcntl alias "fcntl" ( byval fd as long, byval cmd as long, ... ) as long
+end extern
+
+private function Errno_( ) as long
+    return *tkp_errno_location( )
+end function
+
+private function WouldBlock_( byval e as long ) as boolean
+    return (e = EAGAIN) orelse (e = EWOULDBLOCK)
+end function
+
+'' Non-blocking from its first operation on: every call below returns at once.
+sub SockPrepare_( byval s as AioSock ptr )
+    dim as long fl = tkp_fcntl( s->fd, F_GETFL )
+    if fl <> -1 then tkp_fcntl( s->fd, F_SETFL, fl or O_NONBLOCK )
+end sub
+
+sub SockForget_( byval s as AioSock ptr )
+    if s->attached then async.ReactorDisarm( s->lp, s->fd )
+end sub
+
+private sub Arm_( byval s as AioSock ptr )
+    dim as int32 m = 0
+    if s->rd <> 0 then m or= async.REACT_READ
+    if s->wr <> 0 then m or= async.REACT_WRITE
+    if m <> 0 then async.ReactorArm( s->lp, s->fd, m, @s->rop )
+end sub
+
+'' ONE TRY. True: finished, op->err_ 0 or the error; false: it would block.
+private function Try_( byval op as AioOp ptr ) as boolean
+    dim as long fd = op->s->fd
+    do
+        dim as integer n
+        select case op->kind
+        case OP_READ
+            n = tkp_recv( fd, op->buf.Data( ), op->buf.Capacity( ), 0 )
+            if n >= 0 then op->done_ = n : return true
+        case OP_RECVFROM
+            dim as socklen_t sn = 128
+            n = tkp_recvfrom( fd, op->buf.Data( ), op->buf.Capacity( ), 0, @op->addr( 0 ), @sn )
+            if n >= 0 then op->done_ = n : return true
+        case OP_WRITEALL
+            if op->done_ >= op->buf.Count( ) then return true
+            n = tkp_send( fd, op->buf.Data( ) + op->done_, op->buf.Count( ) - op->done_, net.TknSendFlags( ) )
+            if n >= 0 then
+                op->done_ += n
+                continue do
+            end if
+        case OP_SENDTO
+            n = tkp_sendto( fd, op->buf.Data( ), op->buf.Count( ), net.TknSendFlags( ), @op->addr( 0 ), op->addrLen )
+            if n >= 0 then op->done_ = n : return true
+        case OP_ACCEPT
+            n = net.TknAccept( fd )
+            if n >= 0 then op->newFd = n : return true
+        case OP_CONNECT
+            if op->stage = 0 then
+                op->stage = 1
+                n = tkp_connect( fd, @op->addr( 0 ), op->addrLen )
+                if n = 0 then return true
+                dim as long e = Errno_( )
+                if e = EINPROGRESS then return false
+                if e = EINTR then return false        '' it goes on in the background, as EINPROGRESS
+                op->err_ = e
+                return true
+            end if
+            dim as long soe = 0
+            dim as socklen_t sl = sizeof( long )
+            if tkp_getsockopt( fd, SOL_SOCKET, SO_ERROR, @soe, @sl ) <> 0 then soe = Errno_( )
+            op->err_ = soe
+            return true
+        end select
+        dim as long e = Errno_( )
+        if e = EINTR then continue do
+        if WouldBlock_( e ) then return false
+        op->err_ = e
+        return true
+    loop
+end function
+
+'' A connect's first try happens with the socket's flags in place, so it is non-blocking too.
+function OpIssue_( byval op as AioOp ptr ) as boolean
+    if Try_( op ) then return false
+    dim as AioSock ptr s = op->s
+    select case op->kind
+    case OP_READ, OP_RECVFROM, OP_ACCEPT
+        if s->rd <> 0 then error 1         '' two readers at once
+        s->rd = op
+    case else
+        if s->wr <> 0 then error 1         '' two writers at once
+        s->wr = op
+    end select
+    Arm_( s )
+    return true
+end function
+
+'' The socket is ready: each waiting side tries again; whatever still would block is armed again.
+sub SockEvent_( byval rop as async.ReactorOp ptr, byval res as int64, byval status as int32 )
+    dim as AioSock ptr s = cast( AioSock ptr, rop )
+    s->refs += 1                           '' a finished op may let the last handle's socket go
+    if ((res and (async.REACT_READ or async.REACT_HUP)) <> 0) andalso (s->rd <> 0) then
+        dim as AioOp ptr op = s->rd
+        if Try_( op ) then s->rd = 0 : OpFinish_( op )
+    end if
+    if ((res and (async.REACT_WRITE or async.REACT_HUP)) <> 0) andalso (s->wr <> 0) then
+        dim as AioOp ptr op = s->wr
+        if Try_( op ) then s->wr = 0 : OpFinish_( op )
+    end if
+    Arm_( s )
+    SockRelease_( s )
+end sub
+
+sub OpEvent_( byval rop as async.ReactorOp ptr, byval res as int64, byval status as int32 )
+end sub
+
+'' A pending operation whose task is gone: no longer a waiter, and freed now.
+sub OpCancel_( byval op as AioOp ptr )
+    dim as AioSock ptr s = op->s
+    if s->rd = op then s->rd = 0
+    if s->wr = op then s->wr = 0
+    async.ReactorDisarm( s->lp, s->fd )
+    Arm_( s )
+    op->pending = false
+    OpFree_( op )
+end sub
+
+#endif

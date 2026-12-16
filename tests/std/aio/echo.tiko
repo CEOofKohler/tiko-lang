@@ -1,0 +1,113 @@
+'' std/aio echo (decision record 0022, P3): one loop runs a TCP echo server and several clients
+'' on the loopback, each sending a payload of its own size -- up to 1 MiB -- and checking that the
+'' same bytes come back.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+dim shared as int32 passed_, failed_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+async sub Serve( byval c as aio.TcpStream )
+    dim as Array( of ubyte ) b
+    b.Reserve( 16384 )
+    while true
+        dim as aio.BufResult r = await c.Read( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )
+        if b.Count( ) = 0 then exit while
+        r = await c.WriteAll( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )
+        b.SetCount( 0 )
+    wend
+end sub
+
+async sub Acceptor( byval l as aio.TcpListener, byval n as int32 )
+    for i as int32 = 1 to n
+        dim as aio.StreamResult r = await l.Accept( )
+        if r.IsOk( ) = false then
+            Check( false, "accept: " & r.Failure( ).Message( ) )
+            exit sub
+        end if
+        discard async.StartSub( Serve( r.Value( ) ) )
+    next
+end sub
+
+'' Sends 'size' bytes, a pattern of its own, and reads back until all of them came.
+async function Client( byval addr as net.SocketAddress, byval size as int32, byval seed as int32 ) as boolean
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk( ) = false then
+        print "connect: "; cr.Failure( ).Message( )
+        return false
+    end if
+    dim as aio.TcpStream c = cr.Value( )
+    dim as Array( of ubyte ) out_
+    for i as int32 = 0 to size - 1
+        out_.Push( cast( ubyte, (i * 7 + seed) and 255 ) )
+    next
+    dim as aio.BufResult w = await c.WriteAll( move( out_ ) )
+    if w.IsOk( ) = false then return false
+    dim as int32 got = 0
+    dim as boolean same = true
+    dim as Array( of ubyte ) b
+    b.Reserve( 8192 )
+    while got < size
+        dim as aio.BufResult r = await c.Read( move( b ) )
+        if r.IsOk( ) = false then return false
+        b = r.Value( )
+        if b.Count( ) = 0 then exit while
+        for i as int32 = 0 to b.Count( ) - 1
+            if b[i] <> cast( ubyte, ((got + i) * 7 + seed) and 255 ) then same = false
+        next
+        got += b.Count( )
+        b.SetCount( 0 )
+    wend
+    c.Close( )
+    return same andalso (got = size)
+end function
+
+async function Main( ) as int32
+    dim as aio.TcpListener l
+    dim as net.NetResultBool br = l.Bind( net.SocketAddress( net.Loopback( ), 0 ) )
+    Check( br.IsOk( ), "bind" )
+    if br.IsOk( ) = false then return 1
+    dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
+    Check( addr.Port <> 0, "an ephemeral port" )
+
+    dim sizes( 0 to 5 ) as int32 = { 1, 100, 4096, 65537, 300000, 1048576 }
+    discard async.StartSub( Acceptor( l, 6 ) )
+    dim as async.TaskGroup( of boolean ) g
+    for i as int32 = 0 to 5
+        g.Start( Client( addr, sizes( i ), i * 31 ) )
+    next
+    await g.JoinAll( )
+    for i as int32 = 0 to 5
+        Check( g.Item( i ).Result( ), "echo of " & sizes( i ) & " bytes" )
+    next
+
+    '' Nothing listens on a closed listener's port: Connect fails, and says why.
+    dim as aio.TcpListener l2
+    discard l2.Bind( net.SocketAddress( net.Loopback( ), 0 ) )
+    dim as net.SocketAddress gone = l2.LocalAddress( ).Value( )
+    l2.Close( )
+    dim as aio.StreamResult rr = await aio.Connect( gone )
+    Check( rr.IsOk( ) = false, "connect to a closed port fails" )
+    if rr.IsOk( ) = false then Check( rr.Failure( ).Code( ) = net.NET_CONNECTION_REFUSED, "refused: " & rr.Failure( ).Message( ) )
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "echo: "; passed_; " passed,"; failed_; " failed"

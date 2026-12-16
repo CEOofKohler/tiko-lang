@@ -1,0 +1,199 @@
+#module "aio"
+'' std/aio: aiowin -- the operations on Windows: overlapped Winsock on the loop's completion port
+'' (decision record 0022, section 6.5; P3).
+''
+'' EVERY OPERATION IS ISSUED AND THEN COMPLETES THROUGH THE PORT, even one the kernel finished at
+'' once: the record's OVERLAPPED comes back from GetQueuedCompletionStatusEx and OpEvent_ runs.
+'' A record is in the kernel's hands from WSARecv / WSASend / AcceptEx / ConnectEx until then,
+'' so a cancel is CancelIoEx and a detached record, which the aborted completion frees.
+''
+'' ACCEPTEX AND CONNECTEX are reached through WSAIoctl( SIO_GET_EXTENSION_FUNCTION_POINTER ):
+'' ConnectEx has no export, and asking for both the same way keeps mswsock out of the link.
+''
+'' Winsock and kernel32 only, declared here: std may not include the Windows headers.
+
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+#ifdef __FB_WIN32__
+
+#inclib "ws2_32"
+
+const WSA_IO_PENDING = 997
+const SIO_GET_EXTENSION_FUNCTION_POINTER = &hC8000006ul
+const SOL_SOCKET_ = &hFFFF
+const SO_UPDATE_ACCEPT_CONTEXT = &h700B
+const SO_UPDATE_CONNECT_CONTEXT = &h7010
+const ACCEPT_ADDR_LEN = 44               '' sizeof( sockaddr_in6 ) + 16, as AcceptEx asks
+
+type AcceptExFn as function( byval ls as uinteger, byval acs as uinteger, byval buf as any ptr, _
+    byval recvLen as uint32, byval localLen as uint32, byval remoteLen as uint32, _
+    byval got as uint32 ptr, byval ov as any ptr ) as long
+type ConnectExFn as function( byval s as uinteger, byval name_ as const any ptr, byval namelen as long, _
+    byval sendBuf as any ptr, byval sendLen as uint32, byval sent as uint32 ptr, byval ov as any ptr ) as long
+
+extern "Windows"
+    declare function tkw_WSARecv alias "WSARecv" ( byval s as uinteger, byval bufs as any ptr, byval n as uint32, _
+        byval got as uint32 ptr, byval flags as uint32 ptr, byval ov as any ptr, byval cr as any ptr ) as long
+    declare function tkw_WSASend alias "WSASend" ( byval s as uinteger, byval bufs as any ptr, byval n as uint32, _
+        byval sent as uint32 ptr, byval flags as uint32, byval ov as any ptr, byval cr as any ptr ) as long
+    declare function tkw_WSARecvFrom alias "WSARecvFrom" ( byval s as uinteger, byval bufs as any ptr, byval n as uint32, _
+        byval got as uint32 ptr, byval flags as uint32 ptr, byval from_ as any ptr, byval fromLen as long ptr, _
+        byval ov as any ptr, byval cr as any ptr ) as long
+    declare function tkw_WSASendTo alias "WSASendTo" ( byval s as uinteger, byval bufs as any ptr, byval n as uint32, _
+        byval sent as uint32 ptr, byval flags as uint32, byval to_ as const any ptr, byval toLen as long, _
+        byval ov as any ptr, byval cr as any ptr ) as long
+    declare function tkw_WSAIoctl alias "WSAIoctl" ( byval s as uinteger, byval code as uint32, byval inb as any ptr, _
+        byval inLen as uint32, byval outb as any ptr, byval outLen as uint32, byval got as uint32 ptr, _
+        byval ov as any ptr, byval cr as any ptr ) as long
+    declare function tkw_WSAGetOverlappedResult alias "WSAGetOverlappedResult" ( byval s as uinteger, _
+        byval ov as any ptr, byval got as uint32 ptr, byval wait_ as long, byval flags as uint32 ptr ) as long
+    declare function tkw_WSAGetLastError alias "WSAGetLastError" ( ) as long
+    declare function tkw_setsockopt alias "setsockopt" ( byval s as uinteger, byval lvl as long, byval nm as long, _
+        byval v as const any ptr, byval n as long ) as long
+    declare function tkw_bind alias "bind" ( byval s as uinteger, byval sa as const any ptr, byval n as long ) as long
+    declare function tkw_CancelIoEx alias "CancelIoEx" ( byval h as any ptr, byval ov as any ptr ) as long
+end extern
+
+dim shared as AcceptExFn acceptEx_
+dim shared as ConnectExFn connectEx_
+
+private function ExtensionFn_( byval s as uinteger, byval g as const ubyte ptr ) as any ptr
+    dim as any ptr fn_ = 0
+    dim as uint32 got = 0
+    dim as ubyte gb( 0 to 15 )
+    for i as int32 = 0 to 15
+        gb( i ) = g[i]
+    next
+    if tkw_WSAIoctl( s, SIO_GET_EXTENSION_FUNCTION_POINTER, @gb( 0 ), 16, @fn_, sizeof( any ptr ), @got, 0, 0 ) <> 0 then
+        return 0
+    end if
+    return fn_
+end function
+
+'' WSAID_ACCEPTEX, b5367df1-cbac-11cf-95ca-00805f48a192, and WSAID_CONNECTEX,
+'' 25a207b9-ddf3-4660-8ee9-76e58c74063e, as GUID bytes.
+private sub LoadExtensions_( byval s as uinteger )
+    if acceptEx_ = 0 then
+        static as ubyte ga( 0 to 15 ) = { &hf1, &h7d, &h36, &hb5, &hac, &hcb, &hcf, &h11, _
+                                         &h95, &hca, &h00, &h80, &h5f, &h48, &ha1, &h92 }
+        acceptEx_ = ExtensionFn_( s, @ga( 0 ) )
+    end if
+    if connectEx_ = 0 then
+        static as ubyte gc( 0 to 15 ) = { &hb9, &h07, &ha2, &h25, &hf3, &hdd, &h60, &h46, _
+                                         &h8e, &he9, &h76, &he5, &h8c, &h74, &h06, &h3e }
+        connectEx_ = ExtensionFn_( s, @gc( 0 ) )
+    end if
+end sub
+
+sub SockPrepare_( byval s as AioSock ptr )
+    LoadExtensions_( s->fd )
+end sub
+
+sub SockForget_( byval s as AioSock ptr )
+end sub
+
+'' Not used on Windows: completions come to each operation's own record.
+sub SockEvent_( byval rop as async.ReactorOp ptr, byval res as int64, byval status as int32 )
+end sub
+
+'' One WSARecv / WSASend / AcceptEx / ConnectEx for 'op' from where it stands. False: it failed
+'' at once, with op->err_ set; true: its completion will come.
+private function Start_( byval op as AioOp ptr ) as boolean
+    dim as uinteger fd = op->s->fd
+    dim as long rc
+    dim as long e = 0
+    op->rop.ov( 0 ) = 0 : op->rop.ov( 1 ) = 0 : op->rop.ov( 2 ) = 0 : op->rop.ov( 3 ) = 0
+    select case op->kind
+    case OP_READ
+        op->wsabuf( 0 ) = op->buf.Capacity( )
+        op->wsabuf( 1 ) = cast( uinteger, op->buf.Data( ) )
+        op->flags_ = 0
+        rc = tkw_WSARecv( fd, @op->wsabuf( 0 ), 1, 0, @op->flags_, @op->rop, 0 )
+    case OP_WRITEALL
+        op->wsabuf( 0 ) = op->buf.Count( ) - op->done_
+        op->wsabuf( 1 ) = cast( uinteger, op->buf.Data( ) ) + op->done_
+        rc = tkw_WSASend( fd, @op->wsabuf( 0 ), 1, 0, 0, @op->rop, 0 )
+    case OP_RECVFROM
+        op->wsabuf( 0 ) = op->buf.Capacity( )
+        op->wsabuf( 1 ) = cast( uinteger, op->buf.Data( ) )
+        op->flags_ = 0
+        op->addrLen = 128
+        rc = tkw_WSARecvFrom( fd, @op->wsabuf( 0 ), 1, 0, @op->flags_, @op->addr( 0 ), @op->addrLen, @op->rop, 0 )
+    case OP_SENDTO
+        op->wsabuf( 0 ) = op->buf.Count( )
+        op->wsabuf( 1 ) = cast( uinteger, op->buf.Data( ) )
+        rc = tkw_WSASendTo( fd, @op->wsabuf( 0 ), 1, 0, 0, @op->addr( 0 ), op->addrLen, @op->rop, 0 )
+    case OP_ACCEPT
+        if acceptEx_ = 0 then op->err_ = 10045 : return false        '' WSAEOPNOTSUPP
+        op->newFd = net.TknSocket( op->s->v6, false )
+        if op->newFd = -1 then op->err_ = net.TknLastErr( ) : return false
+        rc = iif( acceptEx_( fd, op->newFd, @op->addr( 0 ), 0, ACCEPT_ADDR_LEN, ACCEPT_ADDR_LEN, 0, @op->rop ) <> 0, 0, -1 )
+    case OP_CONNECT
+        if connectEx_ = 0 then op->err_ = 10045 : return false
+        '' ConnectEx needs a bound socket: the wildcard address of its family, port 0.
+        dim as ubyte any_( 0 to 27 )
+        dim as net.SocketAddress wild
+        wild.Ip = net.AnyAddress( op->s->v6 )
+        dim as long anyLen = net.TknSockaddr( wild, @any_( 0 ) )
+        if tkw_bind( fd, @any_( 0 ), anyLen ) <> 0 then op->err_ = tkw_WSAGetLastError( ) : return false
+        rc = iif( connectEx_( fd, @op->addr( 0 ), op->addrLen, 0, 0, 0, @op->rop ) <> 0, 0, -1 )
+    end select
+    if rc <> 0 then
+        e = tkw_WSAGetLastError( )
+        if e <> WSA_IO_PENDING then op->err_ = e : return false
+    end if
+    async.ReactorIssued( op->s->lp )
+    return true
+end function
+
+function OpIssue_( byval op as AioOp ptr ) as boolean
+    return Start_( op )
+end function
+
+'' THE COMPLETION, on the loop's thread. A detached record only needs freeing; a WriteAll that is
+'' not all written yet goes again; anything else is finished.
+sub OpEvent_( byval rop as async.ReactorOp ptr, byval res as int64, byval status as int32 )
+    dim as AioOp ptr op = cast( AioOp ptr, rop )
+    if status <> 0 then
+        dim as uint32 got = 0, fl = 0
+        if tkw_WSAGetOverlappedResult( op->s->fd, @op->rop, @got, 0, @fl ) = 0 then
+            op->err_ = tkw_WSAGetLastError( )
+        end if
+    end if
+    if op->detached then
+        OpFinish_( op )
+        return
+    end if
+    if op->err_ = 0 then
+        select case op->kind
+        case OP_READ, OP_RECVFROM
+            op->done_ = res
+        case OP_WRITEALL
+            op->done_ += res
+            if (op->done_ < op->buf.Count( )) andalso (res > 0) then
+                if Start_( op ) then return
+            end if
+        case OP_SENDTO
+            op->done_ = res
+        case OP_ACCEPT
+            dim as uinteger ls = op->s->fd
+            tkw_setsockopt( op->newFd, SOL_SOCKET_, SO_UPDATE_ACCEPT_CONTEXT, @ls, sizeof( uinteger ) )
+        case OP_CONNECT
+            tkw_setsockopt( op->s->fd, SOL_SOCKET_, SO_UPDATE_CONNECT_CONTEXT, 0, 0 )
+        end select
+    end if
+    OpFinish_( op )
+end sub
+
+'' A pending operation whose task is gone: the kernel is told, and the record waits for the
+'' aborted completion before it is freed.
+sub OpCancel_( byval op as AioOp ptr )
+    op->detached = true
+    tkw_CancelIoEx( cast( any ptr, op->s->fd ), @op->rop )
+end sub
+
+#endif
