@@ -191,11 +191,15 @@ end sub
 '' CANCELLATION IS DESTRUCTION AT THE SUSPENSION POINT (section 5.6): the frame's destroy runs
 '' the live destructors and defers there, and sets TS_CANCELLED. A task awaiting it is
 '' cancelled too -- it has no T to go on with.
+'' CANCELLED IS WRITTEN FIRST: the destroy runs the frame's cleanup, which lets go of the task it
+'' was awaiting -- destroyed in turn, and its Destroy_ cancels its awaiter, which is this task.
+'' Still SUSPENDED, it was destroyed a second time inside its own destroy (a chain three deep,
+'' or two through a method: found in P5).
 private sub Destroy_( byval h as TaskHeader ptr )
     dim as TaskHeader ptr aw = h->awaiter
     h->awaiter = 0
-    __tko_coro_destroy( h->frame )
     h->state = TS_CANCELLED
+    __tko_coro_destroy( h->frame )
     if aw = 0 then return
     '' AN AWAITER THAT ASKED TO SEE THE OUTCOME (Outcome, WhenAny) goes on; any other has no T.
     if (h->flags and TF_SETTLE) <> 0 then
@@ -230,8 +234,18 @@ public sub TaskCancel( byval h as TaskHeader ptr )
     end select
 end sub
 
+'' A HANDLE LET GO BY AN AWAITER BEING DESTROYED -- it is CANCELLED already, Destroy_ writes that
+'' first -- is the awaiter's frame cleaning up: the task loses its awaiter while the awaiter still
+'' exists, and one that nothing started is cancelled with it, even if a timer still holds it. Left
+'' linked, its own end or cancel later reached the freed awaiter (found in P5).
 public sub TaskRelease( byval h as TaskHeader ptr )
     if h = 0 then return
+    dim as TaskHeader ptr aw = h->awaiter
+    if (aw <> 0) andalso (aw->state = TS_CANCELLED) then
+        h->awaiter = 0
+        h->flags and= not TF_SETTLE
+        if (h->flags and TF_LOOPOWNED) = 0 then TaskCancel( h )
+    end if
     h->refs -= 1
     Finalize_( h )
 end sub
