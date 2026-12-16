@@ -80,9 +80,9 @@ function Channel( of T ).SendAsync( byval v as T ) as ChanSendAwaiter( of T )
     return a
 end function
 
-'' A reference on a channel's state, for an awaiter: a copy of the Channel itself cannot be
-'' made from a const one (its copy constructor takes it byref), and the implicit copy an
-'' awaiter's would get is a bitwise one.
+'' A reference on a channel's state, for an awaiter, whose copy constructor is written out: a
+'' type with a destructor and only the implicit copy constructor came back from GetAwaiter's
+'' 'return this' with garbage fields (found 2026-12-16, std/tasks selasync.tiko).
 function ChanRef_( byval st as any ptr ) as any ptr
     if( st = 0 ) then return 0
     dim as ChanCore ptr c = st

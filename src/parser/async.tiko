@@ -65,16 +65,20 @@ function CoroFlagHere( byref p as Tko.ParserState ) as uint32
     return 0
 end function
 
+'' A BODY IS ITS OWN COROUTINE: a lambda's inside a 'defer' or a 'select channel' may suspend,
+'' since that suspends the lambda's task, not the enclosing one -- so the ban is cleared too.
 function EnterCoro( byref p as Tko.ParserState, byval pf as uint32 ) as int32
-    dim as int32 saved = iif( p.inAsync, 1, 0 ) or iif( p.inGen, 2, 0 )
+    dim as int32 saved = iif( p.inAsync, 1, 0 ) or iif( p.inGen, 2, 0 ) or (p.awaitBan shl 2)
     p.inAsync = ((pf and Tko.PF_ASYNC) <> 0)
     p.inGen = ((pf and Tko.PF_GENERATOR) <> 0)
+    p.awaitBan = 0
     return saved
 end function
 
 sub LeaveCoro( byref p as Tko.ParserState, byval saved as int32 )
     p.inAsync = ((saved and 1) <> 0)
     p.inGen = ((saved and 2) <> 0)
+    p.awaitBan = saved shr 2
 end sub
 
 '' 'await' at the cursor, inside an async body.
@@ -132,10 +136,9 @@ end sub
 function AwaitExpr( byref p as Tko.ParserState ) as Tko.NodeId
     dim as Tko.Token t = Cur( p )
     Advance( p )                                      '' past 'await'
-    '' CLEANUP AND 'select channel' CANNOT SUSPEND: a destroy edge runs the defers, and a
-    '' channel select blocks the thread the loop runs on.
+    '' CLEANUP CANNOT SUSPEND: a destroy edge runs the defers. (A 'select channel' in an async
+    '' body awaits its own wait, so a case body may await too: TKO1397 is retired, P3b.)
     if p.awaitBan = 1 then p.diags->Report( Tko.TKO1395, Tko.PointRange( t.loc ) )
-    if p.awaitBan = 2 then p.diags->Report( Tko.TKO1397, Tko.PointRange( t.loc ) )
     dim as Tko.NodeId operand = Expression( p, Tko.PREC_POSTFIX )
     if operand = Tko.NODE_NONE then return Tko.NODE_NONE
 

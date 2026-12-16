@@ -27,3 +27,13 @@ async function C( byval ch as tasks.Channel( of int32 ) ) as int32
     end select
     return v
 end function
+sub E( byval ch as tasks.Channel( of int32 ) )
+    dim as int32 v
+    select channel
+        case receive v from ch
+            var f = async function( ) as int32
+                await async.Yield( )
+                return 1
+            end function
+    end select
+end sub

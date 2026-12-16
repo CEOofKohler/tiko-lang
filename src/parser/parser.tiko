@@ -398,7 +398,7 @@ private function ParseSelect( byref p as Tko.ParserState ) as Tko.NodeId
     '' called 'channel'. Read as one, its cases were patterns -- 'receive', 'timeout'
     '' -- and 'v from ch' was demoted into the case BODY, which parsed without error
     '' and only showed up as skips in lowering.
-    if SelectIsChannel_( p ) then dim as int32 ob = p.awaitBan : p.awaitBan = 2 : dim as Tko.NodeId scn = ParseSelectChannel_( p, t ) : p.awaitBan = ob : return scn   '' TKO1397: async.tiko
+    if SelectIsChannel_( p ) then dim as int32 ob = p.awaitBan : p.awaitBan = iif( p.inAsync, ob, 2 ) : dim as Tko.NodeId scn = ParseSelectChannel_( p, t ) : p.awaitBan = ob : return scn   '' TKO1406: async.tiko
     if Peek( p ) = Tko.KW_CASE then Advance( p )
     '' 'as const' IS RECORDED, not just consumed. fbc builds a JUMP TABLE for it and
     '' refuses four things it accepts in a plain SELECT -- 'is', a non-constant case,

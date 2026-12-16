@@ -1,11 +1,11 @@
 '' 0022 async/await: TKO1394 not awaitable, TKO1395 in 'defer', TKO1396 'on error' / 'on local error' ('on n goto' is
-'' fine), TKO1397 in 'select channel'.
+'' fine). 'await' in an async body's 'select channel' is accepted (TKO1397 retired, P3b), and so is
+'' 'await' in an async lambda inside a 'defer': the lambda's body is its own coroutine.
 '' TEST: cli
 '' ARGS: -mt --dump-ir tests/diagnostics/src/async-await.bas
 '' EXPECT-EXIT: 1
 '' EXPECT-OUT: async-await.bas(10,11): error TKO1395
 '' EXPECT-OUT: async-await.bas(14,5): error TKO1396
 '' EXPECT-OUT: async-await.bas(15,5): error TKO1396
-'' EXPECT-OUT: async-await.bas(25,39): error TKO1397
 '' EXPECT-OUT: async-await.bas(9,22): error TKO1394
-'' EXPECT-MAX-DIAG: 5
+'' EXPECT-MAX-DIAG: 4

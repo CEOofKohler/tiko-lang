@@ -384,15 +384,23 @@ function ParseSelectChannel_ _
             SelDot_( p, lc, SelIdent_( p, lc, "__tkosel_sc" ), "SetElse" ), eargs ) ) )
     end if
 
-    '' 'dim as long __f = FB.SelectRun( __sc )'
+    '' 'dim as long __f = FB.SelectRun( __sc )' -- in an async body 'await FB.SelectRunAsync( __sc )':
+    '' the task waits, not the loop's thread (0022 section 8.4, std/tasks selasync.tiko).
     dim as Tko.NodeIdVec rargs
     rargs.Push( cast( uint32, SelIdent_( p, lc, "__tkosel_sc" ) ) )
     dim as Tko.StmtPayload longTy
     longTy.name = SelName_( p, "long" )
     longTy.op = cast( uint16, Tko.KW_LONG )
+    dim as Tko.NodeId runN = SelCallExpr_( p, lc, SelFb_( p, lc, iif( p.inAsync, "SelectRunAsync", "SelectRun" ) ), rargs )
+    if p.inAsync then
+        dim as Tko.UnaryPayload aw
+        aw.op = cast( uint16, Tko.TK_IDENT )
+        aw.operand = runN
+        p.ast->PushUnary( aw )
+        runN = NewNodeAt( p, Tko.N_AWAIT, lc, p.ast->UnaryPoolCount( ) - 1 )
+    end if
     body.Push( cast( uint32, SelDim_( p, lc, "__tkosel_f", _
-        MakeStmt( p, Tko.N_TYPEREF, lc, longTy ), _
-        SelCallExpr_( p, lc, SelFb_( p, lc, "SelectRun" ), rargs ), false ) ) )
+        MakeStmt( p, Tko.N_TYPEREF, lc, longTy ), runN, false ) ) )
 
     '' ---- the dispatch chain -------------------------------------------------
     dim as Tko.NodeIdVec branches
