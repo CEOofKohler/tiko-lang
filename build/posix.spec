@@ -53,6 +53,8 @@
 #if defined( __linux__ )
 #include <sys/syscall.h>
 #include <sys/inotify.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/random.h>
 #include <sys/sysinfo.h>
 #include <sched.h>
@@ -860,6 +862,28 @@ CONST( EAI_SERVICE )
 CONST( EAI_SOCKTYPE )
 CONST( EAI_SYSTEM )
 
+#if defined( __linux__ )
+SECTION( "Linux and Android: epoll and eventfd (std/aio's reactor, 0022 P3)" )
+/* packed on x86_64 (12 bytes), natural on arm64 (16): measured, never assumed */
+STRUCT( struct_epoll_event, struct epoll_event )
+    F_INT( events, events )
+    F_INT( data_, data.u64 )
+END_STRUCT
+CONST( EPOLLIN )
+CONST( EPOLLOUT )
+CONST( EPOLLERR )
+CONST( EPOLLHUP )
+CONST( EPOLLRDHUP )
+CONST( EPOLLONESHOT )
+CONST( EPOLLET )
+CONST( EPOLL_CTL_ADD )
+CONST( EPOLL_CTL_MOD )
+CONST( EPOLL_CTL_DEL )
+CONST( EPOLL_CLOEXEC )
+CONST( EFD_CLOEXEC )
+CONST( EFD_NONBLOCK )
+#endif
+
 SECTION( "locale and floating point" )
 CONST( LC_CTYPE )
 CONST( LC_NUMERIC )
@@ -915,6 +939,16 @@ CONST( NOTE_ATTRIB )
 CONST( NOTE_LINK )
 CONST( NOTE_REVOKE )
 CONST( O_EVTONLY )
+/* std/aio's reactor (0022 P3): readiness filters and the loop's cross-thread wake */
+CONST( EVFILT_READ )
+CONST( EVFILT_WRITE )
+CONST( EVFILT_USER )
+CONST( EV_ONESHOT )
+CONST( EV_DISPATCH )
+CONST( EV_EOF )
+CONST( EV_RECEIPT )
+CONST( NOTE_TRIGGER )
+CONST( NOTE_FFNOP )
 CONST( MNT_NOWAIT )
 CONST( MNT_RDONLY )
 /* the first word of PTHREAD_MUTEX_INITIALIZER; the rest of it is zero (FACTS, M0), so a static
