@@ -1,0 +1,175 @@
+'' std/aio TlsStream (decision record 0022, section 8.4; P5): one loop runs a TLS echo server and
+'' its clients over the loopback with the test PKI -- verified by name and by IP, 1 MiB each way
+'' with a read and a write at once, close_notify read as the end, an untrusted chain, a handshake
+'' cancelled midway, a stream used after Close, and ConnectHost.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#import "std/tls"
+
+using containers
+
+#include once "../../codegen/src/std-tls-pki.ti"
+
+dim shared as int32 passed_, failed_
+dim shared as int32 eofSeen_                 '' server connections whose Read ended in 0
+dim shared as int32 served_                  '' server handshakes completed
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+dim shared as tls.TlsConfig good_, roots_
+
+async sub Serve( byval c as aio.TcpStream )
+    dim as aio.TlsStream t
+    dim as tls.TlsResultBool h = await t.Accept( c, good_ )
+    if h.IsOk( ) = false then exit sub
+    served_ += 1
+    dim as Array( of ubyte ) b
+    b.Reserve( 16384 )
+    while true
+        dim as aio.BufResult r = await t.Read( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )
+        if b.Count( ) = 0 then
+            eofSeen_ += 1
+            exit while
+        end if
+        r = await t.WriteAll( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )
+        b.SetCount( 0 )
+    wend
+    discard await t.Close( )
+end sub
+
+async sub Acceptor( byval l as aio.TcpListener )
+    while true
+        dim as aio.StreamResult r = await l.Accept( )
+        if r.IsOk( ) = false then exit sub
+        discard async.StartSub( Serve( r.Value( ) ) )
+    wend
+end sub
+
+'' Reads until 'size' bytes came, checking the pattern.
+async function Drain( byval t as aio.TlsStream ptr, byval size as int32, byval seed as int32 ) as boolean
+    dim as int32 got = 0
+    dim as boolean same = true
+    dim as Array( of ubyte ) b
+    b.Reserve( 8192 )
+    while got < size
+        dim as aio.BufResult r = await t->Read( move( b ) )
+        if r.IsOk( ) = false then return false
+        b = r.Value( )
+        if b.Count( ) = 0 then exit while
+        for i as int32 = 0 to b.Count( ) - 1
+            if b[i] <> cast( ubyte, ((got + i) * 7 + seed) and 255 ) then same = false
+        next
+        got += b.Count( )
+        b.SetCount( 0 )
+    wend
+    return same andalso (got = size)
+end function
+
+'' Connects to 'name', sends 'size' bytes while a second task reads them back, and closes.
+async function Echo( byval addr as net.SocketAddress, byval name_ as ustring, byval size as int32, _
+                     byval seed as int32 ) as tls.TlsErrorCode
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk( ) = false then return tls.TLS_CONNECT_FAILED
+    dim as aio.TlsStream t
+    dim as tls.TlsResultBool h = await t.Connect( cr.Value( ), name_, roots_ )
+    if h.IsOk( ) = false then return h.Failure( ).Code( )
+    Check( (t.Protocol( ) = "TLSv1.2") orelse (t.Protocol( ) = "TLSv1.3"), "a protocol: " & t.Protocol( ) )
+    Check( t.ServerName( ) = name_, "the server name" )
+    dim as async.Task( of boolean ) rd = async.Start( Drain( @t, size, seed ) )
+    dim as Array( of ubyte ) out_
+    for i as int32 = 0 to size - 1
+        out_.Push( cast( ubyte, (i * 7 + seed) and 255 ) )
+    next
+    dim as aio.BufResult w = await t.WriteAll( move( out_ ) )
+    Check( w.IsOk( ), "write " & size & " bytes" )
+    Check( await rd, "echo of " & size & " bytes" )
+    dim as tls.TlsResultBool cl = await t.Close( )
+    Check( cl.IsOk( ), "close" )
+    Check( t.IsOpen( ) = false, "closed" )
+    dim as aio.BufResult after = await t.Read( move( out_ ) )
+    Check( (after.IsOk( ) = false) andalso (after.Failure( ).Code( ) = net.NET_CLOSED), "a read after Close" )
+    return tls.TLS_OK
+end function
+
+'' A TCP peer that never answers the handshake: the client's Connect is cancelled midway.
+async sub Mute( byval l as aio.TcpListener )
+    dim as aio.StreamResult r = await l.Accept( )
+    if r.IsOk( ) = false then exit sub
+    dim as aio.TcpStream c = r.Value( )
+    await async.Delay( 2000 )
+end sub
+
+async function Stuck( byval addr as net.SocketAddress, byval t as aio.TlsStream ptr ) as boolean
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk( ) = false then return false
+    dim as tls.TlsResultBool h = await t->Connect( cr.Value( ), "localhost", roots_ )
+    return h.IsOk( )
+end function
+
+async function Main( ) as int32
+    Check( good_.SetIdentityPem( LEAF_PEM, LEAF_KEY ).IsOk( ), "SetIdentityPem" )
+    Check( roots_.AddRootPem( CA_PEM ).IsOk( ), "AddRootPem" )
+
+    dim as aio.TcpListener l
+    Check( l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ), "bind" )
+    dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
+    dim as async.Task0 acc = async.StartSub( Acceptor( l ) )
+
+    Check( await Echo( addr, "localhost", 1048576, 3 ) = tls.TLS_OK, "verified by name, 1 MiB" )
+    Check( await Echo( addr, "127.0.0.1", 1000, 5 ) = tls.TLS_OK, "verified by IP" )
+    dim as tls.TlsErrorCode e = await Echo( addr, "wrong.test", 10, 1 )
+    Check( e = tls.TLS_CERT_NAME_MISMATCH, "a name mismatch: " & tls.TlsErrorMessage( e ) )
+
+    '' no roots: the test CA is trusted nowhere
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    dim as aio.TlsStream u
+    dim as tls.TlsConfig none_
+    dim as tls.TlsResultBool uh = await u.Connect( cr.Value( ), "localhost", none_ )
+    Check( (uh.IsOk( ) = false) andalso (uh.Failure( ).Code( ) = tls.TLS_CERT_UNTRUSTED), "untrusted" )
+    Check( u.IsOpen( ) = false, "a failed handshake leaves it closed" )
+
+    '' an empty name, before any byte is sent
+    dim as aio.TlsStream nm
+    dim as tls.TlsResultBool nh = await nm.Connect( cr.Value( ), "", roots_ )
+    Check( (nh.IsOk( ) = false) andalso (nh.Failure( ).Code( ) = tls.TLS_INVALID_ARGUMENT), "an empty name" )
+
+    '' a handshake the peer never answers, cancelled
+    dim as aio.TcpListener ml
+    discard ml.Bind( net.SocketAddress( net.Loopback( ), 0 ) )
+    discard async.StartSub( Mute( ml ) )
+    dim as aio.TlsStream st
+    dim as async.Task( of boolean ) sk = async.Start( Stuck( ml.LocalAddress( ).Value( ), @st ) )
+    await async.Delay( 100 )
+    sk.Cancel( )
+    Check( sk.IsCancelled( ), "the handshake is cancelled" )
+    Check( st.IsOpen( ) = false, "a cancelled handshake leaves it closed" )
+
+#if __FB_MT__
+    dim as aio.TlsStream hc
+    dim as tls.TlsResultBool hh = await hc.ConnectHost( "localhost", addr.Port, roots_ )
+    Check( hh.IsOk( ), "ConnectHost" )
+    if hh.IsOk( ) then discard await hc.Close( )
+#endif
+
+    await async.Delay( 100 )                  '' the servers see the last close_notify
+    Check( eofSeen_ >= 2, "close_notify read as the end: " & eofSeen_ )
+    acc.Cancel( )
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "tls: "; passed_; " passed,"; failed_; " failed"

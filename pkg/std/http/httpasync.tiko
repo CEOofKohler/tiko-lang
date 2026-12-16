@@ -1,0 +1,480 @@
+#module "http"
+'' std/http: httpasync -- the client, awaited (decision record 0022, P5). Under -mt only: a host
+'' name is resolved on the goroutine pool (aio.ConnectHost).
+''
+''     #import "std/async"
+''     #import "std/http"
+''
+''     async function Main( ) as int32
+''         dim as http.HttpResultResponse r = await http.FetchAsync( "https://example.com/" )
+''         if r.IsOk( ) then print r.Value( ).StatusCode, len( r.Value( ).Text( ) )
+''         return 0
+''     end function
+''
+''     print async.Run( Main( ) )
+''
+''   AsyncClient   the Client's settings and semantics -- redirects and the credentials rule,
+''                 basic authentication, 1xx skipped, one retry on a reused connection that
+''                 fails before any reply, MaxBodyBytes -- with Send, Fetch, Head and Post
+''                 awaited. Its idle connections belong to the loop that opened them.
+''   FetchAsync, PostAsync   one request on a fresh AsyncClient with the defaults.
+''
+'' TIMEOUTS. TimeoutMs bounds the connect, the TLS handshake and each read or write, as the
+'' Client's does: a timer races each one, and the one it beats is cancelled (HTTP_TIMED_OUT).
+''
+'' CANCELLING a Send closes the connection it was using. The whole body is read into the
+'' Response: there is no awaited ResponseStream yet (async streams are 0022's P7).
+
+'' __TIKO_ASYNC__: the seed that builds tiko itself (src/driver/pkghttp.tiko imports std/http, under
+'' -mt) predates async; it skips this file.
+#if defined( __TIKO_ASYNC__ ) andalso __FB_MT__
+
+#import "std/async"
+#import "std/aio"
+#import "std/containers"
+#import "std/outcome"
+#import "std/net"
+#import "std/tls"
+#import "std/fs"
+
+using containers
+using outcome
+
+extern "C"
+    declare function HttpMemmove alias "memmove" ( byval d as any ptr, byval s as const any ptr, byval n as uinteger ) as any ptr
+end extern
+
+const AHEAD_MAX = 65536                 '' the status line and headers together, as the Client's
+const AREAD = 16384
+const AINTERIM_MAX = 16
+const AREDIRECT_BODY_MAX = 65536        '' a redirect's body read to reuse its connection, then dropped
+
+public type AsyncClient
+    declare constructor( )
+    declare destructor( )
+    as int32 TimeoutMs                  '' 30000; connect, handshake and each read / write; <= 0 none
+    as int32 MaxRedirects               '' 10; 0 gives the 3xx response itself
+    as int64 MaxBodyBytes               '' 64 MiB
+    as boolean KeepAlive                '' TRUE: reuse connections
+    as int32 MaxIdle                    '' 8 idle connections kept
+    as ustring UserAgent                '' "tiko-http/0.1"; "" sends none
+    as Headers DefaultHeader            '' added to every request that lacks them
+    as tls.TlsConfig TlsOptions
+    declare async function Send( byval req as Request ) as HttpResultResponse
+    declare async function Fetch( byval url as ustring ) as HttpResultResponse
+    declare async function Head( byval url as ustring ) as HttpResultResponse
+    declare async function Post( byval url as ustring, byval contentType as ustring, byval body as ustring ) as HttpResultResponse
+    declare sub CloseIdle( )
+    declare const function IdleCount( ) as int32
+
+    '' Internal.
+    as Array( of any ptr ) hIdle        '' AConn_ ptrs
+    as int32 hOpened                    '' connections opened, for tests
+private:
+    declare constructor( byref other as const AsyncClient )
+    declare operator let( byref other as const AsyncClient )
+end type
+
+'' -------------------------------------------------------------- one connection
+
+type AConn_
+    as aio.TcpStream tcp
+    as aio.TlsStream ptr tlsS           '' https
+    as ustring key                      '' "https://host:port": what may reuse it
+    as Array( of ubyte ) buf            '' received; buf[pos ..) not yet consumed
+    as int32 pos
+end type
+
+private sub AConnFree_( byval c as AConn_ ptr )
+    if c = 0 then return
+    if c->tlsS <> 0 then
+        c->tlsS->Abort( )
+        delete c->tlsS
+    end if
+    c->tcp.Close( )
+    delete c
+end sub
+
+private sub AAppend_( byref dst as Array( of ubyte ), byval p as const ubyte ptr, byval n as int64 )
+    if n <= 0 then return
+    dim as int64 old = dst.Count( )
+    if old + n > dst.Capacity( ) then
+        dim as int64 want = dst.Capacity( ) * 2
+        if want < old + n then want = old + n
+        dst.Reserve( want )
+    end if
+    dst.SetCount( old + n )
+    HttpMemcpy( dst.Data( ) + old, p, n )
+end sub
+
+private function ANetFail_( of T )( byref e as net.NetError, byref op as const ustring, byref url as const ustring ) as Result( of T, HttpError )
+    if e.Code( ) = net.NET_TIMED_OUT then return HttpFail( of T )( HTTP_TIMED_OUT, e.OsCode( ), op, url )
+    return HttpFail( of T )( HTTP_IO, e.OsCode( ), op, url, e.Message( ) )
+end function
+
+private async function ARead_( byval c as AConn_ ptr, byval b as Array( of ubyte ) ) as aio.BufResult
+    if c->tlsS <> 0 then return await c->tlsS->Read( move( b ) )
+    return await c->tcp.Read( move( b ) )
+end function
+
+private async function AWrite_( byval c as AConn_ ptr, byval b as Array( of ubyte ) ) as aio.BufResult
+    if c->tlsS <> 0 then return await c->tlsS->WriteAll( move( b ) )
+    return await c->tcp.WriteAll( move( b ) )
+end function
+
+'' More bytes onto c->buf: how many, 0 when the peer has ended, or the failure -- NET_TIMED_OUT
+'' once `ms` have passed.
+private async function ARecv_( byval c as AConn_ ptr, byval ms as int32 ) as net.NetResultI64
+    if c->pos > 0 then
+        dim as int64 rest = c->buf.Count( ) - c->pos
+        if rest > 0 then HttpMemmove( c->buf.Data( ), c->buf.Data( ) + c->pos, rest )
+        c->buf.SetCount( rest )
+        c->pos = 0
+    end if
+    dim as Array( of ubyte ) b
+    b.Reserve( AREAD )
+    dim as aio.BufResult r
+    if ms > 0 then
+        dim as Optional( of aio.BufResult ) o = await async.WithTimeout( ms, ARead_( c, move( b ) ) )
+        if o.HasValue( ) = false then return Fail( of longint, net.NetError )( net.NetError( net.NET_TIMED_OUT, 0, "Read", "" ) )
+        r = o.Value( )
+    else
+        r = await ARead_( c, move( b ) )
+    end if
+    if r.IsOk( ) = false then return Fail( of longint, net.NetError )( r.Failure( ) )
+    dim as Array( of ubyte ) got = r.Value( )
+    AAppend_( c->buf, got.Data( ), got.Count( ) )
+    return Ok( of longint, net.NetError )( got.Count( ) )
+end function
+
+private async function ASendAll_( byval c as AConn_ ptr, byval b as Array( of ubyte ), byval ms as int32 ) as net.NetResultBool
+    dim as aio.BufResult r
+    if ms > 0 then
+        dim as Optional( of aio.BufResult ) o = await async.WithTimeout( ms, AWrite_( c, move( b ) ) )
+        if o.HasValue( ) = false then return Fail( of boolean, net.NetError )( net.NetError( net.NET_TIMED_OUT, 0, "Write", "" ) )
+        r = o.Value( )
+    else
+        r = await AWrite_( c, move( b ) )
+    end if
+    if r.IsOk( ) = false then return Fail( of boolean, net.NetError )( r.Failure( ) )
+    return Ok( of boolean, net.NetError )( true )
+end function
+
+private type AConnResult_ as Result( of any ptr, HttpError )
+
+'' A new connection to host:port, TLS when secure.
+private async function ADial_( byval cl as AsyncClient ptr, byval host as ustring, byval port as ushort, _
+                               byval secure as boolean, byval key as ustring, byval url as ustring ) as AConnResult_
+    dim as int32 ms = cl->TimeoutMs
+    dim as aio.StreamResult sr
+    if ms > 0 then
+        dim as Optional( of aio.StreamResult ) o = await async.WithTimeout( ms, aio.ConnectHost( host, port ) )
+        if o.HasValue( ) = false then return HttpFail( of any ptr )( HTTP_TIMED_OUT, 0, "Send", url )
+        sr = o.Value( )
+    else
+        sr = await aio.ConnectHost( host, port )
+    end if
+    if sr.IsOk( ) = false then
+        if sr.Failure( ).Code( ) = net.NET_TIMED_OUT then return HttpFail( of any ptr )( HTTP_TIMED_OUT, sr.Failure( ).OsCode( ), "Send", url )
+        return HttpFail( of any ptr )( HTTP_CONNECT_FAILED, sr.Failure( ).OsCode( ), "Send", url, sr.Failure( ).Message( ) )
+    end if
+    dim as AConn_ ptr c = new AConn_
+    defer AConnFree_( c )                '' unless it is handed back: a failure, or a cancel
+    c->tcp = sr.Value( )
+    c->key = key
+    if secure then
+        c->tlsS = new aio.TlsStream
+        dim as tls.TlsResultBool t
+        if ms > 0 then
+            dim as Optional( of tls.TlsResultBool ) o = await async.WithTimeout( ms, c->tlsS->Connect( c->tcp, host, cl->TlsOptions ) )
+            if o.HasValue( ) = false then return HttpFail( of any ptr )( HTTP_TIMED_OUT, 0, "Send", url )
+            t = o.Value( )
+        else
+            t = await c->tlsS->Connect( c->tcp, host, cl->TlsOptions )
+        end if
+        if t.IsOk( ) = false then
+            dim as tls.TlsError te = t.Failure( )
+            if te.Code( ) = tls.TLS_TIMED_OUT then return HttpFail( of any ptr )( HTTP_TIMED_OUT, te.OsCode( ), "Send", url )
+            return Fail( of any ptr, HttpError )( HttpError( HTTP_TLS_FAILED, te.OsCode( ), "Send", url, te.Message( ), te.Code( ) ) )
+        end if
+    end if
+    cl->hOpened += 1
+    dim as AConn_ ptr done_ = c
+    c = 0
+    return Ok( of any ptr, HttpError )( done_ )
+end function
+
+private function ATakeIdle_( byval cl as AsyncClient ptr, byref key as const ustring ) as AConn_ ptr
+    for i as int32 = cl->hIdle.Count( ) - 1 to 0 step -1
+        dim as AConn_ ptr c = cptr( AConn_ ptr, cl->hIdle.Data( )[ i ] )
+        if c->key = key then
+            cl->hIdle.Remove( i )
+            return c
+        end if
+    next
+    return 0
+end function
+
+private sub AGiveBack_( byval cl as AsyncClient ptr, byval c as AConn_ ptr )
+    if ( cl->KeepAlive = false ) orelse ( cl->MaxIdle <= 0 ) orelse ( c->pos < c->buf.Count( ) ) then
+        AConnFree_( c )                  '' bytes past the body: the peer is confused
+        return
+    end if
+    while cl->hIdle.Count( ) >= cl->MaxIdle
+        AConnFree_( cptr( AConn_ ptr, cl->hIdle.Data( )[ 0 ] ) )
+        cl->hIdle.Remove( 0 )
+    wend
+    c->pos = 0
+    c->buf.SetCount( 0 )
+    dim as any ptr p = c
+    cl->hIdle.Push( p )
+end sub
+
+'' -------------------------------------------------------------- one exchange
+
+
+'' The body into res.Body, by the framing b: 0, or the failure in fail_. `limit` over: fail_ is
+'' HTTP_BODY_TOO_LARGE, unless `soft`, when the body is dropped and the connection with it.
+private async function ABody_( byval c as AConn_ ptr, byval ms as int32, byval b as WireBody, byval limit as int64, _
+                               byval soft as boolean, byval res as Response ptr, byval fail_ as HttpResultResponse ptr, _
+                               byval reuse as boolean ptr ) as int32
+    dim as string eofMsg = "body: " & fs.FsErrorMessage( fs.FS_UNEXPECTED_EOF )
+    select case b.Mode
+    case WIRE_BODY_NONE
+        return 0
+    case WIRE_BODY_LENGTH
+        if b.Length > limit then
+            if soft then *reuse = false : return 0
+            *fail_ = HttpFail( of Response )( HTTP_BODY_TOO_LARGE, 0, "Send", res->Url )
+            return -1
+        end if
+        res->Body.Reserve( b.Length )
+        dim as int64 left_ = b.Length
+        do
+            dim as int64 k = c->buf.Count( ) - c->pos
+            if k > left_ then k = left_
+            AAppend_( res->Body, c->buf.Data( ) + c->pos, k )
+            c->pos += k
+            left_ -= k
+            if left_ = 0 then return 0
+            dim as net.NetResultI64 g = await ARecv_( c, ms )
+            if g.IsOk( ) = false then *fail_ = ANetFail_( of Response )( g.Failure( ), "Send", res->Url ) : return -1
+            if g.Value( ) = 0 then *fail_ = HttpFail( of Response )( HTTP_BAD_RESPONSE, 0, "Send", res->Url, eofMsg ) : return -1
+        loop
+    case WIRE_BODY_CHUNKED
+        dim as WireChunks ch
+        do
+            if ch.St = WIRE_CH_DONE then return 0
+            dim as int64 avail = c->buf.Count( ) - c->pos
+            if avail > 0 then
+                if ch.St = WIRE_CH_DATA then
+                    dim as int64 k = iif( avail < ch.Left, avail, ch.Left )
+                    if res->Body.Count( ) + k > limit then
+                        if soft then *reuse = false : res->Body.Clear( ) : return 0
+                        *fail_ = HttpFail( of Response )( HTTP_BODY_TOO_LARGE, 0, "Send", res->Url )
+                        return -1
+                    end if
+                    AAppend_( res->Body, c->buf.Data( ) + c->pos, k )
+                    WireChunksTook( ch, k )
+                    c->pos += k
+                else
+                    dim as boolean bad
+                    c->pos += WireChunksFeed( ch, c->buf.Data( ) + c->pos, avail, bad )
+                    if bad then
+                        *fail_ = HttpFail( of Response )( HTTP_BAD_RESPONSE, 0, "Send", res->Url, "body: " & fs.FsErrorMessage( fs.FS_INVALID_DATA ) )
+                        return -1
+                    end if
+                end if
+                continue do
+            end if
+            dim as net.NetResultI64 g = await ARecv_( c, ms )
+            if g.IsOk( ) = false then *fail_ = ANetFail_( of Response )( g.Failure( ), "Send", res->Url ) : return -1
+            if g.Value( ) = 0 then *fail_ = HttpFail( of Response )( HTTP_BAD_RESPONSE, 0, "Send", res->Url, eofMsg ) : return -1
+        loop
+    case else
+        *reuse = false
+        do
+            dim as int64 k = c->buf.Count( ) - c->pos
+            if res->Body.Count( ) + k > limit then
+                if soft then res->Body.Clear( ) : return 0
+                *fail_ = HttpFail( of Response )( HTTP_BODY_TOO_LARGE, 0, "Send", res->Url )
+                return -1
+            end if
+            AAppend_( res->Body, c->buf.Data( ) + c->pos, k )
+            c->pos += k
+            dim as net.NetResultI64 g = await ARecv_( c, ms )
+            if g.IsOk( ) = false then *fail_ = ANetFail_( of Response )( g.Failure( ), "Send", res->Url ) : return -1
+            if g.Value( ) = 0 then return 0
+        loop
+    end select
+    return 0
+end function
+
+'' Sends `req` to `u` and reads the final response, 1xx skipped, its body whole.
+private async function AExchange_( byval cl as AsyncClient ptr, byval req as Request, byval u as net.Url, _
+                                   byval url as ustring, byval noCreds as boolean ) as HttpResultResponse
+    dim as string scheme = lcase( u.Scheme )
+    if ( scheme <> "http" ) andalso ( scheme <> "https" ) then return HttpFail( of Response )( HTTP_UNSUPPORTED_SCHEME, 0, "Send", url )
+    if len( u.Host ) = 0 then return HttpFail( of Response )( HTTP_INVALID_URL, 0, "Send", url, "no host" )
+    dim as boolean secure = ( scheme = "https" )
+    dim as ushort port = iif( u.Port >= 0, u.Port, iif( secure, 443, 80 ) )
+    dim as ustring key = scheme & "://" & lcase( u.Host ) & ":" & port
+    dim as string head
+    if HttpRequestHead( cl->DefaultHeader, cl->UserAgent, cl->KeepAlive, req, u, secure, noCreds, head ) = false then
+        return HttpFail( of Response )( HTTP_INVALID_ARGUMENT, 0, "Send", url, "header" )
+    end if
+    dim as int32 ms = cl->TimeoutMs
+    dim as AConn_ ptr c = 0
+    defer AConnFree_( c )                '' unless it went back to the pool: a failure, or a cancel
+
+    for attempt as int32 = 1 to 2
+        AConnFree_( c )
+        c = 0
+        if cl->KeepAlive then c = ATakeIdle_( cl, key )
+        dim as boolean reused = ( c <> 0 )
+        if c = 0 then
+            dim as AConnResult_ d = await ADial_( cl, u.Host, port, secure, key, url )
+            if d.IsOk( ) = false then return Fail( of Response, HttpError )( d.Failure( ) )
+            c = cptr( AConn_ ptr, d.Value( ) )
+        end if
+        dim as Array( of ubyte ) out_
+        AAppend_( out_, cptr( const ubyte ptr, strptr( head ) ), len( head ) )
+        if req.Body.Count( ) > 0 then AAppend_( out_, req.Body.Data( ), req.Body.Count( ) )
+        dim as net.NetResultBool w = await ASendAll_( c, move( out_ ), ms )
+        if w.IsOk( ) = false then
+            if reused then continue for
+            return ANetFail_( of Response )( w.Failure( ), "Send", url )
+        end if
+
+        dim as WireHead h
+        dim as int32 interim = 0
+        dim as boolean retry = false
+        do
+            dim as int64 used
+            select case WireParseHead( h, c->buf.Data( ) + c->pos, c->buf.Count( ) - c->pos, false, AHEAD_MAX, used )
+            case WIRE_OK
+                c->pos += used
+                if ( h.StatusCode >= 100 ) andalso ( h.StatusCode < 200 ) andalso ( h.StatusCode <> 101 ) then
+                    '' a server may send any number of them; a request is not held open by an endless run
+                    interim += 1
+                    if interim > AINTERIM_MAX then return HttpFail( of Response )( HTTP_BAD_RESPONSE, 0, "Send", url, "too many 1xx responses" )
+                    continue do
+                end if
+                exit do
+            case WIRE_TOO_LARGE
+                return HttpFail( of Response )( HTTP_HEADERS_TOO_LARGE, 0, "Send", url )
+            case WIRE_BAD
+                return HttpFail( of Response )( HTTP_BAD_RESPONSE, 0, "Send", url, h.Detail )
+            end select
+            dim as boolean none_ = ( c->pos >= c->buf.Count( ) ) andalso ( interim = 0 )
+            dim as net.NetResultI64 g = await ARecv_( c, ms )
+            if g.IsOk( ) = false then
+                if none_ andalso reused andalso ( g.Failure( ).Code( ) = net.NET_CONNECTION_RESET ) then retry = true : exit do
+                return ANetFail_( of Response )( g.Failure( ), "Send", url )
+            end if
+            if g.Value( ) = 0 then
+                if none_ andalso reused then retry = true : exit do
+                if none_ then return HttpFail( of Response )( HTTP_BAD_RESPONSE, 0, "Send", url, "the connection closed with no response" )
+                return HttpFail( of Response )( HTTP_BAD_RESPONSE, 0, "Send", url, "the head ended early" )
+            end if
+        loop
+        if retry then continue for
+
+        dim as WireBody b
+        if WireResponseBody( h, req.Method, b ) = false then return HttpFail( of Response )( HTTP_BAD_RESPONSE, 0, "Send", url, h.Detail )
+        dim as boolean reuse = b.Reuse
+        if WireHasToken( req.Header, "Connection", "close" ) orelse ( cl->KeepAlive = false ) then reuse = false
+        dim as Response res
+        res.StatusCode = h.StatusCode
+        res.Reason = h.Reason
+        res.Proto = h.Proto
+        res.Url = url
+        res.Header = h.Header
+        '' A REDIRECT THAT WILL BE FOLLOWED has its body read only to reuse the connection.
+        dim as boolean soft = ( cl->MaxRedirects > 0 ) andalso HttpIsRedirect( h.StatusCode ) andalso h.Header.Has( "Location" )
+        dim as HttpResultResponse fail_
+        if await ABody_( c, ms, b, iif( soft, AREDIRECT_BODY_MAX, cl->MaxBodyBytes ), soft, @res, @fail_, @reuse ) <> 0 then return fail_
+        if reuse then
+            AGiveBack_( cl, c )
+            c = 0
+        end if
+        return Ok( of Response, HttpError )( res )
+    next
+    return HttpFail( of Response )( HTTP_IO, 0, "Send", url, "the connection closed with no response" )
+end function
+
+'' -------------------------------------------------------------- AsyncClient
+
+constructor AsyncClient( )
+    this.TimeoutMs = 30000
+    this.MaxRedirects = 10
+    this.MaxBodyBytes = 64ll * 1024 * 1024
+    this.KeepAlive = true
+    this.MaxIdle = 8
+    this.UserAgent = "tiko-http/0.1"
+end constructor
+
+destructor AsyncClient( )
+    this.CloseIdle( )
+end destructor
+
+sub AsyncClient.CloseIdle( )
+    for i as int32 = 0 to this.hIdle.Count( ) - 1
+        AConnFree_( cptr( AConn_ ptr, this.hIdle.Data( )[ i ] ) )
+    next
+    this.hIdle.Clear( )
+end sub
+
+const function AsyncClient.IdleCount( ) as int32
+    return this.hIdle.Count( )
+end function
+
+async function AsyncClient.Send( byval req as Request ) as HttpResultResponse
+    if ( len( req.Method ) = 0 ) orelse ( WireValidName( req.Method ) = false ) then
+        return HttpFail( of Response )( HTTP_INVALID_ARGUMENT, 0, "Send", req.Url, "method" )
+    end if
+    dim as net.NetResultUrl pu = net.ParseUrl( req.Url )
+    if pu.IsOk( ) = false then return HttpFail( of Response )( HTTP_INVALID_URL, 0, "Send", req.Url )
+    dim as net.Url u = pu.Value( )
+    dim as ustring url = req.Url
+    dim as int32 hops = 0
+    dim as boolean noCreds = false
+    do
+        dim as HttpResultResponse r = await AExchange_( @this, req, u, url, noCreds )
+        if r.IsOk( ) = false then return r
+        dim as int32 code = r.Value( ).StatusCode
+        if ( HttpIsRedirect( code ) = false ) orelse ( this.MaxRedirects <= 0 ) then return r
+        dim as Optional( of ustring ) loc = r.Value( ).Header.Get( "Location" )
+        if loc.HasValue( ) = false then return r
+        if hops >= this.MaxRedirects then return HttpFail( of Response )( HTTP_TOO_MANY_REDIRECTS, 0, "Send", url )
+        if HttpRedirectNext( req, u, url, noCreds, code, loc.Value( ) ) = false then return r   '' the 3xx is the answer
+        hops += 1
+    loop
+end function
+
+async function AsyncClient.Fetch( byval url as ustring ) as HttpResultResponse
+    return await this.Send( Request( "GET", url ) )
+end function
+
+async function AsyncClient.Head( byval url as ustring ) as HttpResultResponse
+    return await this.Send( Request( "HEAD", url ) )
+end function
+
+async function AsyncClient.Post( byval url as ustring, byval contentType as ustring, byval body as ustring ) as HttpResultResponse
+    dim as Request req = Request( "POST", url )
+    req.SetBody( body, contentType )
+    return await this.Send( req )
+end function
+
+'' The module's shorthands: one request on a fresh AsyncClient with the defaults.
+public async function FetchAsync( byval url as ustring ) as HttpResultResponse
+    dim as AsyncClient c
+    return await c.Fetch( url )
+end function
+
+public async function PostAsync( byval url as ustring, byval contentType as ustring, byval body as ustring ) as HttpResultResponse
+    dim as AsyncClient c
+    return await c.Post( url, contentType, body )
+end function
+
+#endif

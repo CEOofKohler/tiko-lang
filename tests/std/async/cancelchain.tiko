@@ -1,0 +1,83 @@
+'' std/async: cancelling a task that awaits a chain of tasks (decision record 0022, section 5.6).
+'' Each level's defer must run exactly once -- a chain three deep, a method chain two deep, a
+'' child kept by its timer, a started child that keeps running -- and nothing may be resumed or
+'' cancelled after its awaiter is gone (found in P5: the outer frame was destroyed twice).
+
+#import "std/async"
+
+dim shared as int32 passed_, failed_
+dim shared as int32 ran_( 0 to 9 )
+dim shared as int32 finished_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+async function Leaf( byval k as int32 ) as int32
+    defer ran_( k ) += 1
+    await async.Delay( 500 )
+    finished_ += 1
+    return 1
+end function
+
+async function Middle( byval k as int32 ) as int32
+    defer ran_( k + 1 ) += 1
+    return await Leaf( k )
+end function
+
+async function Top( byval k as int32 ) as int32
+    defer ran_( k + 2 ) += 1
+    dim as int32 r = await Middle( k )
+    finished_ += 1
+    return r
+end function
+
+type Thing
+    as int32 k
+    declare async function Go( ) as int32
+end type
+
+async function Thing.Go( ) as int32
+    defer ran_( this.k + 1 ) += 1
+    return await Leaf( this.k )
+end function
+
+async function ViaMethod( byval t as Thing ptr ) as int32
+    defer ran_( t->k + 2 ) += 1
+    return await t->Go( )
+end function
+
+'' A child started before it is awaited is not the awaiter's to cancel: it runs to its end.
+async function Starter( ) as int32
+    dim as async.Task( of int32 ) c = async.Start( Leaf( 9 ) )
+    return await c
+end function
+
+async function Main( ) as int32
+    dim as async.Task( of int32 ) a = async.Start( Top( 0 ) )
+    dim as Thing th
+    th.k = 3
+    dim as async.Task( of int32 ) b = async.Start( ViaMethod( @th ) )
+    dim as async.Task( of int32 ) s = async.Start( Starter( ) )
+    await async.Delay( 50 )
+    a.Cancel( )
+    b.Cancel( )
+    s.Cancel( )
+    Check( a.IsCancelled( ) andalso b.IsCancelled( ) andalso s.IsCancelled( ), "all three cancelled" )
+    for i as int32 = 0 to 5
+        Check( ran_( i ) = 1, "level " & i & "'s defer ran once: " & ran_( i ) )
+    next
+    Check( ran_( 9 ) = 0, "the started child is still running" )
+    await async.Delay( 700 )                  '' the leaves' timers fire with their awaiters gone
+    Check( ran_( 9 ) = 1, "the started child ran to its end" )
+    Check( finished_ = 1, "only the started child finished: " & finished_ )
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "cancelchain: "; passed_; " passed,"; failed_; " failed"

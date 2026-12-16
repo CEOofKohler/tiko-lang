@@ -1,0 +1,375 @@
+'' std/http's AsyncClient (decision record 0022, P5) against a blocking loopback server on threads
+'' -- the one tests/codegen/src/std-http.tiko runs, plain and TLS: framing (length, chunked, to the
+'' close), HEAD, 1xx, 404, redirects and a loop, the credentials rule, auth, headers, reuse and the
+'' retry after a dropped connection, limits, broken servers, a timeout, a cancelled Send, two Sends
+'' at once, https trusted and untrusted. Loopback only.
+#import "std/async"
+#import "std/http"
+#import "std/tls"
+#import "std/net"
+#import "std/fs"
+#import "std/containers"
+using containers
+
+#include once "../../codegen/src/std-tls-pki.ti"
+
+dim shared as int32 passed_, failed_
+dim shared as long accepted = 0            '' plain connections the server accepted
+
+sub Check( byref what as string, byval ok as boolean )
+    if ok then
+        passed_ += 1
+    else
+        print "FAIL "; what
+        failed_ += 1
+    end if
+end sub
+
+sub Same( byref what as string, byref got as const ustring, byref want as const ustring )
+    if got = want then
+        passed_ += 1
+    else
+        print "FAIL "; what; ": got '"; got; "' want '"; want; "'"
+        failed_ += 1
+    end if
+end sub
+
+'' ---------------------------------------------------------------- the server
+'' A thread nobody waits for (tiko has no THREADDETACH): the handle is dropped.
+sub Detach( byval th as any ptr )
+end sub
+
+type Conn
+    as net.TcpStream tcp
+    as tls.TlsStream t
+    as boolean secure
+end type
+
+type Listen
+    as net.TcpListener ptr lis
+    as tls.TlsConfig ptr cfg                 '' nullptr: plain
+end type
+
+function S_( byval c as Conn ptr ) as fs.Stream ptr
+    if c->secure then return @c->t
+    return @c->tcp
+end function
+
+'' One line ending CRLF, without it; FALSE at the end or on an error.
+function ReadLine_( byval s as fs.Stream ptr, byref ln as string ) as boolean
+    ln = ""
+    dim as ubyte ch
+    do
+        dim r as fs.FsResultI64 = s->Read( @ch, 1 )
+        if ( r.IsOk( ) = false ) orelse ( r.Value( ) = 0 ) then return false
+        if ch = 10 then
+            if right( ln, 1 ) = chr( 13 ) then ln = left( ln, len( ln ) - 1 )
+            return true
+        end if
+        ln &= chr( ch )
+    loop
+end function
+
+sub Send_( byval s as fs.Stream ptr, byref text as const string )
+    discard s->WriteAll( cptr( const ubyte ptr, strptr( text ) ), len( text ) )
+end sub
+
+function Reply( byval status as string, byref body as const string, byref extra as const string = "" ) as string
+    return "HTTP/1.1 " & status & !"\r\nContent-Length: " & len( body ) & !"\r\n" & extra & !"\r\n" & body
+end function
+
+sub ServeConn( byval p as any ptr )
+    dim as Conn ptr c = p
+    dim as fs.Stream ptr s = S_( c )
+    do
+        dim as string ln, method_, path, hdrs, body
+        if ReadLine_( s, ln ) = false then exit do
+        dim as long sp1 = instr( ln, " " ), sp2 = instrrev( ln, " " )
+        method_ = left( ln, sp1 - 1 )
+        path = mid( ln, sp1 + 1, sp2 - sp1 - 1 )
+        dim as long clen = 0
+        dim as boolean closeAfter = false
+        do
+            if ReadLine_( s, ln ) = false then exit do
+            if len( ln ) = 0 then exit do
+            hdrs &= ln & !"\n"
+            if lcase( left( ln, 15 ) ) = "content-length:" then clen = valint( mid( ln, 16 ) )
+            if lcase( ln ) = "connection: close" then closeAfter = true
+        loop
+        if clen > 0 then
+            body = space( clen )
+            discard s->ReadExact( cptr( ubyte ptr, strptr( body ) ), clen )
+        end if
+        dim as string q
+        dim as long qa = instr( path, "?" )
+        if qa > 0 then
+            q = mid( path, qa + 1 )
+            path = left( path, qa - 1 )
+        end if
+        select case path
+        case "/len"
+            Send_( s, Reply( "200 OK", "hello", !"Content-Type: text/plain\r\nX-Multi: a\r\nx-multi: b\r\n" ) )
+        case "/utf8"
+            Send_( s, Reply( "200 OK", "h" & chr( &hC3, &hA9 ) & "llo", !"X-Name: caf" & chr( &hC3, &hA9 ) & !"\r\n" ) )
+        case "/chunk"
+            Send_( s, !"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3;ext=1\r\nhel\r\n8\r\nlo world\r\n0\r\nX-Trailer: t\r\n\r\n" )
+        case "/close"
+            Send_( s, !"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nuntil the end" )
+            exit do
+        case "/head"
+            Send_( s, !"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" )
+        case "/cont"
+            Send_( s, !"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\n" & Reply( "200 OK", "after" ) )
+        case "/redir"
+            Send_( s, Reply( "302 Found", "moved", !"Location: /len\r\n" ) )
+        case "/r303"
+            Send_( s, Reply( "303 See Other", "", !"Location: echo?from=303\r\n" ) )
+        case "/r307"
+            Send_( s, Reply( "307 Temporary Redirect", "", !"Location: /echo\r\n" ) )
+        case "/loop"
+            Send_( s, Reply( "302 Found", "", !"Location: /loop\r\n" ) )
+        case "/down"                                  '' ?<port>: https -> http, same host
+            Send_( s, Reply( "302 Found", "", "Location: http://localhost:" & q & !"/echo\r\n" ) )
+        case "/echo"
+            Send_( s, Reply( "200 OK", method_ & !"\n" & q & !"\n" & body & !"\n" & hdrs ) )
+        case "/404"
+            Send_( s, Reply( "404 Not Found", "nope" ) )
+        case "/big"
+            Send_( s, Reply( "200 OK", string( 300000, "x" ) ) )
+        case "/short"
+            Send_( s, !"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello" )
+            exit do
+        case "/badchunk"
+            Send_( s, !"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n" )
+            exit do
+        case "/bad"
+            Send_( s, !"HTTP/1.1 OK\r\n\r\n" )
+            exit do
+        case "/slow"
+            sleep 1500, 1
+            exit do
+        case "/drop"
+            Send_( s, Reply( "200 OK", "dropping" ) )
+            exit do                            '' says keep-alive, then closes
+        case else
+            Send_( s, Reply( "500 Internal Server Error", path ) )
+        end select
+        if closeAfter then exit do
+    loop
+    if c->secure then discard c->t.Close( )
+    discard c->tcp.Close( )
+    delete c
+end sub
+
+sub Acceptor( byval p as any ptr )
+    dim as Listen ptr l = p
+    do
+        dim as Conn ptr c = new Conn
+        if l->lis->Accept( c->tcp, 30000 ).IsOk( ) = false then
+            delete c
+            exit do
+        end if
+        discard c->tcp.SetReadTimeout( 10000 )
+        if l->cfg <> nullptr then
+            if c->t.Accept( c->tcp, *l->cfg ).IsOk( ) = false then
+                discard c->tcp.Close( )
+                delete c
+                continue do
+            end if
+            c->secure = true
+        else
+            accepted += 1
+        end if
+        Detach( threadcreate( @ServeConn, c, 1024 * 1024 ) )
+    loop
+end sub
+
+'' ---------------------------------------------------------------- the client
+
+function Code( byref r as http.HttpResultResponse ) as http.HttpErrorCode
+    if r.IsOk( ) then return http.HTTP_OK
+    return r.Failure( ).Code( )
+end function
+
+function Body( byref r as http.HttpResultResponse ) as ustring
+    if r.IsOk( ) = false then return "<" & r.Failure( ).Message( ) & ">"
+    return r.Value( ).Text( )
+end function
+
+dim shared as int32 port_, sport_
+
+async function Main( ) as int32
+    dim as ustring base_ = "http://127.0.0.1:" & port_
+    dim as http.AsyncClient cl
+    Check( "defaults", cl.TimeoutMs = 30000 andalso cl.MaxRedirects = 10 andalso cl.KeepAlive )
+
+    dim as http.HttpResultResponse r = await cl.Fetch( base_ & "/len" )
+    Check( "len ok", r.IsOk( ) )
+    if r.IsOk( ) then
+        Check( "len status", r.Value( ).StatusCode = 200 )
+        Same( "len reason", r.Value( ).Reason, "OK" )
+        Same( "len body", r.Value( ).Text( ), "hello" )
+        Same( "len header", r.Value( ).Header.Get( "CONTENT-type" ).ValueOr( "" ), "text/plain" )
+        Check( "len multi", r.Value( ).Header.GetAll( "x-multi" ).Count( ) = 2 )
+        Same( "len url", r.Value( ).Url, base_ & "/len" )
+    end if
+    Check( "one connection", cl.IdleCount( ) = 1 )
+
+    dim as long before = accepted
+    for i as long = 1 to 3
+        r = await cl.Fetch( base_ & "/len" )
+        Same( "reuse body", Body( r ), "hello" )
+    next
+    Check( "reused", accepted = before )
+
+    r = await cl.Fetch( base_ & "/utf8" )
+    Same( "utf8 body", Body( r ), "h" & wchr( &hE9 ) & "llo" )
+    r = await cl.Fetch( base_ & "/chunk" )
+    Same( "chunk body", Body( r ), "hello world" )
+    r = await cl.Fetch( base_ & "/len" )
+    Same( "chunk reused afterwards", Body( r ), "hello" )
+
+    before = accepted
+    r = await cl.Fetch( base_ & "/close" )
+    Same( "close body", Body( r ), "until the end" )
+    r = await cl.Fetch( base_ & "/len" )
+    Same( "after close", Body( r ), "hello" )
+    Check( "close not reused", accepted = before + 1 )
+
+    r = await cl.Head( base_ & "/head" )
+    Check( "head", r.IsOk( ) andalso r.Value( ).StatusCode = 200 andalso r.Value( ).Body.Count( ) = 0 )
+    r = await cl.Fetch( base_ & "/len" )
+    Same( "after head", Body( r ), "hello" )
+    r = await cl.Fetch( base_ & "/cont" )
+    Same( "1xx", Body( r ), "after" )
+    r = await cl.Fetch( base_ & "/404" )
+    Check( "404", r.IsOk( ) andalso r.Value( ).StatusCode = 404 )
+
+    r = await cl.Fetch( base_ & "/redir" )
+    Same( "302 body", Body( r ), "hello" )
+    if r.IsOk( ) then Same( "302 url", r.Value( ).Url, base_ & "/len" )
+    r = await cl.Post( base_ & "/r303", "text/plain", "data" )
+    Same( "303 to GET", left( Body( r ), 13 ), !"GET\nfrom=303\n" )
+    r = await cl.Post( base_ & "/r307", "text/plain", "data" )
+    Same( "307 keeps POST", left( Body( r ), 11 ), !"POST\n\ndata\n" )
+    r = await cl.Fetch( base_ & "/loop" )
+    Check( "loop", Code( r ) = http.HTTP_TOO_MANY_REDIRECTS )
+    dim as http.AsyncClient nofollow
+    nofollow.MaxRedirects = 0
+    r = await nofollow.Fetch( base_ & "/redir" )
+    Check( "no follow", r.IsOk( ) andalso r.Value( ).StatusCode = 302 )
+
+    dim req as http.Request = http.Request( "PUT", "http://user:pw@127.0.0.1:" & port_ & "/echo?a=1&b=2" )
+    req.Header.Add( "X-Test", "yes" )
+    req.SetBody( "payload", "application/x-test" )
+    cl.DefaultHeader.Add( "X-Default", "d" )
+    r = await cl.Send( req )
+    dim as ustring t = Body( r )
+    Same( "echo head", left( t, 20 ), !"PUT\na=1&b=2\npayload\n" )
+    Check( "echo auth", instr( t, "Authorization: Basic dXNlcjpwdw==" ) > 0 )
+    Check( "echo default", instr( t, "X-Default: d" ) > 0 )
+    Check( "echo agent and length", instr( t, "User-Agent: tiko-http/0.1" ) > 0 andalso instr( t, "Content-Length: 7" ) > 0 )
+    cl.DefaultHeader.Clear( )
+
+    r = await cl.Fetch( base_ & "/drop" )
+    Same( "drop", Body( r ), "dropping" )
+    await async.Delay( 100 )
+    r = await cl.Fetch( base_ & "/len" )
+    Same( "retry after drop", Body( r ), "hello" )
+
+    '' TWO AT ONCE on one client: each takes its own connection.
+    dim as async.Task( of http.HttpResultResponse ) ta = async.Start( cl.Fetch( base_ & "/len" ) )
+    dim as async.Task( of http.HttpResultResponse ) tb = async.Start( cl.Fetch( base_ & "/chunk" ) )
+    dim as http.HttpResultResponse ra = await ta
+    dim as http.HttpResultResponse rb = await tb
+    Check( "two at once", Body( ra ) = "hello" andalso Body( rb ) = "hello world" )
+
+    dim as http.AsyncClient small
+    small.MaxBodyBytes = 1000
+    r = await small.Fetch( base_ & "/big" )
+    Check( "MaxBodyBytes", Code( r ) = http.HTTP_BODY_TOO_LARGE )
+    r = await cl.Fetch( base_ & "/big" )
+    Check( "big", r.IsOk( ) andalso r.Value( ).Body.Count( ) = 300000 )
+    r = await cl.Fetch( base_ & "/short" )
+    Check( "short body", Code( r ) = http.HTTP_BAD_RESPONSE )
+    r = await cl.Fetch( base_ & "/badchunk" )
+    Check( "bad chunk", Code( r ) = http.HTTP_BAD_RESPONSE )
+    r = await cl.Fetch( base_ & "/bad" )
+    Check( "bad status", Code( r ) = http.HTTP_BAD_RESPONSE )
+    dim as http.AsyncClient quick
+    quick.TimeoutMs = 300
+    dim as double t0 = timer( )
+    r = await quick.Fetch( base_ & "/slow" )
+    Check( "timeout", ( Code( r ) = http.HTTP_TIMED_OUT ) andalso ( timer( ) - t0 < 1.2 ) )
+
+    '' A CANCELLED SEND: its connection goes, and the client goes on.
+    dim as async.Task( of http.HttpResultResponse ) ts = async.Start( cl.Fetch( base_ & "/slow" ) )
+    await async.Delay( 100 )
+    ts.Cancel( )
+    Check( "cancelled", ts.IsCancelled( ) )
+    r = await cl.Fetch( base_ & "/len" )
+    Same( "after a cancel", Body( r ), "hello" )
+
+    r = await cl.Fetch( "ftp://127.0.0.1/x" )
+    Check( "scheme", Code( r ) = http.HTTP_UNSUPPORTED_SCHEME )
+    r = await cl.Fetch( "http:///x" )
+    Check( "no host", Code( r ) = http.HTTP_INVALID_URL )
+    dim inj as http.Request = http.Request( "GET", base_ & "/len" )
+    inj.Header.Add( "X-Bad", !"a\r\nInjected: 1" )
+    r = await cl.Send( inj )
+    Check( "header injection", Code( r ) = http.HTTP_INVALID_ARGUMENT )
+    r = await cl.Send( http.Request( "GE T", base_ & "/len" ) )
+    Check( "bad method", Code( r ) = http.HTTP_INVALID_ARGUMENT )
+    dim gone as net.TcpListener
+    discard gone.Bind( net.SocketAddress( net.Loopback( ), 0 ) )
+    dim as long deadPort = gone.LocalAddress( ).Value( ).Port
+    discard gone.Close( )
+    r = await cl.Fetch( "http://127.0.0.1:" & deadPort & "/" )
+    Check( "refused", Code( r ) = http.HTTP_CONNECT_FAILED )
+
+    r = await http.FetchAsync( base_ & "/len" )
+    Same( "http.FetchAsync", Body( r ), "hello" )
+    r = await http.PostAsync( base_ & "/echo", "text/plain", "x" )
+    Same( "http.PostAsync", left( Body( r ), 7 ), !"POST\n\nx" )
+
+    dim as http.AsyncClient hc
+    Check( "root", hc.TlsOptions.AddRootPem( CA_PEM ).IsOk( ) )
+    r = await hc.Fetch( "https://localhost:" & sport_ & "/chunk" )
+    Same( "https body", Body( r ), "hello world" )
+    r = await hc.Fetch( "https://localhost:" & sport_ & "/big" )
+    Check( "https big", r.IsOk( ) andalso r.Value( ).Body.Count( ) = 300000 )
+    Check( "https idle", hc.IdleCount( ) = 1 )
+    dim as http.AsyncClient untrusted
+    r = await untrusted.Fetch( "https://localhost:" & sport_ & "/len" )
+    Check( "https untrusted", Code( r ) = http.HTTP_TLS_FAILED )
+    if r.IsOk( ) = false then Check( "https TlsCode", r.Failure( ).TlsCode( ) = tls.TLS_CERT_UNTRUSTED )
+    dim reqd as http.Request = http.Request( "GET", "https://localhost:" & sport_ & "/down?" & port_ )
+    reqd.SetBasicAuth( "a", "b" )
+    r = await hc.Send( reqd )
+    Check( "downgrade followed, auth dropped", r.IsOk( ) andalso instr( Body( r ), "Authorization" ) = 0 )
+
+    cl.CloseIdle( )
+    Check( "CloseIdle", cl.IdleCount( ) = 0 )
+    hc.CloseIdle( )
+    return 0
+end function
+
+dim lis as net.TcpListener
+Check( "Bind", lis.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) )
+port_ = lis.LocalAddress( ).Value( ).Port
+dim plain as Listen
+plain.lis = @lis
+Detach( threadcreate( @Acceptor, @plain, 1024 * 1024 ) )
+dim scfg as tls.TlsConfig
+Check( "identity", scfg.SetIdentityPem( LEAF_PEM, LEAF_KEY ).IsOk( ) )
+dim slis as net.TcpListener
+Check( "Bind tls", slis.Bind( net.SocketAddress( net.AnyAddress( true ), 0 ) ).IsOk( ) )
+sport_ = slis.LocalAddress( ).Value( ).Port
+dim secure as Listen
+secure.lis = @slis
+secure.cfg = @scfg
+Detach( threadcreate( @Acceptor, @secure, 1024 * 1024 ) )
+
+discard async.Run( Main( ) )
+sleep 200, 1
+print "httpc: "; passed_; " passed,"; failed_; " failed"

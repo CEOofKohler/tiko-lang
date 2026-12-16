@@ -11,7 +11,6 @@ using outcome
 '' head, the body's framing (RFC 9112 section 6.3) and the redirect loop.
 
 const HTTP_HEAD_MAX = 65536             '' the status line and headers together
-const HTTP_LINE_MAX = 8192              '' one chunk-size or trailer line
 const HTTP_BUF = 16384
 const HTTP_INTERIM_MAX = 16             '' 1xx responses skipped before one request fails
 
@@ -57,36 +56,6 @@ private function hFill( byval c as HttpConn ptr, byref err_ as fs.FsError ) as l
     end if
     c->blen += r.Value( )
     return r.Value( )
-end function
-
-'' One line ending LF (CR LF or a bare LF), without the ending: 1, 0 at the end of
-'' the stream before any byte, -1 with err (a line over `max_` is FS_TOO_LARGE).
-private function hReadLine( byval c as HttpConn ptr, byref ln as string, byval max_ as long, byref err_ as fs.FsError ) as long
-    ln = ""
-    dim as boolean any_ = FALSE
-    do
-        while( c->bpos < c->blen )
-            dim as ubyte ch = c->buf[c->bpos]
-            c->bpos += 1
-            any_ = TRUE
-            if( ch = 10 ) then
-                if( ( len( ln ) > 0 ) andalso ( ln[len( ln ) - 1] = 13 ) ) then ln = left( ln, len( ln ) - 1 )
-                return 1
-            end if
-            if( len( ln ) >= max_ ) then
-                err_ = fs.FsError( fs.FS_TOO_LARGE, 0, "Read", "" )
-                return -1
-            end if
-            ln &= chr( ch )
-        wend
-        dim as longint got = hFill( c, err_ )
-        if( got < 0 ) then return -1
-        if( got = 0 ) then
-            if( any_ = FALSE ) then return 0
-            err_ = fs.FsError( fs.FS_UNEXPECTED_EOF, 0, "Read", "" )
-            return -1
-        end if
-    loop
 end function
 
 private function hIoFail( of T )( byref e as fs.FsError, byref op as const ustring, byref url as const ustring ) as Result( of T, HttpError )
@@ -156,71 +125,39 @@ end sub
 
 '' -------------------------------------------------------------- the request
 
-private function hValidName( byref nm as const ustring ) as boolean
-    if( len( nm ) = 0 ) then return FALSE
-    for i as long = 1 to len( nm )
-        dim as long ch = asc( nm, i )
-        '' RFC 9110 tchar
-        select case ch
-        case asc( "a" ) to asc( "z" ), asc( "A" ) to asc( "Z" ), asc( "0" ) to asc( "9" )
-        case asc( "!" ), asc( "#" ), asc( "$" ), asc( "%" ), asc( "&" ), asc( "'" ), asc( "*" ), asc( "+" ), _
-             asc( "-" ), asc( "." ), asc( "^" ), asc( "_" ), asc( "`" ), asc( "|" ), asc( "~" )
-        case else
-            return FALSE
-        end select
-    next
-    return TRUE
-end function
-
-private function hValidValue( byref v as const ustring ) as boolean
-    for i as long = 1 to len( v )
-        dim as long ch = asc( v, i )
-        if( ( ch = 13 ) orelse ( ch = 10 ) orelse ( ch = 0 ) ) then return FALSE
-    next
-    return TRUE
-end function
-
 '' TRUE for the headers that carry credentials, which never follow a redirect off the origin.
 private function hIsCredential( byref nm as const ustring ) as boolean
     dim as string n = lcase( nm )
     return ( n = "authorization" ) orelse ( n = "proxy-authorization" ) orelse ( n = "cookie" )
 end function
 
-'' FALSE when s holds a byte no request line or Host header may carry: a control
-'' character, DEL, or (target) a space.
-private function hValidWire( byref s as const ustring, byval spaceOk as boolean ) as boolean
-    for i as long = 1 to len( s )
-        dim as long ch = asc( s, i )
-        if( ( ch < 32 ) orelse ( ch = 127 ) orelse ( ( ch = 32 ) andalso ( spaceOk = FALSE ) ) ) then return FALSE
-    next
-    return TRUE
-end function
-
 '' The request head in bytes: request line, headers, blank line.  noCreds: a redirect has
-'' left the original origin, so the client's DefaultHeader credentials are not added.
-private function hHead( byref cl as Client, byref req as const Request, byref u as net.Url, byval secure as boolean, _
-                        byval noCreds as boolean, byref head as string ) as boolean
+'' left the original origin, so the client's DefaultHeader credentials are not added.  The
+'' Client and the AsyncClient both send this.
+function HttpRequestHead( byref dh as const Headers, byref ua as const ustring, byval keepAlive as boolean, _
+                          byref req as const Request, byref u as net.Url, byval secure as boolean, _
+                          byval noCreds as boolean, byref head as string ) as boolean
     dim as ustring target = u.EscapedPath( )
     if( len( target ) = 0 ) then target = "/"
     if( len( u.RawQuery ) > 0 ) then target &= "?" & u.RawQuery
     dim as ustring host = u.Host
     if( instr( host, ":" ) > 0 ) then host = "[" & host & "]"
     if( ( u.Port >= 0 ) andalso ( u.Port <> iif( secure, 443, 80 ) ) ) then host &= ":" & u.Port
-    if( ( hValidWire( target, FALSE ) = FALSE ) orelse ( hValidWire( host, TRUE ) = FALSE ) ) then return FALSE
+    if( ( WireValidWire( target, FALSE ) = FALSE ) orelse ( WireValidWire( host, TRUE ) = FALSE ) ) then return FALSE
     dim as Headers h = req.Header
-    for i as long = 0 to cl.DefaultHeader.Count( ) - 1
-        dim as ustring dn = cl.DefaultHeader.NameAt( i )
+    for i as long = 0 to dh.Count( ) - 1
+        dim as ustring dn = dh.NameAt( i )
         if( noCreds andalso hIsCredential( dn ) ) then continue for
-        if( h.Has( dn ) = FALSE ) then h.Add( dn, cl.DefaultHeader.ValueAt( i ) )
+        if( h.Has( dn ) = FALSE ) then h.Add( dn, dh.ValueAt( i ) )
     next
     if( ( len( u.User ) > 0 ) andalso ( h.Has( "Authorization" ) = FALSE ) ) then
         h.Add( "Authorization", "Basic " & codec.Base64Encode( u.User & ":" & u.Password ) )
     end if
-    if( ( h.Has( "User-Agent" ) = FALSE ) andalso ( len( cl.UserAgent ) > 0 ) ) then h.Add( "User-Agent", cl.UserAgent )
+    if( ( h.Has( "User-Agent" ) = FALSE ) andalso ( len( ua ) > 0 ) ) then h.Add( "User-Agent", ua )
     '' Every header is checked AFTER the merge: DefaultHeader and UserAgent are as able to
     '' carry a CR/LF into the head as the request's own.
     for i as long = 0 to h.Count( ) - 1
-        if( ( hValidName( h.NameAt( i ) ) = FALSE ) orelse ( hValidValue( h.ValueAt( i ) ) = FALSE ) ) then return FALSE
+        if( ( WireValidName( h.NameAt( i ) ) = FALSE ) orelse ( WireValidValue( h.ValueAt( i ) ) = FALSE ) ) then return FALSE
     next
     if( h.Has( "Accept" ) = FALSE ) then h.Add( "Accept", "*/*" )
     h.Remove( "Host" )
@@ -230,190 +167,71 @@ private function hHead( byref cl as Client, byref req as const Request, byref u 
     if( ( req.Body.Count( ) > 0 ) orelse ( m = "POST" ) orelse ( m = "PUT" ) orelse ( m = "PATCH" ) ) then
         h.Add( "Content-Length", str( req.Body.Count( ) ) )
     end if
-    if( cl.KeepAlive = FALSE ) then h.SetValue( "Connection", "close" )
-    dim as ustring t = req.Method & " " & target & !" HTTP/1.1\r\nHost: " & host & !"\r\n"
-    for i as long = 0 to h.Count( ) - 1
-        t &= h.NameAt( i ) & ": " & h.ValueAt( i ) & !"\r\n"
-    next
-    t &= !"\r\n"
-    head = t
+    if( keepAlive = FALSE ) then h.SetValue( "Connection", "close" )
+    head = WireRequestHead( req.Method, target, host, h )
     return TRUE
 end function
 
 '' -------------------------------------------------------------- the response head
 
-private function hTrim( byref s as const string ) as string
-    dim as long a = 1, b = len( s )
-    while( ( a <= b ) andalso ( ( s[a - 1] = 32 ) orelse ( s[a - 1] = 9 ) ) )
-        a += 1
-    wend
-    while( ( b >= a ) andalso ( ( s[b - 1] = 32 ) orelse ( s[b - 1] = 9 ) ) )
-        b -= 1
-    wend
-    return mid( s, a, b - a + 1 )
-end function
-
-'' TRUE when the comma-separated header list holds `token` (ASCII case ignored).
-private function hHasToken( byref h as const Headers, byref nm as const ustring, byref token as const ustring ) as boolean
-    dim as Array( of ustring ) vs = h.GetAll( nm )
-    for i as long = 0 to vs.Count( ) - 1
-        dim as string v = lcase( vs.Data( )[ i ] )
-        dim as long p = 1
-        do
-            dim as long q = instr( p, v, "," )
-            dim as string part = hTrim( iif( q = 0, mid( v, p ), mid( v, p, q - p ) ) )
-            if( part = lcase( token ) ) then return TRUE
-            if( q = 0 ) then exit do
-            p = q + 1
-        loop
-    next
-    return FALSE
-end function
-
-'' The last transfer coding, lower case; "" when none.
-private function hLastCoding( byref h as const Headers ) as string
-    dim as Array( of ustring ) vs = h.GetAll( "Transfer-Encoding" )
-    if( vs.Count( ) = 0 ) then return ""
-    dim as string v = lcase( vs.Data( )[ vs.Count( ) - 1 ] )
-    dim as long q = instrrev( v, "," )
-    return hTrim( iif( q = 0, v, mid( v, q + 1 ) ) )
-end function
-
-'' Reads one response head into rs: 1, 0 when the connection ended before any byte,
-'' -1 with the HttpError in `fail_`.
+'' Reads one response head into rs: 1, 0 when the connection ended (or was reset) before any
+'' byte, -1 with the HttpError in `fail_`.
 private function hReadHead( byval c as HttpConn ptr, byref rs as ResponseStream, byref op as const ustring, _
                             byref url as const ustring, byref fail_ as HttpResultBool ) as long
-    dim as fs.FsError ferr
-    dim as string ln
-    dim as long total = 0
-    dim as long r = hReadLine( c, ln, HTTP_HEAD_MAX, ferr )
-    if( r = 0 ) then return 0
-    if( r < 0 ) then
-        if( ferr.Code( ) = fs.FS_TOO_LARGE ) then
-            fail_ = HttpFail( of boolean )( HTTP_HEADERS_TOO_LARGE, 0, op, url )
-        elseif( ferr.Code( ) = fs.FS_CONNECTION_RESET ) then
-            return 0                                     '' a reused connection the server had dropped
-        else
-            fail_ = hIoFail( of boolean )( ferr, op, url )
-        end if
-        return -1
-    end if
-    '' HTTP/1.x SP 3DIGIT [SP reason]
-    if( ( len( ln ) < 12 ) orelse ( left( ln, 7 ) <> "HTTP/1." ) orelse ( ln[8] <> 32 ) ) then
-        fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, "status line" )
-        return -1
-    end if
-    dim as string code = mid( ln, 10, 3 )
-    for i as long = 0 to 2
-        if( ( code[i] < 48 ) orelse ( code[i] > 57 ) ) then
-            fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, "status code" )
-            return -1
-        end if
-    next
-    if( ( len( ln ) > 12 ) andalso ( ln[12] <> 32 ) ) then
-        fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, "status line" )
-        return -1
-    end if
-    rs.Proto = left( ln, 8 )
-    rs.StatusCode = valint( code )
-    rs.Reason = mid( ln, 14 )
-    rs.Header.Clear( )
-    total = len( ln )
+    dim as WireHead h
     do
-        r = hReadLine( c, ln, HTTP_HEAD_MAX, ferr )
-        if( r <= 0 ) then
-            if( r = 0 ) then ferr = fs.FsError( fs.FS_UNEXPECTED_EOF, 0, "Read", "" )
-            if( ferr.Code( ) = fs.FS_TOO_LARGE ) then
-                fail_ = HttpFail( of boolean )( HTTP_HEADERS_TOO_LARGE, 0, op, url )
-            elseif( ferr.Code( ) = fs.FS_UNEXPECTED_EOF ) then
-                fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, "the head ended early" )
-            else
-                fail_ = hIoFail( of boolean )( ferr, op, url )
-            end if
-            return -1
-        end if
-        total += len( ln ) + 2
-        if( total > HTTP_HEAD_MAX ) then
+        dim as longint used
+        select case WireParseHead( h, c->buf + c->bpos, c->blen - c->bpos, FALSE, HTTP_HEAD_MAX, used )
+        case WIRE_OK
+            c->bpos += used
+            exit do
+        case WIRE_TOO_LARGE
             fail_ = HttpFail( of boolean )( HTTP_HEADERS_TOO_LARGE, 0, op, url )
             return -1
-        end if
-        if( len( ln ) = 0 ) then exit do
-        if( ( ln[0] = 32 ) orelse ( ln[0] = 9 ) ) then
-            '' obsolete line folding (RFC 9112 section 5.2): one space in its place
-            if( rs.Header.Count( ) = 0 ) then
-                fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, "header" )
-                return -1
-            end if
-            dim as long last = rs.Header.Count( ) - 1
-            dim as string folded = hTrim( ln )
-            dim as ustring uf = folded
-            rs.Header.hVals.Data( )[ last ] &= " " & uf
-            continue do
-        end if
-        dim as long colon = instr( ln, ":" )
-        if( colon <= 1 ) then
-            fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, "header" )
+        case WIRE_BAD
+            fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, h.Detail )
+            return -1
+        end select
+        dim as boolean none_ = ( c->bpos >= c->blen )
+        dim as fs.FsError ferr
+        dim as longint got = hFill( c, ferr )
+        if( got < 0 ) then
+            if( none_ andalso ( ferr.Code( ) = fs.FS_CONNECTION_RESET ) ) then return 0   '' a reused connection the server had dropped
+            fail_ = hIoFail( of boolean )( ferr, op, url )
             return -1
         end if
-        dim as string nm = left( ln, colon - 1 )
-        if( hValidName( nm ) = FALSE ) then
-            fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, "header name" )
+        if( got = 0 ) then
+            if( none_ ) then return 0
+            fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, "the head ended early" )
             return -1
         end if
-        dim as string v = hTrim( mid( ln, colon + 1 ) )
-        dim as ustring uv = v                            '' UTF-8; anything else becomes U+FFFD
-        rs.Header.Add( nm, uv )
     loop
+    rs.Proto = h.Proto
+    rs.StatusCode = h.StatusCode
+    rs.Reason = h.Reason
+    rs.Header = h.Header
     return 1
 end function
 
 '' Sets the body's framing from the head (RFC 9112 section 6.3).
 private function hFraming( byref rs as ResponseStream, byref method_ as const ustring, byref op as const ustring, _
                            byref url as const ustring, byref fail_ as HttpResultBool ) as boolean
-    rs.hLength = -1
-    rs.hLeft = 0
-    rs.hDone = FALSE
-    rs.hReuse = ( rs.Proto = "HTTP/1.1" ) andalso ( hHasToken( rs.Header, "Connection", "close" ) = FALSE )
-    if( ( ucase( method_ ) = "HEAD" ) orelse ( rs.StatusCode < 200 ) orelse ( rs.StatusCode = 204 ) _
-        orelse ( rs.StatusCode = 304 ) ) then
-        rs.hMode = 0
-        rs.hDone = TRUE
-        rs.hLength = 0
-        if( rs.StatusCode = 101 ) then rs.hReuse = FALSE
-        return TRUE
+    dim as WireHead h
+    h.Proto = rs.Proto
+    h.StatusCode = rs.StatusCode
+    h.Header = rs.Header
+    dim as WireBody b
+    if( WireResponseBody( h, method_, b ) = FALSE ) then
+        fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, h.Detail )
+        return FALSE
     end if
-    if( rs.Header.Has( "Transfer-Encoding" ) ) then
-        if( hLastCoding( rs.Header ) <> "chunked" ) then
-            rs.hMode = 3                                 '' an unknown coding: read to the close
-            rs.hReuse = FALSE
-        else
-            rs.hMode = 2
-        end if
-        return TRUE
-    end if
-    dim as Array( of ustring ) cls = rs.Header.GetAll( "Content-Length" )
-    if( cls.Count( ) > 0 ) then
-        dim as longint n = -1
-        for i as long = 0 to cls.Count( ) - 1
-            dim as string v = hTrim( cls.Data( )[ i ] )
-            dim as boolean digits = ( len( v ) > 0 ) andalso ( len( v ) <= 18 )
-            for j as long = 0 to len( v ) - 1
-                if( ( v[j] < 48 ) orelse ( v[j] > 57 ) ) then digits = FALSE
-            next
-            if( digits = FALSE ) orelse ( ( n >= 0 ) andalso ( vallng( v ) <> n ) ) then
-                fail_ = HttpFail( of boolean )( HTTP_BAD_RESPONSE, 0, op, url, "Content-Length" )
-                return FALSE
-            end if
-            n = vallng( v )
-        next
-        rs.hMode = 1
-        rs.hLength = n
-        rs.hLeft = n
-        if( n = 0 ) then rs.hDone = TRUE
-        return TRUE
-    end if
-    rs.hMode = 3
-    rs.hReuse = FALSE
+    rs.hMode = b.Mode
+    rs.hLength = b.Length
+    rs.hLeft = iif( b.Mode = WIRE_BODY_LENGTH, b.Length, 0ll )
+    rs.hDone = ( b.Mode = WIRE_BODY_NONE )
+    rs.hReuse = b.Reuse
+    dim as WireChunks fresh
+    rs.hChunks = fresh
     return TRUE
 end function
 
@@ -473,47 +291,6 @@ private function hRaw( byval c as HttpConn ptr, byval buf as ubyte ptr, byval n 
     return k
 end function
 
-'' The next chunk's size line; at the last chunk, the trailers too.
-private function hNextChunk( byref rs as ResponseStream, byref err_ as fs.FsError ) as boolean
-    dim as string ln
-    dim as long r = hReadLine( cptr( HttpConn ptr, rs.hConn ), ln, HTTP_LINE_MAX, err_ )
-    if( r <= 0 ) then
-        if( r = 0 ) then err_ = fs.FsError( fs.FS_UNEXPECTED_EOF, 0, "Read", "" )
-        return FALSE
-    end if
-    dim as long semi = instr( ln, ";" )
-    dim as string h = hTrim( iif( semi > 0, left( ln, semi - 1 ), ln ) )
-    if( ( len( h ) = 0 ) orelse ( len( h ) > 15 ) ) then
-        err_ = fs.FsError( fs.FS_INVALID_DATA, 0, "Read", "" )
-        return FALSE
-    end if
-    dim as longint n = 0
-    for i as long = 0 to len( h ) - 1
-        dim as long d
-        select case h[i]
-        case 48 to 57  : d = h[i] - 48
-        case 65 to 70  : d = h[i] - 55
-        case 97 to 102 : d = h[i] - 87
-        case else
-            err_ = fs.FsError( fs.FS_INVALID_DATA, 0, "Read", "" )
-            return FALSE
-        end select
-        n = n * 16 + d
-    next
-    rs.hLeft = n
-    if( n = 0 ) then
-        do                                               '' trailers, discarded
-            r = hReadLine( cptr( HttpConn ptr, rs.hConn ), ln, HTTP_LINE_MAX, err_ )
-            if( r <= 0 ) then
-                if( r = 0 ) then err_ = fs.FsError( fs.FS_UNEXPECTED_EOF, 0, "Read", "" )
-                return FALSE
-            end if
-        loop until( len( ln ) = 0 )
-        rs.hDone = TRUE
-    end if
-    return TRUE
-end function
-
 function ResponseStream.Read( byval buf as ubyte ptr, byval n as longint ) as fs.FsResultI64
     if( this.hConn = nullptr ) then return fs.FsFail( of longint )( fs.FS_CLOSED, "Read", "" )
     if( ( n < 0 ) orelse ( ( buf = nullptr ) andalso ( n > 0 ) ) ) then
@@ -530,23 +307,28 @@ function ResponseStream.Read( byval buf as ubyte ptr, byval n as longint ) as fs
         if( this.hLeft = 0 ) then this.hDone = TRUE
         return Ok( of longint, fs.FsError )( got )
     case 2
-        if( this.hLeft = 0 ) then
-            if( hNextChunk( this, ferr ) = FALSE ) then return Fail( of longint, fs.FsError )( ferr )
-            if( this.hDone ) then return Ok( of longint, fs.FsError )( 0 )
-        end if
-        dim as longint got = hRaw( cptr( HttpConn ptr, this.hConn ), buf, iif( n > this.hLeft, this.hLeft, n ), ferr )
-        if( got < 0 ) then return Fail( of longint, fs.FsError )( ferr )
-        if( got = 0 ) then return fs.FsFail( of longint )( fs.FS_UNEXPECTED_EOF, "Read", this.Url )
-        this.hLeft -= got
-        if( this.hLeft = 0 ) then
-            '' the CRLF after the chunk's data
-            dim as string ln
-            dim as long r = hReadLine( cptr( HttpConn ptr, this.hConn ), ln, 2, ferr )
-            if( ( r <= 0 ) orelse ( len( ln ) > 0 ) ) then
-                return fs.FsFail( of longint )( fs.FS_INVALID_DATA, "Read", this.Url )
+        dim as HttpConn ptr c = cptr( HttpConn ptr, this.hConn )
+        do
+            if( this.hChunks.St = WIRE_CH_DONE ) then
+                this.hDone = TRUE
+                return Ok( of longint, fs.FsError )( 0 )
             end if
-        end if
-        return Ok( of longint, fs.FsError )( got )
+            if( this.hChunks.St = WIRE_CH_DATA ) then
+                dim as longint got = hRaw( c, buf, iif( n > this.hChunks.Left, this.hChunks.Left, n ), ferr )
+                if( got < 0 ) then return Fail( of longint, fs.FsError )( ferr )
+                if( got = 0 ) then return fs.FsFail( of longint )( fs.FS_UNEXPECTED_EOF, "Read", this.Url )
+                WireChunksTook( this.hChunks, got )
+                return Ok( of longint, fs.FsError )( got )
+            end if
+            if( c->bpos >= c->blen ) then
+                dim as longint got = hFill( c, ferr )
+                if( got < 0 ) then return Fail( of longint, fs.FsError )( ferr )
+                if( got = 0 ) then return fs.FsFail( of longint )( fs.FS_UNEXPECTED_EOF, "Read", this.Url )
+            end if
+            dim as boolean bad
+            c->bpos += WireChunksFeed( this.hChunks, c->buf + c->bpos, c->blen - c->bpos, bad )
+            if( bad ) then return fs.FsFail( of longint )( fs.FS_INVALID_DATA, "Read", this.Url )
+        loop
     case else
         dim as longint got = hRaw( cptr( HttpConn ptr, this.hConn ), buf, n, ferr )
         if( got < 0 ) then return Fail( of longint, fs.FsError )( ferr )
@@ -570,7 +352,7 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
     dim as ushort port = iif( u.Port >= 0, u.Port, iif( secure, 443, 80 ) )
     dim as ustring key = scheme & "://" & lcase( u.Host ) & ":" & port
     dim as string head
-    if( hHead( cl, req, u, secure, noCreds, head ) = FALSE ) then
+    if( HttpRequestHead( cl.DefaultHeader, cl.UserAgent, cl.KeepAlive, req, u, secure, noCreds, head ) = FALSE ) then
         return HttpFail( of boolean )( HTTP_INVALID_ARGUMENT, 0, op, url, "header" )
     end if
 
@@ -618,7 +400,7 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
             hConnFree( c )
             return fail_
         end if
-        if( hHasToken( req.Header, "Connection", "close" ) orelse ( cl.KeepAlive = FALSE ) ) then rs.hReuse = FALSE
+        if( WireHasToken( req.Header, "Connection", "close" ) orelse ( cl.KeepAlive = FALSE ) ) then rs.hReuse = FALSE
         rs.hConn = c
         rs.hClient = @cl
         rs.Url = url
@@ -627,7 +409,7 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
     return HttpFail( of boolean )( HTTP_IO, 0, op, url, "the connection closed with no response" )
 end function
 
-private function hIsRedirect( byval code as long ) as boolean
+function HttpIsRedirect( byval code as long ) as boolean
     select case code
     case 301, 302, 303, 307, 308 : return TRUE
     end select
@@ -653,10 +435,41 @@ private function hOrigin( byref u as const net.Url ) as ustring
     return scheme & "://" & lcase( u.Host ) & ":" & port
 end function
 
+'' THE REQUEST A REDIRECT LEADS TO: req, u, url and noCreds moved on to `loc`, resolved against u.
+'' FALSE, and nothing changed, when it cannot be followed.  The Client and the AsyncClient both
+'' follow redirects by this.
+function HttpRedirectNext( byref req as Request, byref u as net.Url, byref url as ustring, byref noCreds as boolean, _
+                           byval code as long, byref loc as const ustring ) as boolean
+    dim as net.NetResultUrl nu = u.Resolve( loc )
+    if( nu.IsOk( ) = FALSE ) then return FALSE
+    dim as net.Url nxt = nu.Value( )
+    nxt.Fragment = ""
+    '' CREDENTIALS DO NOT FOLLOW a redirect off the origin -- another host, another port on
+    '' the same host (a different service: curl's CVE-2022-27776), or another scheme, which
+    '' covers https down to http where they would cross the wire in the clear.  Once
+    '' dropped they stay dropped for the rest of the chain, and that holds for the
+    '' client's DefaultHeader as well as the request's own headers.
+    if( hOrigin( nxt ) <> hOrigin( u ) ) then
+        req.Header.Remove( "Authorization" )
+        req.Header.Remove( "Proxy-Authorization" )
+        req.Header.Remove( "Cookie" )
+        noCreds = TRUE
+    end if
+    dim as ustring m = ucase( req.Method )
+    if( ( code = 303 andalso m <> "HEAD" ) orelse ( ( code = 301 orelse code = 302 ) andalso m = "POST" ) ) then
+        req.Method = "GET"
+        req.Body.Clear( )
+        req.Header.Remove( "Content-Type" )
+    end if
+    u = nxt
+    url = u.ToString( )
+    return TRUE
+end function
+
 private function hOpen( byref cl as Client, byref req0 as const Request, byref rs as ResponseStream, _
                         byref op as const ustring ) as HttpResultBool
     if( rs.hConn <> nullptr ) then discard rs.Close( )
-    if( len( req0.Method ) = 0 ) orelse ( hValidName( req0.Method ) = FALSE ) then
+    if( len( req0.Method ) = 0 ) orelse ( WireValidName( req0.Method ) = FALSE ) then
         return HttpFail( of boolean )( HTTP_INVALID_ARGUMENT, 0, op, req0.Url, "method" )
     end if
     dim as Request req = req0
@@ -669,38 +482,16 @@ private function hOpen( byref cl as Client, byref req0 as const Request, byref r
     do
         dim as HttpResultBool r = hExchange( cl, req, u, url, rs, op, noCreds )
         if( r.IsOk( ) = FALSE ) then return r
-        if( ( hIsRedirect( rs.StatusCode ) = FALSE ) orelse ( cl.MaxRedirects <= 0 ) ) then return r
+        if( ( HttpIsRedirect( rs.StatusCode ) = FALSE ) orelse ( cl.MaxRedirects <= 0 ) ) then return r
         dim as Optional( of ustring ) loc = rs.Header.Get( "Location" )
         if( loc.HasValue( ) = FALSE ) then return r
         if( hops >= cl.MaxRedirects ) then
             discard rs.Close( )
             return HttpFail( of boolean )( HTTP_TOO_MANY_REDIRECTS, 0, op, url )
         end if
-        dim as net.NetResultUrl nu = u.Resolve( loc.Value( ) )
-        if( nu.IsOk( ) = FALSE ) then return r                 '' a Location we cannot follow: the 3xx is the answer
         dim as long code = rs.StatusCode
+        if( HttpRedirectNext( req, u, url, noCreds, code, loc.Value( ) ) = FALSE ) then return r   '' a Location we cannot follow: the 3xx is the answer
         hDiscard( rs )
-        dim as net.Url nxt = nu.Value( )
-        nxt.Fragment = ""
-        '' CREDENTIALS DO NOT FOLLOW a redirect off the origin -- another host, another port on
-        '' the same host (a different service: curl's CVE-2022-27776), or another scheme, which
-        '' covers https down to http where they would cross the wire in the clear.  Once
-        '' dropped they stay dropped for the rest of the chain, and that holds for the
-        '' client's DefaultHeader as well as the request's own headers.
-        if( hOrigin( nxt ) <> hOrigin( u ) ) then
-            req.Header.Remove( "Authorization" )
-            req.Header.Remove( "Proxy-Authorization" )
-            req.Header.Remove( "Cookie" )
-            noCreds = TRUE
-        end if
-        dim as ustring m = ucase( req.Method )
-        if( ( code = 303 andalso m <> "HEAD" ) orelse ( ( code = 301 orelse code = 302 ) andalso m = "POST" ) ) then
-            req.Method = "GET"
-            req.Body.Clear( )
-            req.Header.Remove( "Content-Type" )
-        end if
-        u = nxt
-        url = u.ToString( )
         hops += 1
     loop
 end function
