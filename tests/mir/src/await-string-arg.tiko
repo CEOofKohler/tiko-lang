@@ -1,0 +1,55 @@
+'' 'await' of a string or ustring task passed DIRECTLY as an argument: print, len( ), a byref
+'' parameter -- with and without a suspension. See tests/mir/await-string-arg.test.
+#import "std/async"
+
+async function S( byval a as string ) as string
+    await async.Delay( 1 )
+    return a & "!"
+end function
+
+async function SN( byval a as string ) as string
+    return a & "!"
+end function
+
+async function U( byval a as ustring ) as ustring
+    await async.Delay( 1 )
+    return a & "?"
+end function
+
+async function UN( byval a as ustring ) as ustring
+    return a & "?"
+end function
+
+async function I( ) as int32
+    await async.Delay( 1 )
+    return 41
+end function
+
+sub PS( byref t as string )
+    print "PS[" & t & "]"
+end sub
+
+sub PU( byref t as ustring )
+    print "PU[" & t & "]"
+end sub
+
+sub PI( byref n as int32 )
+    print "PI"; n + 1
+end sub
+
+async function Main( ) as int32
+    print await S( "s1" )
+    print await SN( "s2" )
+    print len( await S( "abc" ) ); len( await SN( "abcd" ) )
+    PS( await S( "s3" ) )
+    PS( await SN( "s4" ) )
+    print await U( "u1" )
+    print await UN( "u2" )
+    print len( await U( "abc" ) ); len( await UN( "abcd" ) )
+    PU( await U( "u3" ) )
+    PU( await UN( "u4" ) )
+    PI( await I( ) )
+    return 0
+end function
+
+discard async.Run( Main( ) )
