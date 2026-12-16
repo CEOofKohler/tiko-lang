@@ -35,6 +35,7 @@ Each directory is one module, `vendor/tkControls/<name>`.
 | Module | What it is |
 | --- | --- |
 | `tkApp` | the application framework: start-up, loop, forms, fonts, theme |
+| `tkAsync` | async/await in a handler: `tkAsync_Init()` after `tkApp_Init()`, then `async.Start` anywhere; the code after an `await` runs on the UI thread |
 | `tkHost` | the widget core: surfaces, widget tree, focus, capture, timers, popups, bundled fonts |
 | `tkPaint` | the drawing surface on SDL_Renderer + SDL_ttf |
 | `tkTheme` | the shared light / dark theme |

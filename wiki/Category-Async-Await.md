@@ -214,6 +214,108 @@ dim as int64 n = await async.Offload( of int64, ustring )( @CountLines, "big.log
 
 The argument is copied in and the result copied out. A task cancelled while its call runs ends at once; the call itself cannot be stopped, so it finishes on the pool and its result is dropped.
 
+## Files: std/aio
+
+With `-mt`, `aio.ReadAllText`, `ReadAllBytes`, `WriteAllText` and `WriteAllBytes` are std/fs's calls of the same names, awaited. They run on the goroutine pool through `Offload`, so the loop goes on while the disk works:
+
+```freebasic
+#import "std/aio"
+#import "std/async"
+#import "std/fs"
+
+async function Main( ) as int32
+    dim as ustring p = fs.PathJoin( fs.TempDir( ).Value( ), "notes.txt" )
+    dim as fs.FsResultBool w = await aio.WriteAllText( p, "buy milk" )
+    dim as fs.FsResultUStr t = await aio.ReadAllText( p )
+    if t.IsOk( ) then print t.Value( )
+    dim as fs.FsResultUStr gone = await aio.ReadAllText( p & ".missing" )
+    if gone.IsOk( ) = false then print gone.Failure( ).Message( )
+    discard fs.RemoveFile( p )
+    return 0
+end function
+
+discard async.Run( Main( ) )
+```
+
+```
+buy milk
+no such file or directory
+```
+
+The results and errors are std/fs's. `ReadAllBytes( path )` gives an `aio.FileResult`, the bytes in an `Array( of ubyte )`; `WriteAllBytes( path, move( b ) )` takes the buffer. The bytes are copied to the pool and back.
+
+## UI loops
+
+A UI thread waits in its own message loop, not in `async.Run`. So the loop is **hosted**: the UI's pump drives it, a handler starts a task with `async.Start`, and the code after each `await` runs on the UI thread again -- free to touch the windows.
+
+**Win32.** `async.Win32Open( )` gives the thread a loop driven by its messages; the program's `GetMessage` loop stays as it is:
+
+```freebasic
+#import "std/async"
+
+type MSG_
+    as any ptr hwnd
+    as uint32 message
+    as uinteger wParam
+    as integer lParam
+    as uint32 time_
+    as int32 x, y
+    as uint32 private_
+end type
+
+extern "Windows"
+    declare function GetMessageA( byval m as MSG_ ptr, byval hwnd as any ptr, byval lo as uint32, byval hi as uint32 ) as long
+    declare function DispatchMessageA( byval m as MSG_ ptr ) as integer
+    declare sub PostQuitMessage( byval code as long )
+end extern
+
+async sub Countdown( )
+    for i as int32 = 3 to 1 step -1
+        print i
+        await async.Delay( 100 )        ' the message loop keeps running meanwhile
+    next
+    print "done"
+    PostQuitMessage( 0 )
+end sub
+
+async.Win32Open( )                      ' this thread's loop, driven by its messages
+discard async.StartSub( Countdown( ) )
+
+dim as MSG_ m
+while GetMessageA( @m, 0, 0, 0 ) > 0
+    DispatchMessageA( @m )
+wend
+async.Win32Close( )
+```
+
+```
+ 3
+ 2
+ 1
+done
+```
+
+**tkControls.** `tkAsync_Init( )` after `tkApp_Init( )`, from `vendor/tkControls/tkAsync`; `tkApp_Run`'s shutdown cancels what is still pending. It is the same on Windows, Linux, macOS and Android. `examples/tkControls/tkAsync/demo.tiko` is a whole program:
+
+```freebasic
+async sub Job( )
+    dim as UiRestore ui                     ' its destructor enables Start again, cancelled or not
+    for i as long = 1 to 20
+        await async.Delay( 25 )
+        tkProgressBar_SetPos( gBar, i * 5 ) ' the UI thread again
+    next
+end sub
+
+sub Start_Click( byval hButton as TK_WIDGET ptr, byval id as long )
+    tkWidget_Enable( gBtnStart, false )      ' a second click would start a second job
+    gJob = async.StartSub( Job( ) )         ' kept, for Cancel
+end sub
+```
+
+**Re-entrancy is the hazard**, as in any UI: a button clicked twice starts two tasks. Disable the control, await, enable it again -- with the enabling in a destructor or a `defer`, so a cancelled task does it too -- and keep the task to `Cancel` it.
+
+**Another UI.** `async.HostOpen( wake, arg )` makes the thread's loop and gives it a wake that may be called from any thread. The wake queues a call to `async.HostDrain( lp )` on the UI thread, which runs what is ready and returns the milliseconds to the next timer (`-1`: none), for one timer of the UI's own. `async.HostClose( lp )` ends it, cancelling what is pending. Sockets work under any of them: a small thread of the loop's own waits on the operating system and wakes the UI, and it needs no `-mt`.
+
 ## Goroutines and channels
 
 With `-mt` and `#import "std/tasks"`, a task works with [goroutines and channels](Category-Goroutines-and-Channels) without blocking its loop:
@@ -295,8 +397,8 @@ To resume from **another thread**, call `k.Hold( )` in `Suspend` first: the loop
 
 ## Limits
 
-- One loop thread per process: `async.Run` is not re-entered from two threads.
-- No async files or Unix-domain sockets yet: use `Offload` for files.
+- One loop thread per process: `async.Run` is not re-entered from two threads, and a hosted loop is that one thread's.
+- No Unix-domain sockets yet. Files are std/fs's calls on the pool (`aio.ReadAllText` and the rest), not overlapped I/O.
 - No async generators (`for each await`). A plain [generator](Category-Iterators#generators) -- `generator function` and `yield` -- is the same coroutine driven by `for each`.
 - A task always runs on its loop's thread. Other threads reach it through `await spawn`, async channels, `Offload` and a held `Resumer`.
 
