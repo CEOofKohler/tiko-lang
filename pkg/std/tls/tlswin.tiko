@@ -16,6 +16,7 @@ using outcome
 #inclib "secur32"
 #inclib "crypt32"
 #inclib "ncrypt"
+#include once "fbatomic.bi"           '' the seed's FB.AtomicFetchAddLong (the key serial)
 
 type TktSecHandle
     as uinteger lower, upper
@@ -398,8 +399,14 @@ private function hIdentity( byval e as TktEng ptr, byref cfg as const TlsConfig,
         if( j = 0 ) then e->cert = c
     next
 
-    static as long serial                                '' atomic: two loops may load identities at once
-    dim as long sn = __tko_atomic_fetchadd( @serial, 1, 5 ) + 1
+    '' Atomic: two loops may load identities at once. The #else is for the pinned seed, which
+    '' compiles std/tls and has no '__tko_atomic_*': it goes at the next bump.
+    static as long serial
+#ifdef __TIKO_ATOMICS__
+    dim as long sn = __tko_atomic_fetchadd( @serial, 1, 4 ) + 1
+#else
+    dim as long sn = FB.AtomicFetchAddLong( @serial, 1 ) + 1
+#endif
     dim as ustring kname = hW( "tiko-tls-" & tkt_GetCurrentProcessId( ) & "-" & tkt_GetTickCount64( ) & "-" & sn )
     dim as ustring kprov = hW( "Microsoft Software Key Storage Provider" )
     dim as uinteger prov = 0
