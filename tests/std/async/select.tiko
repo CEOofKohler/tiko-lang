@@ -1,0 +1,119 @@
+'' 'select channel' in an async procedure (decision record 0022, section 8.4; P3b): the task
+'' waits, not the loop's thread -- a ready case, a wait woken by a goroutine and by another task,
+'' 'case timeout' racing a send, 'case else', an await inside a case, and a task cancelled at
+'' the select. -mt.
+
+#import "std/async"
+#import "std/tasks"
+
+using tasks
+
+dim shared as int32 passed_, failed_
+dim shared as int32 drops_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+type Guard
+    as int32 id
+    declare destructor( )
+end type
+
+destructor Guard( )
+    drops_ += 1
+end destructor
+
+sub LateSend( byval ch as Channel( of ustring ), byval ms as int32 )
+    sleep ms, 1
+    ch.Send( "late" )
+end sub
+
+'' Which of two channels speaks first, or a timeout; the case bodies await.
+async function Pick( byval a as Channel( of int32 ), byval b as Channel( of ustring ), _
+        byval ms as int32 ) as ustring
+    dim as Guard g
+    dim as int32 n
+    dim as ustring s
+    dim as ustring r
+    select channel
+    case receive n from a
+        await async.Yield( )
+        r = "a" & n
+    case receive s from b
+        r = "b:" & s
+    case timeout ms
+        await async.Delay( 1 )
+        r = "timeout"
+    end select
+    return r
+end function
+
+async function Main( ) as int32
+    dim as Channel( of int32 ) a = Channel( of int32 )( 1 )
+    dim as Channel( of ustring ) b = Channel( of ustring )( 0 )
+
+    '' 1. Ready at once: a buffered value.
+    a.Send( 5 )
+    Check( await Pick( a, b, 1000 ) = "a5", "a ready case" )
+
+    '' 2. Woken by a goroutine.
+    spawn LateSend( b, 30 )
+    Check( await Pick( a, b, 2000 ) = "b:late", "woken by a goroutine" )
+
+    '' 3. Woken by another task on this loop, while the loop runs other work.
+    dim as async.Task( of ustring ) t3 = async.Start( Pick( a, b, 2000 ) )
+    await async.Delay( 20 )
+    Check( t3.IsDone( ) = false, "the select waits; the loop does not" )
+    await a.SendAsync( 9 )
+    Check( await t3 = "a9", "woken by a task" )
+
+    '' 4. The timeout, with nothing sent; the loop is free meanwhile.
+    dim as double t0 = timer( )
+    Check( await Pick( a, b, 40 ) = "timeout", "case timeout" )
+    Check( timer( ) - t0 >= 0.035, "after its time" )
+
+    '' 5. case else: nothing ready.
+    dim as int32 v
+    dim as ustring got = "?"
+    select channel
+    case receive v from a
+        got = "a"
+    case else
+        got = "else"
+    end select
+    Check( got = "else", "case else" )
+
+    '' 6. Cancelled at the select: unqueued, so a later value goes to the next one.
+    dim as async.Task( of ustring ) t6 = async.Start( Pick( a, b, 5000 ) )
+    await async.Delay( 10 )
+    t6.Cancel( )
+    Check( t6.IsCancelled( ), "cancelled at the select" )
+    dim as async.Task( of ustring ) t7 = async.Start( Pick( a, b, 5000 ) )
+    await async.Delay( 10 )
+    await b.SendAsync( "next" )
+    Check( await t7 = "b:next", "the next select gets the value" )
+
+    '' 7. Many timeouts racing sends: exactly one outcome each.
+    dim as int32 outcomes = 0
+    for i as int32 = 1 to 20
+        dim as async.Task( of ustring ) tr = async.Start( Pick( a, b, 5 ) )
+        await async.Delay( 5 )
+        discard a.TrySend( i )
+        dim as ustring o = await tr
+        if (o = "timeout") orelse (o = "a" & i) then outcomes += 1
+        dim as int32 drain
+        discard a.TryReceive( drain )
+    next
+    Check( outcomes = 20, "one outcome per race: " & outcomes )
+    Check( drops_ = 26, "every select's cleanup ran once: " & drops_ )
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "select: "; passed_; " passed,"; failed_; " failed"

@@ -50,7 +50,7 @@ dim as int32 v = await Parse( s )?           ' ( await Parse( s ) )? -- the '?' 
 
 Awaiting a **cold** task runs it right there, inline, until it first suspends. A task already **started** is waited for.
 
-`await` cannot be used inside a `defer` (TKO1395), because cleanup cannot suspend. It cannot be used inside `select channel` either (TKO1397), which would block the loop's thread.
+`await` cannot be used inside a `defer` (TKO1395), because cleanup cannot suspend. Inside a `select channel` in an async procedure it can: there the select itself waits as the task (see [Goroutines and channels](#goroutines-and-channels)).
 
 ## Starting and running
 
@@ -214,6 +214,68 @@ dim as int64 n = await async.Offload( of int64, ustring )( @CountLines, "big.log
 
 The argument is copied in and the result copied out. A task cancelled while its call runs ends at once; the call itself cannot be stopped, so it finishes on the pool and its result is dropped.
 
+## Goroutines and channels
+
+With `-mt` and `#import "std/tasks"`, a task works with [goroutines and channels](Category-Goroutines-and-Channels) without blocking its loop:
+
+```freebasic
+#import "std/async"
+#import "std/tasks"
+
+using tasks
+
+function Checksum( byval text as ustring ) as int32      ' runs on the goroutine pool
+    dim as int32 sum = 0
+    for i as int32 = 1 to len( text )
+        sum += asc( text, i )
+    next
+    return sum
+end function
+
+sub Producer( byval ch as Channel( of int32 ) )
+    for i as int32 = 1 to 3
+        ch.Send( i )
+    next
+    ch.Close( )
+end sub
+
+async function Main( ) as int32
+    dim as int32 sum = await spawn Checksum( "tiko" )   ' a goroutine; the task waits for it
+
+    dim as Channel( of int32 ) nums = Channel( of int32 )( 0 )
+    spawn Producer( nums )
+    dim as int32 v, total = 0
+    while await nums.ReceiveAsync( v )                  ' false once closed and empty
+        total += v
+    wend
+
+    dim as Channel( of ustring ) words = Channel( of ustring )( 0 )
+    dim as ustring w
+    select channel                                      ' waits as the task, not the thread
+    case receive w from words
+        print "word: "; w
+    case timeout 50
+        print "no word yet"
+    end select
+
+    print sum, total
+    return 0
+end function
+
+print async.Run( Main( ) )
+```
+
+```
+no word yet
+ 439           6
+ 0
+```
+
+- `await spawn F( args )` runs `F` as a goroutine and waits for its result. The arguments are copied in, as `spawn` copies them, and `F` is what `spawn` accepts: a sub or function declared at module level, with no `byref` parameter. A sub gives no value.
+- `await ch.ReceiveAsync( v )` and `await ch.SendAsync( v )` are `Receive` and `Send` for a task. The other end may be a goroutine or another task. `ReceiveAsync` gives `false` once the channel is closed and empty; `SendAsync` on a closed channel is an error, as `Send` is.
+- `select channel` in an async procedure waits as the task, and its cases may `await`. `case timeout` is a loop timer.
+- A task cancelled at any of these ends at once. A waiting receive, send or select leaves its channels' queues. A goroutine already running finishes on the pool, and its result is dropped.
+
 ## Writing an awaitable
 
 Anything with this shape can be awaited:
@@ -236,7 +298,7 @@ To resume from **another thread**, call `k.Hold( )` in `Suspend` first: the loop
 - One loop thread per process: `async.Run` is not re-entered from two threads.
 - No async files or Unix-domain sockets yet: use `Offload` for files.
 - No async generators (`for each await`). A plain [generator](Category-Iterators#generators) -- `generator function` and `yield` -- is the same coroutine driven by `for each`.
-- A task always runs on its loop's thread. `Offload` and a held `Resumer` reach other threads; `await spawn` and async channels do not exist yet.
+- A task always runs on its loop's thread. Other threads reach it through `await spawn`, async channels, `Offload` and a held `Resumer`.
 
 ## See Also
 

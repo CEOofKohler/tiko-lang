@@ -180,6 +180,23 @@ private sub SpawnBare_ _
     c.diags->Report( Tko.TKO0943, Tko.PointRange( c.ast->Loc( id ) ), nm )
 end sub
 
+private sub SpawnField_ _
+    ( byref c as Ctx, byval tin as Tko.ScopeId, byref nm as const string, byval ty as Tko.TypeId, _
+      byval at as Tko.SourceLoc )
+    dim as boolean fdup = false
+    dim as Tko.SymbolId fsid = c.syms->DeclareSym( tin, c.names->Fold( c.names->GetString( nm ) ), Tko.SYM_FIELD, at, fdup )
+    dim as Tko.Symbol ptr fs = c.syms->SymbolAt( fsid )
+    if fs <> nullptr then fs->type_ = ty
+end sub
+
+private sub SpawnAlias_ _
+    ( byref c as Ctx, byref nm as const string, byval ty as Tko.TypeId, byval at as Tko.SourceLoc )
+    dim as boolean dup = false
+    dim as Tko.SymbolId sid = c.syms->DeclareSym( Tko.SCOPE_GLOBAL, c.names->Fold( c.names->GetString( nm ) ), Tko.SYM_TYPEDEF, at, dup )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s <> nullptr then s->type_ = ty
+end sub
+
 sub BuildSpawnFrame_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
 
@@ -188,8 +205,14 @@ sub BuildSpawnFrame_ _
         SpawnBare_( c, id, scope_ )
         return
     end if
-    if SpawnNotAProc_( c, id, scope_ ) then return
-    if SpawnByrefParam_( c, id, scope_ ) then return
+    if SpawnNotAProc_( c, id, scope_ ) then
+        '' An awaited one's thunk would only say more about the frame that is not built.
+        if StmtOf( c, id )->ownerName <> 0 then c.ast->ListOf( StmtOf( c, cast( Tko.NodeId, StmtOf( c, id )->first ) )->b )->count = 0
+        return
+    end if
+    '' AN AWAITED ONE GOES ON after TKO0812, with the parameter's own type: what is built then
+    '' compiles, and the one report stands alone.
+    if SpawnByrefParam_( c, id, scope_ ) andalso (StmtOf( c, id )->ownerName = 0) then return
     SpawnPtrParam_( c, id, scope_ )
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
     if sp->name = 0 then return
@@ -228,6 +251,13 @@ sub BuildSpawnFrame_ _
     dim as Tko.Symbol ptr ps = c.syms->SymbolAt( pick )
     dim as Tko.NodeId pnode = cast( Tko.NodeId, ps->payload )
     dim as Tko.StmtPayload ptr pp2 = StmtOf( c, pnode )
+    '' 'AWAIT SPAWN' (P3b): the tag in ownerName, the result's type -- a sub gives a boolean.
+    dim as Tko.InternId awTag = sp->ownerName
+    dim as Tko.TypeId resTy = Tko.TYPE_NONE
+    if awTag <> 0 then
+        if pp2->a <> Tko.NODE_NONE then resTy = c.info->TypeOf_( pp2->a ) else resTy = c.types->Builtin( Tko.TY_BOOLEAN )
+        if resTy = Tko.TYPE_NONE then return
+    end if
     dim as containers.Array( of uint32 ) fTy
     for i as int32 = 0 to pp2->count - 1
         dim as Tko.NodeId prm = c.ast->ChildAt( pp2->first, i )
@@ -235,7 +265,7 @@ sub BuildSpawnFrame_ _
         '' A BYREF PARAMETER WOULD MAKE THE FRAME HOLD AN ADDRESS into a stack
         '' frame the goroutine outlives. fbc has no such case in the corpus and
         '' inventing one here would be inventing a lifetime.
-        if (c.ast->Flags( prm ) and Tko.NF_BYREF) <> 0 then return
+        if ((c.ast->Flags( prm ) and Tko.NF_BYREF) <> 0) andalso (awTag = 0) then return
         dim as Tko.TypeId pt = c.info->TypeOf_( StmtOf( c, prm )->a )
         if pt = Tko.TYPE_NONE then return
         if c.types->Kind( pt ) = Tko.TK_REFERENCE then return
@@ -253,15 +283,42 @@ sub BuildSpawnFrame_ _
         Tko.SCOPEK_TYPE, Tko.SCOPE_GLOBAL, tsid )
     ts->inner = tin
     ts->type_ = c.types->NamedType( Tko.TK_UDT, sp->name, cast( uint32, Tko.SCOPE_GLOBAL ) )
+    '' An awaited spawn's frame begins with std/tasks' SpawnHead -- '__STATE', '__K' -- and ends
+    '' with '__RES'; each argument's type and the result's are aliased for the make procedure.
+    if awTag <> 0 then
+        SpawnField_( c, tin, "__STATE", c.types->Builtin( Tko.TY_LONG ), at )
+        SpawnField_( c, tin, "__K", c.types->Pointer_( c.types->Builtin( Tko.TY_ANY ) ), at )
+    end if
     for k as int32 = 0 to fTy.Count - 1
-        dim as Tko.InternId fnm = c.names->Fold( c.names->GetString( _
-            "__ARG_" & trim( str( k ) ) ) )
-        dim as boolean fdup = false
-        dim as Tko.SymbolId fsid = c.syms->DeclareSym( tin, fnm, Tko.SYM_FIELD, at, fdup )
-        dim as Tko.Symbol ptr fs = c.syms->SymbolAt( fsid )
-        if fs <> nullptr then fs->type_ = cast( Tko.TypeId, fTy[k] )
+        SpawnField_( c, tin, "__ARG_" & trim( str( k ) ), cast( Tko.TypeId, fTy[k] ), at )
+        if awTag <> 0 then SpawnAlias_( c, "__tko_spawnarg_" & c.names->Spelling( awTag ) & "_" & trim( str( k ) ), cast( Tko.TypeId, fTy[k] ), at )
     next
+    if awTag <> 0 then
+        SpawnField_( c, tin, "__RES", resTy, at )
+        SpawnAlias_( c, "__tko_spawnres_" & c.names->Spelling( awTag ), resTy, at )
+        '' A SUB HAS NO RESULT TO STORE: the thunk's '(*sf).__RES = f( ... )' becomes 'f( ... )'.
+        if pp2->a = Tko.NODE_NONE then
+            dim as Tko.StmtPayload ptr asn = StmtOf( c, sp->a )
+            if asn->b <> Tko.NODE_NONE then
+                asn->a = asn->b
+                asn->b = Tko.NODE_NONE
+                asn->op = 0
+            end if
+        end if
+    end if
     c.info->SetType( id, ts->type_ )
+end sub
+
+'' 'AWAIT SPAWN f( ... )' (0022 section 6.4, P3b): the N_SPAWN the parser recorded beside this
+'' await (ast.awaitSpawn, parser/spawn.tiko MakeAwaitSpawn_) is in no tree, so it is built from
+'' here -- in the site's scope, where the callee is seen -- with spawn's own checks.
+sub AwaitSpawn_( byref c as Ctx, byval aw as Tko.NodeId, byval scope_ as Tko.ScopeId )
+    for k as int32 = 0 to c.ast->awaitSpawn.Count - 2 step 2
+        if c.ast->awaitSpawn[k] = cast( uint32, aw ) then
+            BuildSpawnFrame_( c, cast( Tko.NodeId, c.ast->awaitSpawn[k + 1] ), scope_ )
+            return
+        end if
+    next
 end sub
 
 sub BuildClosureType_ _

@@ -56,12 +56,33 @@ enum SelectKind
     SELKIND_SEND
 end enum
 
+'' A CASE'S RECORD IS AN OBJECT with a virtual destructor, so it can be freed without its
+'' type: an async select cancelled at its 'await' never reaches the generated releases, and its
+'' awaiter frees the records instead (selasync.tiko). 'w' is what the channels queue.
+public type SelRec extends Object
+    declare virtual destructor( )
+end type
+
+destructor SelRec( )
+end destructor
+
+type SelRecT( of T ) extends SelRec
+    as ChanWaiter( of T ) w
+    as T ptr              own_       '' a send's held value, or a discard's sink: freed with it
+    declare destructor( )
+end type
+
+destructor SelRecT( of T )( )
+    if( this.own_ <> 0 ) then delete this.own_
+end destructor
+
 public type SelectCase
     as ChanCore ptr        core
     as ChanWaiterCore ptr  rec
     as long                kind
     as boolean             enqueued
     as boolean             ownsslot
+    as SelRec ptr          obj
 end type
 
 public type SelectCtx
@@ -128,7 +149,8 @@ public function SelectAddRecv( of T ) _
         byref ch as Channel( of T ), byref out as T _
     ) as boolean
 
-    dim as ChanWaiter( of T ) ptr w = new ChanWaiter( of T )
+    dim as SelRecT( of T ) ptr r = new SelRecT( of T )
+    dim as ChanWaiter( of T ) ptr w = @r->w
     w->c.parker     = sc.parker
     w->c.claimed    = FALSE
     w->c.closedwake = FALSE
@@ -136,8 +158,11 @@ public function SelectAddRecv( of T ) _
     w->c.nextw      = nullptr
     w->c.seldone    = @sc.done
     w->c.caseidx    = idx
+    w->c.wakefn     = 0
+    w->c.wakearg    = 0
     w->slot         = @out
 
+    sc.cases( idx ).obj      = r
     sc.cases( idx ).rec      = @w->c
     sc.cases( idx ).kind     = SELKIND_RECV
     sc.cases( idx ).enqueued = FALSE
@@ -164,9 +189,11 @@ public function SelectAddSend( of T ) _
         byref ch as Channel( of T ), byref v as T _
     ) as boolean
 
-    dim as ChanWaiter( of T ) ptr w = new ChanWaiter( of T )
+    dim as SelRecT( of T ) ptr r = new SelRecT( of T )
+    dim as ChanWaiter( of T ) ptr w = @r->w
     dim as T ptr held = new T
     *held = v
+    r->own_ = held
 
     w->c.parker     = sc.parker
     w->c.claimed    = FALSE
@@ -175,8 +202,11 @@ public function SelectAddSend( of T ) _
     w->c.nextw      = nullptr
     w->c.seldone    = @sc.done
     w->c.caseidx    = idx
+    w->c.wakefn     = 0
+    w->c.wakearg    = 0
     w->slot         = held
 
+    sc.cases( idx ).obj      = r
     sc.cases( idx ).rec      = @w->c
     sc.cases( idx ).kind     = SELKIND_SEND
     sc.cases( idx ).enqueued = FALSE
@@ -199,7 +229,8 @@ public function SelectAddRecvDiscard( of T ) _
 
     dim as T ptr sink = new T
     dim as boolean r = SelectAddRecv( sc, idx, ch, *sink )
-    '' mark it so the release knows to free the sink as well
+    '' the record owns the sink: freed with it
+    cptr( SelRecT( of T ) ptr, sc.cases( idx ).obj )->own_ = sink
     sc.cases( idx ).ownsslot = TRUE
     return r
 end function
@@ -270,6 +301,38 @@ public function SelectRun( byref sc as SelectCtx ) as long
     do
         hLockAll( sc, order( ), cnt )
 
+        dim as long hit = SelPoll_( sc, order( ), cnt )
+        if( hit >= 0 ) then return hit
+
+        if( sc.haselse ) then
+            hUnlockAllBut( order( ), cnt, nullptr )
+            return SELECT_ELSE
+        end if
+
+        SelEnqueue_( sc )
+        hUnlockAllBut( order( ), cnt, nullptr )
+
+        dim as boolean timedout = FALSE
+        if( sc.hastimeout ) then
+            timedout = ( ParkTimed( sc.parker, sc.timeoutms ) = 0 )
+        else
+            Park( sc.parker )
+        end if
+
+        dim as long fired = SelCollect_( sc, order( ), cnt )
+        if( fired >= 0 ) then return fired
+
+        if( timedout ) then
+            return SELECT_TIMEOUT
+        end if
+
+        '' Spurious wake with nothing claimed and no deadline: go round again.
+    loop
+end function
+
+'' THE POLL, with every channel locked: a ready case's index -- its channel still locked, the
+'' others not -- or SELECT_NONE with all of them still locked.
+function SelPoll_( byref sc as SelectCtx, order( ) as ChanCore ptr, byval cnt as long ) as long
         '' Poll in a pseudo-randomly permuted order.  With a fixed order a case
         '' whose channel is always ready starves every case after it, and the
         '' failure only shows under load.
@@ -313,13 +376,11 @@ public function SelectRun( byref sc as SelectCtx ) as long
                 return i
             end if
         next
+        return SELECT_NONE
+end function
 
-        if( sc.haselse ) then
-            hUnlockAllBut( order( ), cnt, nullptr )
-            return SELECT_ELSE
-        end if
-
-        '' Nothing ready: register on every channel and park.
+'' Nothing ready: every case's record goes in its channel's queue. The locks are held.
+sub SelEnqueue_( byref sc as SelectCtx )
         for i as long = 0 to sc.n-1
             dim as ChanCore ptr c = sc.cases( i ).core
             if( c = nullptr ) then continue for
@@ -330,17 +391,11 @@ public function SelectRun( byref sc as SelectCtx ) as long
             end if
             sc.cases( i ).enqueued = TRUE
         next
+end sub
 
-        hUnlockAllBut( order( ), cnt, nullptr )
-
-        dim as boolean timedout = FALSE
-        if( sc.hastimeout ) then
-            timedout = ( ParkTimed( sc.parker, sc.timeoutms ) = 0 )
-        else
-            Park( sc.parker )
-        end if
-
-        '' Re-lock and take ourselves out of every queue we are still in.
+'' After the wait: re-lock, take every record out of the queues it is still in, and give the case
+'' a counterparty claimed -- its value already moved -- or SELECT_NONE.
+function SelCollect_( byref sc as SelectCtx, order( ) as ChanCore ptr, byref cnt as long ) as long
         hLockAll( sc, order( ), cnt )
         dim as long fired = SELECT_NONE
         for i as long = 0 to sc.n-1
@@ -355,19 +410,10 @@ public function SelectRun( byref sc as SelectCtx ) as long
         next
         hUnlockAllBut( order( ), cnt, nullptr )
 
-        if( fired >= 0 ) then
-            sc.polled = FALSE
-            '' The counterparty has already moved the value through the
-            '' record's slot, so there is nothing typed left to do.
-            return fired
-        end if
-
-        if( timedout ) then
-            return SELECT_TIMEOUT
-        end if
-
-        '' Spurious wake with nothing claimed and no deadline: go round again.
-    loop
+        '' The counterparty has already moved the value through the record's slot, so there is
+        '' nothing typed left to do.
+        if( fired >= 0 ) then sc.polled = FALSE
+        return fired
 end function
 
 '' ------------------------------------------------------- typed committing
@@ -395,18 +441,17 @@ end function
 '' prints as a mangled internal name -- so an explicit 'SelectReleaseRecv( of
 '' long )' is unwritable by the parser.
 public sub SelectReleaseRecv( of T )( byref sc as SelectCtx, byval idx as long, byref ch as Channel( of T ) )
-    dim as ChanWaiter( of T ) ptr w = cptr( ChanWaiter( of T ) ptr, sc.cases( idx ).rec )
-    '' hoisted: mixing a boolean and a pointer in ANDALSO is warning 38
-    dim as boolean freeslot = ( sc.cases( idx ).ownsslot andalso ( w->slot <> nullptr ) )
-    if( freeslot ) then delete w->slot
-    delete w
-    sc.cases( idx ).rec = nullptr
+    SelFree_( sc, idx )
 end sub
 
 public sub SelectReleaseSend( of T )( byref sc as SelectCtx, byval idx as long, byref ch as Channel( of T ) )
-    dim as ChanWaiter( of T ) ptr w = cptr( ChanWaiter( of T ) ptr, sc.cases( idx ).rec )
-    if( w->slot ) then delete w->slot
-    delete w
+    SelFree_( sc, idx )
+end sub
+
+'' A case's record and what it owns, through the virtual destructor. Twice is nothing.
+sub SelFree_( byref sc as SelectCtx, byval idx as long )
+    if( sc.cases( idx ).obj <> 0 ) then delete sc.cases( idx ).obj
+    sc.cases( idx ).obj = 0
     sc.cases( idx ).rec = nullptr
 end sub
 

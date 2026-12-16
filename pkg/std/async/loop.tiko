@@ -68,11 +68,35 @@ sub FireTimers_( byval lp as EventLoop ptr )
     dim as float64 now_ = timer( )
     while lp->timers.Count > 0
         if lp->timers[0].due > now_ then exit while
-        dim as TaskHeader ptr h = lp->timers[0].h
+        dim as TimerEntry te = lp->timers[0]
         TimerPopTop_( lp )
-        if h->state = TS_SUSPENDED then TaskSchedule( h )
-        TaskRelease( h )
+        if te.cb <> 0 then
+            te.cb( te.arg, true )
+        else
+            if te.h->state = TS_SUSPENDED then TaskSchedule( te.h )
+            TaskRelease( te.h )
+        end if
     wend
+end sub
+
+'' A TIMER OF A LIBRARY'S OWN: 'cb( arg, true )' on the loop's thread once 'ms' have passed, or
+'' 'cb( arg, false )' if the loop ends first -- exactly one call either way, so 'arg' can be
+'' freed there. There is no cancel: a callback whose wait is over checks for itself.
+public sub TimerAdd( byval lp as EventLoop ptr, byval ms as int32, _
+        byval cb as sub( byval arg as any ptr, byval fire as boolean ), byval arg as any ptr )
+    dim as TimerEntry te
+    te.due = timer( ) + ms / 1000.0
+    te.cb = cb
+    te.arg = arg
+    lp->timers.Push( te )
+    dim as int32 i = lp->timers.Count - 1
+    while i > 0
+        dim as int32 up = (i - 1) \ 2
+        if lp->timers[up].due <= te.due then exit while
+        lp->timers[i] = lp->timers[up]
+        i = up
+    wend
+    lp->timers[i] = te
 end sub
 
 '' Milliseconds until the next timer, rounded up so the wait never ends just short of it; 0 when

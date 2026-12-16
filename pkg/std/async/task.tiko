@@ -84,7 +84,9 @@ end type
 
 type TimerEntry
     as float64          due      '' timer( ) seconds
-    as TaskHeader ptr   h
+    as TaskHeader ptr   h        '' a Delay's task -- or 0, and the callback below (TimerAdd)
+    as sub( byval arg as any ptr, byval fire as boolean ) cb
+    as any ptr          arg
 end type
 
 '' A LOOP: a ready queue, a timer heap, and the OS reactor it waits in. One per thread, made
@@ -265,7 +267,11 @@ private sub EndLoop_( byval lp as EventLoop ptr )
         TaskRelease( lp->owned[i] )
     next
     for i as int32 = 0 to lp->timers.Count - 1
-        TaskRelease( lp->timers[i].h )      '' the timer's reference (DelayAwaiter.Suspend)
+        if lp->timers[i].cb <> 0 then
+            lp->timers[i].cb( lp->timers[i].arg, false )   '' dropped unfired (TimerAdd)
+        else
+            TaskRelease( lp->timers[i].h )  '' the timer's reference (DelayAwaiter.Suspend)
+        end if
     next
     lp->timers.Clear( )
     for i as int32 = lp->head to lp->ready.Count - 1

@@ -1,0 +1,129 @@
+#module "tasks"
+'' std/tasks: spawnasync -- 'await spawn F( a, ... )' (tiko-lang decision record 0022, section
+'' 6.4; P3b): F runs as a goroutine, and the task that awaits it suspends until F returns, with F's
+'' result as the await's value. The compiler writes the rest (parser/spawn.tiko):
+''
+''     a FRAME, as 'spawn' has, laid out '__STATE', '__K', '__ARG_0' ..., '__RES';
+''     a THUNK for the pool:  '(*sf).__RES = F( (*sf).__ARG_0, ... ) : SpawnEnd( sf )';
+''     a MAKE procedure, with F's parameter types, that copies the arguments into a new frame
+''     and returns a SpawnAwaiter on it -- and the site is 'await <make>( a, ... )'.
+''
+'' A sub gives a boolean nobody reads.
+''
+'' A TASK CANCELLED WHILE F RUNS is destroyed at once; F runs to its end on the pool, and its
+'' frame is freed there. Who frees the frame is one compare-and-swap on '__STATE', as
+'' std/async's Offload does it: the thunk's RUNNING -> DONE, or the awaiter's RUNNING ->
+'' ABANDONED, whichever comes first.
+
+#import "std/async"
+
+const SPW_RUNNING   = 0
+const SPW_DONE      = 1
+const SPW_ABANDONED = 2
+
+'' What every frame begins with, for the code here that does not know its type.
+type SpawnHead
+    as int32 state
+    as any ptr k                         '' the awaiting task's held Resumer
+end type
+
+'' On the pool thread, F returned: true when nobody waits any more, and the frame is the thunk's
+'' to free. The Resumer is copied out first: once the frame is DONE the loop may free it.
+function SpawnDone_( byval fr as any ptr ) as boolean
+    dim as SpawnHead ptr h = fr
+    dim as async.Resumer k
+    k.h = h->k
+    dim as int32 expected = SPW_RUNNING
+    if __tko_atomic_cas( @h->state, @expected, SPW_DONE, 0, 3, 1 ) then
+        k.Resume( )
+        return FALSE
+    end if
+    return TRUE
+end function
+
+'' The thunk's last statement.
+public sub SpawnEnd( of F )( byval fr as F ptr )
+    if SpawnDone_( fr ) then delete fr
+end sub
+
+public type SpawnAwaiter( of F, R )
+    as F ptr fr
+#ifdef __FB_WIN32__
+    as sub stdcall( byval ctx as any ptr ) fn
+#else
+    as sub cdecl( byval ctx as any ptr ) fn
+#endif
+    as boolean started
+    declare constructor( )
+    declare constructor( byref o as const SpawnAwaiter( of F, R ) )
+    declare operator let( byref o as const SpawnAwaiter( of F, R ) )
+    declare destructor( )
+    declare function GetAwaiter( ) as SpawnAwaiter( of F, R )
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare function Result( ) as R
+end type
+
+constructor SpawnAwaiter( of F, R )( )
+end constructor
+
+'' THE FRAME MOVES with the awaiter: the make procedure's local, its return value, the await's
+'' temporary and the one in the task's frame are one request, and only the last may start it.
+constructor SpawnAwaiter( of F, R )( byref o as const SpawnAwaiter( of F, R ) )
+    this.fr = o.fr
+    this.fn = o.fn
+    this.started = o.started
+    cptr( SpawnAwaiter( of F, R ) ptr, @o )->fr = 0
+end constructor
+
+operator SpawnAwaiter( of F, R ).let( byref o as const SpawnAwaiter( of F, R ) )
+    if @o = @this then exit operator
+    SpawnDrop_( of F )( this.fr, this.started )
+    this.fr = o.fr
+    this.fn = o.fn
+    this.started = o.started
+    cptr( SpawnAwaiter( of F, R ) ptr, @o )->fr = 0
+end operator
+
+destructor SpawnAwaiter( of F, R )( )
+    SpawnDrop_( of F )( this.fr, this.started )
+    this.fr = 0
+end destructor
+
+'' The awaiter lets its frame go: freed here unless F still runs, and then left to the thunk.
+sub SpawnDrop_( of F )( byval fr as F ptr, byval started as boolean )
+    if fr = 0 then exit sub
+    if started then
+        dim as SpawnHead ptr h = cast( SpawnHead ptr, fr )
+        dim as int32 expected = SPW_RUNNING
+        if __tko_atomic_cas( @h->state, @expected, SPW_ABANDONED, 0, 3, 1 ) then
+            dim as async.Resumer k
+            k.h = h->k
+            k.Unhold( )
+            exit sub
+        end if
+    end if
+    delete fr
+end sub
+
+function SpawnAwaiter( of F, R ).GetAwaiter( ) as SpawnAwaiter( of F, R )
+    return this
+end function
+
+function SpawnAwaiter( of F, R ).IsReady( ) as boolean
+    return FALSE
+end function
+
+function SpawnAwaiter( of F, R ).Suspend( byref k as async.Resumer ) as boolean
+    dim as SpawnHead ptr h = cast( SpawnHead ptr, this.fr )
+    k.Hold( )
+    h->k = k.h
+    h->state = SPW_RUNNING
+    this.started = TRUE
+    Spawn( this.fn, this.fr )
+    return TRUE
+end function
+
+function SpawnAwaiter( of F, R ).Result( ) as R
+    return this.fr->__RES
+end function

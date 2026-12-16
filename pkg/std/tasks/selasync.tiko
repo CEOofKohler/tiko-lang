@@ -1,0 +1,208 @@
+#module "tasks"
+'' std/tasks: selasync -- 'select channel' in an async procedure (tiko-lang decision record 0022,
+'' section 8.4; P3b). The parser emits the goroutine form's statements with one change: the wait
+'' is 'dim as long __f = await SelectRunAsync( __sc )' in place of 'SelectRun( __sc )'.
+''
+'' THE SAME POLL, THE SAME RECORDS. Suspend locks every channel and polls exactly as SelectRun
+'' does: a ready case returns at once -- its channel still locked for the typed commit, which
+'' runs right after with nothing between, since the task did not suspend -- and so does 'case
+'' else'. Otherwise every record is queued with a wake that resumes the task through a held
+'' Resumer, and the task suspends instead of the thread parking.
+''
+'' ONE WAKE, WHOEVER SENDS IT. A counterparty claims the select through its one 'done' flag
+'' (channel.tiko's hClaim), and so does the 'case timeout' timer and a cancel: whichever claims
+'' first wakes the task, or, for a cancel, lets the hold go. The others find the select claimed
+'' and do nothing.
+''
+'' THE TIMER may outlive the select -- there is no cancelling a loop timer -- so it shares a small
+'' record with the awaiter, both on the loop's thread: whichever of the two lets go last frees
+'' it, and the timer touches the select only while the awaiter still says it waits.
+''
+'' A CANCEL AT THE AWAIT never reaches the generated releases, so the awaiter frees the records
+'' itself, through their virtual destructors (select.tiko's SelRec).
+
+#import "std/async"
+
+#include once "fbclaim.bi"
+
+using FB
+
+type SelTimer_
+    as int32 refs
+    as boolean live
+    as boolean timedout
+    as SelectCtx ptr sc
+    as any ptr h
+end type
+
+public type SelectAwaiter
+    as SelectCtx ptr sc
+    as long result_
+    as boolean waiting
+    as any ptr tm                        '' SelTimer_
+    as any ptr h
+    declare constructor( )
+    declare constructor( byref o as const SelectAwaiter )
+    declare destructor( )
+    declare function GetAwaiter( ) as SelectAwaiter
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare function Result( ) as long
+end type
+
+public function SelectRunAsync( byref sc as SelectCtx ) as SelectAwaiter
+    dim as SelectAwaiter a
+    a.sc = @sc
+    return a
+end function
+
+private sub SelTimerDrop_( byval t as SelTimer_ ptr )
+    t->refs -= 1
+    if t->refs = 0 then delete t
+end sub
+
+'' Claims the select for the one who called: true when nobody had.
+private function SelClaim_( byval sc as SelectCtx ptr ) as boolean
+    ClaimLock( )
+    dim as boolean won = ( sc->done = FALSE )
+    if won then sc->done = TRUE
+    ClaimUnlock( )
+    return won
+end function
+
+'' Every record out of every queue it is still in. The locks are held.
+private sub SelUnqueue_( byval sc as SelectCtx ptr )
+    for i as long = 0 to sc->n - 1
+        dim as ChanCore ptr c = sc->cases( i ).core
+        if c = nullptr then continue for
+        if sc->cases( i ).enqueued then ChanUnlink( c, sc->cases( i ).rec, sc->cases( i ).kind = SELKIND_SEND )
+        sc->cases( i ).enqueued = FALSE
+    next
+end sub
+
+'' 'case timeout', due: the timeout fires only if it claims the select first.
+private sub SelTimerFire_( byval arg as any ptr, byval fire as boolean )
+    dim as SelTimer_ ptr t = arg
+    if fire andalso t->live then
+        dim as ChanCore ptr order( 0 to SELECT_MAXCASES-1 )
+        dim as long cnt = any
+        hLockAll( *t->sc, order( ), cnt )
+        dim as boolean won = SelClaim_( t->sc )
+        if won then SelUnqueue_( t->sc )
+        hUnlockAllBut( order( ), cnt, nullptr )
+        if won then
+            t->timedout = TRUE
+            dim as async.Resumer k
+            k.h = t->h
+            k.Resume( )
+        end if
+    end if
+    SelTimerDrop_( t )
+end sub
+
+constructor SelectAwaiter( )
+end constructor
+
+'' A copy is of the request -- the select it runs. Written out: a type with a destructor and only
+'' the implicit copy constructor came back from 'return this' with garbage fields (found 2026-12-16).
+constructor SelectAwaiter( byref o as const SelectAwaiter )
+    this.sc = o.sc
+    this.result_ = o.result_
+end constructor
+
+destructor SelectAwaiter( )
+    if this.waiting then
+        '' Cancelled at the await: claim it, so nothing wakes the task, and unqueue.
+        this.waiting = FALSE
+        dim as ChanCore ptr order( 0 to SELECT_MAXCASES-1 )
+        dim as long cnt = any
+        hLockAll( *this.sc, order( ), cnt )
+        dim as boolean won = SelClaim_( this.sc )
+        SelUnqueue_( this.sc )
+        hUnlockAllBut( order( ), cnt, nullptr )
+        if won then
+            dim as async.Resumer k
+            k.h = this.h
+            k.Unhold( )
+        end if
+        for i as long = 0 to this.sc->n - 1
+            SelFree_( *this.sc, i )
+        next
+    end if
+    if this.tm <> 0 then
+        cast( SelTimer_ ptr, this.tm )->live = FALSE
+        SelTimerDrop_( this.tm )
+        this.tm = 0
+    end if
+end destructor
+
+function SelectAwaiter.GetAwaiter( ) as SelectAwaiter
+    return this
+end function
+
+function SelectAwaiter.IsReady( ) as boolean
+    return FALSE
+end function
+
+function SelectAwaiter.Suspend( byref k as async.Resumer ) as boolean
+    dim as SelectCtx ptr sc = this.sc
+    dim as ChanCore ptr order( 0 to SELECT_MAXCASES-1 )
+    dim as long cnt = any
+    hLockAll( *sc, order( ), cnt )
+
+    dim as long hit = SelPoll_( *sc, order( ), cnt )
+    if hit >= 0 then
+        this.result_ = hit                 '' its channel stays locked for the commit
+        return FALSE
+    end if
+    if sc->haselse then
+        hUnlockAllBut( order( ), cnt, nullptr )
+        this.result_ = SELECT_ELSE
+        return FALSE
+    end if
+
+    for i as long = 0 to sc->n - 1
+        if sc->cases( i ).rec <> 0 then
+            sc->cases( i ).rec->parker = 0
+            sc->cases( i ).rec->wakefn = @TkcResumeTask
+            sc->cases( i ).rec->wakearg = k.h
+        end if
+    next
+    k.Hold( )
+    this.h = k.h
+    this.waiting = TRUE
+    SelEnqueue_( *sc )
+    if sc->hastimeout then
+        dim as SelTimer_ ptr t = new SelTimer_
+        t->refs = 2
+        t->live = TRUE
+        t->sc = sc
+        t->h = k.h
+        this.tm = t
+        async.TimerAdd( async.LoopOf( k ), sc->timeoutms, @SelTimerFire_, t )
+    end if
+    hUnlockAllBut( order( ), cnt, nullptr )
+    return TRUE
+end function
+
+'' The case that fired, SELECT_TIMEOUT or SELECT_ELSE -- SelectRun's answer.
+function SelectAwaiter.Result( ) as long
+    if this.waiting = FALSE then return this.result_
+    this.waiting = FALSE
+    dim as boolean timedout = FALSE
+    if this.tm <> 0 then
+        timedout = cast( SelTimer_ ptr, this.tm )->timedout
+        cast( SelTimer_ ptr, this.tm )->live = FALSE
+        SelTimerDrop_( this.tm )
+        this.tm = 0
+    end if
+    if timedout then
+        this.sc->polled = FALSE
+        return SELECT_TIMEOUT
+    end if
+    dim as ChanCore ptr order( 0 to SELECT_MAXCASES-1 )
+    dim as long cnt = any
+    dim as long fired = SelCollect_( *this.sc, order( ), cnt )
+    if fired < 0 then error 1              '' woken with nothing claimed: cannot happen
+    return fired
+end function

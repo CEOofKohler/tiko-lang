@@ -30,6 +30,11 @@ private sub AwaitBad_( byref c as Ctx, byval id as Tko.NodeId, byval t as Tko.Ty
         if n = cast( uint32, id ) then return
     next
     c.awaitSaid.Push( cast( uint32, id ) )
+    '' 'await spawn' of what spawn cannot run: Resolve said so (TKO0943), and the operand left is the
+    '' call as written, which was never meant to be awaited itself.
+    for k as int32 = 0 to c.ast->awaitSpawn.Count - 2 step 2
+        if c.ast->awaitSpawn[k] = cast( uint32, id ) then return
+    next
     c.diags->Report( Tko.TKO1394, Tko.PointRange( c.ast->Loc( id ) ), c.types->Name( t ), why )
 end sub
 

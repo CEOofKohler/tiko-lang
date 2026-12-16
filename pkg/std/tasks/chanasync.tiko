@@ -1,0 +1,325 @@
+#module "tasks"
+'' std/tasks: chanasync -- a channel awaited by an async task: 'await ch.ReceiveAsync( v )',
+'' 'await ch.SendAsync( v )' (tiko-lang decision record 0022, section 6.4; P3b).
+''
+'' THE SAME WAITER RECORD AS A GOROUTINE'S, woken another way. The record is a ChanWaiter in the
+'' awaiter, which lives in the task's coroutine frame; its 'wakefn' resumes the task through a
+'' held Resumer instead of unparking a thread. So a goroutine's plain Send wakes an async
+'' Receive, and the reverse, with no change to either side's code.
+''
+'' THE TASK, NOT THE THREAD, WAITS. Suspend tries the operation under the channel's lock -- a
+'' buffered item, a waiting counterparty, a closed channel all finish at once, with no
+'' suspension -- and otherwise holds the Resumer, queues the record and suspends. Hold comes
+'' before the lock is let go: from then on any thread may claim the record and Resume.
+''
+'' A CANCEL is the awaiter's destructor, on the loop's thread: under the channel's lock it claims
+'' the record itself. Won, nobody else ever will, so it unlinks it and lets the hold go; lost, a
+'' waker has already moved the value under that same lock and its Resume is on the way -- the
+'' loop lets a cancelled task's wake go when it arrives.
+''
+'' A NIL CHANNEL waits forever, as a goroutine's does -- with no hold, so a loop with nothing
+'' else to run reports it (runtime error 1) instead of hanging.
+
+#import "std/async"
+
+#include once "fberror.bi"
+#include once "fbclaim.bi"
+
+using FB
+
+'' A channel waker's 'wakefn' for an async task: 'arg' is the task's header.
+public sub TkcResumeTask( byval arg as any ptr )
+    dim as async.Resumer k
+    k.h = arg
+    k.Resume( )
+end sub
+
+public type ChanRecvAwaiter( of T )
+    as any ptr st                        '' the channel's state, with a reference of its own
+    as T ptr dst
+    as ChanWaiter( of T ) w
+    as boolean waiting
+    as boolean ok_
+    declare constructor( )
+    declare constructor( byref o as const ChanRecvAwaiter( of T ) )
+    declare operator let( byref o as const ChanRecvAwaiter( of T ) )
+    declare destructor( )
+    declare function GetAwaiter( ) as ChanRecvAwaiter( of T )
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare function Result( ) as boolean
+end type
+
+public type ChanSendAwaiter( of T )
+    as any ptr st                        '' the channel's state, with a reference of its own
+    as T val
+    as ChanWaiter( of T ) w
+    as boolean waiting
+    as boolean ok_
+    declare constructor( )
+    declare constructor( byref o as const ChanSendAwaiter( of T ) )
+    declare operator let( byref o as const ChanSendAwaiter( of T ) )
+    declare destructor( )
+    declare function GetAwaiter( ) as ChanSendAwaiter( of T )
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare function Result( ) as boolean
+end type
+
+function Channel( of T ).ReceiveAsync( byref out as T ) as ChanRecvAwaiter( of T )
+    dim as ChanRecvAwaiter( of T ) a
+    a.st = ChanRef_( this.Handle( ) )
+    a.dst = @out
+    return a
+end function
+
+function Channel( of T ).SendAsync( byval v as T ) as ChanSendAwaiter( of T )
+    dim as ChanSendAwaiter( of T ) a
+    a.st = ChanRef_( this.Handle( ) )
+    swap a.val, v
+    return a
+end function
+
+'' A reference on a channel's state, for an awaiter, whose copy constructor is written out: a
+'' type with a destructor and only the implicit copy constructor came back from GetAwaiter's
+'' 'return this' with garbage fields (found 2026-12-16, std/tasks selasync.tiko).
+function ChanRef_( byval st as any ptr ) as any ptr
+    if( st = 0 ) then return 0
+    dim as ChanCore ptr c = st
+    MutexLock( c->lok )
+    c->refs += 1
+    MutexUnlock( c->lok )
+    return st
+end function
+
+'' The record a waiting task queues: its wake resumes the task.
+sub ArmAsync_( byval c as ChanWaiterCore ptr, byref k as async.Resumer )
+    c->parker = 0
+    c->claimed = FALSE
+    c->closedwake = FALSE
+    c->seldone = 0
+    c->wakefn = @TkcResumeTask
+    c->wakearg = k.h
+end sub
+
+'' THE CANCEL, both kinds: true when the record was still queued -- it is now unlinked, and the
+'' hold must be let go.
+function CancelAsync_( byval s as ChanCore ptr, byval c as ChanWaiterCore ptr, _
+        byval issend as boolean ) as boolean
+    MutexLock( s->lok )
+    dim as boolean won = hClaim( c )
+    if( won ) then hUnlink( s, c, issend )
+    MutexUnlock( s->lok )
+    return won
+end function
+
+sub LetHoldGo_( byval h as any ptr )
+    dim as async.Resumer k
+    k.h = h
+    k.Unhold( )
+end sub
+
+sub CancelWait_( of T )( byval st as any ptr, byval c as ChanWaiterCore ptr, byval issend as boolean )
+    dim as ChanState( of T ) ptr s = st
+    if( CancelAsync_( @s->core, c, issend ) ) then LetHoldGo_( c->wakearg )
+end sub
+
+'' The awaiter's reference let go; the last one frees the channel, as Channel's destructor does.
+sub ChanUnref_( of T )( byval st as any ptr )
+    if( st = 0 ) then exit sub
+    dim as ChanState( of T ) ptr s = st
+    MutexLock( s->core.lok )
+    s->core.refs -= 1
+    dim as boolean dead = ( s->core.refs = 0 )
+    MutexUnlock( s->core.lok )
+    if( dead ) then
+        MutexDestroy( s->core.lok )
+        delete s
+    end if
+end sub
+
+'' ------------------------------------------------------------------ receive
+
+constructor ChanRecvAwaiter( of T )( )
+end constructor
+
+'' A copy is of the request; the record and the wait belong to the one in the task's frame.
+constructor ChanRecvAwaiter( of T )( byref o as const ChanRecvAwaiter( of T ) )
+    this.st = ChanRef_( o.st )
+    this.dst = o.dst
+end constructor
+
+operator ChanRecvAwaiter( of T ).let( byref o as const ChanRecvAwaiter( of T ) )
+    dim as any ptr old = this.st
+    this.st = ChanRef_( o.st )
+    this.dst = o.dst
+    ChanUnref_( of T )( old )
+end operator
+
+destructor ChanRecvAwaiter( of T )( )
+    if( this.waiting ) then CancelWait_( of T )( this.st, @this.w.c, FALSE )
+    this.waiting = FALSE
+    ChanUnref_( of T )( this.st )
+    this.st = 0
+end destructor
+
+
+function ChanRecvAwaiter( of T ).GetAwaiter( ) as ChanRecvAwaiter( of T )
+    return this
+end function
+
+function ChanRecvAwaiter( of T ).IsReady( ) as boolean
+    return FALSE
+end function
+
+'' Receive's own steps -- a buffered item (and a queued sender moved into its place), a waiting
+'' sender's value, closed and drained -- and only then the wait.
+function ChanRecvAwaiter( of T ).Suspend( byref k as async.Resumer ) as boolean
+    if( this.st = 0 ) then return TRUE
+    dim as ChanState( of T ) ptr s = cptr( ChanState( of T ) ptr, this.st )
+    MutexLock( s->core.lok )
+
+    if( s->core.num > 0 ) then
+        scope : dim as T took : swap took, s->buf( s->core.head ) : swap *this.dst, took : end scope
+        s->core.head = ( s->core.head + 1 ) mod s->core.cap
+        s->core.num -= 1
+        dim as ChanWaiterCore ptr ws = hPopSend( @s->core )
+        if( ws ) then
+            s->buf( s->core.tail ) = *(cptr( ChanWaiter( of T ) ptr, ws )->slot)
+            s->core.tail = ( s->core.tail + 1 ) mod s->core.cap
+            s->core.num += 1
+            ws->closedwake = FALSE
+            dim as ChanWake wk_ = WakeOf_( ws )
+            MutexUnlock( s->core.lok )
+            Wake_( wk_ )
+        else
+            MutexUnlock( s->core.lok )
+        end if
+        this.ok_ = TRUE
+        return FALSE
+    end if
+
+    dim as ChanWaiterCore ptr ws2 = hPopSend( @s->core )
+    if( ws2 ) then
+        *this.dst = *(cptr( ChanWaiter( of T ) ptr, ws2 )->slot)
+        ws2->closedwake = FALSE
+        dim as ChanWake wk_ = WakeOf_( ws2 )
+        MutexUnlock( s->core.lok )
+        Wake_( wk_ )
+        this.ok_ = TRUE
+        return FALSE
+    end if
+
+    if( s->core.isclosed ) then
+        MutexUnlock( s->core.lok )
+        this.ok_ = FALSE
+        return FALSE
+    end if
+
+    ArmAsync_( @this.w.c, k )
+    this.w.slot = this.dst
+    k.Hold( )
+    hPushRecv( @s->core, @this.w.c )
+    this.waiting = TRUE
+    MutexUnlock( s->core.lok )
+    return TRUE
+end function
+
+'' True for a value, false when the channel was closed and drained -- Receive's answer.
+function ChanRecvAwaiter( of T ).Result( ) as boolean
+    if( this.waiting ) then
+        this.waiting = FALSE
+        this.ok_ = ( this.w.c.closedwake = FALSE )
+    end if
+    return this.ok_
+end function
+
+'' --------------------------------------------------------------------- send
+
+constructor ChanSendAwaiter( of T )( )
+end constructor
+
+'' A copy is of the request; the record and the wait belong to the one in the task's frame.
+constructor ChanSendAwaiter( of T )( byref o as const ChanSendAwaiter( of T ) )
+    this.st = ChanRef_( o.st )
+    this.val = o.val
+end constructor
+
+operator ChanSendAwaiter( of T ).let( byref o as const ChanSendAwaiter( of T ) )
+    dim as any ptr old = this.st
+    this.st = ChanRef_( o.st )
+    this.val = o.val
+    ChanUnref_( of T )( old )
+end operator
+
+destructor ChanSendAwaiter( of T )( )
+    if( this.waiting ) then CancelWait_( of T )( this.st, @this.w.c, TRUE )
+    this.waiting = FALSE
+    ChanUnref_( of T )( this.st )
+    this.st = 0
+end destructor
+
+
+function ChanSendAwaiter( of T ).GetAwaiter( ) as ChanSendAwaiter( of T )
+    return this
+end function
+
+function ChanSendAwaiter( of T ).IsReady( ) as boolean
+    return FALSE
+end function
+
+'' Send's steps: a closed channel raises, a waiting receiver takes the value straight, the
+'' buffer takes it if there is room -- and only then the wait, the value in this awaiter.
+function ChanSendAwaiter( of T ).Suspend( byref k as async.Resumer ) as boolean
+    if( this.st = 0 ) then return TRUE
+    dim as ChanState( of T ) ptr s = cptr( ChanState( of T ) ptr, this.st )
+    MutexLock( s->core.lok )
+
+    if( s->core.isclosed ) then
+        MutexUnlock( s->core.lok )
+        error( FB.FB_RTERROR_ILLEGALFUNCTIONCALL )
+        this.ok_ = FALSE
+        return FALSE
+    end if
+
+    dim as ChanWaiterCore ptr wr = hPopRecv( @s->core )
+    if( wr ) then
+        swap *(cptr( ChanWaiter( of T ) ptr, wr )->slot), this.val
+        wr->closedwake = FALSE
+        dim as ChanWake wk_ = WakeOf_( wr )
+        MutexUnlock( s->core.lok )
+        Wake_( wk_ )
+        this.ok_ = TRUE
+        return FALSE
+    end if
+
+    if( s->core.num < s->core.cap ) then
+        swap s->buf( s->core.tail ), this.val
+        s->core.tail = ( s->core.tail + 1 ) mod s->core.cap
+        s->core.num += 1
+        MutexUnlock( s->core.lok )
+        this.ok_ = TRUE
+        return FALSE
+    end if
+
+    ArmAsync_( @this.w.c, k )
+    this.w.slot = @this.val
+    k.Hold( )
+    hPushSend( @s->core, @this.w.c )
+    this.waiting = TRUE
+    MutexUnlock( s->core.lok )
+    return TRUE
+end function
+
+'' True: the value was taken. A close while it waited raises, as Send does.
+function ChanSendAwaiter( of T ).Result( ) as boolean
+    if( this.waiting ) then
+        this.waiting = FALSE
+        if( this.w.c.closedwake ) then
+            error( FB.FB_RTERROR_ILLEGALFUNCTIONCALL )
+            return FALSE
+        end if
+        this.ok_ = TRUE
+    end if
+    return this.ok_
+end function

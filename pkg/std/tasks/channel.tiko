@@ -89,6 +89,20 @@ public type ChanWaiterCore
     '' having to know anything about the select's layout.
     as boolean ptr            seldone
     as long                   caseidx
+
+    '' AN ASYNC TASK'S RECORD (decision record 0022, P3b): 'wakefn( wakearg )' resumes it on its
+    '' own loop, in place of Unpark. NULL for a goroutine's. A waker reads both BEFORE it drops
+    '' the channel's lock (WakeOf_): the record lives in the task's coroutine frame, and once
+    '' the lock is down a cancel may free that frame.
+    as sub( byval arg as any ptr ) wakefn
+    as any ptr                wakearg
+end type
+
+'' What a waker needs after the lock is down, read while it is still held.
+type ChanWake
+    as any ptr                parker
+    as sub( byval arg as any ptr ) fn_
+    as any ptr                arg
 end type
 
 public type ChanWaiter( of T )
@@ -165,6 +179,12 @@ public type Channel( of T )
     declare function Capacity( ) as long
 
     declare function GetIterator( ) as ChannelIterator( of T )
+
+    '' 'await ch.ReceiveAsync( v )' and 'await ch.SendAsync( v )' in an async procedure: the task
+    '' waits, not the thread (chanasync.tiko; decision record 0022, section 6.4).
+    declare function ReceiveAsync( byref out as T ) as ChanRecvAwaiter( of T )
+    declare function SendAsync( byval v as T ) as ChanSendAwaiter( of T )
+
     '' The shared state, opaque, for SELECT and the channel helpers: read-only, because
     '' the field is private. NULL for a nil channel.
     declare function Handle( ) as any ptr
@@ -189,6 +209,22 @@ end type
 ''
 '' Free procedures rather than members of ChanState so that the state type stays
 '' a plain record.  All of them are called with the channel lock HELD.
+
+function WakeOf_( byval w as ChanWaiterCore ptr ) as ChanWake
+    dim as ChanWake k
+    k.parker = w->parker
+    k.fn_ = w->wakefn
+    k.arg = w->wakearg
+    return k
+end function
+
+sub Wake_( byref k as ChanWake )
+    if k.fn_ <> 0 then
+        k.fn_( k.arg )
+    else
+        Unpark( k.parker )
+    end if
+end sub
 
 sub hPushSend( byval s as ChanCore ptr, byval w as ChanWaiterCore ptr )
     w->prevw = s->slast
@@ -487,8 +523,9 @@ function Channel( of T ).Send( byval v as T ) as boolean
     if( w ) then
         swap *(cptr( ChanWaiter( of T ) ptr, w )->slot), v
         w->closedwake = FALSE
+        dim as ChanWake wk_ = WakeOf_( w )
         MutexUnlock( s->core.lok )
-        Unpark( w->parker )
+        Wake_( wk_ )
         return TRUE
     end if
 
@@ -539,8 +576,9 @@ function Channel( of T ).TrySend( byref v as T ) as boolean
     if( w ) then
         *(cptr( ChanWaiter( of T ) ptr, w )->slot) = v
         w->closedwake = FALSE
+        dim as ChanWake wk_ = WakeOf_( w )
         MutexUnlock( s->core.lok )
-        Unpark( w->parker )
+        Wake_( wk_ )
         return TRUE
     end if
 
@@ -576,8 +614,9 @@ function Channel( of T ).SendFor( byref v as T, byval ms as ulong ) as boolean
     if( w ) then
         *(cptr( ChanWaiter( of T ) ptr, w )->slot) = v
         w->closedwake = FALSE
+        dim as ChanWake wk_ = WakeOf_( w )
         MutexUnlock( s->core.lok )
-        Unpark( w->parker )
+        Wake_( wk_ )
         return TRUE
     end if
 
@@ -635,8 +674,9 @@ function Channel( of T ).Receive( byref out as T ) as boolean
             s->core.tail = ( s->core.tail + 1 ) mod s->core.cap
             s->core.num += 1
             w->closedwake = FALSE
+            dim as ChanWake wk_ = WakeOf_( w )
             MutexUnlock( s->core.lok )
-            Unpark( w->parker )
+            Wake_( wk_ )
             return TRUE
         end if
 
@@ -649,8 +689,9 @@ function Channel( of T ).Receive( byref out as T ) as boolean
     if( w2 ) then
         out = *(cptr( ChanWaiter( of T ) ptr, w2 )->slot)
         w2->closedwake = FALSE
+        dim as ChanWake wk_ = WakeOf_( w2 )
         MutexUnlock( s->core.lok )
-        Unpark( w2->parker )
+        Wake_( wk_ )
         return TRUE
     end if
 
@@ -694,8 +735,9 @@ function Channel( of T ).TryReceive( byref out as T ) as boolean
             s->core.tail = ( s->core.tail + 1 ) mod s->core.cap
             s->core.num += 1
             w->closedwake = FALSE
+            dim as ChanWake wk_ = WakeOf_( w )
             MutexUnlock( s->core.lok )
-            Unpark( w->parker )
+            Wake_( wk_ )
             return TRUE
         end if
         MutexUnlock( s->core.lok )
@@ -706,8 +748,9 @@ function Channel( of T ).TryReceive( byref out as T ) as boolean
     if( w2 ) then
         out = *(cptr( ChanWaiter( of T ) ptr, w2 )->slot)
         w2->closedwake = FALSE
+        dim as ChanWake wk_ = WakeOf_( w2 )
         MutexUnlock( s->core.lok )
-        Unpark( w2->parker )
+        Wake_( wk_ )
         return TRUE
     end if
 
@@ -735,8 +778,9 @@ function Channel( of T ).ReceiveFor( byref out as T, byval ms as ulong ) as bool
             s->core.tail = ( s->core.tail + 1 ) mod s->core.cap
             s->core.num += 1
             w->closedwake = FALSE
+            dim as ChanWake wk_ = WakeOf_( w )
             MutexUnlock( s->core.lok )
-            Unpark( w->parker )
+            Wake_( wk_ )
             return TRUE
         end if
         MutexUnlock( s->core.lok )
@@ -747,8 +791,9 @@ function Channel( of T ).ReceiveFor( byref out as T, byval ms as ulong ) as bool
     if( w2 ) then
         out = *(cptr( ChanWaiter( of T ) ptr, w2 )->slot)
         w2->closedwake = FALSE
+        dim as ChanWake wk_ = WakeOf_( w2 )
         MutexUnlock( s->core.lok )
-        Unpark( w2->parker )
+        Wake_( wk_ )
         return TRUE
     end if
 
@@ -818,13 +863,28 @@ sub Channel( of T ).Close( )
         tail_ = w
     loop
 
+    '' Read every waiter's wake while the lock is held: an async one's record may be gone the
+    '' moment it is down (WakeOf_).
+    dim as long nw = 0
+    dim as ChanWaiterCore ptr q = woken
+    while( q )
+        nw += 1
+        q = q->nextw
+    wend
+    dim as ChanWake wl( any )
+    if( nw > 0 ) then redim wl( 0 to nw - 1 )
+    nw = 0
+    while( woken )
+        wl( nw ) = WakeOf_( woken )
+        nw += 1
+        woken = woken->nextw
+    wend
+
     MutexUnlock( s->core.lok )
 
-    while( woken )
-        dim as ChanWaiterCore ptr nxt = woken->nextw
-        Unpark( woken->parker )
-        woken = nxt
-    wend
+    for i as long = 0 to nw - 1
+        Wake_( wl( i ) )
+    next
 end sub
 
 '' ---------------------------------------------------------------- iteration
@@ -883,8 +943,9 @@ function ChanCommitRecvLocked( of T ) _
             s->core.tail = ( s->core.tail + 1 ) mod s->core.cap
             s->core.num += 1
             w->closedwake = FALSE
+            dim as ChanWake wk_ = WakeOf_( w )
             MutexUnlock( s->core.lok )
-            Unpark( w->parker )
+            Wake_( wk_ )
             return TRUE
         end if
 
@@ -896,8 +957,9 @@ function ChanCommitRecvLocked( of T ) _
     if( w2 ) then
         *dst = *(cptr( ChanWaiter( of T ) ptr, w2 )->slot)
         w2->closedwake = FALSE
+        dim as ChanWake wk_ = WakeOf_( w2 )
         MutexUnlock( s->core.lok )
-        Unpark( w2->parker )
+        Wake_( wk_ )
         return TRUE
     end if
 
@@ -921,8 +983,9 @@ function ChanCommitSendLocked( of T ) _
     if( w ) then
         *(cptr( ChanWaiter( of T ) ptr, w )->slot) = *src
         w->closedwake = FALSE
+        dim as ChanWake wk_ = WakeOf_( w )
         MutexUnlock( s->core.lok )
-        Unpark( w->parker )
+        Wake_( wk_ )
         return TRUE
     end if
 
