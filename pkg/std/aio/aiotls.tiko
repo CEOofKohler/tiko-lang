@@ -1,0 +1,252 @@
+#module "aio"
+'' std/aio: aiotls -- TLS over an aio.TcpStream, awaited (decision record 0022, section 8.4; P5).
+''
+''     dim as aio.TlsStream t
+''     dim as tls.TlsConfig cfg
+''     dim as tls.TlsResultBool h = await t.ConnectHost( "example.com", 443, cfg )      '' -mt
+''     if h.IsOk( ) then
+''         dim as Array( of ubyte ) b = ...                     '' the request
+''         dim as aio.BufResult w = await t.WriteAll( move( b ) )
+''         dim as aio.BufResult r = await t.Read( move( b ) )   '' Count 0: the end
+''         discard await t.Close( )
+''     end if
+''
+'' THE SAME TLS as std/tls -- SChannel, OpenSSL 3 -- through the same core (tls.TlsCore): the
+'' handshake, the checks, the errors.  Connect and Accept take an aio.TcpStream already
+'' connected (a handle: the stream shares its socket); ConnectHost, under -mt, makes the
+'' connection itself.  The handshake reports tls.TlsError; Read and WriteAll report net.NetError,
+'' as TcpStream's do, with NET_INVALID_DATA for a record that does not decrypt.
+''
+'' OWNED BUFFERS, as TcpStream's: Read fills up to the buffer's Capacity (an empty one gets
+'' 16 KiB) and sets its Count, 0 at the end of the stream; WriteAll encrypts and sends all Count
+'' bytes and gives the buffer back.
+''
+'' ONE READ AND ONE WRITE AT A TIME, as on TcpStream: a read and a write may run at once, two
+'' reads may not (runtime error 1).  A WRITE CANCELLED midway may have sent part of a record, so
+'' the stream is closed: whatever follows fails with NET_CLOSED.  A cancelled read loses nothing.
+'' A cancelled handshake leaves the stream closed.  Not copyable: pass it byref or by pointer.
+
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#import "std/tls"
+#import "std/outcome" as tlsout_
+
+using containers
+using tlsout_
+
+const TLS_READ_DEFAULT = 16384
+
+public type TlsStream
+    declare constructor( )
+    declare destructor( )
+    declare async function Connect( byval tcp as TcpStream, byval server as ustring, byval cfg as tls.TlsConfig ) as tls.TlsResultBool
+    declare async function Accept( byval tcp as TcpStream, byval cfg as tls.TlsConfig ) as tls.TlsResultBool
+#if __FB_MT__
+    declare async function ConnectHost( byval host as ustring, byval port as ushort, byval cfg as tls.TlsConfig ) as tls.TlsResultBool
+#endif
+    declare async function Read( byval buf as Array( of ubyte ) ) as BufResult
+    declare async function WriteAll( byval buf as Array( of ubyte ) ) as BufResult
+    declare async function Close( ) as tls.TlsResultBool         '' close_notify, then the TCP handle goes
+    declare sub Abort( )                                          '' no close_notify: the handle goes now
+    declare const function IsOpen( ) as boolean
+    declare const function Protocol( ) as ustring                 '' "TLSv1.2" / "TLSv1.3"; "" when not open
+    declare const function ServerName( ) as ustring               '' the name verified (a client), or ""
+
+    '' The connection: Connect's and Accept's handle, or the one ConnectHost made.
+    as TcpStream Tcp
+
+    '' Internal.
+    as tls.TlsCore hCore
+    as Array( of ubyte ) hIn                 '' the transport's read buffer, reused
+    as boolean hReading, hWriting, hSending
+    declare async function hSendAll( ) as net.NetResultBool
+    declare async function hHandshake( byval op as ustring ) as tls.TlsResultBool
+private:
+    declare constructor( byref other as const TlsStream )
+    declare operator let( byref other as const TlsStream )
+end type
+
+constructor TlsStream( )
+end constructor
+
+destructor TlsStream( )
+    tls.TlsCoreFree( this.hCore )
+end destructor
+
+const function TlsStream.IsOpen( ) as boolean
+    return tls.TlsCoreIsOpen( this.hCore )
+end function
+
+const function TlsStream.Protocol( ) as ustring
+    return this.hCore.hProto
+end function
+
+const function TlsStream.ServerName( ) as ustring
+    return this.hCore.hName
+end function
+
+private function TlsNetFail_( byval c as net.NetErrorCode, byval osc as long, byref what as const ustring, _
+                              byref subj as const ustring ) as BufResult
+    return Fail( of Array( of ubyte ), net.NetError )( net.NetError( c, osc, what, subj ) )
+end function
+
+'' A transport failure during a handshake, as a TlsError.
+private function TlsHsTransport_( byref e as net.NetError, byref op as const ustring, byref subj as const ustring ) as tls.TlsResultBool
+    if e.Code( ) = net.NET_TIMED_OUT then
+        return Fail( of boolean, tls.TlsError )( tls.TlsError( tls.TLS_TIMED_OUT, e.OsCode( ), op, subj ) )
+    end if
+    return Fail( of boolean, tls.TlsError )( tls.TlsError( tls.TLS_TRANSPORT, e.OsCode( ), op, subj, e.Message( ) ) )
+end function
+
+'' SENDS hOut WHOLE, and what the core queues meanwhile: a read may queue an answer (a key
+'' update) while a write is on the wire, and that write's loop sends it.
+async function TlsStream.hSendAll( ) as net.NetResultBool
+    this.hSending = true
+    defer this.hSending = false
+    while this.hCore.hOut.Count( ) > 0
+        dim as Array( of ubyte ) b = move( this.hCore.hOut )
+        dim as BufResult r = await this.Tcp.WriteAll( move( b ) )
+        if r.IsOk( ) = false then return Fail( of boolean, net.NetError )( r.Failure( ) )
+    wend
+    return Ok( of boolean, net.NetError )( true )
+end function
+
+async function TlsStream.hHandshake( byval op as ustring ) as tls.TlsResultBool
+    dim as boolean fin = false
+    defer scope
+        if fin = false then tls.TlsCoreFree( this.hCore )      '' failed or cancelled: closed
+    end scope
+    do
+        dim as tls.TlsStep st = tls.TlsCoreHandshake( this.hCore )
+        dim as net.NetResultBool sent = await this.hSendAll( )
+        if st = tls.TLS_STEP_FAILED then return Fail( of boolean, tls.TlsError )( this.hCore.hErr )
+        if sent.IsOk( ) = false then return TlsHsTransport_( sent.Failure( ), op, this.hCore.hName )
+        if st = tls.TLS_STEP_DONE then
+            fin = true
+            return Ok( of boolean, tls.TlsError )( true )
+        end if
+        dim as BufResult r = await this.Tcp.Read( move( this.hIn ) )
+        if r.IsOk( ) = false then return TlsHsTransport_( r.Failure( ), op, this.hCore.hName )
+        this.hIn = r.Value( )
+        tls.TlsCoreFeed( this.hCore, this.hIn.Data( ), this.hIn.Count( ) )
+        this.hIn.SetCount( 0 )
+    loop
+end function
+
+async function TlsStream.Connect( byval tcp as TcpStream, byval server as ustring, byval cfg as tls.TlsConfig ) as tls.TlsResultBool
+    if this.IsOpen( ) then return Fail( of boolean, tls.TlsError )( tls.TlsError( tls.TLS_ALREADY_OPEN, 0, "Connect", server ) )
+    dim as tls.TlsResultBool r = tls.TlsCoreOpen( this.hCore, cfg, "Connect", false, server )
+    if r.IsOk( ) = false then return r
+    this.Tcp = tcp
+    return await this.hHandshake( "Connect" )
+end function
+
+async function TlsStream.Accept( byval tcp as TcpStream, byval cfg as tls.TlsConfig ) as tls.TlsResultBool
+    if this.IsOpen( ) then return Fail( of boolean, tls.TlsError )( tls.TlsError( tls.TLS_ALREADY_OPEN, 0, "Accept", "" ) )
+    dim as tls.TlsResultBool r = tls.TlsCoreOpen( this.hCore, cfg, "Accept", true, "" )
+    if r.IsOk( ) = false then return r
+    this.Tcp = tcp
+    return await this.hHandshake( "Accept" )
+end function
+
+#if __FB_MT__
+'' aio.ConnectHost, by a name the method's own does not hide.
+private async function TlsDial_( byval host as ustring, byval port as ushort ) as StreamResult
+    return await ConnectHost( host, port )
+end function
+
+async function TlsStream.ConnectHost( byval host as ustring, byval port as ushort, byval cfg as tls.TlsConfig ) as tls.TlsResultBool
+    if this.IsOpen( ) then return Fail( of boolean, tls.TlsError )( tls.TlsError( tls.TLS_ALREADY_OPEN, 0, "ConnectHost", host ) )
+    if len( host ) = 0 then return Fail( of boolean, tls.TlsError )( tls.TlsError( tls.TLS_INVALID_ARGUMENT, 0, "ConnectHost", "" ) )
+    dim as StreamResult c = await TlsDial_( host, port )
+    if c.IsOk( ) = false then
+        dim as net.NetError e = c.Failure( )
+        if e.Code( ) = net.NET_TIMED_OUT then
+            return Fail( of boolean, tls.TlsError )( tls.TlsError( tls.TLS_TIMED_OUT, e.OsCode( ), "ConnectHost", host ) )
+        end if
+        return Fail( of boolean, tls.TlsError )( tls.TlsError( tls.TLS_CONNECT_FAILED, e.OsCode( ), "ConnectHost", host, e.Message( ) ) )
+    end if
+    dim as tls.TlsResultBool r = tls.TlsCoreOpen( this.hCore, cfg, "ConnectHost", false, host )
+    if r.IsOk( ) = false then return r
+    this.Tcp = c.Value( )
+    r = await this.hHandshake( "ConnectHost" )
+    if r.IsOk( ) = false then this.Tcp.Close( )
+    return r
+end function
+#endif
+
+async function TlsStream.Read( byval buf as Array( of ubyte ) ) as BufResult
+    if this.IsOpen( ) = false then return TlsNetFail_( net.NET_CLOSED, 0, "Read", "" )
+    if this.hReading then error 1                                '' one read at a time
+    this.hReading = true
+    defer this.hReading = false
+    if buf.Capacity( ) = 0 then buf.Reserve( TLS_READ_DEFAULT )
+    do
+        dim as longint got
+        dim as tls.TlsStep st = tls.TlsCoreDecrypt( this.hCore, buf.Data( ), buf.Capacity( ), got )
+        '' a post-handshake message may want an answer (a key update); a write on the wire sends it
+        if ( this.hCore.hOut.Count( ) > 0 ) andalso ( this.hSending = false ) then
+            dim as net.NetResultBool sent = await this.hSendAll( )
+            if sent.IsOk( ) = false then return Fail( of Array( of ubyte ), net.NetError )( sent.Failure( ) )
+        end if
+        if st = tls.TLS_STEP_DONE then
+            buf.SetCount( got )
+            return Ok( of Array( of ubyte ), net.NetError )( move( buf ) )
+        end if
+        if st = tls.TLS_STEP_FAILED then
+            return TlsNetFail_( net.NET_INVALID_DATA, this.hCore.hIoErr.OsCode( ), "Read", this.hCore.hName )
+        end if
+        dim as BufResult r = await this.Tcp.Read( move( this.hIn ) )
+        if r.IsOk( ) = false then return Fail( of Array( of ubyte ), net.NetError )( r.Failure( ) )
+        this.hIn = r.Value( )
+        tls.TlsCoreFeed( this.hCore, this.hIn.Data( ), this.hIn.Count( ) )
+        this.hIn.SetCount( 0 )
+        if this.IsOpen( ) = false then return TlsNetFail_( net.NET_CLOSED, 0, "Read", "" )
+    loop
+end function
+
+async function TlsStream.WriteAll( byval buf as Array( of ubyte ) ) as BufResult
+    if this.IsOpen( ) = false then return TlsNetFail_( net.NET_CLOSED, 0, "Write", "" )
+    if this.hWriting then error 1                                '' one write at a time
+    this.hWriting = true
+    dim as boolean fin = false
+    defer scope
+        this.hWriting = false
+        if fin = false then                                      '' failed or cancelled: part of a record may be out
+            tls.TlsCoreFree( this.hCore )
+            this.Tcp.Close( )
+        end if
+    end scope
+    '' a read's answer to the peer is on the wire: this write's records go after it
+    while this.hSending
+        await async.Yield( )
+    wend
+    dim as long p = 0
+    dim as long n = buf.Count( )
+    while p < n
+        dim as longint k = tls.TlsCoreEncrypt( this.hCore, buf.Data( ) + p, n - p )
+        if k < 0 then return TlsNetFail_( net.NET_UNKNOWN, this.hCore.hIoErr.OsCode( ), "Write", this.hCore.hName )
+        p += k
+        if ( this.hCore.hOut.Count( ) >= 65536 ) orelse ( p >= n ) then
+            dim as net.NetResultBool sent = await this.hSendAll( )
+            if sent.IsOk( ) = false then return Fail( of Array( of ubyte ), net.NetError )( sent.Failure( ) )
+        end if
+    wend
+    fin = true
+    return Ok( of Array( of ubyte ), net.NetError )( move( buf ) )
+end function
+
+async function TlsStream.Close( ) as tls.TlsResultBool
+    if this.IsOpen( ) = false then return Fail( of boolean, tls.TlsError )( tls.TlsError( tls.TLS_CLOSED, 0, "Close", "" ) )
+    tls.TlsCoreCloseNotify( this.hCore )
+    if this.hSending = false then discard await this.hSendAll( )      '' best effort
+    tls.TlsCoreFree( this.hCore )
+    this.Tcp.Close( )
+    return Ok( of boolean, tls.TlsError )( true )
+end function
+
+sub TlsStream.Abort( )
+    tls.TlsCoreFree( this.hCore )
+    this.Tcp.Close( )
+end sub
