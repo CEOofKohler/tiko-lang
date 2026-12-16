@@ -1,0 +1,16 @@
+'' 'return this' OUT OF A TYPE THAT ONLY DESTROYS (sret-return-this-dtor.test).
+type Aw
+    as any ptr c
+    as int32 x
+    declare destructor( )
+    declare function Again( ) as Aw
+end type
+destructor Aw( )
+end destructor
+function Aw.Again( ) as Aw
+    return this
+end function
+dim as Aw a3
+a3.c = cast( any ptr, &h5678 ) : a3.x = 7
+dim as Aw b3 = a3.Again( )
+print "b3 "; hex( cast( uinteger, b3.c ) ); b3.x

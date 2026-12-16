@@ -198,9 +198,16 @@ private function SretCopyResult_ _
     '' memcpy'd and the local destroyed as well, which for an owning handle is two
     '' destructors over one resource. 'return local' over one MOVES (RFC 0018 V2), so a
     '' bare name of such a type comes through here; anything else still declines.
+    '' ...AND 'this', which the path below memcpy's as fbc does: declined, the generic store
+    '' wrote the receiver's ADDRESS as the result's first field (sret-return-this-dtor.test).
     dim as boolean copies = written orelse NeedsLetBody_( c, rt )
     if copies = false then
-        if (IsVariableName_( c, valueE ) = false) orelse (TypeNeedsDtor_( c, rt ) = false) then return false
+        if TypeNeedsDtor_( c, rt ) = false then return false
+        if IsVariableName_( c, valueE ) = false then
+            dim as Tko.TypeId dvt
+            dim as MirValue dsrc
+            if ThisObjectAddr_( c, valueE, dvt, dsrc, true ) = false then return false
+        end if
     end if
 
     '' 'return T( args )' CONSTRUCTS STRAIGHT INTO THE HIDDEN POINTER. Measured, fbc's C for
