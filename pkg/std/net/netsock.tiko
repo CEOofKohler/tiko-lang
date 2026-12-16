@@ -1157,3 +1157,52 @@ function UdpSocket.Close( ) as NetResultBool
     this.hFd = -1
     return hOkBool( )
 end function
+
+'' -------------------------------------------------------------- for std/aio
+
+'' STD/AIO, THE ASYNC SIBLING OF THESE TYPES (decision record 0022, P3), builds its sockets with
+'' these. They are public only because aio is another module: they are not API, and they change
+'' with aio.
+public function TknMapErr( byval e as long ) as NetErrorCode
+    return hMapErr( e )
+end function
+
+public function TknLastErr( ) as long
+    return hLastErr( )
+end function
+
+'' The sockaddr for `a` in buf (at least 28 bytes); its length, 0 when it cannot be one.
+public function TknSockaddr( byref a as const SocketAddress, byval buf as ubyte ptr ) as long
+    return hSockaddr( a, buf )
+end function
+
+public function TknFromSockaddr( byval buf as const ubyte ptr ) as SocketAddress
+    return hFromSockaddr( buf )
+end function
+
+'' A socket nothing inherits -- overlapped on Windows -- or -1.
+public function TknSocket( byval v6 as boolean, byval dgram as boolean ) as integer
+    return hSocket( iif( v6, TKN_AF_INET6, TKN_AF_INET ), iif( dgram, TKN_SOCK_DGRAM, TKN_SOCK_STREAM ) )
+end function
+
+public sub TknCloseFd( byval fd as integer )
+    hCloseFd( fd )
+end sub
+
+#ifdef __FB_UNIX__
+'' accept( ) as TcpListener's: nothing inherits it, and a write to a reset peer raises no SIGPIPE.
+public function TknAccept( byval fd as integer ) as long
+    return hAccept( fd )
+end function
+
+'' The send( ) flags that keep a reset peer from raising SIGPIPE.
+public function TknSendFlags( ) as long
+    return TKN_MSG_NOSIGNAL
+end function
+
+'' One datagram and its sender; the result is its FULL length, larger than n when it was cut.
+public function TknRecvDgram( byval fd as integer, byval p as ubyte ptr, byval n as long, byval sa as any ptr, _
+        byval sn as socklen_t ptr ) as integer
+    return hRecvDgram( fd, p, n, sa, sn )
+end function
+#endif

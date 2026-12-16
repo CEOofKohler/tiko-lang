@@ -1,0 +1,108 @@
+#module "async"
+'' std/async: reactdarwin -- the loop's reactor on macOS: kqueue, woken by EVFILT_USER (decision
+'' record 0022, section 6.5; P3).
+''
+'' THE READINESS MODEL, as reactlinux.tiko's: each direction is its own one-shot filter,
+'' EVFILT_READ or EVFILT_WRITE with EV_ONESHOT, whose udata is the waiter's ReactorOp. EV_EOF on
+'' either is REACT_HUP.
+''
+'' A WAKE triggers the EVFILT_USER event registered at open (ident 1, EV_CLEAR).
+''
+'' libc only, declared here; constants and the event's layout from sys/posix.
+
+#ifdef __FB_DARWIN__
+#include once "../../sys/posix/posix.ti"
+using posix
+
+const REACT_BATCH = 64
+const REACT_USER_IDENT = 1
+
+extern "C"
+    declare function tka_kqueue alias "kqueue" ( ) as int32
+    declare function tka_kevent alias "kevent" ( byval kq as int32, byval changelist as const struct_kevent ptr, _
+        byval nchanges as int32, byval eventlist as struct_kevent ptr, byval nevents as int32, _
+        byval timeout as const struct_timespec ptr ) as int32
+    declare function tka_close alias "close" ( byval fd as int32 ) as int32
+    declare function tka_pthread_self alias "pthread_self" ( ) as uinteger
+end extern
+
+type ReactDarwin_
+    as int32 kq
+end type
+
+function ThreadId_( ) as uinteger
+    return tka_pthread_self( )
+end function
+
+private sub Change_( byval kq as int32, byval ident as uinteger, byval filter as int32, byval flags as int32, _
+        byval fflags as int32, byval udata as any ptr )
+    dim as struct_kevent ch
+    ch.ident = ident
+    ch.filter = filter
+    ch.flags = flags
+    ch.fflags = fflags
+    ch.udata = udata
+    tka_kevent( kq, @ch, 1, 0, 0, 0 )
+end sub
+
+sub ReactOpen_( byval lp as EventLoop ptr )
+    dim as ReactDarwin_ ptr st = callocate( sizeof( ReactDarwin_ ) )
+    st->kq = tka_kqueue( )
+    if st->kq < 0 then error 1
+    Change_( st->kq, REACT_USER_IDENT, EVFILT_USER, EV_ADD or EV_CLEAR, 0, 0 )
+    lp->react = st
+end sub
+
+sub ReactClose_( byval lp as EventLoop ptr )
+    dim as ReactDarwin_ ptr st = lp->react
+    tka_close( st->kq )
+    deallocate( st )
+end sub
+
+sub ReactWake_( byval lp as EventLoop ptr )
+    dim as ReactDarwin_ ptr st = lp->react
+    Change_( st->kq, REACT_USER_IDENT, EVFILT_USER, 0, NOTE_TRIGGER, 0 )
+end sub
+
+sub ReactWait_( byval lp as EventLoop ptr, byval ms as int32 )
+    dim as ReactDarwin_ ptr st = lp->react
+    dim as struct_kevent evs( 0 to REACT_BATCH - 1 )
+    dim as struct_timespec ts
+    dim as struct_timespec ptr pts = 0
+    if ms >= 0 then
+        ts.tv_sec = ms \ 1000
+        ts.tv_nsec = (ms mod 1000) * 1000000
+        pts = @ts
+    end if
+    dim as int32 n = tka_kevent( st->kq, 0, 0, @evs( 0 ), REACT_BATCH, pts )
+    for i as int32 = 0 to n - 1                '' n < 0 is EINTR: the loop simply turns again
+        if evs( i ).filter = EVFILT_USER then continue for
+        dim as ReactorOp ptr op = evs( i ).udata
+        if op = 0 then continue for
+        dim as int32 m = iif( evs( i ).filter = EVFILT_READ, REACT_READ, REACT_WRITE )
+        if (evs( i ).flags and (EV_EOF or EV_ERROR)) <> 0 then m or= REACT_HUP
+        op->onEvent( op, m, 0 )
+    next
+end sub
+
+public function ReactorAttach( byval lp as EventLoop ptr, byval h as uinteger ) as boolean
+    if lp->react = 0 then ReactOpen_( lp )
+    return true
+end function
+
+'' Arms 'fd' once for each direction in 'mask', reporting to 'op'.
+public sub ReactorArm( byval lp as EventLoop ptr, byval fd as integer, byval mask as int32, byval op as ReactorOp ptr )
+    dim as ReactDarwin_ ptr st = lp->react
+    if (mask and REACT_READ) <> 0 then Change_( st->kq, fd, EVFILT_READ, EV_ADD or EV_ONESHOT, 0, op )
+    if (mask and REACT_WRITE) <> 0 then Change_( st->kq, fd, EVFILT_WRITE, EV_ADD or EV_ONESHOT, 0, op )
+end sub
+
+'' Forgets 'fd': a filter not armed is an ENOENT nobody reads.
+public sub ReactorDisarm( byval lp as EventLoop ptr, byval fd as integer )
+    if lp->react = 0 then return
+    dim as ReactDarwin_ ptr st = lp->react
+    Change_( st->kq, fd, EVFILT_READ, EV_DELETE, 0, 0 )
+    Change_( st->kq, fd, EVFILT_WRITE, EV_DELETE, 0, 0 )
+end sub
+
+#endif

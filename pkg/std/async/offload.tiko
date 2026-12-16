@@ -1,0 +1,157 @@
+#module "async"
+'' std/async: offload -- 'await async.Offload( @F, arg )': a blocking call run on the goroutine
+'' pool, its result brought back to the awaiting task on its own loop (decision record 0022,
+'' section 6.4; P3). Under -mt only: without it there is no pool, and no Offload.
+''
+''     function Slow( byval path as ustring ) as int64     '' blocks its thread
+''         ...
+''     end function
+''
+''     dim as int64 n = await async.Offload( of int64, ustring )( @Slow, "big.bin" )
+''
+'' THE ARGUMENT IS COPIED into the job, and the result copied out of it: nothing is shared with
+'' the loop's thread while the call runs. This is tokio's spawn_blocking: the answer to a libc or
+'' Win32 call that would otherwise block every task on the loop.
+''
+'' A TASK CANCELLED WHILE ITS CALL RUNS is destroyed at once; the call cannot be interrupted, so it
+'' runs to its end on the pool and its result is dropped there. Who frees the job is settled by
+'' one atomic compare-and-swap on its state: the worker's RUNNING -> DONE, or the cancel's
+'' RUNNING -> ABANDONED, whichever comes first.
+''
+'' THE ADDRESS OF A GENERIC INSTANCE CANNOT BE TAKEN (std/tasks' scheduler.tiko), so the pool runs
+'' a plain trampoline and the typed call is a virtual method on the job, as 'spawn' does it.
+
+#if __FB_MT__
+
+const OFF_RUNNING   = 0
+const OFF_DONE      = 1
+const OFF_ABANDONED = 2
+
+#ifdef __FB_WIN32__
+    #ifdef __FB_64BIT__
+        extern "C"
+    #else
+        extern "Windows"
+    #endif
+#else
+    extern "C"
+#endif
+#ifdef __FB_WIN32__
+declare sub tka_Spawn alias "fb_Spawn" ( byval work as sub stdcall( byval ctx as any ptr ), byval ctx as any ptr )
+#else
+declare sub tka_Spawn alias "fb_Spawn" ( byval work as sub cdecl( byval ctx as any ptr ), byval ctx as any ptr )
+#endif
+end extern
+
+public type OffloadWork extends Object
+    as Resumer k
+    as int32 state
+    declare abstract sub Invoke( )
+    declare virtual destructor( )
+end type
+
+destructor OffloadWork( )
+end destructor
+
+public type OffloadJob( of R, A ) extends OffloadWork
+    as function( byval a as A ) as R fn
+    as A arg
+    as R res
+    declare sub Invoke( ) override
+end type
+
+sub OffloadJob( of R, A ).Invoke( )
+    this.res = this.fn( this.arg )
+end sub
+
+'' On a pool thread. The Resumer is copied out before the swap: once the job is DONE the loop may
+'' free it at any moment.
+#ifdef __FB_WIN32__
+sub OffloadTrampoline_ stdcall( byval p as any ptr )
+#else
+sub OffloadTrampoline_ cdecl( byval p as any ptr )
+#endif
+    dim as OffloadWork ptr w = p
+    w->Invoke( )
+    dim as Resumer k = w->k
+    dim as int32 expected = OFF_RUNNING
+    if __tko_atomic_cas( @w->state, @expected, OFF_DONE, 0, 3, 1 ) then
+        k.Resume( )
+    else
+        delete w                           '' abandoned: nobody waits for it
+    end if
+end sub
+
+public sub OffloadStart( byval w as OffloadWork ptr, byref k as Resumer )
+    k.Hold( )
+    w->k = k
+    w->state = OFF_RUNNING
+    tka_Spawn( @OffloadTrampoline_, w )
+end sub
+
+'' The awaiter's end: the job is freed here if its call is done, or left to the pool if it is not.
+public sub OffloadEnd( byval w as OffloadWork ptr )
+    if w = 0 then return
+    dim as Resumer k = w->k
+    dim as int32 expected = OFF_RUNNING
+    if __tko_atomic_cas( @w->state, @expected, OFF_ABANDONED, 0, 3, 1 ) then
+        k.Unhold( )
+    else
+        delete w
+    end if
+end sub
+
+public type OffloadAwaiter( of R, A )
+    as function( byval a as A ) as R fn
+    as A arg
+    as OffloadJob( of R, A ) ptr job
+    declare constructor( )
+    declare constructor( byref other as const OffloadAwaiter( of R, A ) )
+    declare destructor( )
+    declare function GetAwaiter( ) as OffloadAwaiter( of R, A )
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
+    declare function Result( ) as R
+end type
+
+constructor OffloadAwaiter( of R, A )( )
+end constructor
+
+'' A copy is of the request: the job is made by Suspend, on the one in the task's frame.
+constructor OffloadAwaiter( of R, A )( byref other as const OffloadAwaiter( of R, A ) )
+    this.fn = other.fn
+    this.arg = other.arg
+end constructor
+
+destructor OffloadAwaiter( of R, A )( )
+    OffloadEnd( this.job )
+end destructor
+
+function OffloadAwaiter( of R, A ).GetAwaiter( ) as OffloadAwaiter( of R, A )
+    return this
+end function
+
+function OffloadAwaiter( of R, A ).IsReady( ) as boolean
+    return false
+end function
+
+function OffloadAwaiter( of R, A ).Suspend( byref k as Resumer ) as boolean
+    this.job = new OffloadJob( of R, A )
+    this.job->fn = this.fn
+    this.job->arg = this.arg
+    OffloadStart( this.job, k )
+    return true
+end function
+
+function OffloadAwaiter( of R, A ).Result( ) as R
+    return this.job->res
+end function
+
+public function Offload( of R, A )( byval fn as function( byval a as A ) as R, byval arg as A ) as OffloadAwaiter( of R, A )
+    dim as OffloadAwaiter( of R, A ) w
+    w.fn = fn
+    w.arg = arg
+    return w
+end function
+
+#endif

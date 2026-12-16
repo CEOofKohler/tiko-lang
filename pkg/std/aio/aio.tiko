@@ -1,0 +1,701 @@
+#module "aio"
+'' std/aio: async sockets on the std/async loop -- TCP and UDP, accept and connect, with owned
+'' buffers (tiko-lang decision record 0022, sections 6.5 and 8.4; P3).
+''
+''     #import "std/aio"
+''     #import "std/async"
+''     #import "std/containers"
+''     #import "std/net"
+''
+''     async sub Serve( byval c as aio.TcpStream )
+''         dim as Array( of ubyte ) b
+''         b.Reserve( 4096 )
+''         while true
+''             dim as aio.BufResult r = await c.Read( move( b ) )
+''             if r.IsOk( ) = false then exit while
+''             b = r.Value( )
+''             if b.Count( ) = 0 then exit while           '' the peer closed its end
+''             r = await c.WriteAll( move( b ) )
+''             if r.IsOk( ) = false then exit while
+''             b = r.Value( )
+''         wend
+''     end sub
+''
+'' THESE ARE NOT std/net's TYPES (section 8.4, Q4): a blocking socket and a loop-registered
+'' socket are different objects. aio uses std/net's addresses (net.SocketAddress) and errors
+'' (net.NetError, with net.NetErrorCode).
+''
+'' A BUFFER IS OWNED BY THE OPERATION while it runs (section 6.5 (a)). Read and WriteAll take an
+'' Array( of ubyte ) by value -- hand it over with 'move' -- and give it back in their result.
+'' Read fills up to the buffer's Capacity (an empty one gets 64 KiB) and sets its Count to the
+'' bytes read: 0 is the end of the stream. WriteAll sends all Count bytes. On Windows the kernel
+'' writes into the buffer after the call returns, so it lives in the operation's own record, not
+'' in the task's frame: a task cancelled during a read is destroyed at once, and the record and
+'' its buffer are freed when the kernel reports the read aborted.
+''
+'' THE HANDLES ARE SHARED: a copy of a TcpStream, TcpListener or UdpSocket is the same socket, so
+'' one can be passed to the task that serves it. The last copy closes it. A socket belongs to the
+'' loop of its first operation.
+''
+'' ONE READ AND ONE WRITE AT A TIME per socket: two tasks reading the same stream at once is
+'' runtime error 1.
+
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#import "std/outcome" as optional_
+
+using containers
+using optional_
+
+public type BufResult as Result( of Array( of ubyte ), net.NetError )
+
+const OP_READ     = 1
+const OP_WRITEALL = 2
+const OP_ACCEPT   = 3
+const OP_CONNECT  = 4
+const OP_RECVFROM = 5
+const OP_SENDTO   = 6
+
+const READ_DEFAULT = 65536
+
+'' THE SOCKET, shared by its handles and by the operations running on it. On POSIX 'rop' is the
+'' fd's registration with the reactor, and rd / wr the operations waiting for it to be readable /
+'' writable.
+type AioSock
+    as async.ReactorOp rop
+    as integer fd
+    as int32 refs
+    as async.EventLoop ptr lp
+    as boolean v6
+    as boolean dgram
+    as boolean attached
+    as any ptr rd
+    as any ptr wr
+end type
+
+'' ONE OPERATION: heap, and owned by the kernel on Windows until its completion arrives.
+type AioOp
+    as async.ReactorOp rop               '' first: IOCP returns its address
+    as int32 kind
+    as AioSock ptr s
+    as async.Resumer k                   '' the held waiter; k.h = 0 once there is none
+    as boolean pending                   '' issued and not finished
+    as boolean detached                  '' its awaiter is gone: the completion frees it
+    as int32 stage                       '' Connect: 1 once connect( ) is under way
+    as Array( of ubyte ) buf
+    as int64 done_                       '' bytes moved
+    as int32 err_                        '' 0, or the OS error
+    as integer newFd                     '' Accept's or Connect's socket until it is handed over
+    as ubyte addr( 0 to 127 )            '' a sockaddr; AcceptEx's two
+    as int32 addrLen
+    as uint32 flags_
+    as uinteger wsabuf( 0 to 1 )         '' WSABUF: the length, then the pointer
+end type
+
+'' ------------------------------------------------------------------ the socket and op records
+
+function SockNew_( byval fd as integer, byval v6 as boolean, byval dgram as boolean ) as AioSock ptr
+    dim as AioSock ptr s = new AioSock
+    s->fd = fd
+    s->refs = 1
+    s->v6 = v6
+    s->dgram = dgram
+    s->rop.onEvent = @SockEvent_
+    return s
+end function
+
+sub SockRef_( byval s as AioSock ptr )
+    if s <> 0 then s->refs += 1
+end sub
+
+sub SockRelease_( byval s as AioSock ptr )
+    if s = 0 then return
+    s->refs -= 1
+    if s->refs > 0 then return
+    if s->fd <> -1 then
+        SockForget_( s )
+        net.TknCloseFd( s->fd )
+    end if
+    delete s
+end sub
+
+'' The loop a socket's operations complete on: the first waiter's. A second loop is error 1.
+sub SockBind_( byval s as AioSock ptr, byval lp as async.EventLoop ptr )
+    if s->lp = 0 then s->lp = lp
+    if s->lp <> lp then error 1
+    if s->attached = false then
+        if async.ReactorAttach( lp, s->fd ) = false then error 1
+        SockPrepare_( s )
+        s->attached = true
+    end if
+end sub
+
+function OpNew_( byval kind as int32, byval s as AioSock ptr ) as AioOp ptr
+    dim as AioOp ptr op = new AioOp
+    op->kind = kind
+    op->s = s
+    op->newFd = -1
+    op->rop.onEvent = @OpEvent_
+    SockRef_( s )
+    return op
+end function
+
+sub OpFree_( byval op as AioOp ptr )
+    if op->newFd <> -1 then net.TknCloseFd( op->newFd )
+    SockRelease_( op->s )
+    delete op
+end sub
+
+'' THE END OF AN OPERATION, on the loop's thread: its task goes on, or -- its awaiter gone -- the
+'' record is freed now that nothing else will touch it.
+sub OpFinish_( byval op as AioOp ptr )
+    op->pending = false
+    if op->detached then
+        OpFree_( op )
+    elseif op->k.h <> 0 then
+        dim as async.Resumer k = op->k
+        op->k.h = 0
+        k.Resume( )
+    end if
+end sub
+
+'' The awaiter's Suspend: the operation runs, or is finished already. True: the task waits.
+function OpSuspend_( byval op as AioOp ptr, byref k as async.Resumer ) as boolean
+    SockBind_( op->s, async.LoopOf( k ) )
+    if OpIssue_( op ) = false then return false
+    op->pending = true
+    k.Hold( )
+    op->k = k
+    return true
+end function
+
+'' The awaiter's end. A pending operation's task was cancelled (or the loop ended): its hold is
+'' let go and the operation cancelled -- freed now, or on Windows when the kernel is done.
+sub OpDrop_( byval op as AioOp ptr )
+    if op = 0 then return
+    if op->pending then
+        if op->k.h <> 0 then op->k.Unhold( ) : op->k.h = 0
+        OpCancel_( op )
+    else
+        OpFree_( op )
+    end if
+end sub
+
+function OpError_( byval op as AioOp ptr, byref what as const ustring ) as net.NetError
+    return net.NetError( net.TknMapErr( op->err_ ), op->err_, what, "" )
+end function
+
+'' ------------------------------------------------------------------ TcpStream
+
+public type TcpStream
+    as any ptr s                         '' AioSock: internal
+    declare constructor( )
+    declare constructor( byref other as const TcpStream )
+    declare operator let( byref other as const TcpStream )
+    declare destructor( )
+    declare const function IsOpen( ) as boolean
+    declare function Read( byval buf as Array( of ubyte ) ) as BufAwaiter
+    declare function WriteAll( byval buf as Array( of ubyte ) ) as BufAwaiter
+    declare function Shutdown( byval how as net.ShutdownHow ) as net.NetResultBool
+    declare function SetNoDelay( byval on_ as boolean ) as net.NetResultBool
+    declare function LocalAddress( ) as net.NetResultAddr
+    declare function PeerAddress( ) as net.NetResultAddr
+    declare sub Close( )
+end type
+
+public type StreamResult as Result( of TcpStream, net.NetError )
+
+'' 'await s.Read( move( b ) )' and 'await s.WriteAll( move( b ) )'.
+public type BufAwaiter
+    as any ptr s                         '' AioSock: internal
+    as int32 kind
+    as Array( of ubyte ) buf
+    as net.SocketAddress dest            '' SendTo's
+    as any ptr op                        '' AioOp: internal, made by Suspend
+    declare constructor( )
+    declare constructor( byref other as const BufAwaiter )
+    declare operator let( byref other as const BufAwaiter )
+    declare destructor( )
+    declare function GetAwaiter( ) as BufAwaiter
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare function Result( ) as BufResult
+end type
+
+constructor TcpStream( )
+end constructor
+
+constructor TcpStream( byref other as const TcpStream )
+    this.s = other.s
+    SockRef_( this.s )
+end constructor
+
+operator TcpStream.let( byref other as const TcpStream )
+    if this.s = other.s then return
+    SockRef_( other.s )
+    SockRelease_( this.s )
+    this.s = other.s
+end operator
+
+destructor TcpStream( )
+    SockRelease_( this.s )
+end destructor
+
+const function TcpStream.IsOpen( ) as boolean
+    return this.s <> 0
+end function
+
+'' Lets this handle go; the socket closes with its last one.
+sub TcpStream.Close( )
+    SockRelease_( this.s )
+    this.s = 0
+end sub
+
+private function MakeBufAwaiter_( byval s as AioSock ptr, byval kind as int32, byref buf as Array( of ubyte ) ) as BufAwaiter
+    dim as BufAwaiter w
+    w.s = s
+    SockRef_( s )
+    w.kind = kind
+    w.buf = move( buf )
+    return w
+end function
+
+function TcpStream.Read( byval buf as Array( of ubyte ) ) as BufAwaiter
+    return MakeBufAwaiter_( this.s, OP_READ, buf )
+end function
+
+function TcpStream.WriteAll( byval buf as Array( of ubyte ) ) as BufAwaiter
+    return MakeBufAwaiter_( this.s, OP_WRITEALL, buf )
+end function
+
+'' THE CALLS THAT DO NOT WAIT borrow a std/net stream over this socket: hFd is set, the call
+'' made, and hFd cleared again so the borrowed object closes nothing.
+function TcpStream.Shutdown( byval how as net.ShutdownHow ) as net.NetResultBool
+    dim as net.TcpStream ns
+    if this.s <> 0 then ns.hFd = cast( AioSock ptr, this.s )->fd
+    dim as net.NetResultBool r = ns.Shutdown( how )
+    ns.hFd = -1
+    return r
+end function
+
+function TcpStream.SetNoDelay( byval on_ as boolean ) as net.NetResultBool
+    dim as net.TcpStream ns
+    if this.s <> 0 then ns.hFd = cast( AioSock ptr, this.s )->fd
+    dim as net.NetResultBool r = ns.SetNoDelay( on_ )
+    ns.hFd = -1
+    return r
+end function
+
+function TcpStream.LocalAddress( ) as net.NetResultAddr
+    dim as net.TcpStream ns
+    if this.s <> 0 then ns.hFd = cast( AioSock ptr, this.s )->fd
+    dim as net.NetResultAddr r = ns.LocalAddress( )
+    ns.hFd = -1
+    return r
+end function
+
+function TcpStream.PeerAddress( ) as net.NetResultAddr
+    dim as net.TcpStream ns
+    if this.s <> 0 then ns.hFd = cast( AioSock ptr, this.s )->fd
+    dim as net.NetResultAddr r = ns.PeerAddress( )
+    ns.hFd = -1
+    return r
+end function
+
+'' ------------------------------------------------------------------ BufAwaiter
+
+constructor BufAwaiter( )
+end constructor
+
+'' AN OPERATION IS NEVER COPIED: a copy is of the request, before Suspend made its record.
+constructor BufAwaiter( byref other as const BufAwaiter )
+    this.s = other.s
+    SockRef_( this.s )
+    this.kind = other.kind
+    this.buf = other.buf
+    this.dest = other.dest
+end constructor
+
+operator BufAwaiter.let( byref other as const BufAwaiter )
+    SockRef_( other.s )
+    SockRelease_( this.s )
+    this.s = other.s
+    this.kind = other.kind
+    this.buf = other.buf
+    this.dest = other.dest
+end operator
+
+destructor BufAwaiter( )
+    OpDrop_( this.op )
+    SockRelease_( this.s )
+end destructor
+
+function BufAwaiter.GetAwaiter( ) as BufAwaiter
+    dim as BufAwaiter w
+    w.s = this.s
+    SockRef_( w.s )
+    w.kind = this.kind
+    w.buf = move( this.buf )
+    w.dest = this.dest
+    return w
+end function
+
+function BufAwaiter.IsReady( ) as boolean
+    return this.s = 0                    '' a closed handle: Result says so without waiting
+end function
+
+function BufAwaiter.Suspend( byref k as async.Resumer ) as boolean
+    dim as AioOp ptr op = OpNew_( this.kind, this.s )
+    op->buf = move( this.buf )
+    if (this.kind = OP_READ) orelse (this.kind = OP_RECVFROM) then
+        if op->buf.Capacity( ) = 0 then op->buf.Reserve( READ_DEFAULT )
+    end if
+    if this.kind = OP_SENDTO then
+        op->addrLen = net.TknSockaddr( this.dest, @op->addr( 0 ) )
+        if op->addrLen = 0 then op->err_ = -1
+    end if
+    this.op = op
+    if op->err_ <> 0 then return false
+    return OpSuspend_( op, k )
+end function
+
+function BufAwaiter.Result( ) as BufResult
+    dim as ustring what = "Write"
+    if (this.kind = OP_READ) orelse (this.kind = OP_RECVFROM) then what = "Read"
+    if this.op = 0 then
+        return Fail( of Array( of ubyte ), net.NetError )( net.NetError( net.NET_CLOSED, 0, what, "" ) )
+    end if
+    dim as AioOp ptr op = this.op
+    this.op = 0
+    if op->err_ = -1 then
+        OpFree_( op )
+        return Fail( of Array( of ubyte ), net.NetError )( net.NetError( net.NET_INVALID_ADDRESS, 0, what, "" ) )
+    end if
+    if op->err_ <> 0 then
+        dim as net.NetError e = OpError_( op, what )
+        OpFree_( op )
+        return Fail( of Array( of ubyte ), net.NetError )( e )
+    end if
+    dim as Array( of ubyte ) b = move( op->buf )
+    if (this.kind = OP_READ) orelse (this.kind = OP_RECVFROM) then b.SetCount( op->done_ )
+    OpFree_( op )
+    return Ok( of Array( of ubyte ), net.NetError )( move( b ) )
+end function
+
+'' ------------------------------------------------------------------ TcpListener, Connect
+
+public type TcpListener
+    as any ptr s                         '' AioSock: internal
+    declare constructor( )
+    declare constructor( byref other as const TcpListener )
+    declare operator let( byref other as const TcpListener )
+    declare destructor( )
+    declare function Bind( byref addr as const net.SocketAddress, byval backlog as long = 128, _
+        byval dualStack as boolean = TRUE ) as net.NetResultBool
+    declare function Accept( ) as StreamAwaiter
+    declare function LocalAddress( ) as net.NetResultAddr
+    declare const function IsOpen( ) as boolean
+    declare sub Close( )
+end type
+
+'' 'await l.Accept( )' and 'await aio.Connect( addr )'.
+public type StreamAwaiter
+    as any ptr s                         '' AioSock, the listener; 0 for Connect
+    as int32 kind
+    as net.SocketAddress dest
+    as any ptr op                        '' AioOp: internal, made by Suspend
+    declare constructor( )
+    declare constructor( byref other as const StreamAwaiter )
+    declare operator let( byref other as const StreamAwaiter )
+    declare destructor( )
+    declare function GetAwaiter( ) as StreamAwaiter
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare function Result( ) as StreamResult
+end type
+
+constructor TcpListener( )
+end constructor
+
+constructor TcpListener( byref other as const TcpListener )
+    this.s = other.s
+    SockRef_( this.s )
+end constructor
+
+operator TcpListener.let( byref other as const TcpListener )
+    if this.s = other.s then return
+    SockRef_( other.s )
+    SockRelease_( this.s )
+    this.s = other.s
+end operator
+
+destructor TcpListener( )
+    SockRelease_( this.s )
+end destructor
+
+const function TcpListener.IsOpen( ) as boolean
+    return this.s <> 0
+end function
+
+sub TcpListener.Close( )
+    SockRelease_( this.s )
+    this.s = 0
+end sub
+
+'' std/net's Bind makes the socket -- options, dual stack, bind, listen -- and aio takes it over.
+function TcpListener.Bind( byref addr as const net.SocketAddress, byval backlog as long = 128, _
+        byval dualStack as boolean = TRUE ) as net.NetResultBool
+    if this.s <> 0 then
+        return Fail( of boolean, net.NetError )( net.NetError( net.NET_ALREADY_OPEN, 0, "Bind", addr.ToString( ) ) )
+    end if
+    dim as net.TcpListener nl
+    dim as net.NetResultBool r = nl.Bind( addr, backlog, dualStack )
+    if r.IsOk( ) then
+        this.s = SockNew_( nl.hFd, addr.Ip.IsV6( ), false )
+        nl.hFd = -1
+    end if
+    return r
+end function
+
+function TcpListener.LocalAddress( ) as net.NetResultAddr
+    dim as net.TcpListener nl
+    if this.s <> 0 then nl.hFd = cast( AioSock ptr, this.s )->fd
+    dim as net.NetResultAddr r = nl.LocalAddress( )
+    nl.hFd = -1
+    return r
+end function
+
+function TcpListener.Accept( ) as StreamAwaiter
+    dim as StreamAwaiter w
+    w.s = this.s
+    SockRef_( w.s )
+    w.kind = OP_ACCEPT
+    return w
+end function
+
+'' A connection to 'addr'.
+public function Connect( byref addr as const net.SocketAddress ) as StreamAwaiter
+    dim as StreamAwaiter w
+    w.kind = OP_CONNECT
+    w.dest = addr
+    return w
+end function
+
+constructor StreamAwaiter( )
+end constructor
+
+constructor StreamAwaiter( byref other as const StreamAwaiter )
+    this.s = other.s
+    SockRef_( this.s )
+    this.kind = other.kind
+    this.dest = other.dest
+end constructor
+
+operator StreamAwaiter.let( byref other as const StreamAwaiter )
+    SockRef_( other.s )
+    SockRelease_( this.s )
+    this.s = other.s
+    this.kind = other.kind
+    this.dest = other.dest
+end operator
+
+destructor StreamAwaiter( )
+    OpDrop_( this.op )
+    SockRelease_( this.s )
+end destructor
+
+function StreamAwaiter.GetAwaiter( ) as StreamAwaiter
+    return this
+end function
+
+function StreamAwaiter.IsReady( ) as boolean
+    return (this.kind = OP_ACCEPT) andalso (this.s = 0)
+end function
+
+'' CONNECT'S SOCKET is a socket record of its own from the start, so the operation runs on it as
+'' a read or a write does; it becomes the stream's only when the connection is made.
+function StreamAwaiter.Suspend( byref k as async.Resumer ) as boolean
+    dim as AioOp ptr op
+    if this.kind = OP_CONNECT then
+        dim as boolean v6 = this.dest.Ip.IsV6( )
+        dim as integer fd = net.TknSocket( v6, false )
+        if fd = -1 then
+            op = OpNew_( OP_CONNECT, 0 )
+            op->err_ = net.TknLastErr( )
+            this.op = op
+            return false
+        end if
+        dim as AioSock ptr cs = SockNew_( fd, v6, false )
+        op = OpNew_( OP_CONNECT, cs )
+        SockRelease_( cs )                 '' the op's reference is the only one until Result
+        op->addrLen = net.TknSockaddr( this.dest, @op->addr( 0 ) )
+        this.op = op
+        if op->addrLen = 0 then op->err_ = -1 : return false
+    else
+        op = OpNew_( OP_ACCEPT, this.s )
+        this.op = op
+    end if
+    return OpSuspend_( op, k )
+end function
+
+function StreamAwaiter.Result( ) as StreamResult
+    dim as ustring what = "Accept"
+    if this.kind = OP_CONNECT then what = "Connect"
+    dim as ustring subj
+    if this.kind = OP_CONNECT then subj = this.dest.ToString( )
+    if this.op = 0 then
+        return Fail( of TcpStream, net.NetError )( net.NetError( net.NET_CLOSED, 0, what, subj ) )
+    end if
+    dim as AioOp ptr op = this.op
+    this.op = 0
+    if op->err_ <> 0 then
+        dim as net.NetErrorCode c = iif( op->err_ = -1, net.NET_INVALID_ADDRESS, net.TknMapErr( op->err_ ) )
+        dim as net.NetError e = net.NetError( c, iif( op->err_ = -1, 0, op->err_ ), what, subj )
+        OpFree_( op )
+        return Fail( of TcpStream, net.NetError )( e )
+    end if
+    dim as TcpStream t
+    if this.kind = OP_CONNECT then
+        t.s = op->s                         '' the connecting socket's record becomes the stream's
+        SockRef_( t.s )
+    else
+        t.s = SockNew_( op->newFd, op->s->v6, false )
+        op->newFd = -1
+    end if
+    OpFree_( op )
+    return Ok( of TcpStream, net.NetError )( t )
+end function
+
+'' ------------------------------------------------------------------ UdpSocket
+
+'' One datagram received: its bytes, and who sent it.
+public type Datagram
+    as Array( of ubyte ) Bytes
+    as net.SocketAddress Sender
+end type
+
+public type DatagramResult as Result( of Datagram, net.NetError )
+
+'' 'await u.ReceiveFrom( move( b ) )': a BufAwaiter whose result also names the sender.
+public type DatagramAwaiter
+    as BufAwaiter w
+    declare function GetAwaiter( ) as DatagramAwaiter
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare function Result( ) as DatagramResult
+end type
+
+public type UdpSocket
+    as any ptr s                         '' AioSock: internal
+    declare constructor( )
+    declare constructor( byref other as const UdpSocket )
+    declare operator let( byref other as const UdpSocket )
+    declare destructor( )
+    declare function Bind( byref addr as const net.SocketAddress ) as net.NetResultBool
+    declare function SendTo( byval buf as Array( of ubyte ), byref dest as const net.SocketAddress ) as BufAwaiter
+    declare function ReceiveFrom( byval buf as Array( of ubyte ) ) as DatagramAwaiter
+    declare function LocalAddress( ) as net.NetResultAddr
+    declare const function IsOpen( ) as boolean
+    declare sub Close( )
+end type
+
+constructor UdpSocket( )
+end constructor
+
+constructor UdpSocket( byref other as const UdpSocket )
+    this.s = other.s
+    SockRef_( this.s )
+end constructor
+
+operator UdpSocket.let( byref other as const UdpSocket )
+    if this.s = other.s then return
+    SockRef_( other.s )
+    SockRelease_( this.s )
+    this.s = other.s
+end operator
+
+destructor UdpSocket( )
+    SockRelease_( this.s )
+end destructor
+
+const function UdpSocket.IsOpen( ) as boolean
+    return this.s <> 0
+end function
+
+sub UdpSocket.Close( )
+    SockRelease_( this.s )
+    this.s = 0
+end sub
+
+'' std/net's Bind makes the socket -- on Windows with ICMP port-unreachable resets off -- and aio
+'' takes it over. Port 0 picks one.
+function UdpSocket.Bind( byref addr as const net.SocketAddress ) as net.NetResultBool
+    if this.s <> 0 then
+        return Fail( of boolean, net.NetError )( net.NetError( net.NET_ALREADY_OPEN, 0, "Bind", addr.ToString( ) ) )
+    end if
+    dim as net.UdpSocket nu
+    dim as net.NetResultBool r = nu.Bind( addr )
+    if r.IsOk( ) then
+        this.s = SockNew_( nu.hFd, addr.Ip.IsV6( ), true )
+        nu.hFd = -1
+    end if
+    return r
+end function
+
+function UdpSocket.LocalAddress( ) as net.NetResultAddr
+    dim as net.UdpSocket nu
+    if this.s <> 0 then nu.hFd = cast( AioSock ptr, this.s )->fd
+    dim as net.NetResultAddr r = nu.LocalAddress( )
+    nu.hFd = -1
+    return r
+end function
+
+'' One datagram of all buf's Count bytes to 'dest'; the result gives the buffer back.
+function UdpSocket.SendTo( byval buf as Array( of ubyte ), byref dest as const net.SocketAddress ) as BufAwaiter
+    dim as BufAwaiter w = MakeBufAwaiter_( this.s, OP_SENDTO, buf )
+    w.dest = dest
+    return w
+end function
+
+'' The next datagram, into buf (up to its Capacity; an empty one gets 64 KiB). One larger than
+'' that is NET_MESSAGE_TOO_LONG, and is gone.
+function UdpSocket.ReceiveFrom( byval buf as Array( of ubyte ) ) as DatagramAwaiter
+    dim as DatagramAwaiter d
+    d.w.s = this.s
+    SockRef_( d.w.s )
+    d.w.kind = OP_RECVFROM
+    d.w.buf = move( buf )
+    return d
+end function
+
+function DatagramAwaiter.GetAwaiter( ) as DatagramAwaiter
+    dim as DatagramAwaiter d
+    d.w.s = this.w.s
+    SockRef_( d.w.s )
+    d.w.kind = this.w.kind
+    d.w.buf = move( this.w.buf )
+    return d
+end function
+
+function DatagramAwaiter.IsReady( ) as boolean
+    return this.w.IsReady( )
+end function
+
+function DatagramAwaiter.Suspend( byref k as async.Resumer ) as boolean
+    return this.w.Suspend( k )
+end function
+
+function DatagramAwaiter.Result( ) as DatagramResult
+    dim as net.SocketAddress from_
+    if this.w.op <> 0 then
+        dim as AioOp ptr op = this.w.op
+        if op->err_ = 0 then from_ = net.TknFromSockaddr( @op->addr( 0 ) )
+    end if
+    dim as BufResult r = this.w.Result( )
+    if r.IsOk( ) = false then return Fail( of Datagram, net.NetError )( r.Failure( ) )
+    dim as Datagram d
+    d.Bytes = r.Value( )
+    d.Sender = from_
+    return Ok( of Datagram, net.NetError )( d )
+end function

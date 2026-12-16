@@ -1,0 +1,83 @@
+#module "async"
+'' std/async: reactwin -- the loop's reactor on Windows: an I/O completion port (decision record
+'' 0022, section 6.5; P3).
+''
+'' THE COMPLETION MODEL: an overlapped operation names its OVERLAPPED, which is the first field of
+'' its ReactorOp, and IOCP hands that pointer back when the kernel is done -- with the bytes
+'' transferred and the operation's NTSTATUS in OVERLAPPED.Internal. Until then the kernel owns
+'' the record and whatever buffer it points into: that is the owned-buffer rule (section 6.5 (a)).
+''
+'' A WAKE is a completion of its own: PostQueuedCompletionStatus with key REACT_KEY_WAKE and no
+'' OVERLAPPED. It carries nothing -- the remote stack has the tasks -- it only ends the wait.
+''
+'' Kernel32 only, declared here: std may not include the Windows headers.
+
+#ifdef __FB_WIN32__
+
+const REACT_KEY_WAKE = 1
+const REACT_BATCH = 64
+
+'' OVERLAPPED_ENTRY, windows-x86_64.
+type ReactEntry_
+    as uinteger key
+    as any ptr  ov
+    as uinteger internal_
+    as uint32   bytes
+    as uint32   pad_
+end type
+
+#assert sizeof( ReactEntry_ ) = 32
+
+extern "Windows"
+    declare function tka_CreateIoCompletionPort alias "CreateIoCompletionPort" ( byval h as any ptr, _
+        byval port as any ptr, byval key as uinteger, byval threads as uint32 ) as any ptr
+    declare function tka_GetQueuedCompletionStatusEx alias "GetQueuedCompletionStatusEx" ( byval port as any ptr, _
+        byval entries as ReactEntry_ ptr, byval count as uint32, byval removed as uint32 ptr, _
+        byval ms as uint32, byval alertable as long ) as long
+    declare function tka_PostQueuedCompletionStatus alias "PostQueuedCompletionStatus" ( byval port as any ptr, _
+        byval bytes as uint32, byval key as uinteger, byval ov as any ptr ) as long
+    declare function tka_CloseHandle alias "CloseHandle" ( byval h as any ptr ) as long
+    declare function tka_GetCurrentThreadId alias "GetCurrentThreadId" ( ) as uint32
+end extern
+
+function ThreadId_( ) as uinteger
+    return tka_GetCurrentThreadId( )
+end function
+
+sub ReactOpen_( byval lp as EventLoop ptr )
+    dim as any ptr port = tka_CreateIoCompletionPort( cast( any ptr, -1 ), 0, 0, 1 )
+    if port = 0 then error 1               '' no completion port: nothing could ever wake the loop
+    lp->react = port
+end sub
+
+sub ReactClose_( byval lp as EventLoop ptr )
+    tka_CloseHandle( lp->react )
+end sub
+
+sub ReactWake_( byval lp as EventLoop ptr )
+    tka_PostQueuedCompletionStatus( lp->react, 0, REACT_KEY_WAKE, 0 )
+end sub
+
+'' Waits up to 'ms' (-1: no limit) and runs onEvent for every completion that arrived.
+sub ReactWait_( byval lp as EventLoop ptr, byval ms as int32 )
+    dim as ReactEntry_ ents( 0 to REACT_BATCH - 1 )
+    dim as uint32 n = 0
+    dim as uint32 t = iif( ms < 0, &hFFFFFFFFul, cuint( ms ) )
+    if tka_GetQueuedCompletionStatusEx( lp->react, @ents( 0 ), REACT_BATCH, @n, t, 0 ) = 0 then return
+    for i as int32 = 0 to cint( n ) - 1
+        if ents( i ).key = REACT_KEY_WAKE then continue for
+        dim as ReactorOp ptr op = cast( ReactorOp ptr, ents( i ).ov )
+        if op = 0 then continue for
+        lp->inflight -= 1
+        op->onEvent( op, ents( i ).bytes, cast( int32, ents( i ).internal_ ) )
+    next
+end sub
+
+'' Ties a socket (or any overlapped handle) to the loop's port: every overlapped operation on it
+'' completes there from now on. Once per handle, before its first operation.
+public function ReactorAttach( byval lp as EventLoop ptr, byval h as uinteger ) as boolean
+    if lp->react = 0 then ReactOpen_( lp )
+    return tka_CreateIoCompletionPort( cast( any ptr, h ), lp->react, 0, 0 ) <> 0
+end function
+
+#endif

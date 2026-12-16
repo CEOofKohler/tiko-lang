@@ -1,0 +1,118 @@
+#module "async"
+'' std/async: reactlinux -- the loop's reactor on Linux and Android: epoll, with an eventfd to wake
+'' it (decision record 0022, section 6.5; P3).
+''
+'' THE READINESS MODEL: an fd is armed EPOLLONESHOT for the directions some task waits on, its
+'' registration pointing at the waiter's ReactorOp; when it is ready the op's onEvent runs with
+'' REACT_READ / REACT_WRITE / REACT_HUP and the fd is disarmed until armed again. The operation
+'' itself -- recv, send, accept -- is then done by its owner, and if it would block again it
+'' re-arms. The kernel never holds a pointer into a task's frame.
+''
+'' A WAKE writes the eventfd, which is registered with no op (data 0); the wait reads it back to
+'' zero.
+''
+'' libc only, declared here; constants and the event's layout from sys/posix.
+
+#if defined( __FB_LINUX__ ) or defined( __FB_ANDROID__ )
+#include once "../../sys/posix/posix.ti"
+using posix
+
+const REACT_BATCH = 64
+
+extern "C"
+    declare function tka_epoll_create1 alias "epoll_create1" ( byval flags as int32 ) as int32
+    declare function tka_epoll_ctl alias "epoll_ctl" ( byval ep as int32, byval op as int32, byval fd as int32, _
+        byval ev as struct_epoll_event ptr ) as int32
+    declare function tka_epoll_wait alias "epoll_wait" ( byval ep as int32, byval evs as struct_epoll_event ptr, _
+        byval n as int32, byval ms as int32 ) as int32
+    declare function tka_eventfd alias "eventfd" ( byval initval as uint32, byval flags as int32 ) as int32
+    declare function tka_read alias "read" ( byval fd as int32, byval p as any ptr, byval n as uinteger ) as integer
+    declare function tka_write alias "write" ( byval fd as int32, byval p as const any ptr, byval n as uinteger ) as integer
+    declare function tka_close alias "close" ( byval fd as int32 ) as int32
+    declare function tka_pthread_self alias "pthread_self" ( ) as uinteger
+end extern
+
+type ReactLinux_
+    as int32 ep
+    as int32 efd
+end type
+
+function ThreadId_( ) as uinteger
+    return tka_pthread_self( )
+end function
+
+sub ReactOpen_( byval lp as EventLoop ptr )
+    dim as ReactLinux_ ptr st = callocate( sizeof( ReactLinux_ ) )
+    st->ep = tka_epoll_create1( EPOLL_CLOEXEC )
+    st->efd = tka_eventfd( 0, EFD_CLOEXEC or EFD_NONBLOCK )
+    if (st->ep < 0) orelse (st->efd < 0) then error 1
+    dim as struct_epoll_event ev
+    ev.events = EPOLLIN
+    ev.data_ = 0
+    if tka_epoll_ctl( st->ep, EPOLL_CTL_ADD, st->efd, @ev ) <> 0 then error 1
+    lp->react = st
+end sub
+
+sub ReactClose_( byval lp as EventLoop ptr )
+    dim as ReactLinux_ ptr st = lp->react
+    tka_close( st->efd )
+    tka_close( st->ep )
+    deallocate( st )
+end sub
+
+sub ReactWake_( byval lp as EventLoop ptr )
+    dim as ReactLinux_ ptr st = lp->react
+    dim as ulongint one = 1
+    tka_write( st->efd, @one, 8 )
+end sub
+
+sub ReactWait_( byval lp as EventLoop ptr, byval ms as int32 )
+    dim as ReactLinux_ ptr st = lp->react
+    dim as struct_epoll_event evs( 0 to REACT_BATCH - 1 )
+    dim as int32 n = tka_epoll_wait( st->ep, @evs( 0 ), REACT_BATCH, ms )
+    for i as int32 = 0 to n - 1                '' n < 0 is EINTR: the loop simply turns again
+        dim as uint32 e = evs( i ).events
+        dim as ulongint d = evs( i ).data_
+        if d = 0 then
+            dim as ulongint drained
+            tka_read( st->efd, @drained, 8 )
+            continue for
+        end if
+        dim as int32 m = 0
+        if (e and (EPOLLIN or EPOLLRDHUP or EPOLLHUP or EPOLLERR)) <> 0 then m or= REACT_READ
+        if (e and (EPOLLOUT or EPOLLHUP or EPOLLERR)) <> 0 then m or= REACT_WRITE
+        if (e and (EPOLLHUP or EPOLLERR)) <> 0 then m or= REACT_HUP
+        dim as ReactorOp ptr op = cast( ReactorOp ptr, cast( uinteger, d ) )
+        op->onEvent( op, m, 0 )
+    next
+end sub
+
+'' Nothing to tie on Linux: an fd is armed per wait.
+public function ReactorAttach( byval lp as EventLoop ptr, byval h as uinteger ) as boolean
+    if lp->react = 0 then ReactOpen_( lp )
+    return true
+end function
+
+'' Arms 'fd' once for 'mask' (REACT_READ, REACT_WRITE or both), reporting to 'op'. Arming again
+'' replaces the directions.
+public sub ReactorArm( byval lp as EventLoop ptr, byval fd as integer, byval mask as int32, byval op as ReactorOp ptr )
+    dim as ReactLinux_ ptr st = lp->react
+    dim as struct_epoll_event ev
+    ev.events = EPOLLONESHOT
+    if (mask and REACT_READ) <> 0 then ev.events or= EPOLLIN or EPOLLRDHUP
+    if (mask and REACT_WRITE) <> 0 then ev.events or= EPOLLOUT
+    ev.data_ = cast( uinteger, op )
+    if tka_epoll_ctl( st->ep, EPOLL_CTL_MOD, fd, @ev ) <> 0 then
+        if tka_epoll_ctl( st->ep, EPOLL_CTL_ADD, fd, @ev ) <> 0 then error 1
+    end if
+end sub
+
+'' Forgets 'fd': before it is closed, or when its waiter is gone.
+public sub ReactorDisarm( byval lp as EventLoop ptr, byval fd as integer )
+    if lp->react = 0 then return
+    dim as ReactLinux_ ptr st = lp->react
+    dim as struct_epoll_event ev
+    tka_epoll_ctl( st->ep, EPOLL_CTL_DEL, fd, @ev )
+end sub
+
+#endif

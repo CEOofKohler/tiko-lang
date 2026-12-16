@@ -23,9 +23,12 @@
 ''                  destroy; the loop writes the rest
 ''     12  refs     Task handles; the ramp's handle is the first
 ''     16  loop     the EventLoop that first resumed it, never changed after (section 6.3)
-''     24  onDone   reserved: the loop sees DONE when resume returns, and calls Done_ itself
+''     24  remNext  the link of the loop's remote stack: a task resumed from another thread
+''                  (loop.tiko). The loop sees DONE when resume returns, and calls Done_ itself
 ''     32  awaiter  the task to resume when this one is done
 ''     40  flags    TF_*, the loop's own
+''     44  armed    1 while a Resumer is held for another thread or for I/O (Resumer.Hold),
+''                  swapped to 0, atomically, by the one Resume or Unhold that ends it
 ''     48  the result, a T, written by 'return' and destroyed by the frame's final destroy
 ''
 '' RESUME AND DESTROY GO THROUGH __tko_coro_resume and __tko_coro_destroy, which the compiler
@@ -33,9 +36,13 @@
 '' and a plain call through the frame's pointers is undefined once the optimizer can see the
 '' target (measured, clang 18 -O2: docs/tiko-async/probes/p1 in claude-docs).
 ''
-'' ONE LOOP THREAD PER PROCESS, in P1. The loop a task belongs to is in its header, but
+'' ONE LOOP THREAD PER PROCESS, until P6. The loop a task belongs to is in its header, but
 '' 'the current loop' -- what Start schedules onto -- is a module variable, because tiko has no
 '' user-reachable thread-local storage yet. Run on two threads at once is not supported.
+''
+'' THE LOOP WAITS IN THE OS (P3, section 6.5): IOCP on Windows, epoll on Linux and Android,
+'' kqueue on macOS (react*.tiko), for its next timer, its next I/O completion, or a task resumed
+'' from another thread -- whichever comes first. loop.tiko has the timers and the remote stack.
 
 #import "std/containers"
 #import "std/outcome" as optional_
@@ -67,10 +74,10 @@ public type TaskHeader
     as int32            state
     as int32            refs
     as any ptr          loop
-    as sub( byval h as TaskHeader ptr ) onDone
+    as TaskHeader ptr   remNext
     as TaskHeader ptr   awaiter
     as int32            flags
-    as int32            pad_
+    as int32            armed
 end type
 
 #assert sizeof( TaskHeader ) = TASK_RESULT_OFFSET
@@ -80,13 +87,20 @@ type TimerEntry
     as TaskHeader ptr   h
 end type
 
-'' A LOOP: a ready queue and timers, no I/O yet (P3). One per thread, made by Run.
+'' A LOOP: a ready queue, a timer heap, and the OS reactor it waits in. One per thread, made
+'' by Run.
 public type EventLoop
     as Array( of TaskHeader ptr ) ready
     as int32                      head
-    as Array( of TimerEntry )     timers
+    as Array( of TimerEntry )     timers   '' a binary min-heap on due (loop.tiko)
     as Array( of TaskHeader ptr ) owned    '' every task it started, each holding one reference
     as int32                      sweepAt  '' owned.Count at which settled ones are let go
+    as any ptr                    react    '' the reactor's state, opened at the first Hold
+    as int32                      holds    '' Resumers held: wakes still to come from outside
+    as int32                      inflight '' operations the kernel still owns (IOCP)
+    as int32                      turns    '' resumes since the reactor was last polled
+    as TaskHeader ptr             remote   '' the remote stack's top; atomic (loop.tiko)
+    as any ptr                    thread   '' the thread running the loop, under -mt
 end type
 
 dim shared as EventLoop ptr curLoop_
@@ -215,24 +229,6 @@ end sub
 
 '' ------------------------------------------------------------------ the loop
 
-private sub RunTimers_( byval lp as EventLoop ptr, byval block as boolean )
-    if lp->timers.Count = 0 then return
-    dim as int32 best = 0
-    for i as int32 = 1 to lp->timers.Count - 1
-        if lp->timers[i].due < lp->timers[best].due then best = i
-    next
-    dim as float64 wait_ = lp->timers[best].due - timer( )
-    if wait_ > 0 then
-        if block = false then return
-        sleep cint( wait_ * 1000 + 0.5 ), 1
-    end if
-    dim as TaskHeader ptr h = lp->timers[best].h
-    lp->timers[best] = lp->timers[lp->timers.Count - 1]
-    lp->timers.Pop( )
-    if h->state = TS_SUSPENDED then Schedule_( h )
-    TaskRelease( h )                       '' the timer's reference (DelayAwaiter.Suspend)
-end sub
-
 '' Runs 'root' -- cold, or already started -- and everything it starts, until it is done or
 '' cancelled.
 '' THE LOOP'S REFERENCES TO WHAT IT STARTED are let go once those have settled: all at once
@@ -271,18 +267,26 @@ private sub EndLoop_( byval lp as EventLoop ptr )
     for i as int32 = 0 to lp->timers.Count - 1
         TaskRelease( lp->timers[i].h )      '' the timer's reference (DelayAwaiter.Suspend)
     next
+    lp->timers.Clear( )
     for i as int32 = lp->head to lp->ready.Count - 1
         TaskRelease( lp->ready[i] )
     next
+    CloseLoop_( lp )                       '' what the kernel still owns, then the reactor
 end sub
 
+'' A TURN runs one ready task. With none ready, the loop waits in the OS until its next timer is
+'' due or a held Resumer fires; with nothing that could ever wake it, that is runtime error 1.
+'' A loop kept busy by ready tasks still polls the reactor every 64 resumes, so I/O and remote
+'' wakes are not starved.
 public sub RunLoop( byval root as TaskHeader ptr )
     dim as EventLoop lp
     lp.sweepAt = 64
+    LoopInit_( @lp )
     dim as EventLoop ptr outer = curLoop_
     curLoop_ = @lp
     if root->state = TS_COLD then root->loop = @lp : Schedule_( root )
     while (root->state <> TS_DONE) andalso (root->state <> TS_CANCELLED)
+        DrainRemote_( @lp )
         if lp.head < lp.ready.Count then
             dim as TaskHeader ptr h = lp.ready[lp.head]
             lp.head += 1
@@ -290,12 +294,21 @@ public sub RunLoop( byval root as TaskHeader ptr )
             h->flags and= not TF_QUEUED
             if h->state = TS_SCHEDULED then Resume_( h )
             Finalize_( h )
-        elseif lp.timers.Count > 0 then
-            RunTimers_( @lp, true )
+            lp.turns += 1
+            if (lp.turns >= 64) andalso (lp.react <> 0) then lp.turns = 0 : ReactWait_( @lp, 0 )
         else
-            error 1                        '' the root waits on nothing that can wake it
+            dim as int32 ms = NextTimeout_( @lp )
+            if (ms < 0) andalso (lp.holds = 0) andalso (lp.remote = 0) then
+                error 1                    '' the root waits on nothing that can wake it
+            end if
+            lp.turns = 0
+            if lp.react <> 0 then
+                ReactWait_( @lp, ms )
+            elseif ms > 0 then
+                sleep ms, 1                '' timers only: no reactor was ever needed
+            end if
         end if
-        RunTimers_( @lp, false )
+        FireTimers_( @lp )
         if lp.owned.Count >= lp.sweepAt then SweepOwned_( @lp )
     wend
     EndLoop_( @lp )
@@ -305,15 +318,37 @@ end sub
 '' ------------------------------------------------------------------ Resumer, the awaiters
 
 '' The handle an awaiter is given: puts the suspended task back on its own loop's ready queue.
+''
+'' FROM ANOTHER THREAD, OR LATER FROM I/O, it is held first: Hold( ), on the loop's thread in the
+'' awaiter's Suspend, keeps the task and tells the loop a wake is coming; then exactly one
+'' Resume( ) -- from any thread -- or Unhold( ) -- on the loop's thread, the wake will not come
+'' -- ends it. A second, or a Resume from another thread without a Hold, is runtime error 1.
 public type Resumer
     as TaskHeader ptr h
     declare sub Resume( )
+    declare sub Hold( )
+    declare sub Unhold( )
 end type
 
 sub Resumer.Resume( )
     if this.h = 0 then error 1
+    if this.h->armed <> 0 then
+        ResumeHeld_( this.h )              '' loop.tiko: here, or through the remote stack
+        return
+    end if
+    if OnLoopThread_( cast( EventLoop ptr, this.h->loop ) ) = false then error 1
     if this.h->state <> TS_SUSPENDED then error 1   '' a second Resume, or a task not waiting
     Schedule_( this.h )
+end sub
+
+sub Resumer.Hold( )
+    if this.h = 0 then error 1
+    HoldTask_( this.h )
+end sub
+
+sub Resumer.Unhold( )
+    if this.h = 0 then error 1
+    UnholdTask_( this.h )
 end sub
 
 '' THE COMMON PART OF AWAITING A TASK. A cold one runs here and now, inline, until it first
@@ -587,11 +622,8 @@ end function
 
 function DelayAwaiter.Suspend( byref k as Resumer ) as boolean
     dim as EventLoop ptr lp = cast( EventLoop ptr, k.h->loop )
-    dim as TimerEntry te
-    te.due = timer( ) + this.ms / 1000.0
-    te.h = k.h
     k.h->refs += 1                         '' a cancelled task is not freed under its timer
-    lp->timers.Push( te )
+    TimerPush_( lp, timer( ) + this.ms / 1000.0, k.h )
     return true
 end function
 

@@ -1,0 +1,95 @@
+'' std/aio cancel (decision record 0022, P3): a read cancelled mid-flight. The task is destroyed
+'' at its 'await' -- its destructors and defers run -- while the kernel may still own the read
+'' (IOCP); the operation's record and its buffer are freed when the kernel is done, never the
+'' frame's memory. Run under ASan too: nothing may touch the destroyed frame.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+dim shared as int32 passed_, failed_
+dim shared as int32 drops_, defers_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+type Guard
+    as int32 id
+    declare destructor( )
+end type
+
+destructor Guard( )
+    drops_ += 1
+end destructor
+
+'' Waits for bytes that are not coming.
+async function Reader( byval c as aio.TcpStream ) as int32
+    dim as Guard g
+    defer defers_ += 1
+    dim as Array( of ubyte ) b
+    b.Reserve( 4096 )
+    dim as aio.BufResult r = await c.Read( move( b ) )
+    if r.IsOk( ) = false then return -1
+    return r.Value( ).Count( )
+end function
+
+async function Acceptor( byval l as aio.TcpListener ) as aio.TcpStream
+    dim as aio.StreamResult r = await l.Accept( )
+    if r.IsOk( ) = false then error 1
+    return r.Value( )
+end function
+
+async function Main( ) as int32
+    dim as aio.TcpListener l
+    discard l.Bind( net.SocketAddress( net.Loopback( ), 0 ) )
+    dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
+    dim as async.Task( of aio.TcpStream ) at = async.Start( Acceptor( l ) )
+    dim as aio.TcpStream c = (await aio.Connect( addr )).Value( )
+    dim as aio.TcpStream srv = await at
+
+    '' 1. A read in flight, cancelled: cleanup ran once, the task is cancelled.
+    dim as async.Task( of int32 ) t = async.Start( Reader( c ) )
+    await async.Delay( 30 )
+    Check( t.IsDone( ) = false, "the read waits" )
+    t.Cancel( )
+    Check( t.IsCancelled( ), "the reader is cancelled" )
+    Check( drops_ = 1, "its destructor ran once" )
+    Check( defers_ = 1, "its defer ran once" )
+
+    '' 2. The stream still works: bytes sent now reach a new read.
+    await async.Delay( 30 )
+    dim as Array( of ubyte ) msg
+    msg.Push( 65 ) : msg.Push( 66 ) : msg.Push( 67 )
+    dim as aio.BufResult wr = await srv.WriteAll( move( msg ) )
+    Check( wr.IsOk( ), "the server's write" )
+    dim as async.Task( of int32 ) t2 = async.Start( Reader( c ) )
+    dim as int32 n = await t2
+    Check( n = 3, "a later read gets the bytes: " & n )
+    Check( drops_ = 2 andalso defers_ = 2, "the second reader cleaned up once" )
+
+    '' 3. An accept in flight, cancelled.
+    dim as async.Task( of aio.TcpStream ) at2 = async.Start( Acceptor( l ) )
+    await async.Delay( 20 )
+    at2.Cancel( )
+    Check( at2.IsCancelled( ), "the acceptor is cancelled" )
+
+    '' 4. A read left in flight when Run ends: the loop cancels it and waits for the kernel.
+    discard async.Start( Reader( c ) )
+    await async.Delay( 20 )
+    return 0
+end function
+
+dim as double t0 = timer( )
+discard async.Run( Main( ) )
+Check( drops_ = 3 andalso defers_ = 3, "the reader left at Run's end was cancelled: " & drops_ )
+Check( timer( ) - t0 < 3, "Run's end did not wait out its time limit" )
+print "cancel: "; passed_; " passed,"; failed_; " failed"

@@ -1,0 +1,40 @@
+#module "aio"
+'' std/aio: aiohost -- 'await aio.ConnectHost( "example.com", 443 )': the name resolved on the
+'' goroutine pool through async.Offload, then each address tried in turn, as std/net's blocking
+'' TcpStream.Connect( host, port ) does (decision record 0022, section 6.5; P3). Under -mt only:
+'' getaddrinfo blocks, and without the pool there is nowhere else to run it. aio.Connect( addr )
+'' needs no threads.
+
+#import "std/async"
+#import "std/net"
+#import "std/outcome"
+
+using outcome
+
+#if __FB_MT__
+
+type ResolveReq_
+    as ustring host
+    as ushort port
+end type
+
+private function ResolveOnPool_( byval q as ResolveReq_ ) as net.NetResultAddrs
+    return net.Resolve( q.host, q.port )
+end function
+
+public async function ConnectHost( byval host as ustring, byval port as ushort ) as StreamResult
+    dim as ResolveReq_ q
+    q.host = host
+    q.port = port
+    dim as net.NetResultAddrs ra = await async.Offload( of net.NetResultAddrs, ResolveReq_ )( @ResolveOnPool_, q )
+    if ra.IsOk( ) = false then return Fail( of TcpStream, net.NetError )( ra.Failure( ) )
+    dim as net.NetAddrList addrs = ra.Value( )
+    dim as StreamResult last_ = Fail( of TcpStream, net.NetError )( net.NetError( net.NET_HOST_NOT_FOUND, 0, "Connect", host ) )
+    for i as integer = 0 to addrs.Count( ) - 1
+        last_ = await Connect( addrs[i] )
+        if last_.IsOk( ) then return last_
+    next
+    return last_
+end function
+
+#endif

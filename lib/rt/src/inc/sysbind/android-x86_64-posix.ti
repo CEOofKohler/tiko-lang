@@ -4209,6 +4209,120 @@ const EAI_SYSTEM = 11
 const EAI_SYSTEM = 11
 #endif
 
+'' ---- Linux and Android: epoll and eventfd (std/aio's reactor, 0022 P3)
+
+type struct_epoll_event field = 1
+    events as uint32
+    data_ as uint64
+end type
+#assert sizeof( struct_epoll_event ) = 12
+#assert offsetof( struct_epoll_event, events ) = 0
+#assert offsetof( struct_epoll_event, data_ ) = 4
+#ifdef EPOLLIN
+#pragma push_macro( "EPOLLIN" )
+#undef EPOLLIN
+const EPOLLIN = 1
+#pragma pop_macro( "EPOLLIN" )
+#else
+const EPOLLIN = 1
+#endif
+#ifdef EPOLLOUT
+#pragma push_macro( "EPOLLOUT" )
+#undef EPOLLOUT
+const EPOLLOUT = 4
+#pragma pop_macro( "EPOLLOUT" )
+#else
+const EPOLLOUT = 4
+#endif
+#ifdef EPOLLERR
+#pragma push_macro( "EPOLLERR" )
+#undef EPOLLERR
+const EPOLLERR = 8
+#pragma pop_macro( "EPOLLERR" )
+#else
+const EPOLLERR = 8
+#endif
+#ifdef EPOLLHUP
+#pragma push_macro( "EPOLLHUP" )
+#undef EPOLLHUP
+const EPOLLHUP = 16
+#pragma pop_macro( "EPOLLHUP" )
+#else
+const EPOLLHUP = 16
+#endif
+#ifdef EPOLLRDHUP
+#pragma push_macro( "EPOLLRDHUP" )
+#undef EPOLLRDHUP
+const EPOLLRDHUP = 8192
+#pragma pop_macro( "EPOLLRDHUP" )
+#else
+const EPOLLRDHUP = 8192
+#endif
+#ifdef EPOLLONESHOT
+#pragma push_macro( "EPOLLONESHOT" )
+#undef EPOLLONESHOT
+const EPOLLONESHOT = 1073741824
+#pragma pop_macro( "EPOLLONESHOT" )
+#else
+const EPOLLONESHOT = 1073741824
+#endif
+#ifdef EPOLLET
+#pragma push_macro( "EPOLLET" )
+#undef EPOLLET
+const EPOLLET = &h80000000
+#pragma pop_macro( "EPOLLET" )
+#else
+const EPOLLET = &h80000000
+#endif
+#ifdef EPOLL_CTL_ADD
+#pragma push_macro( "EPOLL_CTL_ADD" )
+#undef EPOLL_CTL_ADD
+const EPOLL_CTL_ADD = 1
+#pragma pop_macro( "EPOLL_CTL_ADD" )
+#else
+const EPOLL_CTL_ADD = 1
+#endif
+#ifdef EPOLL_CTL_MOD
+#pragma push_macro( "EPOLL_CTL_MOD" )
+#undef EPOLL_CTL_MOD
+const EPOLL_CTL_MOD = 3
+#pragma pop_macro( "EPOLL_CTL_MOD" )
+#else
+const EPOLL_CTL_MOD = 3
+#endif
+#ifdef EPOLL_CTL_DEL
+#pragma push_macro( "EPOLL_CTL_DEL" )
+#undef EPOLL_CTL_DEL
+const EPOLL_CTL_DEL = 2
+#pragma pop_macro( "EPOLL_CTL_DEL" )
+#else
+const EPOLL_CTL_DEL = 2
+#endif
+#ifdef EPOLL_CLOEXEC
+#pragma push_macro( "EPOLL_CLOEXEC" )
+#undef EPOLL_CLOEXEC
+const EPOLL_CLOEXEC = 524288
+#pragma pop_macro( "EPOLL_CLOEXEC" )
+#else
+const EPOLL_CLOEXEC = 524288
+#endif
+#ifdef EFD_CLOEXEC
+#pragma push_macro( "EFD_CLOEXEC" )
+#undef EFD_CLOEXEC
+const EFD_CLOEXEC = 524288
+#pragma pop_macro( "EFD_CLOEXEC" )
+#else
+const EFD_CLOEXEC = 524288
+#endif
+#ifdef EFD_NONBLOCK
+#pragma push_macro( "EFD_NONBLOCK" )
+#undef EFD_NONBLOCK
+const EFD_NONBLOCK = 2048
+#pragma pop_macro( "EFD_NONBLOCK" )
+#else
+const EFD_NONBLOCK = 2048
+#endif
+
 '' ---- locale and floating point
 
 #ifdef LC_CTYPE

@@ -1,0 +1,89 @@
+'' Cross-thread wakes (decision record 0022, section 6.5; P3): held Resumers resumed from other
+'' threads, all near the same moment, so the loop's lock-free remote stack takes concurrent pushes
+'' while the loop drains it. Round 1: one OS thread per task. Round 2: 500 Offloads of no work,
+'' resumed from every pool worker at once. -mt.
+#import "std/async"
+
+type Job
+    as async.Resumer k
+    as int32 ms
+    as int32 value
+    as any ptr th
+end type
+
+sub Worker( byval p as any ptr )
+    dim as Job ptr j = p
+    sleep j->ms, 1
+    j->value = j->ms * 10
+    j->k.Resume( )
+end sub
+
+type ThreadAwaiter
+    as Job ptr j
+    declare function GetAwaiter( ) as ThreadAwaiter
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare function Result( ) as int32
+end type
+
+function ThreadAwaiter.GetAwaiter( ) as ThreadAwaiter
+    return this
+end function
+function ThreadAwaiter.IsReady( ) as boolean
+    return false
+end function
+function ThreadAwaiter.Suspend( byref k as async.Resumer ) as boolean
+    k.Hold( )
+    this.j->k = k
+    this.j->th = threadcreate( @Worker, this.j )
+    return true
+end function
+function ThreadAwaiter.Result( ) as int32
+    threadwait( this.j->th )
+    return this.j->value
+end function
+
+async function One( byval ms as int32 ) as int32
+    dim as Job ptr j = new Job
+    j->ms = ms
+    dim as ThreadAwaiter w
+    w.j = j
+    dim as int32 v = await w
+    delete j
+    return v
+end function
+
+function Nothing_( byval n as int32 ) as int32
+    return n
+end function
+
+async function Quick( byval n as int32 ) as int32
+    return await async.Offload( of int32, int32 )( @Nothing_, n )
+end function
+
+async function Main( ) as int32
+    dim as async.TaskGroup( of int32 ) g
+    for i as int32 = 1 to 64
+        g.Start( One( (i mod 4) + 1 ) )
+    next
+    await g.JoinAll( )
+    dim as int32 sum = 0
+    for i as int32 = 0 to g.Count( ) - 1
+        sum += g.Item( i ).Result( )
+    next
+    print "threads:"; sum
+
+    dim as async.TaskGroup( of int32 ) q
+    for i as int32 = 1 to 500
+        q.Start( Quick( i ) )
+    next
+    await q.JoinAll( )
+    dim as int64 total = 0
+    for i as int32 = 0 to q.Count( ) - 1
+        total += q.Item( i ).Result( )
+    next
+    print "offloads:"; total
+    return 0
+end function
+
+discard async.Run( Main( ) )
