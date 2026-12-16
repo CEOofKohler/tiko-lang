@@ -32,6 +32,8 @@ for f in server client; do
     "$TIKO" -target $TGT -mt -O2 "$HERE/$f.tiko" -o "$OUT/$f$EXE" || { echo "run.sh: $f did not build" >&2; exit 3; }
 done
 ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null
+# timeout(1), or perl's alarm where there is none (macOS without coreutils)
+Timeout() { if command -v timeout >/dev/null; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
 N=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
 COMMIT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo ?)
 DATE=$(date +%Y-%m-%d)
@@ -44,7 +46,7 @@ for L in $LOOPS; do
     "$OUT/server$EXE" $L $P > "$OUT/server-$L.log" 2>&1 &
     SP=$!
     sleep 1
-    timeout $((SECS + 120)) "$OUT/client$EXE" $CONNS $SECS $CLOOPS $P > "$OUT/client-$L.log" 2>&1
+    Timeout $((SECS + 120)) "$OUT/client$EXE" $CONNS $SECS $CLOOPS $P > "$OUT/client-$L.log" 2>&1
     for t in $(seq 1 30); do kill -0 $SP 2>/dev/null || break; sleep 1; done
     kill $SP 2>/dev/null && echo "run.sh: loops $L: the server did not quit; killed" >&2
     wait $SP 2>/dev/null
