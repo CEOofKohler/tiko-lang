@@ -310,8 +310,9 @@ private function AwaitRetTy_( byref c as Ctx, byval sym as Tko.SymbolId ) as Mir
 end function
 
 '' 'await e': e.GetAwaiter( ); unless IsReady( ), Suspend( k ) -- true parks this task, and its
-'' Resumer resumes it -- then Result( ) is the value.
-function LowerAwait_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+'' Resumer resumes it -- then Result( ) is the value. 'resMark', when given, is udtTemps' count
+'' just before Result( ): a temporary past it is the result's own, one below it the operand's.
+function LowerAwait_( byref c as Ctx, byval id as Tko.NodeId, byval resMark as int32 ptr = 0 ) as MirValue
     dim as MirValue none_
     if c.coroOn = false then return none_
     dim as Tko.NodeId e = c.ast->UnaryOf( id )->operand
@@ -370,6 +371,7 @@ function LowerAwait_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
     CancelPath_( c, cancelB, true )
 
     c.curBlock = readyB
+    if resMark <> 0 then *resMark = c.udtTemps.Count
     return EmitMemberCall( c, resSym, wa, AwaitRetTy_( c, resSym ) )
 end function
 
@@ -435,8 +437,31 @@ end function
 
 function AwaitTemp_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
     if c.ast->Kind( id ) <> Tko.N_AWAIT then return false
+    '' THE RESULT'S OWN MARK, not the statement's: the operand's Task and the awaiter are
+    '' temporaries too, and 'print await S( )' printed the Task as the string's descriptor.
     dim as int32 umark = c.udtTemps.Count
-    dim as MirValue v = LowerAwait_( c, id )
+    dim as MirValue v = LowerAwait_( c, id, @umark )
+    dim as Tko.TypeId rt = c.types->Unqualify( c.info->TypeOf_( id ) )
+    dim as Tko.BuiltinType rbt = c.types->BuiltinOf( rt )
+    if ((rbt = Tko.TY_STRING) orelse (rbt = Tko.TY_USTRING)) andalso (c.types->Kind( rt ) = Tko.TK_BUILTIN) andalso (v.kind <> cast( uint8, MV_NONE )) then
+        '' A STRING came back as a temporary descriptor (AwaitRetTy_): taken over by a statement
+        '' temporary, which 'print', 'len( )' and a byref parameter can address.
+        dim as int32 slot = NewTempLocal( c, MT_AGG, c.types->target.stringBytes )
+        if slot < 0 then SkipHere( c ) : return true
+        c.f->locals[slot].frontendType = rt
+        outv.kind = cast( uint8, MV_LOCAL ) : outv.ty = cast( uint8, MT_PTR ) : outv.id = slot
+        ZeroStrDescriptor( c, outv )
+        dim as MirValue m1 = ConstInt( c, -1, MT_I64 ), z = ConstInt( c, 0, MT_I32 )
+        dim as containers.Array( of uint32 ) aa
+        aa.Push( cast( uint32, outv.kind ) ) : aa.Push( cast( uint32, outv.id ) )
+        aa.Push( cast( uint32, m1.kind ) ) : aa.Push( cast( uint32, m1.id ) )
+        aa.Push( cast( uint32, v.kind ) ) : aa.Push( cast( uint32, v.id ) )
+        aa.Push( cast( uint32, m1.kind ) ) : aa.Push( cast( uint32, m1.id ) )
+        aa.Push( cast( uint32, z.kind ) ) : aa.Push( cast( uint32, z.id ) )
+        EmitRtl( c, iif( rbt = Tko.TY_USTRING, RTL_USTR_ASSIGN, RTL_STR_ASSIGN ), aa )
+        c.strTemps.Push( cast( uint32, slot ) )
+        return true
+    end if
     if c.udtTemps.Count > umark then
         '' A RESULT WITH A DESTRUCTOR came back through a hidden pointer, into a statement
         '' temporary the caller may relocate from (lowercallemit.tiko).

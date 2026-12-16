@@ -1,0 +1,21 @@
+'' 'await' of a string or ustring task passed DIRECTLY as an argument -- print, len( ), a byref
+'' parameter, with and without a suspension -- and a byref int32 fed by 'await'. AwaitTemp_ took
+'' the operand's Task temporary as the result's: 'print await S( )' printed nothing, 'len( )'
+'' garbage, and the byref calls segfaulted (0022, found on P5). Each line checked by hand.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/await-string-arg.tiko -o tests/mir/awaitstrarg.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/awaitstrarg.exe
+'' RUN: tests/mir/awaitstrarg.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: s1!
+'' EXPECT-RUN-OUT: s2!
+'' EXPECT-RUN-OUT:  4 5
+'' EXPECT-RUN-OUT: PS[s3!]
+'' EXPECT-RUN-OUT: PS[s4!]
+'' EXPECT-RUN-OUT: u1?
+'' EXPECT-RUN-OUT: u2?
+'' EXPECT-RUN-OUT: PU[u3?]
+'' EXPECT-RUN-OUT: PU[u4?]
+'' EXPECT-RUN-OUT: PI 42
