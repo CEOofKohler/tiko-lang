@@ -1,0 +1,519 @@
+#module "http"
+#import "std/containers"
+#import "std/outcome"
+using containers
+using outcome
+'' std/http: httpwire -- HTTP/1.1 on the wire (RFC 9112), with no I/O: a head parsed from the
+'' bytes received so far, a chunked body decoded as its bytes arrive, a message's framing, and a
+'' head written out. The blocking Client, the AsyncClient and the Server all drive it; so can a
+'' program with a transport of its own.
+''
+''     dim as http.WireHead h
+''     dim as int64 used
+''     select case http.WireParseHead( h, p, n, false, 65536, used )
+''     case http.WIRE_NEED_MORE   '' read more, call again with every byte so far
+''     case http.WIRE_OK          '' h is the head; the body starts at p + used
+''     case else                  '' h.Detail says what was wrong
+''     end select
+''
+'' A HEAD IS PARSED WHOLE, from its first byte, each time: the caller keeps the bytes and calls
+'' again when more have come. Nothing is consumed until it is complete.
+
+const WIRE_LINE_MAX = 8192              '' a chunk-size or trailer line
+const WIRE_TRAILERS_MAX = 65536         '' a chunked body's trailers together
+
+public enum WireStatus
+    WIRE_OK = 0                         '' complete; 'used' bytes were consumed
+    WIRE_NEED_MORE                      '' valid so far; call again with more
+    WIRE_BAD                            '' malformed; WireHead.Detail says what
+    WIRE_TOO_LARGE                      '' the head is over its limit
+end enum
+
+'' A request's or a response's head.
+public type WireHead
+    as boolean IsRequest
+    as ustring Method                   '' a request's: "GET"
+    as ustring Target                   '' a request's: "/path?query", as sent
+    as int32 StatusCode                 '' a response's: 200
+    as ustring Reason                   '' a response's: "OK"
+    as ustring Proto                    '' "HTTP/1.1" or "HTTP/1.0"
+    as Headers Header
+    as ustring Detail                   '' WIRE_BAD: the part that was wrong
+end type
+
+'' -------------------------------------------------------------- tokens and values
+
+'' RFC 9110 token: a header name or a method.
+public function WireValidName( byref nm as const ustring ) as boolean
+    if( len( nm ) = 0 ) then return false
+    for i as int32 = 1 to len( nm )
+        select case asc( nm, i )
+        case asc( "a" ) to asc( "z" ), asc( "A" ) to asc( "Z" ), asc( "0" ) to asc( "9" )
+        case asc( "!" ), asc( "#" ), asc( "$" ), asc( "%" ), asc( "&" ), asc( "'" ), asc( "*" ), asc( "+" ), _
+             asc( "-" ), asc( "." ), asc( "^" ), asc( "_" ), asc( "`" ), asc( "|" ), asc( "~" )
+        case else
+            return false
+        end select
+    next
+    return true
+end function
+
+'' A header value that can be sent: no CR, LF or NUL.
+public function WireValidValue( byref v as const ustring ) as boolean
+    for i as int32 = 1 to len( v )
+        dim as int32 ch = asc( v, i )
+        if( ( ch = 13 ) orelse ( ch = 10 ) orelse ( ch = 0 ) ) then return false
+    next
+    return true
+end function
+
+'' FALSE when s holds a byte no request line or Host header may carry: a control character,
+'' DEL, or (spaceOk false) a space.
+function WireValidWire( byref s as const ustring, byval spaceOk as boolean ) as boolean
+    for i as int32 = 1 to len( s )
+        dim as int32 ch = asc( s, i )
+        if( ( ch < 32 ) orelse ( ch = 127 ) orelse ( ( ch = 32 ) andalso ( spaceOk = false ) ) ) then return false
+    next
+    return true
+end function
+
+function WireTrim( byref s as const string ) as string
+    dim as int32 a = 1, b = len( s )
+    while( ( a <= b ) andalso ( ( s[a - 1] = 32 ) orelse ( s[a - 1] = 9 ) ) )
+        a += 1
+    wend
+    while( ( b >= a ) andalso ( ( s[b - 1] = 32 ) orelse ( s[b - 1] = 9 ) ) )
+        b -= 1
+    wend
+    return mid( s, a, b - a + 1 )
+end function
+
+'' TRUE when the comma-separated header list holds `token` (ASCII case ignored).
+public function WireHasToken( byref h as const Headers, byref nm as const ustring, byref token as const ustring ) as boolean
+    dim as Array( of ustring ) vs = h.GetAll( nm )
+    dim as string want = lcase( token )
+    for i as int32 = 0 to vs.Count( ) - 1
+        dim as string v = lcase( vs.Data( )[ i ] )
+        dim as int32 p = 1
+        do
+            dim as int32 q = instr( p, v, "," )
+            if( WireTrim( iif( q = 0, mid( v, p ), mid( v, p, q - p ) ) ) = want ) then return true
+            if( q = 0 ) then exit do
+            p = q + 1
+        loop
+    next
+    return false
+end function
+
+'' The last transfer coding, lower case; "" when none.
+function WireLastCoding( byref h as const Headers ) as string
+    dim as Array( of ustring ) vs = h.GetAll( "Transfer-Encoding" )
+    if( vs.Count( ) = 0 ) then return ""
+    dim as string v = lcase( vs.Data( )[ vs.Count( ) - 1 ] )
+    dim as int32 q = instrrev( v, "," )
+    return WireTrim( iif( q = 0, v, mid( v, q + 1 ) ) )
+end function
+
+'' -------------------------------------------------------------- the head
+
+private function wBad( byref h as WireHead, byref what as const ustring ) as WireStatus
+    h.Detail = what
+    return WIRE_BAD
+end function
+
+private function wLine( byval p as const ubyte ptr, byval a as int64, byval b as int64 ) as string
+    if( ( b > a ) andalso ( p[b - 1] = 13 ) ) then b -= 1     '' CR LF or a bare LF
+    if( b <= a ) then return ""
+    dim as string s = space( b - a )
+    HttpMemcpy( strptr( s ), p + a, b - a )
+    return s
+end function
+
+private function wStatusLine( byref h as WireHead, byref ln as const string ) as WireStatus
+    '' HTTP/1.x SP 3DIGIT [SP reason]
+    if( ( len( ln ) < 12 ) orelse ( left( ln, 7 ) <> "HTTP/1." ) orelse ( ln[8] <> 32 ) ) then return wBad( h, "status line" )
+    for i as int32 = 9 to 11
+        if( ( ln[i] < 48 ) orelse ( ln[i] > 57 ) ) then return wBad( h, "status code" )
+    next
+    if( ( len( ln ) > 12 ) andalso ( ln[12] <> 32 ) ) then return wBad( h, "status line" )
+    h.Proto = left( ln, 8 )
+    h.StatusCode = valint( mid( ln, 10, 3 ) )
+    dim as ustring r = mid( ln, 14 )
+    h.Reason = r
+    return WIRE_OK
+end function
+
+private function wRequestLine( byref h as WireHead, byref ln as const string ) as WireStatus
+    '' method SP request-target SP HTTP/1.x
+    dim as int32 a = instr( ln, " " )
+    dim as int32 b = instrrev( ln, " " )
+    if( ( a <= 1 ) orelse ( b <= a + 1 ) ) then return wBad( h, "request line" )
+    dim as ustring m = left( ln, a - 1 )
+    dim as ustring t = mid( ln, a + 1, b - a - 1 )
+    dim as string pr = mid( ln, b + 1 )
+    if( WireValidName( m ) = false ) then return wBad( h, "method" )
+    if( WireValidWire( t, false ) = false ) then return wBad( h, "request target" )
+    if( ( pr <> "HTTP/1.1" ) andalso ( pr <> "HTTP/1.0" ) ) then return wBad( h, "protocol version" )
+    h.Method = m
+    h.Target = t
+    h.Proto = pr
+    return WIRE_OK
+end function
+
+'' Parses one head from p[0 .. n): a request's when isRequest, else a response's. maxBytes
+'' bounds the head, its blank line included. On WIRE_OK, `used` is its length.
+public function WireParseHead( byref h as WireHead, byval p as const ubyte ptr, byval n as int64, _
+                               byval isRequest as boolean, byval maxBytes as int32, byref used as int64 ) as WireStatus
+    used = 0
+    h.IsRequest = isRequest
+    h.Detail = ""
+    '' THE END FIRST: a blank line. Nothing is parsed until the head is all here.
+    dim as int64 start = 0
+    if( isRequest ) then
+        '' RFC 9112 section 2.2: empty lines before a request line are ignored.
+        while( start < n )
+            if( p[start] = 10 ) then
+                start += 1
+            elseif( ( p[start] = 13 ) andalso ( start + 1 < n ) andalso ( p[start + 1] = 10 ) ) then
+                start += 2
+            else
+                exit while
+            end if
+            if( start > 64 ) then return wBad( h, "request line" )
+        wend
+    end if
+    dim as int64 endAt = -1
+    dim as int64 ls = start
+    for i as int64 = start to n - 1
+        if( p[i] = 10 ) then
+            dim as int64 k = i - ls
+            if( ( k > 0 ) andalso ( p[i - 1] = 13 ) ) then k -= 1
+            if( ( k = 0 ) andalso ( ls > start ) ) then
+                endAt = i + 1
+                exit for
+            end if
+            ls = i + 1
+        end if
+        if( i - start >= maxBytes ) then return WIRE_TOO_LARGE
+    next
+    if( endAt < 0 ) then
+        if( n - start >= maxBytes ) then return WIRE_TOO_LARGE
+        return WIRE_NEED_MORE
+    end if
+    if( endAt - start > maxBytes ) then return WIRE_TOO_LARGE
+
+    h.Header.Clear( )
+    h.Method = ""
+    h.Target = ""
+    h.StatusCode = 0
+    h.Reason = ""
+    dim as int64 a = start
+    dim as boolean first = true
+    while( a < endAt )
+        dim as int64 b = a
+        while( p[b] <> 10 )
+            b += 1
+        wend
+        dim as string ln = wLine( p, a, b )
+        a = b + 1
+        if( first ) then
+            first = false
+            dim as WireStatus s
+            if( isRequest ) then s = wRequestLine( h, ln ) else s = wStatusLine( h, ln )
+            if( s <> WIRE_OK ) then return s
+            continue while
+        end if
+        if( len( ln ) = 0 ) then exit while
+        if( ( ln[0] = 32 ) orelse ( ln[0] = 9 ) ) then
+            '' OBSOLETE LINE FOLDING (RFC 9112 section 5.2): one space in its place in a response;
+            '' a request with it is refused, as a server may.
+            if( isRequest orelse ( h.Header.Count( ) = 0 ) ) then return wBad( h, "header" )
+            dim as ustring uf = WireTrim( ln )
+            h.Header.hVals.Data( )[ h.Header.Count( ) - 1 ] &= " " & uf
+            continue while
+        end if
+        dim as int32 colon = instr( ln, ":" )
+        if( colon <= 1 ) then return wBad( h, "header" )
+        dim as ustring nm = left( ln, colon - 1 )
+        if( WireValidName( nm ) = false ) then return wBad( h, "header name" )
+        dim as string v = WireTrim( mid( ln, colon + 1 ) )
+        if( isRequest ) then
+            for j as int32 = 0 to len( v ) - 1
+                if( ( v[j] = 0 ) orelse ( v[j] = 13 ) ) then return wBad( h, "header value" )
+            next
+        end if
+        dim as ustring uv = v                            '' UTF-8; anything else becomes U+FFFD
+        h.Header.Add( nm, uv )
+    wend
+    used = endAt
+    return WIRE_OK
+end function
+
+'' -------------------------------------------------------------- the body's framing
+
+public const WIRE_BODY_NONE    = 0
+public const WIRE_BODY_LENGTH  = 1
+public const WIRE_BODY_CHUNKED = 2
+public const WIRE_BODY_CLOSE   = 3      '' read to the connection's end: a response's only
+
+public type WireBody
+    as int32 Mode                       '' WIRE_BODY_*
+    as int64 Length                     '' LENGTH: the length; NONE: 0; else -1
+    as boolean Reuse                    '' the connection may carry another message after it
+end type
+
+'' The Content-Length values agree and are digits: the length, else -1.
+private function wContentLength( byref h as const Headers ) as int64
+    dim as Array( of ustring ) cls = h.GetAll( "Content-Length" )
+    dim as int64 n = -1
+    for i as int32 = 0 to cls.Count( ) - 1
+        dim as string v = WireTrim( cls.Data( )[ i ] )
+        if( ( len( v ) = 0 ) orelse ( len( v ) > 18 ) ) then return -1
+        for j as int32 = 0 to len( v ) - 1
+            if( ( v[j] < 48 ) orelse ( v[j] > 57 ) ) then return -1
+        next
+        if( ( n >= 0 ) andalso ( vallng( v ) <> n ) ) then return -1
+        n = vallng( v )
+    next
+    return n
+end function
+
+'' A response's body (RFC 9112 section 6.3), to the request `method_`. FALSE: a bad
+'' Content-Length (h.Detail says so).
+public function WireResponseBody( byref h as WireHead, byref method_ as const ustring, byref b as WireBody ) as boolean
+    b.Length = -1
+    b.Reuse = ( h.Proto = "HTTP/1.1" ) andalso ( WireHasToken( h.Header, "Connection", "close" ) = false )
+    if( ( ucase( method_ ) = "HEAD" ) orelse ( h.StatusCode < 200 ) orelse ( h.StatusCode = 204 ) _
+        orelse ( h.StatusCode = 304 ) ) then
+        b.Mode = WIRE_BODY_NONE
+        b.Length = 0
+        if( h.StatusCode = 101 ) then b.Reuse = false
+        return true
+    end if
+    if( h.Header.Has( "Transfer-Encoding" ) ) then
+        if( WireLastCoding( h.Header ) = "chunked" ) then
+            b.Mode = WIRE_BODY_CHUNKED
+        else
+            b.Mode = WIRE_BODY_CLOSE                     '' an unknown coding: read to the close
+            b.Reuse = false
+        end if
+        return true
+    end if
+    if( h.Header.Has( "Content-Length" ) ) then
+        dim as int64 n = wContentLength( h.Header )
+        if( n < 0 ) then
+            h.Detail = "Content-Length"
+            return false
+        end if
+        b.Mode = iif( n = 0, WIRE_BODY_NONE, WIRE_BODY_LENGTH )
+        b.Length = n
+        return true
+    end if
+    b.Mode = WIRE_BODY_CLOSE
+    b.Reuse = false
+    return true
+end function
+
+'' A request's body (RFC 9112 section 6.3): 0, or the status to refuse it with -- 400 for a bad
+'' or ambiguous length, 501 for a transfer coding other than chunked alone.
+public function WireRequestBody( byref h as WireHead, byref b as WireBody ) as int32
+    if( h.Proto = "HTTP/1.1" ) then
+        b.Reuse = ( WireHasToken( h.Header, "Connection", "close" ) = false )
+    else
+        b.Reuse = WireHasToken( h.Header, "Connection", "keep-alive" )
+    end if
+    b.Mode = WIRE_BODY_NONE
+    b.Length = 0
+    if( h.Header.Has( "Transfer-Encoding" ) ) then
+        '' BOTH IS A SMUGGLING ATTEMPT more often than not: refused, and the connection with it.
+        if( h.Header.Has( "Content-Length" ) ) then h.Detail = "Content-Length with Transfer-Encoding" : return 400
+        dim as Array( of ustring ) te = h.Header.GetAll( "Transfer-Encoding" )
+        if( ( te.Count( ) <> 1 ) orelse ( lcase( WireTrim( te.Data( )[ 0 ] ) ) <> "chunked" ) ) then
+            h.Detail = "Transfer-Encoding"
+            return 501
+        end if
+        b.Mode = WIRE_BODY_CHUNKED
+        b.Length = -1
+        return 0
+    end if
+    if( h.Header.Has( "Content-Length" ) ) then
+        dim as int64 n = wContentLength( h.Header )
+        if( n < 0 ) then h.Detail = "Content-Length" : return 400
+        if( n > 0 ) then b.Mode = WIRE_BODY_LENGTH
+        b.Length = n
+    end if
+    return 0
+end function
+
+'' -------------------------------------------------------------- a chunked body
+
+public const WIRE_CH_SIZE    = 0        '' reading a chunk-size line
+public const WIRE_CH_DATA    = 1        '' Left bytes of data come next: the caller takes them
+public const WIRE_CH_CRLF    = 2        '' the line end after a chunk's data
+public const WIRE_CH_TRAILER = 3        '' reading trailer lines, which are dropped
+public const WIRE_CH_DONE    = 4        '' the last chunk and its trailers are read
+
+'' A chunked body's decoder. Feed it bytes; at WIRE_CH_DATA, the next Left bytes are the body's:
+'' take what is there, tell it with WireChunksTook, and feed it the rest.
+''
+''     while( i < n ) andalso ( c.St <> http.WIRE_CH_DONE )
+''         if( c.St = http.WIRE_CH_DATA ) then
+''             dim as int64 k = iif( n - i < c.Left, n - i, c.Left )
+''             ... p[i .. i + k) is body ...
+''             http.WireChunksTook( c, k )
+''             i += k
+''         else
+''             i += http.WireChunksFeed( c, p + i, n - i, bad )
+''             if( bad ) then ...
+''         end if
+''     wend
+public type WireChunks
+    as int32 St                         '' WIRE_CH_*
+    as int64 Left                       '' DATA: bytes of this chunk still to come
+    as string hLine
+    as boolean hCR
+    as int32 hTrail
+end type
+
+private function wChunkSize( byref ln as const string ) as int64
+    dim as int32 semi = instr( ln, ";" )
+    dim as string hx = WireTrim( iif( semi > 0, left( ln, semi - 1 ), ln ) )
+    if( ( len( hx ) = 0 ) orelse ( len( hx ) > 15 ) ) then return -1
+    dim as int64 n = 0
+    for i as int32 = 0 to len( hx ) - 1
+        dim as int32 d
+        select case hx[i]
+        case 48 to 57  : d = hx[i] - 48
+        case 65 to 70  : d = hx[i] - 55
+        case 97 to 102 : d = hx[i] - 87
+        case else      : return -1
+        end select
+        n = n * 16 + d
+    next
+    return n
+end function
+
+'' Consumes framing bytes from p[0 .. n) up to the next data or the end; gives how many. bad:
+'' a malformed chunk line or line end, or a line or the trailers over their limits.
+public function WireChunksFeed( byref c as WireChunks, byval p as const ubyte ptr, byval n as int64, byref bad as boolean ) as int64
+    bad = false
+    dim as int64 i = 0
+    while( i < n )
+        dim as ubyte ch = p[i]
+        select case c.St
+        case WIRE_CH_DATA, WIRE_CH_DONE
+            exit while
+        case WIRE_CH_CRLF
+            i += 1
+            if( ( ch = 13 ) andalso ( c.hCR = false ) ) then
+                c.hCR = true
+            elseif( ch = 10 ) then
+                c.hCR = false
+                c.St = WIRE_CH_SIZE
+            else
+                bad = true
+                return i
+            end if
+        case else
+            i += 1
+            if( ch <> 10 ) then
+                if( len( c.hLine ) >= WIRE_LINE_MAX ) then bad = true : return i
+                c.hLine &= chr( ch )
+                continue while
+            end if
+            dim as string ln = c.hLine
+            c.hLine = ""
+            if( ( len( ln ) > 0 ) andalso ( ln[len( ln ) - 1] = 13 ) ) then ln = left( ln, len( ln ) - 1 )
+            if( c.St = WIRE_CH_SIZE ) then
+                dim as int64 sz = wChunkSize( ln )
+                if( sz < 0 ) then bad = true : return i
+                if( sz = 0 ) then
+                    c.St = WIRE_CH_TRAILER
+                else
+                    c.St = WIRE_CH_DATA
+                    c.Left = sz
+                end if
+            elseif( len( ln ) = 0 ) then
+                c.St = WIRE_CH_DONE
+            else
+                c.hTrail += len( ln ) + 2
+                if( c.hTrail > WIRE_TRAILERS_MAX ) then bad = true : return i
+            end if
+        end select
+    wend
+    return i
+end function
+
+'' k bytes of the chunk's data were taken.
+public sub WireChunksTook( byref c as WireChunks, byval k as int64 )
+    c.Left -= k
+    if( c.Left <= 0 ) then
+        c.Left = 0
+        c.St = WIRE_CH_CRLF
+    end if
+end sub
+
+'' -------------------------------------------------------------- heads written out
+
+'' A request head: request line, Host, the headers in order, blank line. The caller has
+'' checked them (WireValidName, WireValidValue, WireValidWire).
+public function WireRequestHead( byref method_ as const ustring, byref target as const ustring, _
+                                 byref host as const ustring, byref h as const Headers ) as string
+    dim as ustring t = method_ & " " & target & !" HTTP/1.1\r\nHost: " & host & !"\r\n"
+    for i as int32 = 0 to h.Count( ) - 1
+        t &= h.NameAt( i ) & ": " & h.ValueAt( i ) & !"\r\n"
+    next
+    t &= !"\r\n"
+    return t
+end function
+
+'' A response head: status line, the headers in order, blank line.
+public function WireResponseHead( byval code as int32, byref reason as const ustring, byref h as const Headers ) as string
+    dim as ustring t = "HTTP/1.1 " & code & " " & reason & !"\r\n"
+    for i as int32 = 0 to h.Count( ) - 1
+        t &= h.NameAt( i ) & ": " & h.ValueAt( i ) & !"\r\n"
+    next
+    t &= !"\r\n"
+    return t
+end function
+
+'' The usual reason phrase for a status code (RFC 9110 section 15), or "".
+public function WireReason( byval code as int32 ) as ustring
+    select case code
+    case 100 : return "Continue"
+    case 101 : return "Switching Protocols"
+    case 200 : return "OK"
+    case 201 : return "Created"
+    case 202 : return "Accepted"
+    case 204 : return "No Content"
+    case 206 : return "Partial Content"
+    case 301 : return "Moved Permanently"
+    case 302 : return "Found"
+    case 303 : return "See Other"
+    case 304 : return "Not Modified"
+    case 307 : return "Temporary Redirect"
+    case 308 : return "Permanent Redirect"
+    case 400 : return "Bad Request"
+    case 401 : return "Unauthorized"
+    case 403 : return "Forbidden"
+    case 404 : return "Not Found"
+    case 405 : return "Method Not Allowed"
+    case 408 : return "Request Timeout"
+    case 409 : return "Conflict"
+    case 410 : return "Gone"
+    case 411 : return "Length Required"
+    case 413 : return "Content Too Large"
+    case 414 : return "URI Too Long"
+    case 415 : return "Unsupported Media Type"
+    case 422 : return "Unprocessable Content"
+    case 429 : return "Too Many Requests"
+    case 431 : return "Request Header Fields Too Large"
+    case 500 : return "Internal Server Error"
+    case 501 : return "Not Implemented"
+    case 502 : return "Bad Gateway"
+    case 503 : return "Service Unavailable"
+    case 504 : return "Gateway Timeout"
+    case 505 : return "HTTP Version Not Supported"
+    end select
+    return ""
+end function

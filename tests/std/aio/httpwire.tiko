@@ -1,0 +1,206 @@
+'' std/http's wire layer with no I/O (decision record 0022, P5): heads split at every byte, a
+'' chunked body fed in every two pieces and a byte at a time, the framing rules, the limits.
+
+#import "std/http"
+#import "std/containers"
+
+using containers
+
+dim shared as int32 passed_, failed_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+function Bytes( byref s as const string ) as Array( of ubyte )
+    dim as Array( of ubyte ) a
+    for i as int32 = 0 to len( s ) - 1
+        a.Push( s[i] )
+    next
+    return a
+end function
+
+function Parse( byref s as const string, byval isReq as boolean, byval n as int64, byref h as http.WireHead, _
+                byref used as int64, byval maxB as int32 = 65536 ) as http.WireStatus
+    dim as Array( of ubyte ) a = Bytes( s )
+    return http.WireParseHead( h, a.Data( ), n, isReq, maxB, used )
+end function
+
+'' ------------------------------------------------------------------ a response head
+scope
+    dim as string rh = !"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Fold: a\r\n  b\r\nContent-Length: 5\r\n\r\nhello"
+    dim as int32 headLen = instr( rh, !"\r\n\r\n" ) + 3
+    dim as http.WireHead h
+    dim as int64 used
+    dim as boolean allMore = true
+    for k as int32 = 0 to headLen - 1
+        if( Parse( rh, false, k, h, used ) <> http.WIRE_NEED_MORE ) then allMore = false : print "split at"; k
+    next
+    Check( allMore, "a response head cut anywhere needs more" )
+    Check( Parse( rh, false, len( rh ), h, used ) = http.WIRE_OK, "a whole response head parses" )
+    Check( used = headLen, "used is the head's length: " & used )
+    Check( ( h.StatusCode = 200 ) andalso ( h.Reason = "OK" ) andalso ( h.Proto = "HTTP/1.1" ), "status line" )
+    Check( h.Header.Get( "content-type" ).ValueOr( "" ) = "text/plain", "a header, its name's case ignored" )
+    Check( h.Header.Get( "X-Fold" ).ValueOr( "" ) = "a b", "an obsolete fold becomes one space" )
+    dim as http.WireBody b
+    Check( http.WireResponseBody( h, "GET", b ) andalso ( b.Mode = http.WIRE_BODY_LENGTH ) andalso ( b.Length = 5 ) _
+           andalso b.Reuse, "Content-Length framing, reusable" )
+    Check( Parse( !"HTTP/1.0 404 Not Found\n\n", false, 24, h, used ) = http.WIRE_OK andalso ( used = 24 ) _
+           andalso ( h.StatusCode = 404 ), "bare LF line ends" )
+end scope
+
+'' ------------------------------------------------------------------ a request head
+scope
+    dim as string q = !"\r\nPOST /a/b?x=1 HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n"
+    dim as http.WireHead h
+    dim as int64 used
+    dim as boolean allMore = true
+    for k as int32 = 0 to len( q ) - 1
+        if( Parse( q, true, k, h, used ) <> http.WIRE_NEED_MORE ) then allMore = false : print "req split at"; k
+    next
+    Check( allMore, "a request head cut anywhere needs more" )
+    Check( Parse( q, true, len( q ), h, used ) = http.WIRE_OK andalso ( used = len( q ) ), "a request head, a leading CRLF skipped" )
+    Check( ( h.Method = "POST" ) andalso ( h.Target = "/a/b?x=1" ) andalso ( h.Proto = "HTTP/1.1" ), "request line" )
+    dim as http.WireBody b
+    Check( ( http.WireRequestBody( h, b ) = 0 ) andalso ( b.Mode = http.WIRE_BODY_CHUNKED ) andalso b.Reuse, "chunked request" )
+end scope
+
+'' ------------------------------------------------------------------ malformed and too large
+scope
+    dim as http.WireHead h
+    dim as int64 used
+    dim as string bad( 0 to 6 ) = { !"HTTP/1.1 20 OK\r\n\r\n", !"HTTP/1.1 2x0 OK\r\n\r\n", !"HTTP/2 200 OK\r\n\r\n", _
+        !"HTTP/1.1 200OK\r\n\r\n", !"HTTP/1.1 200 OK\r\nNoColon\r\n\r\n", !"HTTP/1.1 200 OK\r\nBad Name: x\r\n\r\n", _
+        !"HTTP/1.1 200 OK\r\n folded-first\r\n\r\n" }
+    for i as int32 = 0 to 6
+        Check( Parse( bad( i ), false, len( bad( i ) ), h, used ) = http.WIRE_BAD, "bad response head " & i )
+    next
+    dim as string badq( 0 to 5 ) = { !"GET /x HTTP/2.0\r\n\r\n", !"GET /x\r\n\r\n", !"G(T /x HTTP/1.1\r\n\r\n", _
+        !"GET /a b HTTP/1.1\r\n\r\n", !"GET /x HTTP/1.1\r\nA: b\r\n c\r\n\r\n", !"GET /x HTTP/1.1\r\nHost : x\r\n\r\n" }
+    for i as int32 = 0 to 5
+        Check( Parse( badq( i ), true, len( badq( i ) ), h, used ) = http.WIRE_BAD, "bad request head " & i )
+    next
+    dim as string big = !"HTTP/1.1 200 OK\r\nX: " & string( 200, "a" ) & !"\r\n\r\n"
+    Check( Parse( big, false, len( big ), h, used, 100 ) = http.WIRE_TOO_LARGE, "a head over the limit" )
+    Check( Parse( big, false, 150, h, used, 100 ) = http.WIRE_TOO_LARGE, "an unfinished head already over the limit" )
+    Check( Parse( big, false, 90, h, used, 100 ) = http.WIRE_NEED_MORE, "an unfinished head under the limit" )
+end scope
+
+'' ------------------------------------------------------------------ chunked bodies
+
+'' Decodes p[0..n) into out_ with c; gives the bytes consumed, -1 when bad.
+function Decode( byref c as http.WireChunks, byval p as const ubyte ptr, byval n as int64, byref out_ as string ) as int64
+    dim as int64 i = 0
+    while( ( i < n ) andalso ( c.St <> http.WIRE_CH_DONE ) )
+        if( c.St = http.WIRE_CH_DATA ) then
+            dim as int64 k = iif( n - i < c.Left, n - i, c.Left )
+            for j as int64 = 0 to k - 1
+                out_ &= chr( p[i + j] )
+            next
+            http.WireChunksTook( c, k )
+            i += k
+        else
+            dim as boolean bad
+            i += http.WireChunksFeed( c, p + i, n - i, bad )
+            if( bad ) then return -1
+        end if
+    wend
+    return i
+end function
+
+scope
+    dim as string body = !"4\r\nWiki\r\n5;ext=1\r\npedia\r\nE\r\n in\r\n\r\nchunks.\r\n0\r\nTrailer: x\r\n\r\n"
+    dim as string want = !"Wiki" & "pedia" & !" in\r\n\r\nchunks."
+    dim as Array( of ubyte ) a = Bytes( body & "NEXT" )
+    dim as boolean allOk = true
+    for cut_ as int32 = 0 to len( body )
+        dim as http.WireChunks c
+        dim as string got
+        dim as int64 u1 = Decode( c, a.Data( ), cut_, got )
+        dim as int64 u2 = Decode( c, a.Data( ) + u1, a.Count( ) - u1, got )
+        if( ( u1 < 0 ) orelse ( u2 < 0 ) orelse ( got <> want ) orelse ( u1 + u2 <> len( body ) ) _
+            orelse ( c.St <> http.WIRE_CH_DONE ) ) then allOk = false : print "chunk cut at"; cut_
+    next
+    Check( allOk, "a chunked body in two pieces, cut anywhere; the next message not consumed" )
+    dim as http.WireChunks c
+    dim as string got
+    dim as int64 total = 0
+    for i as int32 = 0 to len( body ) - 1
+        dim as int64 u = Decode( c, a.Data( ) + i, 1, got )
+        if( u < 0 ) then exit for
+        total += u
+    next
+    Check( ( got = want ) andalso ( total = len( body ) ) andalso ( c.St = http.WIRE_CH_DONE ), "a chunked body a byte at a time" )
+    dim as string badc( 0 to 4 ) = { !"zz\r\n", !"4\r\nWikiX\r\n", string( 9000, "1" ), !"1234567890abcdef\r\n", !";x\r\n" }
+    for i as int32 = 0 to 4
+        dim as http.WireChunks cb
+        dim as string g
+        dim as Array( of ubyte ) bb = Bytes( badc( i ) )
+        Check( Decode( cb, bb.Data( ), bb.Count( ), g ) = -1, "bad chunking " & i )
+    next
+end scope
+
+'' ------------------------------------------------------------------ framing
+scope
+    dim as http.WireHead h
+    dim as http.WireBody b
+    h.Proto = "HTTP/1.1"
+    h.StatusCode = 200
+    h.Header.Add( "Content-Length", "10" )
+    Check( http.WireResponseBody( h, "HEAD", b ) andalso ( b.Mode = http.WIRE_BODY_NONE ), "no body to HEAD" )
+    h.StatusCode = 204
+    Check( http.WireResponseBody( h, "GET", b ) andalso ( b.Mode = http.WIRE_BODY_NONE ), "no body with 204" )
+    h.StatusCode = 200
+    h.Header.Add( "Content-Length", "10" )
+    Check( http.WireResponseBody( h, "GET", b ) andalso ( b.Length = 10 ), "Content-Length twice, the same" )
+    h.Header.Add( "Content-Length", "11" )
+    Check( http.WireResponseBody( h, "GET", b ) = false, "Content-Length twice, different" )
+    h.Header.Clear( )
+    h.Header.Add( "Transfer-Encoding", "gzip" )
+    Check( http.WireResponseBody( h, "GET", b ) andalso ( b.Mode = http.WIRE_BODY_CLOSE ) andalso ( b.Reuse = false ), _
+           "an unknown coding reads to the close" )
+    h.Header.Clear( )
+    h.Proto = "HTTP/1.0"
+    Check( http.WireResponseBody( h, "GET", b ) andalso ( b.Mode = http.WIRE_BODY_CLOSE ) andalso ( b.Reuse = false ), _
+           "no length: to the close" )
+
+    dim as http.WireHead q
+    q.Proto = "HTTP/1.1"
+    q.Header.Add( "Content-Length", "3" )
+    q.Header.Add( "Transfer-Encoding", "chunked" )
+    Check( http.WireRequestBody( q, b ) = 400, "a request with both lengths is refused" )
+    q.Header.Clear( )
+    q.Header.Add( "Transfer-Encoding", "gzip, chunked" )
+    Check( http.WireRequestBody( q, b ) = 501, "a request coding other than chunked" )
+    q.Header.Clear( )
+    q.Header.Add( "Content-Length", "-1" )
+    Check( http.WireRequestBody( q, b ) = 400, "a bad request length" )
+    q.Header.Clear( )
+    q.Proto = "HTTP/1.0"
+    q.Header.Add( "Connection", "Keep-Alive" )
+    Check( ( http.WireRequestBody( q, b ) = 0 ) andalso ( b.Mode = http.WIRE_BODY_NONE ) andalso b.Reuse, _
+           "an HTTP/1.0 keep-alive request with no body" )
+end scope
+
+'' ------------------------------------------------------------------ heads written out
+scope
+    dim as http.Headers hs
+    hs.Add( "Content-Length", "2" )
+    hs.Add( "X-A", "b" )
+    dim as string w = http.WireResponseHead( 404, http.WireReason( 404 ), hs )
+    Check( w = !"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nX-A: b\r\n\r\n", "a response head written" )
+    dim as http.WireHead h
+    dim as int64 used
+    Check( ( Parse( w, false, len( w ), h, used ) = http.WIRE_OK ) andalso ( h.StatusCode = 404 ) _
+           andalso ( h.Header.Count( ) = 2 ), "and read back" )
+    dim as string r = http.WireRequestHead( "GET", "/", "h:8080", hs )
+    Check( ( Parse( r, true, len( r ), h, used ) = http.WIRE_OK ) andalso ( h.Header.Get( "Host" ).ValueOr( "" ) = "h:8080" ), _
+           "a request head written and read back" )
+end scope
+
+print "httpwire: "; passed_; " passed,"; failed_; " failed"
