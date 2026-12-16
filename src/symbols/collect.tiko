@@ -1277,6 +1277,13 @@ sub WalkNode _
         '' A LABEL IS IN A NAMESPACE OF ITS OWN -- see DeclareLabel_ in collectdecl.tiko.
         DeclareLabel_( w, scope_, id )
 
+    '' THE DEFERRED STATEMENT IS WALKED, in the enclosing scope: the defer itself opens none
+    '' (Resolve's checks read its scope as the one it is registered in). Unwalked, a
+    '' 'defer scope' body's 'var f = function( ) ...' or 'var x = 7' was never declared:
+    '' TKO0743 on a use, TKO0994 "this N_VAR was not compiled" with none.
+    case Tko.N_DEFER
+        WalkNode( w, StmtOf( w, id )->b, scope_ )
+
     '' N_SPAWN is here because the parser rewrote it into a SCOPE full of ordinary
     '' statements -- a 'dim' among them -- and an unlisted statement kind is not
     '' walked at all, so nothing inside it was ever declared.
