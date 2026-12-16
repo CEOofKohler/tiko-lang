@@ -1,0 +1,12 @@
+'' std/aio on two loops (decision record 0022, section 6.7; P6): each loop its own listener,
+'' clients on the other loop; connections accepted on loop 0 and handed to loop 1 with async.Post
+'' before their first use, served there; and reusePort -- two listeners on one port, the kernel
+'' spreading connections over both -- on Linux, NET_NOT_SUPPORTED elsewhere. -mt.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -mt tests/std/aio/loops.tiko -o tests/std/aio/loops.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/std/aio/loops.exe
+'' RUN: tests/std/aio/loops.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: loops:  7 passed, 0 failed

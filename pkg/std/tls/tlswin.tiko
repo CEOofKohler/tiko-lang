@@ -398,9 +398,9 @@ private function hIdentity( byval e as TktEng ptr, byref cfg as const TlsConfig,
         if( j = 0 ) then e->cert = c
     next
 
-    static as long serial
-    serial += 1
-    dim as ustring kname = hW( "tiko-tls-" & tkt_GetCurrentProcessId( ) & "-" & tkt_GetTickCount64( ) & "-" & serial )
+    static as long serial                                '' atomic: two loops may load identities at once
+    dim as long sn = __tko_atomic_fetchadd( @serial, 1, 5 ) + 1
+    dim as ustring kname = hW( "tiko-tls-" & tkt_GetCurrentProcessId( ) & "-" & tkt_GetTickCount64( ) & "-" & sn )
     dim as ustring kprov = hW( "Microsoft Software Key Storage Provider" )
     dim as uinteger prov = 0
     dim as long st = tkt_NCryptOpenStorageProvider( @prov, cptr( const ushort ptr, strptr( kprov ) ), 0 )

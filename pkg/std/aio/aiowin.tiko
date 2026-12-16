@@ -58,8 +58,17 @@ extern "Windows"
     declare function tkw_CancelIoEx alias "CancelIoEx" ( byval h as any ptr, byval ov as any ptr ) as long
 end extern
 
-dim shared as AcceptExFn acceptEx_
-dim shared as ConnectExFn connectEx_
+'' LOADED ONCE BY WHICHEVER LOOP GETS THERE FIRST (P6: one loop per thread): atomic, and the same
+'' pointer whoever loads it.
+dim shared as any ptr acceptExP_, connectExP_
+
+private function AcceptEx_( ) as AcceptExFn
+    return cast( AcceptExFn, __tko_atomic_load( @acceptExP_, 1 ) )
+end function
+
+private function ConnectEx_( ) as ConnectExFn
+    return cast( ConnectExFn, __tko_atomic_load( @connectExP_, 1 ) )
+end function
 
 private function ExtensionFn_( byval s as uinteger, byval g as const ubyte ptr ) as any ptr
     dim as any ptr fn_ = 0
@@ -77,15 +86,15 @@ end function
 '' WSAID_ACCEPTEX, b5367df1-cbac-11cf-95ca-00805f48a192, and WSAID_CONNECTEX,
 '' 25a207b9-ddf3-4660-8ee9-76e58c74063e, as GUID bytes.
 private sub LoadExtensions_( byval s as uinteger )
-    if acceptEx_ = 0 then
+    if AcceptEx_( ) = 0 then
         static as ubyte ga( 0 to 15 ) = { &hf1, &h7d, &h36, &hb5, &hac, &hcb, &hcf, &h11, _
                                          &h95, &hca, &h00, &h80, &h5f, &h48, &ha1, &h92 }
-        acceptEx_ = ExtensionFn_( s, @ga( 0 ) )
+        __tko_atomic_store( @acceptExP_, ExtensionFn_( s, @ga( 0 ) ), 2 )
     end if
-    if connectEx_ = 0 then
+    if ConnectEx_( ) = 0 then
         static as ubyte gc( 0 to 15 ) = { &hb9, &h07, &ha2, &h25, &hf3, &hdd, &h60, &h46, _
                                          &h8e, &he9, &h76, &he5, &h8c, &h74, &h06, &h3e }
-        connectEx_ = ExtensionFn_( s, @gc( 0 ) )
+        __tko_atomic_store( @connectExP_, ExtensionFn_( s, @gc( 0 ) ), 2 )
     end if
 end sub
 
@@ -128,19 +137,19 @@ private function Start_( byval op as AioOp ptr ) as boolean
         op->wsabuf( 1 ) = cast( uinteger, op->buf.Data( ) )
         rc = tkw_WSASendTo( fd, @op->wsabuf( 0 ), 1, 0, 0, @op->addr( 0 ), op->addrLen, @op->rop, 0 )
     case OP_ACCEPT
-        if acceptEx_ = 0 then op->err_ = 10045 : return false        '' WSAEOPNOTSUPP
+        if AcceptEx_( ) = 0 then op->err_ = 10045 : return false        '' WSAEOPNOTSUPP
         op->newFd = net.TknSocket( op->s->v6, false )
         if op->newFd = -1 then op->err_ = net.TknLastErr( ) : return false
-        rc = iif( acceptEx_( fd, op->newFd, @op->addr( 0 ), 0, ACCEPT_ADDR_LEN, ACCEPT_ADDR_LEN, 0, @op->rop ) <> 0, 0, -1 )
+        rc = iif( AcceptEx_( )( fd, op->newFd, @op->addr( 0 ), 0, ACCEPT_ADDR_LEN, ACCEPT_ADDR_LEN, 0, @op->rop ) <> 0, 0, -1 )
     case OP_CONNECT
-        if connectEx_ = 0 then op->err_ = 10045 : return false
+        if ConnectEx_( ) = 0 then op->err_ = 10045 : return false
         '' ConnectEx needs a bound socket: the wildcard address of its family, port 0.
         dim as ubyte any_( 0 to 27 )
         dim as net.SocketAddress wild
         wild.Ip = net.AnyAddress( op->s->v6 )
         dim as long anyLen = net.TknSockaddr( wild, @any_( 0 ) )
         if tkw_bind( fd, @any_( 0 ), anyLen ) <> 0 then op->err_ = tkw_WSAGetLastError( ) : return false
-        rc = iif( connectEx_( fd, @op->addr( 0 ), op->addrLen, 0, 0, 0, @op->rop ) <> 0, 0, -1 )
+        rc = iif( ConnectEx_( )( fd, @op->addr( 0 ), op->addrLen, 0, 0, 0, @op->rop ) <> 0, 0, -1 )
     end select
     if rc <> 0 then
         e = tkw_WSAGetLastError( )

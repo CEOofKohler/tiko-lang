@@ -1,0 +1,229 @@
+'' std/aio on two loops (decision record 0022, section 6.7; P6): each loop its own listener,
+'' clients on the other loop; connections accepted on loop 0 and handed to loop 1 with async.Post
+'' before their first use, served there; and reusePort -- two listeners on one port, the kernel
+'' spreading connections over both -- on Linux, NET_NOT_SUPPORTED elsewhere. -mt.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -mt tests/std/aio/loops.tiko -o tests/std/aio/loops.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/std/aio/loops.exe
+'' RUN: tests/std/aio/loops.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: loops:  7 passed, 0 failed
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+dim shared as int32 passed_, failed_
+dim shared as any ptr lock_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    mutexlock( lock_ )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+    mutexunlock( lock_ )
+end sub
+
+const ACROSS = 4                               '' clients from each loop to the other's listener
+const HANDED = 8                               '' connections loop 0 accepts and loop 1 serves
+const SPREAD = 40                              '' connections over two reusePort listeners
+
+dim shared as async.EventLoop ptr loops_( 0 to 1 )
+dim shared as int32 ports_( 0 to 1 ), servedOwn_( 0 to 1 ), handServed_, handDone_
+dim shared as int32 rport_, rready_, raccepts_( 0 to 1 ), rdone_
+
+function LoopAt( byval i as int32 ) as async.EventLoop ptr
+    return __tko_atomic_load( @loops_( i ), 2 )
+end function
+
+function Ld( byval p as int32 ptr ) as int32
+    return __tko_atomic_load( p, 2 )
+end function
+
+'' Echoes until the peer closes; counts itself in *served if it runs on 'onLoop'.
+async sub Serve( byval c as aio.TcpStream, byval onLoop as async.EventLoop ptr, byval served as int32 ptr )
+    if async.CurrentLoop( ) = onLoop then discard __tko_atomic_fetchadd( served, 1, 5 )
+    dim as Array( of ubyte ) b
+    b.Reserve( 4096 )
+    while true
+        dim as aio.BufResult r = await c.Read( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )
+        if b.Count( ) = 0 then exit while
+        r = await c.WriteAll( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )
+        b.SetCount( 0 )
+    wend
+end sub
+
+async sub Acceptor( byval l as aio.TcpListener, byval n as int32, byval served as int32 ptr )
+    for i as int32 = 1 to n
+        dim as aio.StreamResult r = await l.Accept( )
+        if r.IsOk( ) = false then exit sub
+        discard async.StartSub( Serve( r.Value( ), async.CurrentLoop( ), served ) )
+    next
+end sub
+
+'' THE HAND-OFF: the stream, whole, in a box; loop 0 keeps no copy of it.
+type Hand
+    as aio.TcpStream s
+end type
+
+sub OnHand( byval arg as any ptr )
+    dim as Hand ptr h = arg
+    discard async.StartSub( Serve( h->s, LoopAt( 1 ), @handServed_ ) )
+    delete h
+end sub
+
+async sub HandAcceptor( byval l as aio.TcpListener, byval n as int32 )
+    for i as int32 = 1 to n
+        dim as Hand ptr h
+        scope
+            dim as aio.StreamResult r = await l.Accept( )
+            if r.IsOk( ) = false then exit sub
+            h = new Hand
+            h->s = r.Value( )
+        end scope
+        async.Post( LoopAt( 1 ), @OnHand, h )
+    next
+end sub
+
+'' Accepts until told to stop, counting.
+async sub Counter( byval l as aio.TcpListener, byval counted as int32 ptr )
+    while true
+        dim as aio.StreamResult r = await l.Accept( )
+        if r.IsOk( ) = false then exit sub
+        discard __tko_atomic_fetchadd( counted, 1, 5 )
+        discard async.StartSub( Serve( r.Value( ), 0, 0 ) )
+    wend
+end sub
+
+async function Echo( byval addr as net.SocketAddress, byval seed as int32 ) as boolean
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk( ) = false then return false
+    dim as aio.TcpStream c = cr.Value( )
+    dim as Array( of ubyte ) o
+    for i as int32 = 0 to 999
+        o.Push( cast( ubyte, (i + seed) and 255 ) )
+    next
+    dim as aio.BufResult w = await c.WriteAll( move( o ) )
+    if w.IsOk( ) = false then return false
+    dim as int32 got = 0
+    dim as boolean same = true
+    dim as Array( of ubyte ) b
+    b.Reserve( 2048 )
+    while got < 1000
+        dim as aio.BufResult r = await c.Read( move( b ) )
+        if r.IsOk( ) = false then return false
+        b = r.Value( )
+        if b.Count( ) = 0 then exit while
+        for i as int32 = 0 to b.Count( ) - 1
+            if b[i] <> cast( ubyte, (got + i + seed) and 255 ) then same = false
+        next
+        got += b.Count( )
+        b.SetCount( 0 )
+    wend
+    c.Close( )
+    return same andalso (got = 1000)
+end function
+
+async function Clients( byval addr as net.SocketAddress, byval n as int32 ) as int32
+    dim as async.TaskGroup( of boolean ) g
+    for i as int32 = 0 to n - 1
+        g.Start( Echo( addr, i ) )
+    next
+    await g.JoinAll( )
+    dim as int32 ok = 0
+    for i as int32 = 0 to n - 1
+        if g.Item( i ).Result( ) then ok += 1
+    next
+    return ok
+end function
+
+function Lo( byval port as int32 ) as net.SocketAddress
+    return net.SocketAddress( net.Loopback( ), port )
+end function
+
+async function Entry( byval i as int32 ) as int32
+    __tko_atomic_store( @loops_( i ), async.CurrentLoop( ), 3 )
+    '' EACH LOOP ITS OWN LISTENER, the other loop's clients.
+    dim as aio.TcpListener l
+    if l.Bind( Lo( 0 ) ).IsOk( ) = false then return 1
+    __tko_atomic_store( @ports_( i ), cast( int32, l.LocalAddress( ).Value( ).Port ), 3 )
+    discard async.StartSub( Acceptor( l, ACROSS, @servedOwn_( i ) ) )
+    while (Ld( @ports_( 1 - i ) ) = 0) orelse (LoopAt( 1 - i ) = 0)
+        await async.Delay( 1 )
+    wend
+    dim as int32 ok = await Clients( Lo( Ld( @ports_( 1 - i ) ) ), ACROSS )
+    Check( ok = ACROSS, "loop " & i & "'s clients echoed by the other loop: " & ok )
+
+    '' THE HAND-OFF: accepted here on loop 0, served on loop 1.
+    if i = 0 then
+        dim as aio.TcpListener lh
+        discard lh.Bind( Lo( 0 ) )
+        discard async.StartSub( HandAcceptor( lh, HANDED ) )
+        ok = await Clients( lh.LocalAddress( ).Value( ), HANDED )
+        Check( ok = HANDED, "handed-off connections echoed: " & ok )
+        __tko_atomic_store( @handDone_, 1, 3 )
+    else
+        while Ld( @handDone_ ) = 0
+            await async.Delay( 2 )
+        wend
+    end if
+
+    '' REUSEPORT: two listeners on one port.
+    dim as aio.TcpListener lr
+#if defined( TIKO_OS_LINUX ) or defined( TIKO_OS_ANDROID )
+    if i = 0 then
+        Check( lr.Bind( Lo( 0 ), 128, true, true ).IsOk( ), "reusePort bind" )
+        __tko_atomic_store( @rport_, cast( int32, lr.LocalAddress( ).Value( ).Port ), 3 )
+    else
+        while Ld( @rport_ ) = 0
+            await async.Delay( 1 )
+        wend
+        if lr.Bind( Lo( Ld( @rport_ ) ), 128, true, true ).IsOk( ) = false then print "FAIL: second reusePort bind"
+    end if
+    dim as async.Task0 acc = async.StartSub( Counter( lr, @raccepts_( i ) ) )
+    discard __tko_atomic_fetchadd( @rready_, 1, 5 )
+    while Ld( @rready_ ) < 2
+        await async.Delay( 1 )
+    wend
+    if i = 0 then
+        ok = await Clients( Lo( Ld( @rport_ ) ), SPREAD )
+        Check( ok = SPREAD, "reusePort connections echoed: " & ok )
+        Check( (Ld( @raccepts_( 0 ) ) > 0) andalso (Ld( @raccepts_( 1 ) ) > 0), _
+               "spread over both listeners: " & Ld( @raccepts_( 0 ) ) & " + " & Ld( @raccepts_( 1 ) ) )
+        __tko_atomic_store( @rdone_, 1, 3 )
+    else
+        while Ld( @rdone_ ) = 0
+            await async.Delay( 2 )
+        wend
+    end if
+    acc.Cancel( )
+    lr.Close( )
+#else
+    if i = 0 then
+        dim as net.NetResultBool br = lr.Bind( Lo( 0 ), 128, true, true )
+        Check( (br.IsOk( ) = false) andalso (br.Failure( ).Code( ) = net.NET_NOT_SUPPORTED), "reusePort: not supported here" )
+    end if
+#endif
+    return 0
+end function
+
+lock_ = mutexcreate( )
+dim as int32 r = async.RunLoops( 2, @Entry )
+Check( r = 0, "both loops ran: " & r )
+Check( (servedOwn_( 0 ) = ACROSS) andalso (servedOwn_( 1 ) = ACROSS), _
+       "each listener's connections served on its own loop: " & servedOwn_( 0 ) & ", " & servedOwn_( 1 ) )
+Check( handServed_ = HANDED, "handed-off connections served on loop 1: " & handServed_ )
+mutexdestroy( lock_ )
+print "loops: "; passed_; " passed,"; failed_; " failed"
+if failed_ <> 0 then end 1

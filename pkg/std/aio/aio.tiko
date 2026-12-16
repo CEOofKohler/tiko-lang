@@ -121,6 +121,10 @@ sub SockRelease_( byval s as AioSock ptr )
 end sub
 
 '' The loop a socket's operations complete on: the first waiter's. A second loop is error 1.
+'' A SOCKET BELONGS TO THE LOOP THAT FIRST USES IT (P6: one loop per thread); another loop's use is
+'' runtime error 1. It crosses to another loop only before that first use -- an accepted
+'' connection handed on whole, with async.Post -- and never as copies used on two threads: the
+'' copies' count (refs) is the loop's, not atomic.
 sub SockBind_( byval s as AioSock ptr, byval lp as async.EventLoop ptr )
     if s->lp = 0 then s->lp = lp
     if s->lp <> lp then error 1
@@ -391,8 +395,9 @@ public type TcpListener
     declare constructor( byref other as const TcpListener )
     declare operator let( byref other as const TcpListener )
     declare destructor( )
+    '' reusePort: see net.TcpListener.Bind -- one listener per loop on one port (Linux, Android).
     declare function Bind( byref addr as const net.SocketAddress, byval backlog as long = 128, _
-        byval dualStack as boolean = TRUE ) as net.NetResultBool
+        byval dualStack as boolean = TRUE, byval reusePort as boolean = FALSE ) as net.NetResultBool
     declare function Accept( ) as StreamAwaiter
     declare function LocalAddress( ) as net.NetResultAddr
     declare const function IsOpen( ) as boolean
@@ -445,12 +450,12 @@ end sub
 
 '' std/net's Bind makes the socket -- options, dual stack, bind, listen -- and aio takes it over.
 function TcpListener.Bind( byref addr as const net.SocketAddress, byval backlog as long = 128, _
-        byval dualStack as boolean = TRUE ) as net.NetResultBool
+        byval dualStack as boolean = TRUE, byval reusePort as boolean = FALSE ) as net.NetResultBool
     if this.s <> 0 then
         return Fail( of boolean, net.NetError )( net.NetError( net.NET_ALREADY_OPEN, 0, "Bind", addr.ToString( ) ) )
     end if
     dim as net.TcpListener nl
-    dim as net.NetResultBool r = nl.Bind( addr, backlog, dualStack )
+    dim as net.NetResultBool r = nl.Bind( addr, backlog, dualStack, reusePort )
     if r.IsOk( ) then
         this.s = SockNew_( nl.hFd, addr.Ip.IsV6( ), false )
         nl.hFd = -1
