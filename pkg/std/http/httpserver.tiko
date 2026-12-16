@@ -1,6 +1,7 @@
 #module "http"
-'' std/http: httpserver -- a minimal HTTP/1.1 server on std/async (decision record 0022, P5).
-'' No -mt: every connection is a task on the loop that runs Serve.
+'' std/http: httpserver -- a minimal HTTP/1.1 server on std/async (decision record 0022, P5;
+'' several loops, P6). With Loops = 1, the default, it needs no -mt: every connection is a task on
+'' the loop that runs Serve.
 ''
 ''     #import "std/async"
 ''     #import "std/http"
@@ -22,7 +23,8 @@
 ''
 ''     async.RunSub( Main( ) )
 ''
-''   Server          Handler, Tls, the limits; Listen( "ip:port" ), Port( ), Serve( ), Close( ).
+''   Server          Handler, Tls, Loops, the limits; Listen( "ip:port" ), Port( ), Serve( ),
+''                   Close( ), ConnectionCount( ).
 ''   ServerRequest   Method, Target, Proto, Header, Body, Peer; Path( ), Query( ), Text( ).
 ''   RequestHandler  an async function taking the ServerRequest by value and giving a Response
 ''                   (StatusCode, Reason, Header, Body; SetBody / SetBodyBytes).
@@ -42,6 +44,14 @@
 ''
 '' TIMEOUTS. IdleTimeoutMs bounds the wait for a request to begin (the first on a connection
 '' too); TimeoutMs bounds the TLS handshake and each read and write once it has.
+''
+'' LOOPS (P6): Loops > 1 serves on that many loops, each its own thread -- Serve's caller's and
+'' Loops - 1 more it starts; 0 is one per hardware thread. Needs -mt (without it, Loops > 1 is
+'' runtime error 1 at Listen, and 0 is 1). Set it before Listen. On Linux and Android every loop
+'' has its own listener on the port (SO_REUSEPORT) and the kernel spreads connections; elsewhere
+'' Serve's loop accepts them all and hands them round, untouched, to the others (async.Post). A
+'' connection is served on one loop for its life, so HANDLERS RUN ON SEVERAL THREADS AT ONCE: data
+'' they share needs a mutex or a channel. Close may be called from any of them.
 ''
 '' CLOSE stops accepting and cancels every connection: idle ones close, and a handler still
 '' running is cancelled (its 'defer's run). Serve then returns. Cancelling the task running
@@ -74,6 +84,22 @@ end type
 
 public type RequestHandler as function( byval req as ServerRequest ) as async.Task( of Response )
 
+'' ONE LOOP'S PART of a Server: its listener (hMain's, or its own SO_REUSEPORT one), its
+'' connections, its pending accept -- touched on that loop's thread alone -- and, for a worker,
+'' the stop it waits for.
+public type SLoop_                              '' internal: Server's
+    as any ptr srv                              '' the Server
+    as int32 index                              '' 0: Serve's loop
+    as aio.TcpListener lis
+    as Array( of async.Task( of int32 ) ) conns
+    as async.Task( of any ptr ) accept          '' the pending accept: an AConn_ ptr, or 0
+    as async.Task0 acceptor                     '' a worker's accept loop
+    as async.EventLoop ptr lp                   '' atomic: published once Post can reach it
+    as async.Resumer k                          '' the worker's held stop
+    as int32 state                              '' atomic: 0 running, 1 waiting (k held), 2 stop
+    as any ptr thread
+end type
+
 public type Server
     declare constructor( )
     declare destructor( )
@@ -83,18 +109,20 @@ public type Server
     as int64 MaxBodyBytes               '' 8 MiB (413 beyond)
     as int32 TimeoutMs                  '' 30000: the handshake, each read and write; <= 0 none
     as int32 IdleTimeoutMs              '' 30000: waiting for a request to begin; <= 0 none
+    as int32 Loops                      '' 1; 0: one per hardware thread; > 1 needs -mt (LOOPS above)
     declare function Listen( byref addr as const ustring ) as HttpResultBool
     declare const function Port( ) as int32                '' the port bound: Listen( "...:0" ) picks one
     declare async sub Serve( )
     declare sub Close( )
-    declare const function ConnectionCount( ) as int32     '' open now
+    declare const function ConnectionCount( ) as int32     '' open now, on every loop
 
     '' Internal.
-    as aio.TcpListener hLis
-    as Array( of async.Task( of int32 ) ) hConns
-    as async.Task( of any ptr ) hAccept         '' the pending accept: an AConn_ ptr, or 0
-    as boolean hClosing, hServing
-    as int32 hPort
+    as SLoop_ hMain                             '' Serve's loop: hMain.lis is the listener
+    as Array( of SLoop_ ptr ) hWorkers          '' the other loops, Loops - 1 of them
+    as int32 hClosing                           '' atomic: Close was called
+    as boolean hServing, hSpread                '' hSpread: hMain hands connections round
+    as int32 hPort, hOpen, hNext                '' hOpen atomic: connections open
+    as any ptr hCloser                          '' atomic: an SCloser_ while Serve runs
 private:
     declare constructor( byref other as const Server )
     declare operator let( byref other as const Server )
@@ -208,8 +236,18 @@ end function
 
 '' One connection: requests in turn until either side ends it, a limit is hit, or the server
 '' closes. Its value is unused; a Task( of int32 ) so Serve can watch it with Outcome.
+private function SClosing_( byval srv as Server ptr ) as boolean
+    return __tko_atomic_load( @srv->hClosing, 1 ) <> 0
+end function
+
+private sub SConnEnd_( byval srv as Server ptr, byval c as AConn_ ptr )
+    AConnFree_( c )
+    discard __tko_atomic_fetchadd( @srv->hOpen, -1, 3 )
+end sub
+
 private async function SConn_( byval srv as Server ptr, byval c as AConn_ ptr ) as int32
-    defer AConnFree_( c )
+    discard __tko_atomic_fetchadd( @srv->hOpen, 1, 3 )
+    defer SConnEnd_( srv, c )
     dim as ustring peer
     dim as net.NetResultAddr pa = c->tcp.PeerAddress( )
     if pa.IsOk( ) then peer = pa.Value( ).ToString( )
@@ -280,7 +318,7 @@ private async function SConn_( byval srv as Server ptr, byval c as AConn_ ptr ) 
         req.Header = h.Header
         req.Peer = peer
         dim as boolean isHead = ( h.Method = "HEAD" )
-        dim as boolean keep = wb.Reuse andalso ( srv->hClosing = false )
+        dim as boolean keep = wb.Reuse andalso ( SClosing_( srv ) = false )
         dim as Response res
         if srv->Handler = 0 then
             res = SPlain_( 500 )
@@ -288,7 +326,7 @@ private async function SConn_( byval srv as Server ptr, byval c as AConn_ ptr ) 
             dim as async.Task( of Response ) ht = srv->Handler( move( req ) )
             res = await ht
         end if
-        if srv->hClosing then keep = false
+        if SClosing_( srv ) then keep = false
         dim as boolean sent = await SSend_( srv, c, move( res ), isHead, keep )
         if sent = false orelse keep = false then return 0
     loop
@@ -301,25 +339,78 @@ constructor Server( )
     this.MaxBodyBytes = 8 * 1024 * 1024
     this.TimeoutMs = 30000
     this.IdleTimeoutMs = 30000
+    this.Loops = 1
+    this.hMain.srv = @this
 end constructor
+
+'' The loops Loops asks for.
+private function SLoopsWanted_( byval n as int32 ) as int32
+#if __FB_MT__
+    if n <= 0 then n = async.LoopCount( )
+    return n
+#else
+    if n > 1 then error 1                       '' several loops need -mt
+    return 1
+#endif
+end function
+
+'' The workers' parts, once their threads have ended (or never began): listeners closed, freed.
+private sub SWorkersFree_( byval srv as Server ptr )
+    for i as int32 = 0 to srv->hWorkers.Count - 1
+        srv->hWorkers[i]->lis.Close( )
+        delete srv->hWorkers[i]
+    next
+    srv->hWorkers.Clear( )
+end sub
+
+'' One loop's part ends, on its thread: the accept cancelled, every connection cancelled, the
+'' listener closed.
+private sub SLoopStop_( byval sl as SLoop_ ptr )
+    sl->accept.Cancel( )
+    sl->acceptor.Cancel( )
+    for i as int32 = 0 to sl->conns.Count - 1
+        sl->conns[i].Cancel( )
+    next
+    sl->conns.Clear( )
+    sl->lis.Close( )
+end sub
 
 destructor Server( )
     this.Close( )
-    for i as int32 = 0 to this.hConns.Count - 1
-        this.hConns[i].Cancel( )
-    next
-    this.hConns.Clear( )
-    this.hLis.Close( )
+    SLoopStop_( @this.hMain )
+    SWorkersFree_( @this )
 end destructor
 
 function Server.Listen( byref addr as const ustring ) as HttpResultBool
     dim as net.NetResultAddr a = net.ParseSocketAddress( addr )
     if a.IsOk( ) = false then return HttpFail( of boolean )( HTTP_INVALID_ARGUMENT, 0, "Listen", addr, a.Failure( ).Message( ) )
-    dim as net.NetResultBool b = this.hLis.Bind( a.Value( ) )
+    dim as int32 n = SLoopsWanted_( this.Loops )
+    SWorkersFree_( @this )
+#if defined( TIKO_OS_LINUX ) or defined( TIKO_OS_ANDROID )
+    dim as boolean reuse = ( n > 1 )            '' a listener per loop, the kernel spreading
+#else
+    dim as boolean reuse = false                '' one listener; hMain hands connections round
+#endif
+    dim as net.NetResultBool b = this.hMain.lis.Bind( a.Value( ), 128, true, reuse )
     if b.IsOk( ) = false then return HttpFail( of boolean )( HTTP_IO, b.Failure( ).OsCode( ), "Listen", addr, b.Failure( ).Message( ) )
-    dim as net.NetResultAddr la = this.hLis.LocalAddress( )
+    dim as net.NetResultAddr la = this.hMain.lis.LocalAddress( )
     if la.IsOk( ) then this.hPort = la.Value( ).Port
-    this.hClosing = false
+    for k as int32 = 1 to n - 1
+        dim as SLoop_ ptr sl = new SLoop_
+        sl->srv = @this
+        sl->index = k
+        this.hWorkers.Push( sl )
+        if reuse then
+            b = sl->lis.Bind( net.SocketAddress( a.Value( ).Ip, this.hPort ), 128, true, true )
+            if b.IsOk( ) = false then
+                SWorkersFree_( @this )
+                this.hMain.lis.Close( )
+                return HttpFail( of boolean )( HTTP_IO, b.Failure( ).OsCode( ), "Listen", addr, b.Failure( ).Message( ) )
+            end if
+        end if
+    next
+    this.hSpread = ( n > 1 ) andalso ( reuse = false )
+    __tko_atomic_store( @this.hClosing, 0, 2 )
     return Ok( of boolean, HttpError )( true )
 end function
 
@@ -328,11 +419,7 @@ const function Server.Port( ) as int32
 end function
 
 const function Server.ConnectionCount( ) as int32
-    dim as int32 n = 0
-    for i as int32 = 0 to this.hConns.Count - 1
-        if this.hConns[i].IsDone( ) = false andalso this.hConns[i].IsCancelled( ) = false then n += 1
-    next
-    return n
+    return __tko_atomic_load( cast( int32 ptr, @this.hOpen ), 1 )
 end function
 
 '' The next connection, its stream already in an AConn_ (0 when the accept failed). NOT a
@@ -349,27 +436,59 @@ private async function SAccept_( byval lis as aio.TcpListener ) as any ptr
     return c
 end function
 
-'' Serve's end, a cancel included: every connection is cancelled, the listener closed.
-private sub SStop_( byval srv as Server ptr )
-    srv->hAccept.Cancel( )
-    for i as int32 = 0 to srv->hConns.Count - 1
-        srv->hConns[i].Cancel( )
+private sub SPrune_( byval sl as SLoop_ ptr )
+    for i as int32 = sl->conns.Count - 1 to 0 step -1
+        if sl->conns[i].IsDone( ) orelse sl->conns[i].IsCancelled( ) then sl->conns.RemoveSwap( i )
     next
-    srv->hConns.Clear( )
-    srv->hLis.Close( )
-    srv->hServing = false
 end sub
 
-async sub Server.Serve( )
-    if this.hServing orelse this.hLis.IsOpen( ) = false then return
-    this.hServing = true
-    defer SStop_( @this )
-    do while this.hClosing = false
-        this.hAccept = async.Start( SAccept_( this.hLis ) )
-        dim as Optional( of any ptr ) o = await async.Outcome( this.hAccept )
+'' A CONNECTION HANDED TO A WORKER, untouched: its loop is the one that first uses it.
+type SAdopt_
+    as SLoop_ ptr sl
+    as AConn_ ptr c
+end type
+
+'' On the worker's thread (async.Post). A worker already stopping frees it.
+private sub SAdoptOn_( byval arg as any ptr )
+    dim as SAdopt_ ptr a = arg
+    dim as SLoop_ ptr sl = a->sl
+    dim as AConn_ ptr c = a->c
+    delete a
+    dim as Server ptr srv = sl->srv
+    if ( __tko_atomic_load( @sl->state, 1 ) = 2 ) orelse SClosing_( srv ) then
+        AConnFree_( c )
+        return
+    end if
+    SPrune_( sl )
+    sl->conns.Push( async.Start( SConn_( srv, c ) ) )
+end sub
+
+'' Serves c on this loop -- or, on Serve's loop when it hands connections round, on the next
+'' loop in turn.
+private sub SDispatch_( byval srv as Server ptr, byval sl as SLoop_ ptr, byval c as AConn_ ptr )
+    if srv->hSpread andalso ( sl->index = 0 ) then
+        dim as int32 k = srv->hNext mod ( srv->hWorkers.Count + 1 )
+        srv->hNext = k + 1
+        if k > 0 then
+            dim as SAdopt_ ptr a = new SAdopt_
+            a->sl = srv->hWorkers[k - 1]
+            a->c = c
+            async.Post( a->sl->lp, @SAdoptOn_, a )
+            return
+        end if
+    end if
+    SPrune_( sl )
+    sl->conns.Push( async.Start( SConn_( srv, c ) ) )
+end sub
+
+'' A loop's accepting, until Close.
+private async sub SAcceptLoop_( byval srv as Server ptr, byval sl as SLoop_ ptr )
+    do while SClosing_( srv ) = false
+        sl->accept = async.Start( SAccept_( sl->lis ) )
+        dim as Optional( of any ptr ) o = await async.Outcome( sl->accept )
         if o.HasValue( ) = false then exit do
         dim as AConn_ ptr c = o.Value( )
-        if this.hClosing then
+        if SClosing_( srv ) then
             AConnFree_( c )
             exit do
         end if
@@ -377,17 +496,141 @@ async sub Server.Serve( )
             await async.Delay( 10 )     '' a connection reset before it was taken, or out of handles
             continue do
         end if
-        for i as int32 = this.hConns.Count - 1 to 0 step -1
-            if this.hConns[i].IsDone( ) orelse this.hConns[i].IsCancelled( ) then this.hConns.RemoveSwap( i )
-        next
-        this.hConns.Push( async.Start( SConn_( @this, c ) ) )
+        SDispatch_( srv, sl, c )
     loop
 end sub
 
+'' A WORKER'S STOP: its root waits here, the Resumer held -- which also opens the loop's reactor,
+'' so Post can wake it -- until SWorkerStop_ resumes it from Serve's thread.
+type SStopWait_
+    as SLoop_ ptr sl
+    declare function GetAwaiter( ) as SStopWait_
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare sub Result( )
+end type
+
+function SStopWait_.GetAwaiter( ) as SStopWait_
+    return this
+end function
+
+function SStopWait_.IsReady( ) as boolean
+    return __tko_atomic_load( @this.sl->state, 1 ) = 2
+end function
+
+function SStopWait_.Suspend( byref k as async.Resumer ) as boolean
+    k.Hold( )
+    this.sl->k = k
+    dim as int32 expected = 0
+    if __tko_atomic_cas( @this.sl->state, @expected, 1, 0, 3, 1 ) then
+        __tko_atomic_store( @this.sl->lp, async.CurrentLoop( ), 2 )   '' reachable by Post from now
+        return true
+    end if
+    k.Unhold( )                                 '' stopped before it began waiting
+    return false
+end function
+
+sub SStopWait_.Result( )
+end sub
+
+'' From Serve's thread.
+private sub SWorkerStop_( byval sl as SLoop_ ptr )
+    if __tko_atomic_xchg( @sl->state, 2, 3 ) = 1 then sl->k.Resume( )
+end sub
+
+private async sub SWorker_( byval sl as SLoop_ ptr )
+    dim as Server ptr srv = sl->srv
+    if sl->lis.IsOpen( ) then sl->acceptor = async.StartSub( SAcceptLoop_( srv, sl ) )
+    dim as SStopWait_ w
+    w.sl = sl
+    await w
+    SLoopStop_( sl )
+end sub
+
+private sub SWorkerThread_( byval p as any ptr )
+    async.RunSub( SWorker_( p ) )
+end sub
+
+'' CLOSE FROM ANOTHER LOOP reaches Serve's loop through Post, carrying this: a reference the
+'' Server lets go when Serve ends, so a Post still queued then finds no Server and does nothing.
+type SCloser_
+    as any ptr srv                              '' 0 once Serve has ended
+    as int32 refs                               '' atomic
+end type
+
+private sub SCloserRelease_( byval cl as SCloser_ ptr )
+    if __tko_atomic_fetchadd( @cl->refs, -1, 3 ) = 1 then delete cl
+end sub
+
+private sub SCloseOn_( byval arg as any ptr )
+    dim as SCloser_ ptr cl = arg
+    if cl->srv <> 0 then cast( Server ptr, cl->srv )->hMain.accept.Cancel( )
+    SCloserRelease_( cl )
+end sub
+
+'' Serve's end, a cancel included: this loop's part stops, then every worker, whose threads are
+'' waited for -- their connections cancelled on their own loops.
+private sub SStop_( byval srv as Server ptr )
+    SLoopStop_( @srv->hMain )
+    for i as int32 = 0 to srv->hWorkers.Count - 1
+        SWorkerStop_( srv->hWorkers[i] )
+    next
+#if __FB_MT__
+    for i as int32 = 0 to srv->hWorkers.Count - 1
+        if srv->hWorkers[i]->thread <> 0 then threadwait( srv->hWorkers[i]->thread )
+        srv->hWorkers[i]->thread = 0
+    next
+#endif
+    SWorkersFree_( srv )
+    dim as SCloser_ ptr cl = __tko_atomic_xchg( @srv->hCloser, cast( any ptr, 0 ), 3 )
+    if cl <> 0 then
+        cl->srv = 0                             '' Posts run on this thread: none is running now
+        SCloserRelease_( cl )
+    end if
+    __tko_atomic_store( @srv->hMain.lp, cast( async.EventLoop ptr, 0 ), 2 )
+    srv->hServing = false
+end sub
+
+async sub Server.Serve( )
+    if this.hServing orelse this.hMain.lis.IsOpen( ) = false then return
+    this.hServing = true
+    defer SStop_( @this )
+    dim as SCloser_ ptr cl = new SCloser_
+    cl->srv = @this
+    cl->refs = 1
+    __tko_atomic_store( @this.hCloser, cast( any ptr, cl ), 2 )
+    __tko_atomic_store( @this.hMain.lp, async.CurrentLoop( ), 2 )
+#if __FB_MT__
+    for i as int32 = 0 to this.hWorkers.Count - 1
+        this.hWorkers[i]->thread = threadcreate( @SWorkerThread_, this.hWorkers[i], 1 shl 20 )
+        if this.hWorkers[i]->thread = 0 then error 1
+    next
+    '' EVERY WORKER REACHABLE before a connection is handed to one.
+    for i as int32 = 0 to this.hWorkers.Count - 1
+        while ( __tko_atomic_load( @this.hWorkers[i]->lp, 1 ) = 0 ) andalso ( SClosing_( @this ) = false )
+            await async.Delay( 1 )
+        wend
+    next
+#endif
+    await SAcceptLoop_( @this, @this.hMain )
+end sub
+
+'' From any loop of this Server's, or the thread that runs Serve.
 sub Server.Close( )
-    this.hClosing = true
-    this.hAccept.Cancel( )
-    if this.hServing = false then this.hLis.Close( )
+    __tko_atomic_store( @this.hClosing, 1, 2 )
+    if this.hServing = false then
+        this.hMain.lis.Close( )
+        return
+    end if
+    dim as async.EventLoop ptr lp = __tko_atomic_load( @this.hMain.lp, 1 )
+    if ( lp = 0 ) orelse ( lp = async.CurrentLoop( ) ) then
+        this.hMain.accept.Cancel( )
+        return
+    end if
+    dim as SCloser_ ptr cl = __tko_atomic_load( @this.hCloser, 1 )
+    if cl = 0 then return
+    discard __tko_atomic_fetchadd( @cl->refs, 1, 3 )
+    async.Post( lp, @SCloseOn_, cl )
 end sub
 
 #endif

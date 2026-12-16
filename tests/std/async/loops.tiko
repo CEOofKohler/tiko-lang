@@ -34,7 +34,7 @@ dim shared as int32 sameAfter_, ownLoop_, cancelSeen_, cancelLeak_
 dim shared as int32 postOnLoop_, postTaskOnLoop_, selfPost_, ran_
 
 function Loaded( byval i as int32 ) as async.EventLoop ptr
-    return __tko_atomic_load( @loops_( i ), 2 )
+    return __tko_atomic_load( @loops_( i ), 1 )
 end function
 
 '' Cancels itself while it runs: IsCancelled is true here, and false on the other loops' roots.
@@ -93,7 +93,7 @@ async function Entry( byval i as int32 ) as int32
         async.Post( Loaded( 3 ), @OnPost, cast( any ptr, 42 ) )
     case 3
         dim as int32 waited = 0
-        while (__tko_atomic_load( @postTaskOnLoop_, 2 ) = 0) andalso (waited < 5000)
+        while (__tko_atomic_load( @postTaskOnLoop_, 1 ) = 0) andalso (waited < 5000)
             await async.Delay( 1 )
             waited += 1
         wend
