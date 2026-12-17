@@ -284,10 +284,12 @@ private sub WalkExpr _
         '' are built on it. The locals still win: a parameter or a DIM named the
         '' same thing shadows the member, which is why the search is in three steps
         '' rather than two.
-        dim as Tko.SymbolId sid = c.syms->LookupTyped( scope_, nm, false )
+        dim as Tko.SymbolId sid = GenericTypeIdent_( c, id, scope_, nm )    '' 'Channel( of boolean )( 1 )': resolvetype.tiko
+        if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupTyped( scope_, nm, false )
         sid = VisibleToUse_( c, VisibleAbove_( c, sid, id, scope_, nm ), scope_ )  '' fbc's 42
         sid = ModuleIntrinsicName_( c, FieldInitName_( c, id, sid, nm ), scope_, nm )   '' D11 (geninit.tiko); RFC 0019 (resolveintr.tiko)
         if sid = Tko.SYMBOL_NONE then sid = LabelRef_( c, scope_, nm )  '' resolvestmt.tiko
+        if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupArityFamily( scope_, nm, 0 )   '' 'Maybe.Nothing' (RFC 0023)
         '' ...AND AN INHERITED MEMBER BEATS A MODULE-LEVEL NAME. The walk above
         '' reaches the procedure's locals and its OWN type's members, and then goes
         '' straight out to the namespace; an INHERITED member is not on that chain
@@ -539,7 +541,7 @@ private sub WalkExpr _
                     '' written: every name of it (RFC-0004 §6). Through an alias: its public.
                     c.syms->privileged = c.syms->IsImportNs( bsid )
                     dim as Tko.SymbolId msid = _
-                        c.syms->LookupInNamespace( bs->inner, IdentNameOf( c, mrhs ) )
+                        NsMemberName_( c, bs->inner, mrhs )   '' 'ns.Maybe( of T )': resolvetype.tiko
                     c.syms->privileged = false
                     if msid <> Tko.SYMBOL_NONE then
                         c.info->SetRef( mrhs, msid )

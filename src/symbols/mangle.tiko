@@ -104,7 +104,12 @@ function SelfRef( byref subs as Substitutions, byval t as Tko.TypeId ) as string
 end function
 
 '' Itanium <source-name>: the length in decimal, then the characters.
+'' A GENERIC'S KEY, 'BOX`1', is written as the source spelled it: 'BOX' (RFC 0023 R5).
 private function SrcName( byref s as string ) as string
+    if instr( s, "`" ) > 0 then
+        dim as string t = Tko.Text.StripArity( s )
+        return trim( str( len( t ) ) ) & t
+    end if
     return trim( str( len( s ) ) ) & s
 end function
 

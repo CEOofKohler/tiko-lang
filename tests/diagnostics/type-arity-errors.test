@@ -1,0 +1,25 @@
+'' RFC 0023 (D23) P1: a type name exists once per number of type arguments. A plain Box and
+'' a Box( of T ) and a Box( of T, U ) live side by side; a second declaration of the same name
+'' AND count is TKO0600; a bare name with no plain type is TKO0815; a count no declaration
+'' takes is TKO0816, listing the counts that exist. fbc-modern refuses every one of these
+'' declarations (error 4, measured 2026-12-17), so nothing fbc accepts changes.
+'' TEST: cli
+'' ARGS: --dump-ir tests/diagnostics/src/type-arity-errors.tiko
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: type-arity-errors.tiko(13,1): error TKO0600: 'box' is already declared in this scope
+'' EXPECT-OUT: type-arity-errors.tiko(16,1): error TKO0600: 'box' is already declared in this scope
+'' EXPECT-OUT: type-arity-errors.tiko(29,8): error TKO0816: 'box' takes 0, 1 or 2 type argument(s), and 3 are written here
+'' EXPECT-OUT: type-arity-errors.tiko(30,8): error TKO0815: 'pair' is generic; write its type arguments, as 'pair( of ... )'
+'' EXPECT-OUT: type-arity-errors.tiko(31,8): error TKO0816: 'pair' takes 1 or 2 type argument(s), and 3 are written here
+'' EXPECT-NOT: type-arity-errors.tiko(3,1): error
+'' EXPECT-NOT: type-arity-errors.tiko(6,1): error
+'' EXPECT-NOT: type-arity-errors.tiko(9,1): error
+'' EXPECT-NOT: type-arity-errors.tiko(19,1): error
+'' EXPECT-NOT: type-arity-errors.tiko(22,1): error
+'' EXPECT-NOT: type-arity-errors.tiko(26,8): error
+'' EXPECT-NOT: type-arity-errors.tiko(27,8): error
+'' EXPECT-NOT: type-arity-errors.tiko(28,8): error
+'' EXPECT-NOT: type-arity-errors.tiko(32,8): error
+'' EXPECT-NOT: type-arity-errors.tiko(33,8): error
+'' EXPECT-NOT: `
+'' EXPECT-MAX-DIAG: 5

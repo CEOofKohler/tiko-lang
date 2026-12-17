@@ -599,6 +599,12 @@ namespace Tko
         '' type arguments are rare, so nearly every question is a miss.
         as ChildPool   callTypeArgs
 
+        '' HOW MANY TYPE ARGUMENTS AN IDENTIFIER WAS WRITTEN WITH in expression position --
+        '' 'Channel( of boolean )( 1 )', 'Maybe( of int32 ).Nothing' (RFC 0023). Pairs (ident
+        '' node, count): a generic TYPE is keyed with its count ('channel`1'), so the name is
+        '' looked up by that key first. Generic procedures keep their names and miss it.
+        as ChildPool   identTypeArgs
+
         '' THE PRIORITY OF A MODULE STRUCTOR -- 'sub f( ) constructor 101'. Pairs (proc
         '' node, priority), only for the ones that WROTE a number; the rest are the
         '' default. A side table for callTypeArgs' reason: StmtPayload has no field
@@ -646,6 +652,7 @@ namespace Tko
         '' tokenRanges, callTypeArgs and collInit by node: SideTableFind (ast/collinit.tiko).
         as NodeSideIndex tokenRangeAt
         as NodeSideIndex callTypeArgAt
+        as NodeSideIndex identTypeArgAt
         as NodeSideIndex collInitAt
         '' 'implements' LISTS (docs/tiko-interfaces): pairs (declaration, N_BLOCK). On an N_TYPE
         '' the block holds one N_TYPEREF per interface its body lists; on an N_PROC, one per
@@ -675,6 +682,9 @@ namespace Tko
         '' False when the call carried none, which is the normal case.
         declare function CallTypeArgsOf _
             ( byval id as NodeId, byref firstArg as int32, byref argCount as int32 ) as boolean
+        declare sub RecordIdentTypeArgs( byval id as NodeId, byval argCount as int32 )
+        '' 0 when none were written, the normal case (ast/collinit.tiko).
+        declare function IdentTypeArgCount( byval id as NodeId ) as int32
         declare function Kind( byval id as NodeId ) as NodeKind
         declare function Loc( byval id as NodeId ) as SourceLoc
         declare function Count( ) as int32

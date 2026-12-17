@@ -265,6 +265,105 @@ end function
 '' that did not match -- in silence either way: 'dim b as Box' compiled, and a sizeof or
 '' a 'new' of one dropped its statement. Reported once per reference, since a type
 '' reference can be resolved more than once.
+const TKO_MAX_TYPE_ARITY = 16
+
+'' 'ns.Maybe( of int32 )' AND 'ns.Maybe.Nothing': a namespace's member, by the key of the count
+'' written and then by its own name; a name nothing else answers is its one generic (RFC 0023).
+private function NsMemberName_ _
+    ( byref c as Ctx, byval inner as Tko.ScopeId, byval mrhs as Tko.NodeId ) as Tko.SymbolId
+
+    dim as Tko.InternId nm = IdentNameOf( c, mrhs )
+    dim as int32 ita = c.ast->IdentTypeArgCount( mrhs )
+    if ita > 0 then
+        dim as Tko.SymbolId k = c.syms->LookupInNamespaceTyped( inner, c.names->ArityKey( nm, ita ), true )
+        if k <> Tko.SYMBOL_NONE then return k
+    end if
+    dim as Tko.SymbolId f = c.syms->LookupInNamespace( inner, nm )
+    if f = Tko.SYMBOL_NONE then f = c.syms->LookupArityFamily( inner, nm, 2 )
+    return f
+end function
+
+'' 'Channel( of boolean )( 1 )', 'Maybe( of int32 ).Nothing' NAME THE GENERIC BY ITS KEY,
+'' 'channel`1' (RFC 0023): a type of the count written, or nothing -- a generic procedure keeps
+'' its name, and the ordinary lookup after this finds it.
+private function GenericTypeIdent_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId, _
+      byval nm as Tko.InternId ) as Tko.SymbolId
+
+    dim as int32 ita = c.ast->IdentTypeArgCount( id )
+    if ita <= 0 then return Tko.SYMBOL_NONE
+    dim as Tko.SymbolId gt = c.syms->LookupTyped( scope_, c.names->ArityKey( nm, ita ), true )
+    dim as Tko.Symbol ptr gts = c.syms->SymbolAt( gt )
+    if gts = nullptr then return Tko.SYMBOL_NONE
+    if gts->kind <> cast( uint8, Tko.SYM_UDT ) then return Tko.SYMBOL_NONE
+    return gt
+end function
+
+'' THE SAME NAME AT ANOTHER COUNT (RFC 0023). The written count's key found nothing, so a
+'' declaration of the name with a DIFFERENT count is the one to report against: a bare
+'' 'Box' with only 'Box( of T )' is TKO0815, 'Box( of A, B, C )' TKO0816. The generics are
+'' tried first and the plain name last -- what a count > 0 bound to before D23, so a plain
+'' type written with type arguments goes on exactly as it did.
+private function ArityFamilyIn_ _
+    ( byref c as Ctx, byval sc as Tko.ScopeId, byval nm as Tko.InternId, _
+      byval given as int32, byval nsToo as boolean ) as Tko.SymbolId
+
+    for n as int32 = 1 to TKO_MAX_TYPE_ARITY
+        if n = given then continue for
+        dim as Tko.InternId k = c.names->ArityKey( nm, n )
+        dim as Tko.SymbolId f = c.syms->LookupLocalTyped( sc, k, true )
+        if (f = Tko.SYMBOL_NONE) andalso nsToo then f = c.syms->LookupInNamespaceTyped( sc, k, true )
+        if f <> Tko.SYMBOL_NONE then return f
+    next
+    if given > 0 then
+        dim as Tko.SymbolId f = c.syms->LookupLocalTyped( sc, nm, true )
+        if (f = Tko.SYMBOL_NONE) andalso nsToo then f = c.syms->LookupInNamespaceTyped( sc, nm, true )
+        return f
+    end if
+    return Tko.SYMBOL_NONE
+end function
+
+private function ArityFamilyAt_ _
+    ( byref c as Ctx, byval scope_ as Tko.ScopeId, byval nm as Tko.InternId, _
+      byval given as int32, byval at as Tko.NodeId ) as Tko.SymbolId
+
+    for n as int32 = 1 to TKO_MAX_TYPE_ARITY
+        if n = given then continue for
+        dim as Tko.SymbolId f = LookupTypeAtPoint_( c, scope_, c.names->ArityKey( nm, n ), at )
+        if f <> Tko.SYMBOL_NONE then return f
+    next
+    if given > 0 then return LookupTypeAtPoint_( c, scope_, nm, at )
+    return Tko.SYMBOL_NONE
+end function
+
+'' THE COUNTS a generic's name is declared with, beside it in its own scope: "1 or 2",
+'' "0, 1 or 2" -- for TKO0816's '%1'.
+private function ArityCountsText_ _
+    ( byref c as Ctx, byval gs as Tko.Symbol ptr, byval want as int32 ) as string
+
+    dim as Tko.InternId base_ = c.names->Fold( c.names->GetString( _
+        Tko.Text.StripArity( c.names->Spelling( gs->name ) ) ) )
+    dim as containers.Array( of int32 ) have
+    for n as int32 = 0 to TKO_MAX_TYPE_ARITY
+        dim as Tko.SymbolId f = Tko.SYMBOL_NONE
+        if n = want then
+            have.Push( n ) : continue for
+        end if
+        f = c.syms->LookupLocalTyped( gs->parent, c.names->ArityKey( base_, n ), true )
+        if f = Tko.SYMBOL_NONE then continue for
+        dim as Tko.Symbol ptr fs = c.syms->SymbolAt( f )
+        if fs = nullptr then continue for
+        if (fs->kind = cast( uint8, Tko.SYM_UDT )) orelse (fs->kind = cast( uint8, Tko.SYM_TYPEDEF )) orelse _
+           (fs->kind = cast( uint8, Tko.SYM_ENUM )) then have.Push( n )
+    next
+    dim as string t = ""
+    for i as int32 = 0 to have.Count - 1
+        if i > 0 then t &= iif( i = have.Count - 1, " or ", ", " )
+        t &= str( have[i] )
+    next
+    return t
+end function
+
 private sub GenericArgsCheck_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval sid as Tko.SymbolId, byval given as int32 )
 
@@ -284,12 +383,12 @@ private sub GenericArgsCheck_ _
     dim as uint32 at = cast( uint32, c.ast->Loc( id ) )
     if c.genArgSeen.Contains( at ) then return
     c.genArgSeen.Put( at, 1 )
-    dim as string nm = c.names->Spelling( gs->name )
+    dim as string nm = Tko.Text.StripArity( c.names->Spelling( gs->name ) )
     if given = 0 then
         c.diags->Report( Tko.TKO0815, Tko.PointRange( c.ast->Loc( id ) ), nm )
     else
         c.diags->Report( Tko.TKO0816, Tko.PointRange( c.ast->Loc( id ) ), nm, _
-                         str( want ), str( given ) )
+                         ArityCountsText_( c, gs, want ), str( given ) )
     end if
 end sub
 
@@ -762,6 +861,8 @@ function ResolveTypeRefAt_ _
 
         dim as Tko.SymbolId sid = Tko.SYMBOL_NONE
         dim as boolean qualExpr = false   '' the qualifier names a VALUE -- see NoteUnboundType_
+        '' THE KEY CARRIES THE COUNT WRITTEN (RFC 0023): 'Box( of long )' looks up 'box`1'.
+        dim as Tko.InternId rkey = c.names->ArityKey( sp->name, sp->count )
         if sp->ownerName <> 0 then
             '' The qualifier may be a PATH -- 'a.b.c' -- which the parser keeps dotted
             '' in one field. Walk it a component at a time: only the FIRST component is
@@ -860,8 +961,9 @@ function ResolveTypeRefAt_ _
             '' is fbc's (fbc-modern 1.20, 2026-09-30; namespace/dups.bas). A value already
             '' went through LookupInNamespace; the type path looked in A alone.
             if ok andalso (first_ = false) then
-                sid = c.syms->LookupLocalTyped( sc, sp->name, true )
-                if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupInNamespaceTyped( sc, sp->name, true )
+                sid = c.syms->LookupLocalTyped( sc, rkey, true )
+                if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupInNamespaceTyped( sc, rkey, true )
+                if sid = Tko.SYMBOL_NONE then sid = ArityFamilyIn_( c, sc, sp->name, sp->count, true )
             end if
         end if
         '' NEVER FOR A QUALIFIED NAME. 'type Q as NS.Foo' with no NS.Foo fell back to the
@@ -869,7 +971,8 @@ function ResolveTypeRefAt_ _
         '' where fbc refuses it (error 3 as a typedef target, 14 in a DIM, measured), whether
         '' the path fails or only its last member does. A qualified name means that or nothing.
         if (sid = Tko.SYMBOL_NONE) andalso (tparam = false) andalso (sp->ownerName = 0) then
-            sid = LookupTypeAtPoint_( c, scope_, sp->name, id )
+            sid = LookupTypeAtPoint_( c, scope_, rkey, id )
+            if sid = Tko.SYMBOL_NONE then sid = ArityFamilyAt_( c, scope_, sp->name, sp->count, id )
             sid = EnumPastValue_( c, scope_, sp->name, sid )
         end if
 

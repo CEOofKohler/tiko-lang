@@ -37,7 +37,8 @@ private sub OwnerIndexBuild_( byref c as Ctx )
         dim as Symbol ptr s = @c.syms->symbols[i]
         select case s->kind
         case cast( uint8, SYM_NAMESPACE ), cast( uint8, SYM_UDT ), cast( uint8, SYM_TYPEDEF )
-            fid.Push( c.names->Fold( s->name ) )
+            '' BY THE BARE NAME: 'box`1' is a 'Box' an owner path may write (RFC 0023).
+            fid.Push( c.names->Fold( c.names->GetString( Tko.Text.StripArity( c.names->Spelling( s->name ) ) ) ) )
         case else
             fid.Push( -1 )
         end select
@@ -120,7 +121,7 @@ private function OwnerHeadExists_ ( byref c as Ctx, byval path as InternId ) as 
     dim as string qp = c.names->Spelling( path )
     dim as int32 dot = instr( qp, "." )
     if dot > 0 then qp = left( qp, dot - 1 )
-    dim as InternId head = c.names->Fold( c.names->GetString( qp ) )
+    dim as InternId head = c.names->Fold( c.names->GetString( Tko.Text.StripArity( qp ) ) )
     OwnerIndexBuild_( c )
     if head >= c.owners.head.Count then return false
     return (c.owners.head[head] <> 0)
@@ -130,7 +131,7 @@ end function
 function TypeScopeOf_ ( byref c as Ctx, byval path as InternId ) as ScopeId
     if path = 0 then return SCOPE_NONE
     dim as string qp = c.names->Spelling( path )
-    if (instr( qp, "." ) > 0) orelse (instr( qp, "(" ) > 0) then return SCOPE_NONE
+    if (instr( qp, "." ) > 0) orelse (instr( qp, "(" ) > 0) orelse (instr( qp, "`" ) > 0) then return SCOPE_NONE
     dim as InternId head = c.names->Fold( c.names->GetString( qp ) )
     OwnerIndexBuild_( c )
     if head >= c.owners.udtHits.Count then return SCOPE_NONE
@@ -310,6 +311,7 @@ sub CheckOutsideNamespace_( byref c as Ctx )
                 dim as InternId ohd = c.names->Fold( c.names->GetString( ohq ) )
                 dim as boolean ownerSeen = (c.syms->LookupTyped( osc, ohd, true ) <> SYMBOL_NONE)
                 if ownerSeen = false then ownerSeen = (c.syms->Lookup( osc, ohd ) <> SYMBOL_NONE)
+                if ownerSeen = false then ownerSeen = (c.syms->LookupArityFamily( osc, c.names->GetString( Tko.Text.StripArity( ohq ) ), 0 ) <> SYMBOL_NONE)   '' RFC 0023
                 if ownerSeen = false then
                     c.diags->Report( TKO0922, PointRange( c.ast->Loc( id ) ), ohq )
                     continue for

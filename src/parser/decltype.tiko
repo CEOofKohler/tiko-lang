@@ -248,6 +248,8 @@ private function ParseTypeDecl( byref p as Tko.ParserState ) as Tko.NodeId
         if isGen then
             Advance( p )
             sp.b = ParseTypeParams( p )
+            '' THE KEY CARRIES THE COUNT (RFC 0023): 'Box( of T )' is 'box`1'; rawName keeps 'Box'.
+            if sp.b <> Tko.NODE_NONE then sp.name = p.names->ArityKey( sp.name, p.ast->ListOf( sp.b )->count )
         else
             p.pos = saveG
             while (Peek( p ) <> Tko.TK_RPAREN) andalso (AtEnd( p ) = false)
@@ -329,6 +331,8 @@ private function ParseClassDecl_( byref p as Tko.ParserState ) as Tko.NodeId
         Advance( p )
         Advance( p )
         sp.b = ParseTypeParams( p )
+        '' THE KEY CARRIES THE COUNT (RFC 0023): 'Box( of T )' is 'box`1'; rawName keeps 'Box'.
+        if sp.b <> Tko.NODE_NONE then sp.name = p.names->ArityKey( sp.name, p.ast->ListOf( sp.b )->count )
     end if
     dim as int32 own1 = iif( sp.b <> Tko.NODE_NONE, p.pos, own0 + 1 )
     dim as string shown = p.names->Spelling( iif( sp.rawName <> 0, sp.rawName, sp.name ) )
@@ -425,6 +429,8 @@ private function ParseInterfaceDecl_( byref p as Tko.ParserState ) as Tko.NodeId
         Advance( p )
         Advance( p )                                    '' 'of', checked by InterfaceHere
         sp.b = ParseTypeParams( p )
+        '' THE KEY CARRIES THE COUNT (RFC 0023): 'Box( of T )' is 'box`1'; rawName keeps 'Box'.
+        if sp.b <> Tko.NODE_NONE then sp.name = p.names->ArityKey( sp.name, p.ast->ListOf( sp.b )->count )
     end if
     EndOfStatement( p )
 

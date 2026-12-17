@@ -418,23 +418,7 @@ function InstArgsOf_ _
     return (outv.Count > 0)
 end function
 
-'' ...AND OF THE SAME GENERIC. The decode above reads ANY instantiation's arguments, so
-'' 'Take( of T )( byref b as Box( of T ) )' given an 'Other( of long )' inferred T = long
-'' and bound an instance whose parameter is a Box -- 'take<6>', never emitted, and the
-'' link failed. 'select channel' over a RecvChan is that shape: SelectAddRecv takes a
-'' 'Channel( of T )'. fbc answers both with error 340 (measured, fbc-modern 1.20). Compared
-'' on the last component, case-folded: 'FB.Channel( of T )' and 'channel<6>'.
-function SameGeneric_ _
-    ( byref c as Ctx, byval argT as Tko.TypeId, byval want as Tko.InternId ) as boolean
-    dim as string an = lcase( c.names->Spelling( c.types->NameOf( c.types->Unqualify( argT ) ) ) )
-    dim as string wn = lcase( c.names->Spelling( want ) )
-    dim as int32 lt_ = instr( an, "<" )
-    if (lt_ = 0) orelse (len( wn ) = 0) then return false
-    an = left( an, lt_ - 1 )
-    if instrrev( an, "." ) > 0 then an = mid( an, instrrev( an, "." ) + 1 )
-    if instrrev( wn, "." ) > 0 then wn = mid( wn, instrrev( wn, "." ) + 1 )
-    return an = wn
-end function
+'' SameGeneric_ is in genericset.tiko (RFC 0023 moved it, for the file's line cap).
 
 '' ...AND EVERY ARGUMENT THAT BINDS A TYPE PARAMETER MUST AGREE. The first one used to
 '' win: 'Max( v + v, v )' over 'Max( of T )( byval a as T, byval b as T )' took T from
@@ -564,7 +548,7 @@ private function InferProcTypeArgs_ _
                 '' candidate cannot apply, and saying so is what lets the concrete
                 '' overloads be considered.
                 dim as containers.Array( of uint32 ) iargs
-                if (InstArgsOf_( c, argT, iargs ) = false) orelse (SameGeneric_( c, argT, tp->name ) = false) then
+                if (InstArgsOf_( c, argT, iargs ) = false) orelse (SameGeneric_( c, argT, tp->name, tp->count ) = false) then
                     if IfaceInstArgs_( c, argT, tp->name, iargs ) = false then return false     '' genericiface.tiko
                 end if
                 if at_ >= iargs.Count then return false
@@ -1209,7 +1193,7 @@ private sub InstantiateGlobalOpsFor_ _
             dim as Tko.NodeId tn = StmtOf( c, prm )->a
             if tn <> Tko.NODE_NONE then
                 if c.ast->Kind( tn ) = Tko.N_TYPEREF then
-                    overThis = (StmtOf( c, tn )->name = gname)
+                    overThis = (c.names->ArityKey( StmtOf( c, tn )->name, StmtOf( c, tn )->count ) = c.names->Fold( gname ))   '' keyed: RFC 0023
                 end if
             end if
             exit for
@@ -1327,6 +1311,16 @@ private sub InstantiateMembers_ _
         end if
     end if
 
+    '' A MEMBER WRITTEN OVER THE BARE NAME, 'sub Box.Put' as fbc-modern allows, is this generic's
+    '' when no plain type of that name sits beside it (RFC 0023 R4).
+    dim as Tko.InternId bareG = Tko.INTERN_NONE
+    scope
+        dim as string gs_ = c.names->Spelling( gname )
+        if instr( gs_, "`" ) > 0 then
+            bareG = c.names->Fold( c.names->GetString( Tko.Text.StripArity( gs_ ) ) )
+            if c.syms->LookupLocalTyped( scope_, bareG, true ) <> Tko.SYMBOL_NONE then bareG = Tko.INTERN_NONE
+        end if
+    end scope
     dim as int32 n0 = c.ast->tokenRanges.Count
     for i as int32 = 0 to n0 - 3 step 3
         dim as Tko.NodeId dn = cast( Tko.NodeId, c.ast->tokenRanges[i] )
@@ -1352,6 +1346,9 @@ private sub InstantiateMembers_ _
         dim as boolean mine = (dp->ownerName = gname)
         if mine = false then
             if isStructor then mine = (dp->name = gname)
+        end if
+        if (mine = false) andalso (bareG <> Tko.INTERN_NONE) then    '' 'sub Box.Put': RFC 0023
+            mine = (c.names->Fold( iif( isStructor andalso (dp->ownerName = 0), dp->name, dp->ownerName ) ) = bareG)
         end if
         '' ...AND WRITTEN BESIDE THIS GENERIC. 'function Cell( of T ).Get( )' inside namespace
         '' NS and the same line at module level are the members of two generics that share
