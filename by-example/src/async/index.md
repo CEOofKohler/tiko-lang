@@ -56,7 +56,7 @@ The section covers:
 | [Several tasks](several.md) | `async.Start`, `StartSub`, `Yield`, `Delay` |
 | [Combining tasks](combining.md) | `WhenAll`, `WhenAny`, `WithTimeout` |
 | [Cancellation](cancellation.md) | destructors and `defer` at the await, `Outcome` |
-| [Task groups](groups.md) | `TaskGroup`, `TaskGroup0` |
+| [Task groups](groups.md) | `TaskGroup( of T )`, `TaskGroup` |
 | [Async lambdas](lambdas.md) | `async function[ ... ]` |
 | [Sockets](sockets.md) | std/aio's TCP, an echo server and its client |
 | [Offload and await spawn](offload.md) | blocking calls on the pool, std/aio's files |

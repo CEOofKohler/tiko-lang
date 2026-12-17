@@ -24,7 +24,7 @@ refused with `TKO1400`, as a `byref` parameter is refused in any async
 procedure.
 
 The tasks a lambda makes are ordinary tasks: they are awaited, started and
-combined like any other. `async sub( ... )` makes `Task0`s.
+combined like any other. `async sub( ... )` makes plain `Task`s.
 
 ### Activities
 

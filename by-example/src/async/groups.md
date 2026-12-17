@@ -22,7 +22,7 @@ them.
 - `g.Count( )` and `g.Item( i )` give the children in the order they were
   started, and `Item( i ).Result( )` a finished child's value.
 - `async.TaskGroup( of T )` holds `async function`s that give a `T`;
-  `async.TaskGroup0` holds `async sub`s.
+  The plain `async.TaskGroup` holds `async sub`s.
 
 The last part is the reason groups exist. `Leave` starts two children and
 returns after 20 ms, when only the first is done. A destructor cannot wait,

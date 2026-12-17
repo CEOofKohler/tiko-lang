@@ -23,7 +23,7 @@ value.
 
 - Inside the body, `return n * 2` returns an `int32`, as in any function.
   Only the caller sees a `Task( of int32 )`.
-- An `async sub` makes an `async.Task0`. Awaiting it gives no value.
+- An `async sub` makes the plain `async.Task`. Awaiting it gives no value.
 - `await` takes a call directly, as in `await Twice( 5 )`. It binds tighter
   than anything around it: `await F( ) + 1` adds 1 to the result.
 - `async.Run( Main( ) )` runs the loop until `Main` is done and gives its
