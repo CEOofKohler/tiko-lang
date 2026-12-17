@@ -64,7 +64,7 @@ async function Main( ) as int32
         s = cr.Value( )
         peer = ar.Value( )
     end scope
-    dim as async.Task0 server = async.StartSub( Serve( peer ) )
+    dim as async.Task server = async.StartSub( Serve( peer ) )
     peer.Close( )                         '' the task has its own handle
 
     dim as aio.TlsStream t

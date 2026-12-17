@@ -38,7 +38,7 @@ async sub Main( )
     dim as http.Server srv
     srv.Handler = @Handle
     if srv.Listen( "127.0.0.1:0" ).IsOk( ) = false then return
-    dim as async.Task0 serving = async.StartSub( srv.Serve( ) )
+    dim as async.Task serving = async.StartSub( srv.Serve( ) )
     dim as ustring url = "http://127.0.0.1:" & srv.Port( ) & "/"
 
     dim as http.AsyncClient c

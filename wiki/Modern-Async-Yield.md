@@ -29,8 +29,8 @@ async sub Worker( byval label as ustring )
 end sub
 
 async sub Main( )
-    dim as async.Task0 a = async.StartSub( Worker( "a" ) )
-    dim as async.Task0 b = async.StartSub( Worker( "b" ) )
+    dim as async.Task a = async.StartSub( Worker( "a" ) )
+    dim as async.Task b = async.StartSub( Worker( "b" ) )
     await a
     await b
 end sub

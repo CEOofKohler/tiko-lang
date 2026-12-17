@@ -56,7 +56,7 @@ async function Main( ) as int32
         s = cr.Value( )
         peer = ar.Value( )
     end scope
-    dim as async.Task0 server = async.StartSub( Echo( peer ) )
+    dim as async.Task server = async.StartSub( Echo( peer ) )
     peer.Close( )                         '' the task has its own handle
 
     discard s.SetNoDelay( true )

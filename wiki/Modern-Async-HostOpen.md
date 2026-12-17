@@ -42,7 +42,7 @@ end sub
 
 '' A stand-in for a UI's event pump.
 dim as async.EventLoop ptr lp = async.HostOpen( @Wake, 0 )
-dim as async.Task0 t = async.StartSub( Countdown( ) )
+dim as async.Task t = async.StartSub( Countdown( ) )
 print "wake asked: "; drainAsked
 dim as int32 nextMs = 0
 while t.IsDone( ) = false

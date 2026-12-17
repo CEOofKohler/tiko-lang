@@ -73,7 +73,7 @@ end sub
 
 async sub Main( )
     dim as Mailbox m
-    dim as async.Task0 t = async.StartSub( Reader( @m ) )
+    dim as async.Task t = async.StartSub( Reader( @m ) )
     await async.Yield( )
     Deliver( @m, 10 )
     await async.Yield( )

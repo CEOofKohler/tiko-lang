@@ -82,7 +82,7 @@ end sub
 
 async sub Main( )
     dim as Gate g
-    dim as async.Task0 t = async.StartSub( Visitor( @g ) )
+    dim as async.Task t = async.StartSub( Visitor( @g ) )
     await async.Delay( 20 )
     print "opening"
     g.Open( )

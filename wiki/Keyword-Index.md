@@ -1529,19 +1529,17 @@ Every page in this wiki, A–Z. marks an tiko-lang addition.
 | [TallyChars](Modern-String-TallyChars) | Counts the characters that belong to a set. | [String Library](Category-String-Library) |
 | [Tan](Tan) | Returns the tangent of an angle in radians. | [Mathematical Functions](Category-Mathematical-Functions) |
 | [Tanh](Modern-Math-Tanh) | Returns the hyperbolic tangent of a number, which lies between -1 and 1. | [Math Library](Category-Math-Library) |
-| [Task](Modern-Async-Task) | Holds an async function's running or not-yet-started work; await it for the value. | [Async and Await](Category-Async-Await) |
+| [Task](Modern-Async-Task) | Holds an async procedure's work, started or not; await it for its value or its end. | [Async and Await](Category-Async-Await) |
 | [Task.Cancel](Modern-Async-Task-Cancel) | Cancels a task: it is destroyed where it waits, running its destructors and defers. | [Async and Await](Category-Async-Await) |
 | [Task.IsCancelled](Modern-Async-Task-IsCancelled) | Returns true once a task has been cancelled and destroyed. | [Async and Await](Category-Async-Await) |
 | [Task.IsDone](Modern-Async-Task-IsDone) | Returns true once a task has finished with a value; false while pending or if cancelled. | [Async and Await](Category-Async-Await) |
 | [Task.Result](Modern-Async-Task-Result) | Returns the value of a task that is done; runtime error 1 if it is not. | [Async and Await](Category-Async-Await) |
-| [Task0](Modern-Async-Task0) | Holds an async sub's work, which gives no value; await it to wait for its end. | [Async and Await](Category-Async-Await) |
 | [TaskGroup](Modern-Async-TaskGroup) | Holds child tasks started together and joined explicitly; dropped, it cancels the rest. | [Async and Await](Category-Async-Await) |
 | [TaskGroup.Count](Modern-Async-TaskGroup-Count) | Returns how many children have been started into the group, done or not. | [Async and Await](Category-Async-Await) |
 | [TaskGroup.GetAsyncIterator](Modern-Async-TaskGroup-GetAsyncIterator) | Returns the walk that for each await uses to give each child as it settles. | [Async and Await](Category-Async-Await) |
 | [TaskGroup.Item](Modern-Async-TaskGroup-Item) | Returns a handle to the child at an index, counting from 0 in the order started. | [Async and Await](Category-Async-Await) |
 | [TaskGroup.JoinAll](Modern-Async-TaskGroup-JoinAll) | Returns a task that waits for every child, in the order started. | [Async and Await](Category-Async-Await) |
 | [TaskGroup.Start](Modern-Async-TaskGroup-Start) | Starts a task on the current loop and adds it to the group. | [Async and Await](Category-Async-Await) |
-| [TaskGroup0](Modern-Async-TaskGroup0) | Holds async sub tasks started together and joined explicitly, as TaskGroup does. | [Async and Await](Category-Async-Await) |
 | [TcpListener](Modern-Aio-TcpListener) | Holds a listening TCP socket whose Accept is awaited, for a server on the async loop. | [Async and Await](Category-Async-Await) |
 | [TcpListener.Accept](Modern-Aio-TcpListener-Accept) | Returns an awaitable that waits for the next connection and gives it as a StreamResult. | [Async and Await](Category-Async-Await) |
 | [TcpListener.Bind](Modern-Aio-TcpListener-Bind) | Binds a listener to an address and starts listening; port 0 lets the system pick one. | [Async and Await](Category-Async-Await) |

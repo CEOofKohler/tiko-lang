@@ -51,7 +51,7 @@ async function Main( ) as int32
     dim as aio.UdpSocket server, client
     if server.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1
     if client.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1
-    dim as async.Task0 t = async.StartSub( Reverser( server ) )
+    dim as async.Task t = async.StartSub( Reverser( server ) )
 
     dim as Array( of ubyte ) msg
     for each ch as ubyte in "stressed"

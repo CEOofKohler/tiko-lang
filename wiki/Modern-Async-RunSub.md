@@ -12,7 +12,7 @@ async.RunSub( t )
 
 ## Notes
 
-- `t` is an `async.Task0`, what a call to an `async sub` gives.
+- `t` is the plain `async.Task`, what a call to an `async sub` gives.
 - As [Run](Modern-Async-Run) does, it cancels what `t` started and left pending once `t` is done.
 - A cancelled `t` is runtime error 1.
 
@@ -41,7 +41,7 @@ done
 
 - [Run](Modern-Async-Run)
 - [StartSub](Modern-Async-StartSub)
-- [Task0](Modern-Async-Task0)
+- [Task](Modern-Async-Task)
 
 ---
 

@@ -34,7 +34,7 @@ async function Main( ) as int32
     dim as aio.TcpListener l
     if l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1
     dim as ushort port = l.LocalAddress( ).Value( ).Port
-    dim as async.Task0 t = async.StartSub( AcceptOne( l ) )
+    dim as async.Task t = async.StartSub( AcceptOne( l ) )
 
     dim as aio.StreamResult r = await aio.ConnectHost( "127.0.0.1", port )
     print "connected: "; r.IsOk( )

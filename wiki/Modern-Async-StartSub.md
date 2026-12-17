@@ -7,7 +7,7 @@ Schedules an async sub's task on the current loop and returns it.
 ## Syntax
 
 ```freebasic
-dim as async.Task0 t = async.StartSub( task )
+dim as async.Task t = async.StartSub( task )
 ```
 
 ## Notes
@@ -28,7 +28,7 @@ async sub Tick( byval n as int32, byval ms as int32 )
 end sub
 
 async sub Main( )
-    dim as async.Task0 t = async.StartSub( Tick( 3, 60 ) )
+    dim as async.Task t = async.StartSub( Tick( 3, 60 ) )
     await async.Delay( 90 )              '' Tick runs meanwhile
     print "main"
     await t
@@ -51,8 +51,8 @@ done
 ## See Also
 
 - [Start](Modern-Async-Start)
-- [Task0](Modern-Async-Task0)
-- [TaskGroup0](Modern-Async-TaskGroup0)
+- [Task](Modern-Async-Task)
+- [TaskGroup](Modern-Async-TaskGroup)
 
 ---
 

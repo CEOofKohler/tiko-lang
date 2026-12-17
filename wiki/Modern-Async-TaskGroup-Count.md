@@ -25,7 +25,7 @@ async sub Pause( byval ms as int32 )
 end sub
 
 async sub Main( )
-    dim as async.TaskGroup0 g
+    dim as async.TaskGroup g
     print g.Count( )
     g.Start( Pause( 10 ) )
     g.Start( Pause( 20 ) )
@@ -48,7 +48,6 @@ Output:
 ## See Also
 
 - [TaskGroup.Item](Modern-Async-TaskGroup-Item)
-- [TaskGroup0](Modern-Async-TaskGroup0)
 
 ---
 

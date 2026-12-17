@@ -42,7 +42,7 @@ async sub Main( )
     dim as http.Server srv
     srv.Handler = @Slow
     if srv.Listen( "127.0.0.1:0" ).IsOk( ) = false then return
-    dim as async.Task0 serving = async.StartSub( srv.Serve( ) )
+    dim as async.Task serving = async.StartSub( srv.Serve( ) )
     dim as async.Task( of ustring ) t = async.Start( Ask( "http://127.0.0.1:" & srv.Port( ) & "/" ) )
 
     await async.Delay( 100 )

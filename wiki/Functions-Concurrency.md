@@ -92,10 +92,9 @@ Jump to: [Start a goroutine](#start-a-goroutine) · [Make a channel](#make-a-cha
 | [RunSub](Modern-Async-RunSub) | Runs a loop on this thread until an async sub's task is done. | `std/async` |
 | [Start](Modern-Async-Start) | Schedules a task on the current loop and returns it; it runs from the loop's next turn. | `std/async` |
 | [StartSub](Modern-Async-StartSub) | Schedules an async sub's task on the current loop and returns it. | `std/async` |
-| [Task](Modern-Async-Task) | Holds an async function's running or not-yet-started work; await it for the value. | `std/async` |
+| [Task](Modern-Async-Task) | Holds an async procedure's work, started or not; await it for its value or its end. | `std/async` |
 | [Task.Result](Modern-Async-Task-Result) | Returns the value of a task that is done; runtime error 1 if it is not. | `std/async` |
 | [Task.IsDone](Modern-Async-Task-IsDone) | Returns true once a task has finished with a value; false while pending or if cancelled. | `std/async` |
-| [Task0](Modern-Async-Task0) | Holds an async sub's work, which gives no value; await it to wait for its end. | `std/async` |
 
 ## Wait inside an async procedure
 
@@ -118,7 +117,6 @@ Jump to: [Start a goroutine](#start-a-goroutine) · [Make a channel](#make-a-cha
 | [TaskGroup.Count](Modern-Async-TaskGroup-Count) | Returns how many children have been started into the group, done or not. | `std/async` |
 | [TaskGroup.Item](Modern-Async-TaskGroup-Item) | Returns a handle to the child at an index, counting from 0 in the order started. | `std/async` |
 | [TaskGroup.GetAsyncIterator](Modern-Async-TaskGroup-GetAsyncIterator) | Returns the walk that for each await uses to give each child as it settles. | `std/async` |
-| [TaskGroup0](Modern-Async-TaskGroup0) | Holds async sub tasks started together and joined explicitly, as TaskGroup does. | `std/async` |
 
 ## Cancel a task, or see that it was
 

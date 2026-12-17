@@ -31,7 +31,7 @@ async sub Name( byval p as T, ... )
 declare async function Name( ... ) as R      ' in a TYPE too: an async method
 ```
 
-- A **call runs nothing**. It returns a cold [`async.Task( of R )`](Modern-Async-Task) -- [`async.Task0`](Modern-Async-Task0) for an `async sub` -- holding copies of the arguments.
+- A **call runs nothing**. It returns a cold [`async.Task( of R )`](Modern-Async-Task) -- the plain [`async.Task`](Modern-Async-Task) for an `async sub` -- holding copies of the arguments.
 - Inside the body, `return` gives an `R`, as in any function.
 - **Every parameter is `byval`** (TKO1399). The task may outlive the call, so it must own what it reads. A string or a UDT is copied into the task.
 - `async` is a keyword only directly before `sub` or `function`. Everywhere else `async` and `await` stay ordinary names, so existing code keeps compiling.
@@ -96,14 +96,14 @@ var ( i, v ) = await async.WhenAny( Fetch( 1, 40 ), Fetch( 2, 5 ) )   ' 1, "item
 ## TaskGroup
 
 ```freebasic
-dim as async.TaskGroup( of int32 ) g        ' TaskGroup0 for async subs
+dim as async.TaskGroup( of int32 ) g        ' the plain TaskGroup for async subs
 g.Start( Work( 1 ) )
 g.Start( Work( 2 ) )
 await g.JoinAll( )
 print g.Item( 0 ).Result( ), g.Item( 1 ).Result( )
 ```
 
-A [group](Modern-Async-TaskGroup) ([`TaskGroup0`](Modern-Async-TaskGroup0) for async subs) is structured concurrency: children are started into it and joined explicitly. A group destroyed with children not yet done **cancels** them, because a destructor cannot wait.
+A [group](Modern-Async-TaskGroup) (the plain [`TaskGroup`](Modern-Async-TaskGroup) for async subs) is structured concurrency: children are started into it and joined explicitly. A group destroyed with children not yet done **cancels** them, because a destructor cannot wait.
 
 ## Lambdas
 
@@ -190,7 +190,7 @@ done 10
 - **Leaving the walk early** -- `exit for`, `return`, the walker cancelled -- destroys the generator where it stands: its destructors and `defer`s run, and an `await` it was in is cancelled.
 - A stream is **walked once**. Copies share it, and two walks from different loops are runtime error 1.
 - `for each await` is allowed only in an async procedure (TKO1410). It takes one name, by value (TKO1411, TKO1412).
-- **Any type can be walked** if it has [`GetAsyncIterator( )`](Modern-Async-AsyncStream-GetAsyncIterator), and that result has `MoveNextAsync( )` -- awaitable, giving a boolean -- and `Value( )` (TKO1413 names the one missing). `tasks.Channel` gives each value until the channel is closed and empty. `async.TaskGroup` and `TaskGroup0` [give each child as it settles](Modern-Async-TaskGroup-GetAsyncIterator), cancelled ones included, so read them with `Outcome( )`.
+- **Any type can be walked** if it has [`GetAsyncIterator( )`](Modern-Async-AsyncStream-GetAsyncIterator), and that result has `MoveNextAsync( )` -- awaitable, giving a boolean -- and `Value( )` (TKO1413 names the one missing). `tasks.Channel` gives each value until the channel is closed and empty. `async.TaskGroup( of T )` and the plain `TaskGroup` [give each child as it settles](Modern-Async-TaskGroup-GetAsyncIterator), cancelled ones included, so read them with `Outcome( )`.
 - An async generator lambda is written `async generator function[ captures ]( ... ) as T`.
 
 ## Sockets: std/aio
@@ -231,7 +231,7 @@ async function Main( ) as int32
     dim as aio.TcpListener l
     if l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1   ' port 0: the system picks
     dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
-    dim as async.Task0 server = async.StartSub( AcceptAll( l ) )
+    dim as async.Task server = async.StartSub( AcceptAll( l ) )
 
     dim as aio.TcpStream c = ( await aio.Connect( addr ) ).Value( )
     dim as Array( of ubyte ) msg
@@ -364,7 +364,7 @@ async sub Main( )
     srv.Handler = @Greet
     dim as http.HttpResultBool b = srv.Listen( "127.0.0.1:0" )        ' port 0: any free port
     if b.IsOk( ) = false then print b.Failure( ).Message( ) : return
-    dim as async.Task0 serving = async.StartSub( srv.Serve( ) )
+    dim as async.Task serving = async.StartSub( srv.Serve( ) )
 
     dim as ustring url = "http://127.0.0.1:" & srv.Port( )
     dim as http.AsyncClient c
@@ -628,10 +628,9 @@ Every entry, grouped by task. [Running things at once](Functions-Concurrency) li
 | [RunSub](Modern-Async-RunSub) | Runs a loop on this thread until an async sub's task is done. | `std/async` |
 | [Start](Modern-Async-Start) | Schedules a task on the current loop and returns it; it runs from the loop's next turn. | `std/async` |
 | [StartSub](Modern-Async-StartSub) | Schedules an async sub's task on the current loop and returns it. | `std/async` |
-| [Task](Modern-Async-Task) | Holds an async function's running or not-yet-started work; await it for the value. | `std/async` |
+| [Task](Modern-Async-Task) | Holds an async procedure's work, started or not; await it for its value or its end. | `std/async` |
 | [Task.Result](Modern-Async-Task-Result) | Returns the value of a task that is done; runtime error 1 if it is not. | `std/async` |
 | [Task.IsDone](Modern-Async-Task-IsDone) | Returns true once a task has finished with a value; false while pending or if cancelled. | `std/async` |
-| [Task0](Modern-Async-Task0) | Holds an async sub's work, which gives no value; await it to wait for its end. | `std/async` |
 
 ### Wait inside an async procedure
 
@@ -654,7 +653,6 @@ Every entry, grouped by task. [Running things at once](Functions-Concurrency) li
 | [TaskGroup.Count](Modern-Async-TaskGroup-Count) | Returns how many children have been started into the group, done or not. | `std/async` |
 | [TaskGroup.Item](Modern-Async-TaskGroup-Item) | Returns a handle to the child at an index, counting from 0 in the order started. | `std/async` |
 | [TaskGroup.GetAsyncIterator](Modern-Async-TaskGroup-GetAsyncIterator) | Returns the walk that for each await uses to give each child as it settles. | `std/async` |
-| [TaskGroup0](Modern-Async-TaskGroup0) | Holds async sub tasks started together and joined explicitly, as TaskGroup does. | `std/async` |
 
 ### Cancel a task, or see that it was
 

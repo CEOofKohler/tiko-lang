@@ -14,7 +14,7 @@ dim as Optional( of T ) o = await async.Outcome( t )
 
 - `await t` on a cancelled task cancels the awaiting task too, since there is no value to go on with. `await async.Outcome( t )` gives `None` instead, and the awaiting task carries on.
 - A cold `t` is run, as `await t` would run it.
-- For an `async.Task( of T )` only; a [Task0](Modern-Async-Task0) has [IsCancelled](Modern-Async-Task-IsCancelled).
+- For an `async.Task( of T )` only; the plain [Task](Modern-Async-Task) of an `async sub` has [IsCancelled](Modern-Async-Task-IsCancelled).
 - `Optional` is in `std/outcome`.
 
 ## Examples

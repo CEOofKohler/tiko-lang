@@ -37,7 +37,7 @@ async sub Main( )
     dim as http.Server srv
     srv.Handler = @Handle
     if srv.Listen( "127.0.0.1:0" ).IsOk( ) = false then return
-    dim as async.Task0 serving = async.StartSub( srv.Serve( ) )
+    dim as async.Task serving = async.StartSub( srv.Serve( ) )
 
     dim as http.Request req = http.Request( "PUT", "http://127.0.0.1:" & srv.Port( ) & "/notes/7" )
     req.SetBody( !"{\"text\":\"buy milk\"}", "application/json" )

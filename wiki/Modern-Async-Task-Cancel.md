@@ -16,7 +16,7 @@ t.Cancel( )
 - A cold task is destroyed without running.
 - A task that is running (it cancels itself, or something it calls does) is only marked: [IsCancelled](Modern-Async-IsCancelled) turns true, and it is destroyed at its next `await`.
 - A task awaiting `t` is cancelled too. To carry on instead, await [Outcome](Modern-Async-Outcome)`( t )`.
-- On a task already done or cancelled it does nothing. A [Task0](Modern-Async-Task0) has the same `Cancel`.
+- On a task already done or cancelled it does nothing. The plain `Task` of an `async sub` has the same `Cancel`.
 
 ## Examples
 

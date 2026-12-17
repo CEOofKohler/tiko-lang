@@ -18,7 +18,7 @@ next
 - A cancelled child is given too: read it with [Outcome](Modern-Async-Outcome), not `Result`.
 - The walk ends once every child started before it got there has been given.
 - It borrows the group, which must outlive it. While it waits, no other task may await a child it has not given yet (one awaiter per task, runtime error 1).
-- The element type is the child's task type: `async.Task( of T )`, or `async.Task0` for a [TaskGroup0](Modern-Async-TaskGroup0).
+- The element type is the child's task type: `async.Task( of T )`, or the plain `async.Task` for a plain `TaskGroup`.
 
 ## Examples
 

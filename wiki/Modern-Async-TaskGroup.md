@@ -7,9 +7,13 @@ Holds child tasks started together and joined explicitly; dropped, it cancels th
 ## Syntax
 
 ```freebasic
-dim as async.TaskGroup( of T ) g
+dim as async.TaskGroup( of T ) g           '' children that are async functions
 g.Start( F( args ) )
 await g.JoinAll( )
+
+dim as async.TaskGroup h                   '' children that are async subs
+h.Start( S( args ) )
+await h.JoinAll( )
 ```
 
 ## Notes
@@ -18,7 +22,7 @@ await g.JoinAll( )
 - **A group destroyed with children not yet done cancels them**, because a destructor cannot wait. Leaving the scope early, or the owning task being cancelled, so never leaves a child running.
 - [Count](Modern-Async-TaskGroup-Count) and [Item](Modern-Async-TaskGroup-Item) read the children in the order started.
 - `for each await t in g` gives each child as it settles: see [GetAsyncIterator](Modern-Async-TaskGroup-GetAsyncIterator).
-- All children have one result type `T`; for `async sub`s use [TaskGroup0](Modern-Async-TaskGroup0). There is no `Cancel` member: cancel a child through its [Item](Modern-Async-TaskGroup-Item), or let the group go.
+- All children have one result type `T`. For `async sub`s use the plain `async.TaskGroup`, whose children have no value: it has `Start`, `JoinAll`, `Count`, `Item` (a plain [Task](Modern-Async-Task)) and `GetAsyncIterator`. There is no `Cancel` member: cancel a child through its [Item](Modern-Async-TaskGroup-Item), or let the group go.
 
 ## Examples
 
@@ -66,9 +70,43 @@ leaving the scope
 done
 ```
 
+The plain `TaskGroup`, for `async sub`s:
+
+```freebasic
+#import "std/async"
+
+async sub Download( byval file as ustring, byval ms as int32 )
+    await async.Delay( ms )
+    print "got "; file
+end sub
+
+async sub Main( )
+    dim as async.TaskGroup g
+    g.Start( Download( "a.txt", 30 ) )
+    g.Start( Download( "b.txt", 10 ) )
+    await g.JoinAll( )
+    print g.Count( ); " files"
+    for each await t in g                '' every child is settled by now
+        print t.IsDone( ); " ";
+    next
+    print
+end sub
+
+async.RunSub( Main( ) )
+```
+
+Output:
+
+```
+got b.txt
+got a.txt
+ 2 files
+true true 
+```
+
 ## See Also
 
-- [TaskGroup0](Modern-Async-TaskGroup0)
+- [Task](Modern-Async-Task)
 - [WhenAll](Modern-Async-WhenAll)
 - [Async and Await](Category-Async-Await#taskgroup)
 

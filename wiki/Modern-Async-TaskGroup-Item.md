@@ -14,7 +14,7 @@ dim as async.Task( of T ) t = g.Item( i )
 
 - The handle shares the child: read its [Result](Modern-Async-Task-Result), test [IsDone](Modern-Async-Task-IsDone), or [Cancel](Modern-Async-Task-Cancel) it.
 - An index outside 0 to [Count](Modern-Async-TaskGroup-Count)` - 1` is a runtime error, as for an `Array`.
-- On a [TaskGroup0](Modern-Async-TaskGroup0) it gives an `async.Task0`.
+- On a plain `TaskGroup` it gives a plain `async.Task`.
 
 ## Examples
 

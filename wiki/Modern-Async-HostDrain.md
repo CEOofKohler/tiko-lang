@@ -36,7 +36,7 @@ async sub Work( )
 end sub
 
 dim as async.EventLoop ptr lp = async.HostOpen( @Wake, 0 )
-dim as async.Task0 t = async.StartSub( Work( ) )
+dim as async.Task t = async.StartSub( Work( ) )
 print "wakes:"; wakes
 dim as int32 ms = async.HostDrain( lp )             '' runs Work to its Delay
 print "a timer is pending: "; cbool( ms > 0 )      '' about 30 ms away

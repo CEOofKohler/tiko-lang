@@ -21,7 +21,7 @@ dim as boolean stop_ = async.IsCancelled( )
 ```freebasic
 #import "std/async"
 
-async sub Work( byval self as async.Task0 ptr )
+async sub Work( byval self as async.Task ptr )
     for i as int32 = 1 to 1000000
         if i = 3 then self->Cancel( )    '' only marks it: the task is running
         if async.IsCancelled( ) then
@@ -35,7 +35,7 @@ async sub Work( byval self as async.Task0 ptr )
 end sub
 
 async sub Main( )
-    dim as async.Task0 job
+    dim as async.Task job
     job = async.StartSub( Work( @job ) )
     await async.Delay( 20 )
     print job.IsCancelled( )

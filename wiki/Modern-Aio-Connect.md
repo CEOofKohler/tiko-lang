@@ -40,7 +40,7 @@ end sub                                  '' c goes: the connection closes
 async function Main( ) as int32
     dim as aio.TcpListener l
     if l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1
-    dim as async.Task0 g = async.StartSub( Greeter( l ) )
+    dim as async.Task g = async.StartSub( Greeter( l ) )
 
     dim as aio.StreamResult r = await aio.Connect( l.LocalAddress( ).Value( ) )
     if r.IsOk( ) = false then print r.Failure( ).Message( ) : return 1

@@ -58,7 +58,7 @@ async function Main( ) as int32
     dim as aio.TcpListener l
     if l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1
     dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
-    dim as async.Task0 server = async.StartSub( Serve( l ) )
+    dim as async.Task server = async.StartSub( Serve( l ) )
 
     dim as tls.TlsConfig trusting, plain
     if trusting.AddRootFile( "localhost.crt" ).IsOk( ) = false then return 1

@@ -8,7 +8,7 @@ Returns a task that accepts and serves connections until Close is called.
 
 ```freebasic
 await srv.Serve( )
-dim as async.Task0 serving = async.StartSub( srv.Serve( ) )
+dim as async.Task serving = async.StartSub( srv.Serve( ) )
 ```
 
 ## Notes
@@ -51,7 +51,7 @@ end sub
 async sub Main( )
     srv.Handler = @Handle
     if srv.Listen( "127.0.0.1:0" ).IsOk( ) = false then return
-    dim as async.Task0 cl = async.StartSub( Client( srv.Port( ) ) )
+    dim as async.Task cl = async.StartSub( Client( srv.Port( ) ) )
     await srv.Serve( )
     print "Serve returned"
     await cl
