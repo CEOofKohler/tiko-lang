@@ -51,6 +51,35 @@ dim a as Box                    '' TKO0815
 type Bad extends Box            '' TKO0815
 ```
 
+## One Name, Several Counts
+
+A type name exists once per number of type parameters. A plain type and generics of the same name live side by side in one scope, and a reference takes the one whose count it writes:
+
+```freebasic
+type Box
+    as int32 n
+end type
+
+type Box( of T )
+    as T v
+end type
+
+type Box( of K, V )
+    as K k
+    as V v
+end type
+
+dim a as Box                        '' the plain Box
+dim b as Box( of int32 )            '' Box( of T )
+dim c as Box( of int32, ustring )   '' Box( of K, V )
+```
+
+`Box` with no list names the plain type when there is one. With only generics of the name it is still TKO0815. A second declaration of the same name and the same count is TKO0600, and a count no declaration takes is TKO0816, which lists the counts that exist: `'box' takes 0, 1 or 2 type argument(s), and 3 are written here`.
+
+std uses this for the shapes of one idea: `async.Task` is the task of an `async sub`, `async.Task( of T )` the task of an `async function`, and `events.Event`, `Event( of A )` and `Event( of A, B )` take handlers of no, one and two arguments.
+
+fbc-modern refuses a second type of the same name with error 4, whatever its count, so this accepts only programs fbc-modern rejects. Generic procedures already overloaded on their type-parameter count (see [Generic Procedures](#generic-procedures)).
+
 ## Instantiation AND Identity
 
 An instantiation is created the first time a particular type-argument list is seen, and cached. The SAME argument list always yields the SAME type:
@@ -101,6 +130,8 @@ The list must match the declaration in arity and in NAME. Renaming a parameter i
 ```freebasic
 sub Stack( of U ).Push( byval x as U )      '' TKO0817
 ```
+
+The owner's count picks the type, as a reference's does. `sub Box( of T ).Put( )` is a member of `Box( of T )`, and `sub Box.Put( )` a member of the plain `Box`: written for a Put only the generic declares, it is TKO0669. A bare owner reaches a generic only when no plain type of the name exists and there is one generic. Over two generics and no plain type it is TKO0815.
 
 Constructors, destructors, copy constructors and LET all work, and run for fields of a generic exactly as for a plain UDT -- a Box( of string ) constructs and destroys its string.
 
@@ -303,6 +334,8 @@ $3BoxIdE           ->  Box<double>
 $3BoxI3BoxIiEE     ->  Box<Box<int> >
 ```
 
+Several counts of one name stay apart in the names they mangle to. A parameter of each Box above gives `_Z4TAKER3BOX` (the plain Box, as fbc spells a UDT), `_Z4TAKER3BoxIiE` and `_Z4TAKER3BoxIiiE`. Debug info, `__FUNCTION__`, the preprocessor's `typeof`, `derive text` and the generated docs spell the type as it is written (`Box( of T )` in a doc heading). None of them shows the count.
+
 Two modules that both write Box( of long ) mean the same type, and each emits the members it reached. tiko emits every instantiated member 'linkonce_odr' in a COMDAT, so the linker keeps one copy. The member symbols carry the names above -- '_ZN3BoxIdE4SETVEd' for the SETV member of Box( of double ) -- and two separately compiled modules that both instantiate Box( of long ) link and run.
 
 ## Diagnostics
@@ -314,7 +347,8 @@ tiko reports these, one case per file:
 | `TKO0321: expected a type parameter name` |
 | `TKO0322: duplicated type parameter 't'` |
 | `TKO0815: 'box' is generic; write its type arguments, as 'box( of ... )'` |
-| `TKO0816: 'pair' takes 2 type argument(s), and 1 are written here` |
+| `TKO0816: 'pair' takes 2 type argument(s), and 1 are written here` -- with several counts of one name, it lists them: `takes 0, 1 or 2` |
+| `TKO0600: 'box' is already declared in this scope` -- a second type of the same name AND count |
 | `TKO0405: expected 'end OPERATOR'` |
 | `TKO0829` -- see SELF-REFERENCE, NESTING AND DEPTH |
 | `TKO0809: cannot infer the type arguments of 'make'; write them, as 'make( of ... )( ... )'` |
@@ -365,7 +399,7 @@ differential stress against the hash versions
 
 sizeof-instantiation.bas    layout member-mangling.bas         mangled names are distinct and stable capture-boundary.bas        deferral to the statement boundary multimodule/                two modules instantiating the same generics fail-\*.bas                  one diagnostic per file, with golden output
 
-The fail-*.bas results are under DIAGNOSTICS. tiko's own suite: 25 `tests/mir/generic-*.test` files, `tests/parser/generic-instantiation.test`, `tests/types/generic-union-layout.test`, `tests/types/generic-virtual-slots.test`, and three in `tests/diagnostics/`: `generic-member-missing.test`, `generic-infer.test` (the inference case) and `override-unused-generic.test`. `when`, constraints and sets: `tests/mir/when-run`, `when-member-lambda-run`, `constraint-structural-run`, `generic-set-run`, `std-sort-overloads`, `generic-this-infer`; `tests/diagnostics/when-static-fail`, `when-unclosed`, `constraint-structural`, `generic-set-ambiguous`, `sort-unordered`, `generic-redefined`.
+The fail-*.bas results are under DIAGNOSTICS. tiko's own suite: 25 `tests/mir/generic-*.test` files, `tests/parser/generic-instantiation.test`, `tests/types/generic-union-layout.test`, `tests/types/generic-virtual-slots.test`, and three in `tests/diagnostics/`: `generic-member-missing.test`, `generic-infer.test` (the inference case) and `override-unused-generic.test`. Several counts of one name: `tests/codegen/type-arity-run`, `type-arity-members`, `type-arity-debug`; `tests/diagnostics/type-arity-errors`, `type-arity-owners`, `type-arity-renamed`; `tests/mangle/type-arity`; `tests/modules/arity-link`, `arity-tki`, `arity-doc`. `when`, constraints and sets: `tests/mir/when-run`, `when-member-lambda-run`, `constraint-structural-run`, `generic-set-run`, `std-sort-overloads`, `generic-this-infer`; `tests/diagnostics/when-static-fail`, `when-unclosed`, `constraint-structural`, `generic-set-ambiguous`, `sort-unordered`, `generic-redefined`.
 
 See also: [For Each](Category-For-Each), for the iterator protocol and FOR EACH; [Array](Category-Array), [Map](Category-Map), [Set](Category-Set) and [LinkedList](Category-LinkedList), the containers.
 
