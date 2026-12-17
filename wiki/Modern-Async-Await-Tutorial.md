@@ -185,6 +185,47 @@ A `TaskGroup` holds the tasks it started. `JoinAll` waits for every one of them.
 
 An async lambda **copies** what it captures into each task it makes. `byref` captures are refused, because the task may outlive the variable.
 
+## 6. Streams
+
+```freebasic
+#import "std/async"
+
+async generator function Countdown( byval n as int32 ) as int32
+    defer print "countdown cleaned up"
+    for i as int32 = n to 1 step -1
+        await async.Delay( 5 )
+        yield i
+    next
+end function
+
+async function Main( ) as int32
+    for each await v in Countdown( 3 )
+        print v
+    next
+    for each await v in Countdown( 10 )
+        if v = 8 then exit for
+        print v
+    next
+    return 0
+end function
+
+async.Run( Main( ) )
+```
+
+```text
+ 3
+ 2
+ 1
+countdown cleaned up
+ 10
+ 9
+countdown cleaned up
+```
+
+An `async generator function` can both `await` and `yield`. `for each await` walks it: each turn of the loop awaits the next value, and the generator runs only as far as the loop asks. Leaving the loop early destroys the generator where it stopped, so its `defer` still runs.
+
+`for each await` also walks a channel until it is closed, a `TaskGroup` as its tasks finish, the lines of a socket (`aio.ReadLines`) and an HTTP body (`AsyncClient.Open`): see [async streams](Category-Async-Await#async-streams).
+
 ## Where to go next
 
 - [Async and Await](Category-Async-Await): every rule, the awaiter protocol for your own awaitables, the diagnostics.

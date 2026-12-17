@@ -125,6 +125,74 @@ An async method's task keeps `this`, a pointer to the object. Awaiting it in the
 
 `err` belongs to the task that set it. It reads 0 after a task resumes, whatever another task left in it. `on error` and `resume` are refused in an async procedure (TKO1396), because a handler is thread state that a suspension would hand to the next task. Use [`?`](Category-Error-Propagation) and `Result` instead.
 
+## Async streams
+
+An **`async generator function`** awaits and yields. Calling it gives an `async.AsyncStream( of T )`, and **`for each await`** walks it, awaiting each element:
+
+```freebasic
+#cmdline "-mt"
+#import "std/async"
+#import "std/tasks"
+
+async generator function Ticks( byval n as int32, byval ms as int32 ) as int32
+    for i as int32 = 1 to n
+        await async.Delay( ms )          ' an async generator awaits ...
+        yield i                          ' ... and yields
+    next
+end function
+
+async function Work( byval id as int32, byval ms as int32 ) as int32
+    await async.Delay( ms )
+    return id * 10
+end function
+
+sub Producer( byval ch as tasks.Channel( of ustring ) )
+    ch.Send( "a" ) : ch.Send( "b" )
+    ch.Close( )
+end sub
+
+async function Main( ) as int32
+    for each await t in Ticks( 5, 10 )
+        print "tick"; t
+        if t = 3 then exit for           ' the generator is destroyed where it stands
+    next
+
+    dim as tasks.Channel( of ustring ) ch = tasks.Channel( of ustring )( 0 )
+    spawn Producer( ch )
+    for each await s in ch               ' until the channel is closed and empty
+        print "got "; s
+    next
+
+    dim as async.TaskGroup( of int32 ) g
+    g.Start( Work( 1, 30 ) )
+    g.Start( Work( 2, 10 ) )
+    for each await w in g                ' each child as it finishes
+        print "done"; w.Result( )
+    next
+    return 0
+end function
+
+print async.Run( Main( ) )
+```
+
+```
+tick 1
+tick 2
+tick 3
+got a
+got b
+done 20
+done 10
+ 0
+```
+
+- **The body runs only when the walk asks for the next element**, on the walker's loop. Nothing runs ahead, and a stream nobody walks never starts.
+- **Leaving the walk early** -- `exit for`, `return`, the walker cancelled -- destroys the generator where it stands: its destructors and `defer`s run, and an `await` it was in is cancelled.
+- A stream is **walked once**. Copies share it, and two walks from different loops are runtime error 1.
+- `for each await` is allowed only in an async procedure (TKO1410). It takes one name, by value (TKO1411, TKO1412).
+- **Any type can be walked** if it has `GetAsyncIterator( )`, and that result has `MoveNextAsync( )` -- awaitable, giving a boolean -- and `Value( )` (TKO1413 names the one missing). `tasks.Channel` gives each value until the channel is closed and empty. `async.TaskGroup` and `TaskGroup0` give each child as it settles, cancelled ones included, so read them with `Outcome( )`.
+- An async generator lambda is written `async generator function[ captures ]( ... ) as T`.
+
 ## Sockets: std/aio
 
 `std/aio` has the async versions of std/net's sockets: `aio.TcpListener`, `aio.TcpStream` and `aio.UdpSocket`. They wait on the loop's own reactor -- IOCP on Windows, epoll on Linux and Android, kqueue on macOS -- so one thread serves every connection.
@@ -200,6 +268,15 @@ async.Run( Main( ) )
 
 Errors are std/net's `NetError`, in a `Result`.
 
+**`aio.ReadLines( s )`** is a stream's text a line at a time, for `for each await`. It takes an `aio.TcpStream`, or `@t` for an `aio.TlsStream`. Each element is an `aio.LineResult`: a line without its LF (a CR before it is dropped too), decoded from UTF-8. A last line with no LF is given when the peer closes. An error is the last element: the read's own, or `NET_MESSAGE_TOO_LONG` for a line past `maxLine` bytes (64 KiB by default).
+
+```freebasic
+for each await r in aio.ReadLines( conn )
+    if r.IsOk( ) = false then print r.Failure( ).Message( ) : exit for
+    print r.Value( )
+next
+```
+
 ## Blocking calls: Offload
 
 A call that blocks -- a file read, a database driver, a name lookup -- would stop every task on the loop. With `-mt`, `async.Offload` runs it on the goroutine pool and resumes the task with its result:
@@ -249,7 +326,17 @@ The results and errors are std/fs's. `ReadAllBytes( path )` gives an `aio.FileRe
 `aio.TlsStream` is TLS over an `aio.TcpStream`: `await t.Connect( tcp, "example.com", cfg )` or `await t.Accept( tcp, cfg )`, then `Read` and `WriteAll` with owned buffers, as the stream's own. The handshake reports `tls.TlsError`; reads and writes report `net.NetError`. One read and one write may be under way at once. A cancelled write closes the stream, since half a record cannot be taken back.
 
 std/http has two awaited sides:
-- **`http.AsyncClient`** has the `Client`'s settings and rules, with `Send`, `Fetch`, `Head` and `Post` awaited; `http.FetchAsync` and `http.PostAsync` are the shorthands. It needs `-mt`, because a host name is looked up on the pool.
+- **`http.AsyncClient`** has the `Client`'s settings and rules, with `Send`, `Fetch`, `Head` and `Post` awaited; `http.FetchAsync` and `http.PostAsync` are the shorthands. It needs `-mt`, because a host name is looked up on the pool. **`Open`** gives the head only, an `http.AsyncResponse`, whose `Body( )` is a stream of chunks read as they arrive:
+
+  ```freebasic
+  dim as http.HttpResultAsyncResponse r = await cl.Open( http.Request( "GET", url ) )
+  if r.IsOk( ) then
+      for each await ch in r.Value( ).Body( )
+          if ch.IsOk( ) = false then print ch.Failure( ).Message( ) : exit for
+          total += ch.Value( ).Count( )
+      next
+  end if
+  ```
 - **`http.Server`** needs no `-mt`: each connection is a task on the loop that runs `Serve`. Its `Handler` is an async function that takes the request by value and gives a `Response`. With `Loops` above 1 (and `-mt`) it serves on that many loops: see [Many loops](#many-loops).
 
 ```freebasic
@@ -517,7 +604,7 @@ To resume from **another thread**, call `k.Hold( )` in `Suspend` first: the loop
 
 - One loop per thread, and one hosted (UI) loop per process. Strings take one process-wide lock under `-mt`, which caps how far [many loops](#many-loops) scale.
 - No Unix-domain sockets yet. Files are std/fs's calls on the pool (`aio.ReadAllText` and the rest), not overlapped I/O.
-- No async generators (`for each await`). A plain [generator](Category-Iterators#generators) -- `generator function` and `yield` -- is the same coroutine driven by `for each`.
+- An async generator's `for each await` takes one name by value: no `byref`, no name list.
 - A task always runs on its loop's thread. Other threads reach it through `await spawn`, async channels, `Offload` and a held `Resumer`.
 
 ## See Also
@@ -528,4 +615,4 @@ To resume from **another thread**, call `k.Hold( )` in `Suspend` first: the loop
 - [Defer](Category-Defer)
 - [Error Propagation](Category-Error-Propagation)
 - [Lambdas](Category-Lambdas)
-- [Generators](Category-Iterators#generators)
+- [Generators](Category-Iterators#generators), and [async streams](#async-streams)
