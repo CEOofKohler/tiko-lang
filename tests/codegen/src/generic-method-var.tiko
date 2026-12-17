@@ -1,0 +1,43 @@
+'' A GENERIC METHOD THROUGH A 'var' RECEIVER whose initialiser is a type call or a static call.
+'' See tests/codegen/generic-method-var.test.
+type Box
+    as int32 n
+    declare constructor( byval x as int32 )
+    declare function Conv( of U )( byval k as U ) as U
+    declare static function Mk( ) as Box
+end type
+constructor Box( byval x as int32 )
+    n = x * 10
+end constructor
+function Box.Conv( of U )( byval k as U ) as U
+    return k + n
+end function
+static function Box.Mk( ) as Box
+    return Box( 2 )
+end function
+namespace NS
+    type Cell
+        as int32 n
+        declare constructor( byval x as int32 )
+        declare function Twice( of U )( byval k as U ) as U
+    end type
+    constructor Cell( byval x as int32 )
+        n = x
+    end constructor
+    function Cell.Twice( of U )( byval k as U ) as U
+        return k * 2 + n
+    end function
+end namespace
+type Pair( of T )
+    as T v
+    declare constructor( byval x as T )
+end type
+constructor Pair( of T )( byval x as T )
+    v = x
+end constructor
+
+var e = Box( 9 )
+var f = Box.Mk( )
+var g = NS.Cell( 1 )
+var h = Pair( of int32 )( 4 )
+print e.Conv( 5 ); e.Conv( 2.5 ); f.Conv( 5 ); g.Twice( 3 ); h.v

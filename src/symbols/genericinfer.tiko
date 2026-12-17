@@ -396,6 +396,19 @@ function TemplateArgIn_( byref c as Ctx, byref args as containers.Array( of uint
     return false
 end function
 
+'' THE TYPE A TYPE NAME NAMES, as Resolve bound it ('Box', 'NS.Box', 'Box( of int32 )' through its
+'' instance) -- TYPE_NONE for anything that is not a type, a generic's own template included.
+private function UdtTypeOf_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.Symbol ptr us = c.syms->SymbolAt( c.info->RefOf( id ) )
+    if us = nullptr then return Tko.TYPE_NONE
+    if us->kind <> cast( uint8, Tko.SYM_UDT ) then return Tko.TYPE_NONE
+    dim as Tko.NodeId un = cast( Tko.NodeId, us->payload )
+    if ((us->flags and Tko.SYMF_GENERIC_INST) = 0) andalso (un <> Tko.NODE_NONE) then
+        if (c.ast->Kind( un ) = Tko.N_TYPE) andalso (StmtOf( c, un )->b <> Tko.NODE_NONE) then return Tko.TYPE_NONE   '' the template
+    end if
+    return us->type_
+end function
+
 function InferArgType_ _
     ( byref c as Ctx, byval a as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
 
@@ -528,6 +541,9 @@ function InferArgType_ _
             if cisNs = false then
                 if c.ast->Kind( cqb->rhs ) <> Tko.N_IDENT then return Tko.TYPE_NONE
                 dim as Tko.TypeId mob = InferArgType_( c, cqb->lhs, scope_ )
+                '' ...OR A STATIC ONE, THROUGH ITS TYPE'S NAME: 'var e = Box.Mk( )' had no type, and
+                '' 'e.Conv( 5 )' over a generic method Conv was TKO0994 (GenericMethodHead_).
+                if mob = Tko.TYPE_NONE then mob = UdtTypeOf_( c, cqb->lhs )
                 if mob = Tko.TYPE_NONE then return Tko.TYPE_NONE
                 mob = c.types->Unqualify( mob )
                 if c.types->Kind( mob ) = Tko.TK_REFERENCE then mob = c.types->Unqualify( c.types->Inner( mob ) )
@@ -663,6 +679,9 @@ function InferArgType_ _
             end if
             dim as Tko.Symbol ptr psy = c.syms->SymbolAt( psid )
             if psy = nullptr then return Tko.TYPE_NONE
+            '' A TYPE CALLED LIKE A PROCEDURE IS THAT TYPE, built by its constructor: 'var e = Box( 9 )'
+            '' had no type, and 'e.Conv( 5 )' over a generic method Conv was TKO0994.
+            if psy->kind = cast( uint8, Tko.SYM_UDT ) then return UdtTypeOf_( c, ctgt )
             if psy->kind <> cast( uint8, Tko.SYM_PROC ) then return Tko.TYPE_NONE
             if psy->nextOverload <> Tko.SYMBOL_NONE then
                 '' AN OVERLOAD SET WITH AN EXACT MATCH IS NOT A GUESS. Where one
