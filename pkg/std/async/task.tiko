@@ -61,6 +61,7 @@ public const TS_RUNNING   = 2
 public const TS_SUSPENDED = 3    '' at an 'await', waiting for its Resumer
 public const TS_DONE      = 4    '' returned; the result is in the header
 public const TS_CANCELLED = 5    '' destroyed at a suspension point: its cleanup has run
+public const TS_YIELDED   = 6    '' an async generator at a 'yield': its element is in the header (stream.tiko)
 
 const TF_QUEUED    = 1           '' an entry in the ready queue refers to it
 const TF_LOOPOWNED = 2           '' started: the loop keeps it running when its handles go
@@ -170,6 +171,9 @@ sub Finalize_( byval h as TaskHeader ptr )
         if (h->flags and TF_LOOPOWNED) <> 0 then return
         Destroy_( h )
         Free_( h )
+    case TS_YIELDED                        '' a stream let go mid-walk: destroyed at its 'yield'
+        Destroy_( h )
+        Free_( h )
     case TS_DONE
         __tko_coro_destroy( h->frame )     '' the final suspension's destroy: the result's cleanup
         Free_( h )
@@ -202,7 +206,7 @@ end sub
 '' at -O2 the body silently ran again (P0, section 16.3).
 sub Resume_( byval h as TaskHeader ptr )
     select case h->state
-    case TS_COLD, TS_SCHEDULED, TS_SUSPENDED
+    case TS_COLD, TS_SCHEDULED, TS_SUSPENDED, TS_YIELDED
     case else
         error 1
     end select
@@ -216,13 +220,16 @@ sub Resume_( byval h as TaskHeader ptr )
     __tko_coro_resume( h->frame )
     if hl <> 0 then hl->running = outerTask
     '' DONE IS WRITTEN BY THE BODY, just before its final suspension returns here.
+    '' AN ASYNC GENERATOR'S 'yield' wrote YIELDED: its element is ready, and the task walking it
+    '' goes on as it would at the end (stream.tiko).
     select case h->state
     case TS_RUNNING : h->state = TS_SUSPENDED
     case TS_DONE    : Done_( h )
+    case TS_YIELDED : Done_( h )
     end select
     '' CANCELLED WHILE IT RAN, it ends at this suspension -- a Yield's too, which left it SCHEDULED
     '' (its queue entry is skipped, as TaskCancel's is). Found in P6.
-    if ((h->state = TS_SUSPENDED) orelse (h->state = TS_SCHEDULED)) andalso _
+    if ((h->state = TS_SUSPENDED) orelse (h->state = TS_SCHEDULED) orelse (h->state = TS_YIELDED)) andalso _
        ((h->flags and TF_CANCELREQ) <> 0) then Destroy_( h )
 end sub
 
@@ -268,6 +275,8 @@ public sub TaskCancel( byval h as TaskHeader ptr )
         Destroy_( h )
     case TS_SCHEDULED
         Destroy_( h )                      '' its queue entry is skipped: it is no longer SCHEDULED
+    case TS_YIELDED
+        Destroy_( h )                      '' a stream at a 'yield': its element and cleanup go
     case TS_RUNNING
         h->flags or= TF_CANCELREQ          '' at its next suspension
     end select

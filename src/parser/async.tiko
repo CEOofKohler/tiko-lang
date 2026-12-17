@@ -35,7 +35,7 @@ function AsyncHere( byref p as Tko.ParserState ) as boolean
     case Tko.KW_SUB, Tko.KW_FUNCTION, Tko.KW_CONSTRUCTOR, Tko.KW_DESTRUCTOR, Tko.KW_OPERATOR, Tko.KW_PROPERTY
         return true   '' the last four only to be refused, TKO1391 (resolveasync.tiko)
     case Tko.TK_IDENT
-        '' 'async generator function': an async stream, P7 -- read, then refused (TKO1409).
+        '' 'async generator function': an async stream (P7), PF_ASYNC and then PF_GENERATOR.
         if IdentSpelledAt( p, p.pos + 1, "generator" ) = false then return false
         if HasTok( p, p.pos + 2 ) = false then return false
         return p.toks->At( p.pos + 2 ).kind = Tko.KW_FUNCTION
@@ -188,16 +188,19 @@ namespace Tko.Parse
 '' Without '#import "std/async"' the namespace is not there to name: the typeref is recorded in
 '' ast.tasksQual as construct 2, and undeclared.tiko reports TKO1392 for it once.
 '' A GENERATOR'S IS std/containers' Generator( of T ) (construct 3, TKO1402). A 'generator sub' has no
-'' T to give one: Resolve refuses it (TKO1403), and it gets no call type here.
+'' T to give one: Resolve refuses it (TKO1403), and it gets no call type here. AN ASYNC GENERATOR'S
+'' is std/async's AsyncStream( of T ) (P7): std/async's, so construct 2 (TKO1392).
 sub AsyncTaskRef( byref p as Tko.ParserState, byval n as Tko.NodeId )
     if n = Tko.NODE_NONE then return
     if p.ast->Kind( n ) <> Tko.N_PROC then return
     dim as uint32 pf = p.ast->StmtOf( n )->extra
     if (pf and (Tko.PF_ASYNC or Tko.PF_GENERATOR)) = 0 then return
     dim as boolean gen = ((pf and Tko.PF_GENERATOR) <> 0)
+    dim as boolean stream = gen andalso ((pf and Tko.PF_ASYNC) <> 0)
     dim as Tko.NodeId res = p.ast->StmtOf( n )->a
     if gen andalso (res = Tko.NODE_NONE) then return
-    dim as string chain_ = iif( gen, "std.containers", "std.async" )
+    dim as boolean cont = gen andalso (stream = false)    '' std/containers' Generator
+    dim as string chain_ = iif( cont, "std.containers", "std.async" )
     dim as boolean haveAsync = false
     if p.ifaceChains <> nullptr then
         for k as int32 = 0 to p.ifaceChains->Count - 1
@@ -206,9 +209,9 @@ sub AsyncTaskRef( byref p as Tko.ParserState, byval n as Tko.NodeId )
     end if
     dim as Tko.StmtPayload tr
     '' INSIDE THE MODULE ITSELF its own namespace is the one being declared: unqualified.
-    if p.selfChain = chain_ then haveAsync = true else tr.ownerName = p.names->Fold( p.names->GetString( iif( gen, "__tko_mod_std_containers", "__tko_mod_std_async" ) ) )
+    if p.selfChain = chain_ then haveAsync = true else tr.ownerName = p.names->Fold( p.names->GetString( iif( cont, "__tko_mod_std_containers", "__tko_mod_std_async" ) ) )
     if gen then
-        tr.name = p.names->Fold( p.names->GetString( "Generator" ) )
+        tr.name = p.names->Fold( p.names->GetString( iif( stream, "AsyncStream", "Generator" ) ) )
         tr.first = p.ast->ChildPoolCount( )
         tr.count = 1
         p.ast->PushChild( res )
@@ -225,7 +228,7 @@ sub AsyncTaskRef( byref p as Tko.ParserState, byval n as Tko.NodeId )
     p.ast->asyncTask.Push( cast( uint32, tn ) )
     if haveAsync = false then
         p.ast->tasksQual.Push( cast( uint32, tn ) )
-        p.ast->tasksQual.Push( iif( gen, 3, 2 ) )
+        p.ast->tasksQual.Push( iif( cont, 3, 2 ) )
     end if
 end sub
 

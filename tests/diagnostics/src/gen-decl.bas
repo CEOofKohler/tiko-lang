@@ -1,5 +1,5 @@
 '' 0022 generators: what may not be one (TKO1403), byref parameters (TKO1407), 'yield' as a name
-'' inside one (TKO1405), 'return' with a value (TKO1404), an async one (TKO1409).
+'' inside one (TKO1405), 'return' with a value (TKO1404).
 #import "std/containers"
 
 generator sub NotAFunction( )
@@ -17,8 +17,8 @@ generator function Returns( ) as int32
     return 5
 end function
 
-async generator function Stream( ) as int32
-end function
+'' (an async generator was TKO1409 here; since 0022 P7 it is an async stream)
+''
 
 type Holder
     as int32 x

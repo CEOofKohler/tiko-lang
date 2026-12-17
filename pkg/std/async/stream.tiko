@@ -1,0 +1,155 @@
+#module "async"
+'' std/async: stream -- what an 'async generator function' returns: an AsyncStream( of T ),
+'' walked by 'for each await' (decision record 0022, section 5.8; P7).
+''
+''     async generator function Ticks( byval n as int32 ) as int32
+''         for i as int32 = 1 to n
+''             await async.Delay( 10 )
+''             yield i
+''         next
+''     end function
+''
+''     async sub Main( )
+''         for each await t as int32 in Ticks( 3 )     '' 1 2 3, ten milliseconds apart
+''             print t;
+''         next
+''     end sub
+''
+'' THE BODY IS A TASK AND A GENERATOR AT ONCE. Its 'await's suspend it on a loop, as any task's;
+'' its 'yield' puts the element in the header and writes TS_YIELDED, which Resume_ reads as "the
+'' walker may go on" -- the walker is the header's awaiter, as a task awaiting another is.
+''
+'' A CALL RUNS NOTHING. The first MoveNextAsync( ) runs the body, inline on the walker's turn, up
+'' to its first 'yield', its end, or its first real wait; each later one from the 'yield' to the
+'' next. The walk fixes the loop: the body runs on the walker's, and a walk from another loop is
+'' runtime error 1, as is a second walk while one waits.
+''
+'' LEAVING EARLY RUNS THE CLEANUP: 'exit for', a dropped stream, a walker cancelled while the body
+'' waits -- the last handle going destroys the body where it is, its destructors and defers
+'' running exactly as a 'return' from there would (TaskRelease, Finalize_). A body that is
+'' cancelled cancels the task walking it, which has no element to go on with, as with any await.
+''
+'' ONE SHOT, as Generator( of T ) is: copies share the one body, and a second walk goes on from
+'' where the first stopped. The element is valid until the walk moves on; 'for each await v as T'
+'' copies it.
+
+'' 'await it.MoveNextAsync( )': true with an element ready, false at the end.
+public type StreamNext
+    as TaskHeader ptr h
+    declare function GetAwaiter( ) as StreamNext
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
+    declare function Result( ) as boolean
+end type
+
+'' ONE STEP OF THE WALK: the body run to its next 'yield', its end or a wait of its own. False when
+'' the walker goes straight on; true when the body is waiting, and its 'yield' or end schedules
+'' the walker (Resume_'s Done_).
+public function StreamStep( byval h as TaskHeader ptr, byref k as Resumer ) as boolean
+    if h->awaiter <> 0 then error 1                                '' a second walk while one waits
+    if (h->loop <> 0) andalso (h->loop <> k.h->loop) then error 1  '' another loop's stream
+    h->loop = k.h->loop
+    select case h->state
+    case TS_COLD, TS_YIELDED
+        Resume_( h )                       '' inline, on the walker's turn
+    case TS_DONE, TS_CANCELLED
+        return false
+    case TS_RUNNING
+        error 1                            '' walked from inside its own body
+    end select
+    select case h->state
+    case TS_YIELDED, TS_DONE
+        return false
+    case TS_CANCELLED
+        TaskCancel( k.h )                  '' no element to go on with, as TaskSuspend
+        return true
+    end select
+    h->awaiter = k.h                       '' at an 'await' of its own
+    return true
+end function
+
+function StreamNext.GetAwaiter( ) as StreamNext
+    return this
+end function
+
+function StreamNext.IsReady( ) as boolean
+    if this.h = 0 then return true
+    return (this.h->state = TS_DONE) orelse (this.h->state = TS_CANCELLED)
+end function
+
+function StreamNext.Suspend( byref k as Resumer ) as boolean
+    return StreamStep( this.h, k )
+end function
+
+function StreamNext.Result( ) as boolean
+    if this.h = 0 then return false
+    return this.h->state = TS_YIELDED
+end function
+
+'' A HANDLE ON THE BODY, and the walk: 'for each await' holds one.
+public type AsyncIter( of T )
+    as TaskHeader ptr h
+    declare constructor( )
+    declare constructor( byref rhs as AsyncIter( of T ) )
+    declare operator let( byref rhs as AsyncIter( of T ) )
+    declare destructor( )
+    '' Awaited: to the next element (true) or the end (false).
+    declare function MoveNextAsync( ) as StreamNext
+    '' The element the body is at; only after MoveNextAsync( ) gave true.
+    declare function Value( ) byref as T
+end type
+
+constructor AsyncIter( of T )( )
+    this.h = 0
+end constructor
+
+constructor AsyncIter( of T )( byref rhs as AsyncIter( of T ) )
+    this.h = rhs.h
+    if this.h <> 0 then this.h->refs += 1
+end constructor
+
+operator AsyncIter( of T ).let( byref rhs as AsyncIter( of T ) )
+    if rhs.h <> 0 then rhs.h->refs += 1
+    TaskRelease( this.h )
+    this.h = rhs.h
+end operator
+
+destructor AsyncIter( of T )( )
+    TaskRelease( this.h )
+end destructor
+
+function AsyncIter( of T ).MoveNextAsync( ) as StreamNext
+    dim as StreamNext n
+    n.h = this.h
+    return n
+end function
+
+function AsyncIter( of T ).Value( ) byref as T
+    if (this.h = 0) orelse (this.h->state <> TS_YIELDED) then error 1
+    return *cptr( T ptr, cptr( ubyte ptr, this.h ) + TASK_RESULT_OFFSET )
+end function
+
+'' What an 'async generator function ... as T' returns: the compiler names it, as 'async' names
+'' Task. One field, the handle -- the ramp writes the header's address there.
+public type AsyncStream( of T )
+    as AsyncIter( of T ) it
+    '' The walk, from where the body is.
+    declare function GetAsyncIterator( ) as AsyncIter( of T )
+    '' The element the body is at (the compiler reads T from this).
+    declare function Current( ) byref as T
+    '' Whether the body has ended, or was cancelled, or there is none.
+    declare function IsDone( ) as boolean
+end type
+
+function AsyncStream( of T ).GetAsyncIterator( ) as AsyncIter( of T )
+    return this.it
+end function
+
+function AsyncStream( of T ).Current( ) byref as T
+    return this.it.Value( )
+end function
+
+function AsyncStream( of T ).IsDone( ) as boolean
+    if this.it.h = 0 then return true
+    return (this.it.h->state = TS_DONE) orelse (this.it.h->state = TS_CANCELLED)
+end function

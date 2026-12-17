@@ -402,6 +402,9 @@ type Ctx
     '' A 'generator function' (0022 section 5.8): the T each 'yield' puts in the header's value
     '' slot; coroResT is then TYPE_NONE, as completion carries no value. TYPE_NONE otherwise.
     as Tko.TypeId           coroElemT
+    '' An 'async generator function' (0022 section 5.8, P7): a generator whose body is a task, so
+    '' its 'yield' writes std/async's TS_YIELDED and its 'await's suspend it on a loop.
+    as boolean              coroStream
 end type
 
 '' A scope key for a scope that only SOME instances of a construct open -- a FOR over a
@@ -579,6 +582,7 @@ declare function EmitRtl _
           byval dstv as MirValue ptr = nullptr ) as boolean
     declare function LowerClosure_ _
         ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
+    declare function LambdaCallAddr_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
     declare function ConstStringTextOf_ _
         ( byref c as Ctx, byval id as Tko.NodeId, byref outText as string, _
           byval depth as int32 = 0, _
