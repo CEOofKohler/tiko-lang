@@ -135,9 +135,9 @@ if (( ! ON_MAC && ! ON_ARM )) && [[ " ${targets[*]} " == *" linux-arm64 "* ]]; t
   {
     printf 'set -u\nsrc="$1/harness-arm/%s"; h="$HOME/harness"\n' "$here"
     printf 'rm -rf "$h/%s" && mkdir -p "$h" && cp -r "$src" "$h/%s" && ln -sfn %s/toolchains "$h/toolchains" || exit 2\n' "$here" "$here" "$armroot"
-    # Chapter 30's libraries are made per host, never committed: fetch-libs.sh makes linux-arm64's
+    # Chapter 31's libraries are made per host, never committed: fetch-libs.sh makes linux-arm64's
     # in the VM's copy (over any x86-64 libsqlite3.so.0 the tree brought), downloads cached.
-    printf 'f="$h/%s/examples/ch30"; if [ -f "$f/fetch-libs.sh" ]; then mkdir -p "$HOME/.cache/tiko-book-dl" "$f/vendor"; rm -rf "$f/vendor/.downloads"; ln -s "$HOME/.cache/tiko-book-dl" "$f/vendor/.downloads"; bash "$f/fetch-libs.sh" > "$h/fetch-libs.log" 2>&1 || echo "fetch-libs failed: $h/fetch-libs.log"; fi\n' "$here"
+    printf 'f="$h/%s/examples/ch31"; if [ -f "$f/fetch-libs.sh" ]; then mkdir -p "$HOME/.cache/tiko-book-dl" "$f/vendor"; rm -rf "$f/vendor/.downloads"; ln -s "$HOME/.cache/tiko-book-dl" "$f/vendor/.downloads"; bash "$f/fetch-libs.sh" > "$h/fetch-libs.log" 2>&1 || echo "fetch-libs failed: $h/fetch-libs.log"; fi\n' "$here"
     printf 'cd "$h/%s" && xvfb-run -a -s "-screen 0 1920x1200x24" bash tools/check-listings.sh --target linux-arm64 %s; rc=$?\n' "$here" "${chapters[*]:-}"
     printf 'rm -rf "$src/out" && mkdir -p "$src/out" && (cd out && tar -cf - --exclude=./bin .) | tar -xf - -C "$src/out"\nexit $rc\n'
   } > out/arm-vm.sh

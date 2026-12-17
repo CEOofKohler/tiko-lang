@@ -337,7 +337,7 @@ opaque.tiko(5,8): error TKO0810: 'handleimpl' is an incomplete type: nothing dec
 ```
 
 That refusal is the feature. A library can hand out `Handle ptr` values while keeping the contents
-of `HandleImpl` to itself, and callers cannot depend on what they cannot see. Chapter 29 meets the
+of `HandleImpl` to itself, and callers cannot depend on what they cannot see. Chapter 30 meets the
 same pattern from C's side.
 
 ## Arrays of records

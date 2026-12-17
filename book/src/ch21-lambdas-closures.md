@@ -230,7 +230,7 @@ It is a warning, `TKO1311`; the listing's `-Werror` makes it an error, and so do
 file (Chapter 18). Capture `byval` and the delegate owns its copy.
 
 A plain `function( … ) as T` type stays a C procedure pointer, and nothing converts out of a
-delegate into one: C APIs keep their procedure pointers, and Chapter 29's callbacks are unchanged.
+delegate into one: C APIs keep their procedure pointers, and Chapter 30's callbacks are unchanged.
 
 ## Comparers and predicates
 

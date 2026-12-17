@@ -34,7 +34,7 @@ How arguments are parsed
 
 ## Subcommands {#app-cli-subcommands}
 
-A subcommand is the first word on the command line. It builds a project from its `tiko.toml`, as Chapter 31 shows; every other command line is the compiler driver described by the rest of this appendix.
+A subcommand is the first word on the command line. It builds a project from its `tiko.toml`, as Chapter 32 shows; every other command line is the compiler driver described by the rest of this appendix.
 
 | Command | What it does |
 |---|---|

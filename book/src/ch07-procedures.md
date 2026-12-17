@@ -358,7 +358,7 @@ Declaring the procedure without `cdecl` is refused: `TKO0781: '...' needs a 'cde
 this one is 'stdcall'`.
 
 C's variadics exist so that C libraries can be called; `printf` is the reason the machinery is
-there. In tiko code, use a typed variadic. Chapter 29 covers `cva_list` in full, alongside the rest
+there. In tiko code, use a typed variadic. Chapter 30 covers `cva_list` in full, alongside the rest
 of C interoperation.
 
 ## Procedures as values

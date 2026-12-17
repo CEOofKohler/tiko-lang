@@ -78,7 +78,7 @@ modules a program imports in dependency order, and runs everything above. A modu
 once and **cached** — its object and its interface, keyed by its sources, its options and the
 interfaces of everything it imports — so a second build that
 imports `std/containers` does not compile it again. `#cmdline` restarts the driver with the new
-options. `#cinclude` (Chapter 29) loads libclang the first time a program uses it, to read the C
+options. `#cinclude` (Chapter 30) loads libclang the first time a program uses it, to read the C
 header itself.
 
 **Diagnostics** (`src/diag`). Every message the compiler can emit is one row in one table,

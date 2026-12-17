@@ -34,7 +34,7 @@ rather than bytes, and `len` on it is a single read rather than a walk.
 `string` is the byte type. It is right for file contents, network payloads and anything you do not
 intend to interpret — and wrong for anything a person will read, unless you also know its encoding.
 
-`zstring` and `wstring` exist for talking to C, which Chapter 29 covers. They are the shapes a C
+`zstring` and `wstring` exist for talking to C, which Chapter 30 covers. They are the shapes a C
 library expects: a pointer to bytes ending in a NUL, or the platform's wide character.
 
 ```admonish danger title="Pitfall"
@@ -263,9 +263,9 @@ have. The ones above are the everyday set; the module also carries `Extract`, `R
 `InsertAt`, `DeleteAt`, `Shrink`, `VerifySet`, the `*Chars` family that works on sets of characters
 rather than substrings, and `Unescape`/`Unwrap` to undo their opposites. Searching for a shape
 rather than for fixed text, such as any date or any amount, takes a regular expression, which is
-`vendor/pcre2` (Chapter 28).
+`vendor/pcre2` (Chapter 29).
 
-`Split` hands back an `Array( of ustring )` — the container Chapter 24 covers. Here it is only
+`Split` hands back an `Array( of ustring )` — the container Chapter 25 covers. Here it is only
 asked for `.Count( )` and `[ i ]`, which is all you need to walk it.
 
 `Join( Split( s, d ), d )` gives back `s`, for every `s` and every non-empty `d`. That round-trip
@@ -613,7 +613,7 @@ wrong, and gets it wrong on exactly the rows a test file does not contain.
 `strings.SplitCsv( text )` parses a whole table and returns rows, each with a `.fields` array.
 `strings.SplitCsvRow( line )` parses a single record and returns the fields directly. Both handle
 quoting, embedded delimiters and embedded newlines. Going the other way, `strings.JoinCsvRow`
-quotes each field that needs it, and `strings.CsvWriter` writes rows to a file (Chapter 25).
+quotes each field that needs it, and `strings.CsvWriter` writes rows to a file (Chapter 26).
 
 ## A string as bytes
 
@@ -627,7 +627,7 @@ quotes each field that needs it, and `strings.CsvWriter` writes rows to a file (
 
 The `mk*` family packs a number into its raw bytes and `cv*` reads it back: `mkl`/`cvl` for 32-bit,
 `mkshort`/`cvshort` for 16, `mkd`/`cvd` and `mks`/`cvs` for floating point, `mki`/`cvi` for the
-pointer-sized `integer`. This is how a record gets written to a binary file, which Chapter 25 comes
+pointer-sized `integer`. This is how a record gets written to a binary file, which Chapter 26 comes
 back to.
 
 `lset` and `rset` align text within a fixed-length string. `strptr` and `sadd` give the address of

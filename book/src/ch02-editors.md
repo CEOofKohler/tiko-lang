@@ -79,7 +79,7 @@ What `F5` builds depends on what you have open. Without a project, it builds the
 editing. With a project — a folder with a `project.toml` (or a `tiko.toml`), opened by opening
 that file — it builds the project's program, its first `[target]`, with the configuration you
 chose: `tiko build --profile none --options "-O2"` for *Release*, into `out/none` unless the
-project names its own output file (Chapter 31). The `none` profile adds nothing of its own, so the
+project names its own output file (Chapter 32). The `none` profile adds nothing of its own, so the
 configuration says exactly how the program is built, and the project's own compiler switches go
 after it. Modified source files are saved first.
 

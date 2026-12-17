@@ -297,7 +297,7 @@ its context runs to the end, and one blocked in a system call cannot see the req
 returns. That is deliberate — stopping a thread from outside would skip its destructors and its
 `defer`s, the cleanup the language promises.
 
-`tasks.InterruptContext( )` is a context that **Ctrl-C** cancels (Chapter 25's `os.CatchInterrupt`,
+`tasks.InterruptContext( )` is a context that **Ctrl-C** cancels (Chapter 26's `os.CatchInterrupt`,
 started for you). Derive from it and every goroutine that watches its context stops on Ctrl-C with
 no code of its own:
 

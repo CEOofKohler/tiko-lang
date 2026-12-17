@@ -214,7 +214,7 @@ void __cdecl tkort_run_terminators( void )
 ** gshandler.obj pulls in gs_cookie.obj for __security_cookie_complement -- and that object
 ** defines __security_cookie too. Strong here, every link of such a library stopped on
 ** 'duplicate symbol: __security_cookie' between libfb.a(msvccrt.o) and
-** MSVCRT.lib(gs_cookie.obj): the book's Chapter 30 raylib and SDL3 listings, measured
+** MSVCRT.lib(gs_cookie.obj): the book's Chapter 31 raylib and SDL3 listings, measured
 ** 2026-11-20 with lld-link /verbose. Weak, VC's definition wins where it is linked and
 ** ours is used where it is not; either way the program has ONE cookie, and every /GS
 ** check -- ours, VC's, the library's -- compares against it.

@@ -18,7 +18,7 @@
 #
 #   TIKO          the compiler to run (default: bin/tiko.exe, bin/tiko on Linux)
 #   C2T_CACHE     where downloads are kept (default: build/.c2tcorpus/downloads); point it
-#                 at book/examples/ch29/vendor/.downloads to reuse that chapter's copies
+#                 at book/examples/ch30/vendor/.downloads to reuse that chapter's copies
 #   C2T_SYSROOT   the Linux pass's sysroot on Windows (default: //wsl.localhost/Ubuntu)
 set -euo pipefail
 

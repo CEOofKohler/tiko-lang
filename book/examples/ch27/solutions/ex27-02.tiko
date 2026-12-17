@@ -1,16 +1,19 @@
-#import "std/numeric"
+#import "std/chrono"
 
-'' Throw points at the unit square; the share inside the quarter
-'' circle approaches pi / 4.
-dim rng as numeric.Rng = numeric.RngSeeded( 7 )
-const N = 1000000
-dim as int32 inside = 0
-for i as int32 = 1 to N
-    var x = rng.NextDouble( )
-    var y = rng.NextDouble( )
-    if x * x + y * y < 1.0 then inside += 1
+'' Add up a list of ISO 8601 durations, refusing any bad one.
+dim laps( ... ) as ustring = { "PT4M12.5S", "PT3M58S", "PT4M1S", _
+                              "4:05", "PT4M7.25S" }
+
+dim total as chrono.TimeSpan
+dim as int32 used = 0
+for each text in laps
+    dim lap as chrono.TimeSpan
+    if chrono.TimeSpan.TryParseIso( text, lap ) then
+        total += lap
+        used += 1
+    else
+        print "not a duration: "; text
+    end if
 next
-var estimate = 4.0 * inside / N
-print "estimate:"; numeric.Round( estimate, 3 )
-print "within 0.01 of pi: "; _
-      cbool( abs( estimate - numeric.PI ) < 0.01 )
+print "laps:"; used; ", total "; total.ToIsoString( )
+print "mean lap: "; total.Divide( used ).ToIsoString( )

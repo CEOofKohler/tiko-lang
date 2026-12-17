@@ -37,29 +37,29 @@
 
 # The Standard Library
 
-- [24. Containers and Sorting](ch24-containers.md)
-- [25. Files, Processes and the Environment](ch25-files-processes.md)
-- [26. Dates and Times](ch26-dates-times.md)
-- [27. Numbers](ch27-numbers.md)
-- [28. Logging, Terminal UIs, Databases, Regular Expressions, Sound and Video](ch28-logging-tui-sqlite.md)
+- [25. Containers and Sorting](ch25-containers.md)
+- [26. Files, Processes and the Environment](ch26-files-processes.md)
+- [27. Dates and Times](ch27-dates-times.md)
+- [28. Numbers](ch28-numbers.md)
+- [29. Logging, Terminal UIs, Databases, Regular Expressions, Sound and Video](ch29-logging-tui-sqlite.md)
 
 # Systems Programming
 
-- [29. Interfacing with C](ch29-interfacing-c.md)
-- [30. Using C Libraries](ch30-c-libraries.md)
-- [31. Building and Shipping](ch31-building-shipping.md)
+- [30. Interfacing with C](ch30-interfacing-c.md)
+- [31. Using C Libraries](ch31-c-libraries.md)
+- [32. Building and Shipping](ch32-building-shipping.md)
 
 # Legacy
 
-- [32. Classic BASIC and Compatibility](ch32-classic-basic.md)
+- [33. Classic BASIC and Compatibility](ch33-classic-basic.md)
 
 # Projects
 
-- [33. Capstone: a CLI Search Tool](ch33-tsearch.md)
-- [34. Capstone: a Concurrent Pipeline](ch34-thash.md)
-- [35. Capstone: a TUI Ledger](ch35-tledger.md)
-- [36. Capstone: a Cross-Platform Notepad](ch36-tpad-tk.md)
-- [37. Capstone: an Android App](ch37-android-app.md)
+- [34. Capstone: a CLI Search Tool](ch34-tsearch.md)
+- [35. Capstone: a Concurrent Pipeline](ch35-thash.md)
+- [36. Capstone: a TUI Ledger](ch36-tledger.md)
+- [37. Capstone: a Cross-Platform Notepad](ch37-tpad-tk.md)
+- [38. Capstone: an Android App](ch38-android-app.md)
 
 # Appendices
 
