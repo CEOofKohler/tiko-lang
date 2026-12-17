@@ -1,0 +1,30 @@
+#import "std/async"
+#import "std/outcome"
+
+async function Fetch( byval id as int32, byval ms as int32 ) _
+        as ustring
+    await async.Delay( ms )
+    return "item " & id
+end function
+
+async function Main( ) as int32
+    '' Both run at once: this takes about 60 ms, not 70.
+    var ( a, b ) = await async.WhenAll( Fetch( 1, 60 ), _
+                                        Fetch( 2, 10 ) )
+    print a; ", "; b
+
+    '' The first to finish, and its position (from 0).
+    var ( i, v ) = await async.WhenAny( Fetch( 3, 500 ), _
+                                        Fetch( 4, 10 ) )
+    print "first:"; i; " "; v
+
+    '' A value, or none if it took too long.
+    dim as outcome.Optional( of ustring ) o
+    o = await async.WithTimeout( 50, Fetch( 5, 2000 ) )
+    print "in time: "; o.HasValue( )
+    o = await async.WithTimeout( 2000, Fetch( 6, 10 ) )
+    if o.HasValue( ) then print "in time: "; o.Value( )
+    return 0
+end function
+
+discard async.Run( Main( ) )

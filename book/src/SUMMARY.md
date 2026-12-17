@@ -34,6 +34,7 @@
 - [21. Lambdas and Closures](ch21-lambdas-closures.md)
 - [22. Resource Management](ch22-resource-management.md)
 - [23. Concurrency](ch23-concurrency.md)
+- [24. Async and Await](ch24-async-await.md)
 
 # The Standard Library
 

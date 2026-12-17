@@ -1,0 +1,37 @@
+#import "std/async"
+#import "std/outcome"
+
+type Guard
+    as ustring name
+    declare constructor( byval n as ustring )
+    declare destructor( )
+end type
+
+constructor Guard( byval n as ustring )
+    name = n
+    print "  "; name; " acquired"
+end constructor
+
+destructor Guard( )
+    print "  "; name; " released"
+end destructor
+
+async function Slow( ) as int32
+    dim as Guard g = Guard( "connection" )
+    defer print "  defer runs"
+    await async.Delay( 10000 )         '' cancelled here
+    print "never printed"
+    return 1
+end function
+
+async function Main( ) as int32
+    dim as async.Task( of int32 ) t = async.Start( Slow( ) )
+    await async.Delay( 50 )            '' Slow is waiting by now
+    print "cancelling"
+    t.Cancel( )
+    dim as outcome.Optional( of int32 ) o = await async.Outcome( t )
+    print "has a value: "; o.HasValue( )
+    return 0
+end function
+
+discard async.Run( Main( ) )

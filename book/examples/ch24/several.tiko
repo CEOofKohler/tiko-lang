@@ -1,0 +1,30 @@
+#import "std/async"
+
+'' Two tasks on one thread take turns at each await.
+async sub Worker( byval who as ustring, byval n as int32 )
+    for i as int32 = 1 to n
+        print who; i
+        await async.Yield( )           '' let every ready task run
+    next
+end sub
+
+async function Slow( ) as int32
+    await async.Delay( 100 )
+    print "timer fired"
+    return 42
+end function
+
+async function Main( ) as int32
+    dim as async.Task( of int32 ) t = async.Start( Slow( ) )
+    dim as async.Task0 a = async.StartSub( Worker( "a", 3 ) )
+    dim as async.Task0 b = async.StartSub( Worker( "b", 2 ) )
+    print "started three"
+    await a
+    await b
+    print "workers done; slow done: "; t.IsDone( )
+    dim as int32 v = await t           '' waits for the timer
+    print "slow gave"; v
+    return 0
+end function
+
+discard async.Run( Main( ) )

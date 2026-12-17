@@ -1,0 +1,23 @@
+'' Exercise 24-2: an endless async generator, walked until it is big.
+#import "std/async"
+
+async generator function Fib( byval ms as int32 ) as int64
+    defer print "(Fib destroyed)"
+    dim as int64 a = 0, b = 1
+    while true
+        await async.Delay( ms )
+        yield b
+        var t = a + b
+        a = b : b = t
+    wend
+end function
+
+async function Main( ) as int32
+    for each await v in Fib( 5 )
+        print v;
+        if v > 50 then print : exit for   '' the only way out
+    next
+    return 0
+end function
+
+discard async.Run( Main( ) )

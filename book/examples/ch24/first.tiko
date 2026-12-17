@@ -1,0 +1,21 @@
+#import "std/async"
+
+'' An async function can stop at an await and carry on later.
+async function Fetch( byval id as int32, byval ms as int32 ) _
+        as ustring
+    print "  fetch"; id; " starts"
+    await async.Delay( ms )            '' the thread is free meanwhile
+    print "  fetch"; id; " resumes"
+    return "item " & id
+end function
+
+async function Main( ) as int32
+    var t = Fetch( 1, 20 )             '' a call runs nothing yet
+    print "made the task"
+    dim as ustring s = await t         '' now it runs; Main waits
+    print "got "; s
+    return 3
+end function
+
+dim as int32 code = async.Run( Main( ) )   '' runs until Main is done
+print "Run gave"; code

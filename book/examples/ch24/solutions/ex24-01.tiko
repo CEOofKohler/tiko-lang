@@ -1,0 +1,29 @@
+'' Exercise 24-1: three lookups at once, each with its own time limit.
+#import "std/async"
+#import "std/outcome"
+
+async function Price( byval item as ustring, byval ms as int32 ) _
+        as int32
+    await async.Delay( ms )            '' a slow service
+    return len( item )
+end function
+
+'' A price, or 0 and a note if it took longer than 100 ms.
+async function Limited( byval item as ustring, byval ms as int32 ) _
+        as int32
+    dim as outcome.Optional( of int32 ) o
+    o = await async.WithTimeout( 100, Price( item, ms ) )
+    if o.HasValue( ) then return o.Value( )
+    print item; " timed out"
+    return 0
+end function
+
+async function Main( ) as int32
+    var ( a, b, c ) = await async.WhenAll( Limited( "tea", 10 ), _
+                                           Limited( "cake", 20 ), _
+                                           Limited( "jam", 2000 ) )
+    print "total:"; a + b + c
+    return 0
+end function
+
+discard async.Run( Main( ) )

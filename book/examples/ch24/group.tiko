@@ -1,0 +1,25 @@
+#import "std/async"
+
+async function Square( byval n as int32, byval ms as int32 ) _
+        as int32
+    await async.Delay( ms )
+    return n * n
+end function
+
+async function Main( ) as int32
+    dim as async.TaskGroup( of int32 ) g
+    for n as int32 = 1 to 4
+        g.Start( Square( n, 50 - n * 10 ) )   '' 4 finishes first
+    next
+    await g.JoinAll( )
+    dim as int32 total = 0
+    for i as int32 = 0 to g.Count( ) - 1
+        total += g.Item( i ).Result( )     '' in the order started
+        print g.Item( i ).Result( );
+    next
+    print
+    print "sum:"; total
+    return 0
+end function
+
+discard async.Run( Main( ) )

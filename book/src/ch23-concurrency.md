@@ -372,6 +372,8 @@ that depend on each other inside one goroutine.
 - **Reach for goroutines and channels first.** They copy arguments, pass results back by value,
   and make the order of events visible in the code. Most concurrent programs — fan-out work,
   pipelines, timeouts — are shorter and easier to get right this way.
+- **Wait in tasks.** A program that mostly waits — on sockets, timers or a user — can wait on one
+  thread with async procedures instead, and hand only its computing to goroutines: Chapter 24.
 - **Use an OS thread for something that must own its thread**: a loop that blocks for a long time,
   code that keeps per-thread state, or anything that belongs to one thread for its whole life.
 - **Never touch a window from a goroutine.** A window belongs to the thread that created it, and a

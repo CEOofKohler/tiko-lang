@@ -1,0 +1,46 @@
+#import "std/async"
+#import "std/tasks"
+#cmdline "-mt"
+
+'' An async generator awaits and yields.
+async generator function Ticks( byval n as int32, _
+                                byval ms as int32 ) as int32
+    defer print "  ticks cleaned up"
+    for i as int32 = 1 to n
+        await async.Delay( ms )
+        yield i
+    next
+end function
+
+async function Work( byval id as int32, byval ms as int32 ) as int32
+    await async.Delay( ms )
+    return id * 10
+end function
+
+sub Producer( byval ch as tasks.Channel( of ustring ) )
+    ch.Send( "a" ) : ch.Send( "b" )
+    ch.Close( )
+end sub
+
+async function Main( ) as int32
+    for each await t in Ticks( 5, 10 )
+        print "tick"; t
+        if t = 3 then exit for         '' the generator is destroyed
+    next
+
+    var ch = tasks.Channel( of ustring )( 0 )
+    spawn Producer( ch )
+    for each await s in ch             '' until closed and empty
+        print "got "; s
+    next
+
+    dim as async.TaskGroup( of int32 ) g
+    g.Start( Work( 1, 150 ) )
+    g.Start( Work( 2, 10 ) )
+    for each await w in g              '' each child as it finishes
+        print "done"; w.Result( )
+    next
+    return 0
+end function
+
+print async.Run( Main( ) )
