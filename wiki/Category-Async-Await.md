@@ -360,7 +360,7 @@ print got( 1 ); got( 2 ); got( 3 )
 - On Linux and Android, `aio.TcpListener.Bind( addr, backlog, dualStack, reusePort )` lets one listener per loop share a port, and the kernel spreads connections over them (`SO_REUSEPORT`).
 - `http.Server.Loops` does all of this for HTTP: [HTTP and TLS](Category-Http#async-asyncclient-and-server).
 
-Under `-mt` every string assignment takes one process-wide lock, so string-heavy work stops scaling at a few loops: std/http's server peaks at four (`bench/http10k/RESULTS.md`).
+Under `-mt` every string assignment takes one process-wide lock, so string-heavy work stops scaling at a few loops: std/http's server peaks at four on a 16-core machine (`bench/http10k/RESULTS.md`).
 
 ## UI loops
 
