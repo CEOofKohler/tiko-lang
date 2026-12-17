@@ -151,6 +151,24 @@ async function Entry( byval i as int32 ) as int32
     return 0
 end function
 
+#ifdef TIKO_OS_MACOS
+'' macOS starts a process at 256 descriptors, and this one holds both ends of 400 connections.
+type RLimit_
+    cur as uint64
+    max as uint64
+end type
+extern "C"
+    declare function tk_getrlimit alias "getrlimit" ( byval res as int32, byval rl as RLimit_ ptr ) as int32
+    declare function tk_setrlimit alias "setrlimit" ( byval res as int32, byval rl as const RLimit_ ptr ) as int32
+end extern
+scope
+    dim as RLimit_ rl
+    if tk_getrlimit( 8, @rl ) = 0 then              '' RLIMIT_NOFILE
+        rl.cur = iif( rl.max < 4096, rl.max, 4096 )
+        tk_setrlimit( 8, @rl )
+    end if
+end scope
+#endif
 lock_ = mutexcreate( )
 seenLock_ = mutexcreate( )
 dim as int32 rr = async.RunLoops( 3, @Entry )
