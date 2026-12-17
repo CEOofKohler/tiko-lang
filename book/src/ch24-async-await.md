@@ -155,7 +155,7 @@ time, an **`async.TaskGroup( of T )`** holds them — `TaskGroup0` for `async su
 
 `g.Start( t )` starts a child into the group; `await g.JoinAll( )` waits for all of them;
 `g.Count( )` and `g.Item( i )` reach them in the order they were started, whatever order they
-finished in. `g.Cancel( )` cancels every child still running.
+finished in. A child is an ordinary task, so `g.Item( i ).Cancel( )` stops one early.
 
 A group is **structured concurrency**: children are started into it and joined explicitly, so no
 task outlives the code that is responsible for it. A group destroyed while children are still
@@ -200,7 +200,8 @@ and a suspension would hand it to whichever task runs next. Errors travel as Cha
 `( await Lookup( a ) )?` awaits first and then applies `?` — the parentheses say so, though they
 are not needed: `await` takes its operand's call and postfix chain but stops before a `?`. A
 failure ends `Order` at once with an ordinary `return`, so its destructors and `defer`s run, as
-anywhere. The variants are written through the type, `Price.Ok( 3 )` and `Price.Fail( … )`.
+anywhere. `Ok( … )` and `Fail( … )` take their types from `Price`, the declared result, as
+they do in an ordinary function.
 
 `err` belongs to the task that set it: after a task resumes it reads 0, whatever another task left
 in it while this one waited.
@@ -431,7 +432,7 @@ something cannot be awaited.
 - `WhenAll` gives a tuple, `WhenAny` the first with its index, `WithTimeout` an `Optional`.
 - Cancelling destroys a task at its `await`: destructors and `defer`s run. `Outcome` survives it;
   `IsCancelled` asks.
-- `TaskGroup( of T )` / `TaskGroup0`: `Start`, `JoinAll`, `Item`, `Cancel`; destroyed, it cancels.
+- `TaskGroup( of T )` / `TaskGroup0`: `Start`, `JoinAll`, `Count`, `Item`; destroyed, it cancels.
 - Lambdas copy captures; async methods borrow `this` (`TKO1401` when the task is stored).
 - No `on error` (`TKO1396`): `Result` and `?`.
 - std/aio: sockets on the loop's reactor, buffers moved in and back; never block the loop.
