@@ -46,11 +46,14 @@ private sub OwnerIndexBuild_( byref c as Ctx )
     dim as int32 ids = c.names->Count( ) + 1
     c.owners.nsHits.Clear( ) : c.owners.nsInner.Clear( )
     c.owners.udtHits.Clear( ) : c.owners.udtInner.Clear( ) : c.owners.head.Clear( )
+    c.owners.genHits.Clear( ) : c.owners.genInner.Clear( )
     c.owners.nsHits.Reserve( ids ) : c.owners.nsInner.Reserve( ids )
     c.owners.udtHits.Reserve( ids ) : c.owners.udtInner.Reserve( ids ) : c.owners.head.Reserve( ids )
+    c.owners.genHits.Reserve( ids ) : c.owners.genInner.Reserve( ids )
     for i as int32 = 0 to ids - 1
         c.owners.nsHits.Push( 0 ) : c.owners.nsInner.Push( SCOPE_NONE )
         c.owners.udtHits.Push( 0 ) : c.owners.udtInner.Push( SCOPE_NONE ) : c.owners.head.Push( 0 )
+        c.owners.genHits.Push( 0 ) : c.owners.genInner.Push( SCOPE_NONE )
     next
     for i as int32 = 0 to n - 1
         dim as int32 f = fid[i]
@@ -61,8 +64,13 @@ private sub OwnerIndexBuild_( byref c as Ctx )
             c.owners.nsHits[f] += 1
             c.owners.nsInner[f] = s->inner
         elseif (s->kind = cast( uint8, SYM_UDT )) andalso (s->inner <> SCOPE_NONE) then
-            c.owners.udtHits[f] += 1
-            c.owners.udtInner[f] = s->inner
+            if instr( c.names->Spelling( s->name ), "`" ) > 0 then
+                c.owners.genHits[f] += 1
+                c.owners.genInner[f] = s->inner
+            else
+                c.owners.udtHits[f] += 1
+                c.owners.udtInner[f] = s->inner
+            end if
         end if
     next
     c.owners.builtAt = n
@@ -128,6 +136,10 @@ private function OwnerHeadExists_ ( byref c as Ctx, byval path as InternId ) as 
 end function
 
 '' The scope of a TYPE named by a plain (undotted, non-generic) owner path, or SCOPE_NONE.
+'' A PLAIN TYPE OF THE NAME FIRST: 'function Box.Get( )' beside 'type Box( of T )' is the plain
+'' Box's (RFC 0023 R4), and counting the generic too declined the check -- an undeclared Get
+'' went on to a MIR verifier fault. With no plain type, the name's one generic: fbc-modern's
+'' 'sub Box.Put( )'.
 function TypeScopeOf_ ( byref c as Ctx, byval path as InternId ) as ScopeId
     if path = 0 then return SCOPE_NONE
     dim as string qp = c.names->Spelling( path )
@@ -135,8 +147,9 @@ function TypeScopeOf_ ( byref c as Ctx, byval path as InternId ) as ScopeId
     dim as InternId head = c.names->Fold( c.names->GetString( qp ) )
     OwnerIndexBuild_( c )
     if head >= c.owners.udtHits.Count then return SCOPE_NONE
-    if c.owners.udtHits[head] <> 1 then return SCOPE_NONE
-    return c.owners.udtInner[head]
+    if c.owners.udtHits[head] = 1 then return c.owners.udtInner[head]
+    if (c.owners.udtHits[head] = 0) andalso (c.owners.genHits[head] = 1) then return c.owners.genInner[head]
+    return SCOPE_NONE
 end function
 
 '' A STRUCTOR OR PROPERTY OF A NAMESPACED TYPE IS DEFINED INSIDE THE NAMESPACE -- fbc
@@ -311,7 +324,12 @@ sub CheckOutsideNamespace_( byref c as Ctx )
                 dim as InternId ohd = c.names->Fold( c.names->GetString( ohq ) )
                 dim as boolean ownerSeen = (c.syms->LookupTyped( osc, ohd, true ) <> SYMBOL_NONE)
                 if ownerSeen = false then ownerSeen = (c.syms->Lookup( osc, ohd ) <> SYMBOL_NONE)
-                if ownerSeen = false then ownerSeen = (c.syms->LookupArityFamily( osc, c.names->GetString( Tko.Text.StripArity( ohq ) ), 0 ) <> SYMBOL_NONE)   '' RFC 0023
+                '' ...or ANY generic of the name: two of them are no family answer, and are TKO0815's (RFC 0023).
+                dim as InternId ohb = c.names->Fold( c.names->GetString( Tko.Text.StripArity( ohq ) ) )
+                for ak as int32 = 1 to 16
+                    if ownerSeen then exit for
+                    ownerSeen = (c.syms->LookupTyped( osc, c.names->ArityKey( ohb, ak ), true ) <> SYMBOL_NONE)
+                next
                 if ownerSeen = false then
                     c.diags->Report( TKO0922, PointRange( c.ast->Loc( id ) ), ohq )
                     continue for

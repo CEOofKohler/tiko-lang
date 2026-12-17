@@ -1,0 +1,91 @@
+'' RFC 0023 (D23) P2: Box, Box( of T ) and Box( of T, U ) each own a constructor, a Get and
+'' a static Make, and the plain Box a generic method Conv, all defined out of line; every
+'' call takes the declaration of the count it writes. See tests/codegen/type-arity-members.test.
+type Box
+    as int32 n
+    declare constructor( byval x as int32 )
+    declare function Get( ) as int32
+    declare static function Make( byval x as int32 ) as Box
+    declare function Conv( of U )( byval k as U ) as U
+end type
+type Box( of T )
+    as T v
+    declare constructor( byval x as T )
+    declare function Get( ) as T
+    declare static function Make( byval x as T ) as Box( of T )
+end type
+type Box( of T, U )
+    as T v
+    as U w
+    declare constructor( byval x as T, byval y as U )
+    declare function Get( ) as U
+    declare static function Make( byval x as T, byval y as U ) as Box( of T, U )
+end type
+
+constructor Box( byval x as int32 )
+    n = x * 10
+end constructor
+function Box.Get( ) as int32
+    return n + 1
+end function
+static function Box.Make( byval x as int32 ) as Box
+    return Box( x + 100 )
+end function
+function Box.Conv( of U )( byval k as U ) as U
+    return k + n
+end function
+
+constructor Box( of T )( byval x as T )
+    v = x
+end constructor
+function Box( of T ).Get( ) as T
+    return v + v
+end function
+static function Box( of T ).Make( byval x as T ) as Box( of T )
+    return Box( of T )( x )
+end function
+
+constructor Box( of T, U )( byval x as T, byval y as U )
+    v = x
+    w = y
+end constructor
+function Box( of T, U ).Get( ) as U
+    return w
+end function
+static function Box( of T, U ).Make( byval x as T, byval y as U ) as Box( of T, U )
+    return Box( of T, U )( x, y )
+end function
+
+dim as Box a = Box( 1 )
+dim as Box( of int32 ) b = Box( of int32 )( 2 )
+dim as Box( of int32, ustring ) c = Box( of int32, ustring )( 3, "three" )
+print a.Get( ); b.Get( ); " "; c.Get( ); c.v
+print Box( 4 ).Get( ); Box( of float64 )( 2.5 ).Get( ); " "; Box( of int32, ustring )( 5, "five" ).Get( )
+print Box.Make( 6 ).Get( ); Box( of int64 ).Make( 7 ).Get( ); " "; Box( of int32, ustring ).Make( 8, "eight" ).Get( )
+var d = Box( of int32 )( 9 )
+var e = Box( 9 )
+print d.Get( ); e.Get( )
+print a.Conv( of int32 )( 5 ); a.Conv( 2.5 )
+
+'' ...AND QUALIFIED FROM OUTSIDE THE NAMESPACE: 'function NS.Cell( of T ).Get( )'.
+namespace NS
+    type Cell( of T )
+        as T v
+        declare function Get( ) as T
+    end type
+    type Cell
+        as int32 n
+        declare function Get( ) as int32
+    end type
+end namespace
+function NS.Cell( of T ).Get( ) as T
+    return v * 3
+end function
+function NS.Cell.Get( ) as int32
+    return n - 1
+end function
+dim as NS.Cell k0
+dim as NS.Cell( of int32 ) k1
+k0.n = 10
+k1.v = 7
+print k0.Get( ); k1.Get( )

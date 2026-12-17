@@ -1,0 +1,13 @@
+'' RFC 0023 (D23) P2, R4: the owner of an out-of-line member is the type of the count written.
+'' 'function Box.Get( )' belongs to the plain Box, which declares no Get: TKO0669, even with a
+'' Box( of T ) that does -- it was a MIR verifier fault. 'function Pair.First( )' over two
+'' generics of the name and no plain one names none of them: TKO0815, and no TKO0922.
+'' TEST: cli
+'' ARGS: --dump-ir tests/diagnostics/src/type-arity-owners.tiko
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: type-arity-owners.tiko(13,1): error TKO0669: 'box.get' adds a new name to a namespace from outside it
+'' EXPECT-OUT: type-arity-owners.tiko(24,1): error TKO0815: 'pair' is generic; write its type arguments, as 'pair( of ... )'
+'' EXPECT-NOT: type-arity-owners.tiko(10,1): error
+'' EXPECT-NOT: TKO0922
+'' EXPECT-NOT: TKO0993
+'' EXPECT-NOT: `

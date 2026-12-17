@@ -1326,38 +1326,10 @@ private sub InstantiateMembers_ _
         dim as Tko.NodeId dn = cast( Tko.NodeId, c.ast->tokenRanges[i] )
         if c.ast->Kind( dn ) <> Tko.N_PROC then continue for
         dim as Tko.StmtPayload ptr dp = StmtOf( c, dn )
-        '' A GENERIC'S CONSTRUCTOR AND DESTRUCTOR NAME THE TYPE, WITH NO DOT --
-        '' 'constructor G( of T )( )' -- so the parser records no ownerName for one
-        '' and this filter threw every structor away. An ordinary member is written
-        '' 'function G( of T ).Get( )', HAS the dot, and passed; that is why member
-        '' functions instantiated and structors did not.
-        ''
-        '' Nothing then declared __ctor or __dtor in the instantiation's scope, so
-        '' StructorOf found none and every caller concluded the type had none: a
-        '' 'dim' of a generic ran no constructor, an initialiser copied the bytes
-        '' instead of calling the copy constructor, and scope exit ran no destructor.
-        '' Silently -- it lowered and it verified.
-        ''
-        '' That is ComPtr's and SharedPtr's refcounting, LinkedList's teardown and
-        '' Channel's reference count, none of which were running.
         dim as boolean isStructor = _
             (dp->op = cast( uint16, Tko.KW_CONSTRUCTOR )) orelse _
             (dp->op = cast( uint16, Tko.KW_DESTRUCTOR ))
-        dim as boolean mine = (dp->ownerName = gname)
-        if mine = false then
-            if isStructor then mine = (dp->name = gname)
-        end if
-        if (mine = false) andalso (bareG <> Tko.INTERN_NONE) then    '' 'sub Box.Put': RFC 0023
-            mine = (c.names->Fold( iif( isStructor andalso (dp->ownerName = 0), dp->name, dp->ownerName ) ) = bareG)
-        end if
-        '' ...AND WRITTEN BESIDE THIS GENERIC. 'function Cell( of T ).Get( )' inside namespace
-        '' NS and the same line at module level are the members of two generics that share
-        '' a spelling; matched by name alone, each instantiation took both, and the second
-        '' 'Get' was TKO0677. A definition with no recorded scope keeps the name rule.
-        if mine then
-            dim as Tko.ScopeId dh = DefHome_( c, dn )
-            if (dh <> Tko.SCOPE_NONE) andalso (dh <> scope_) then mine = false
-        end if
+        dim as boolean mine = MemberOfGeneric_( c, dn, dp, isStructor, gname, bareG, scope_ )   '' genericdefaults.tiko
         if mine = false then continue for
         if dp->b = Tko.NODE_NONE then continue for
 

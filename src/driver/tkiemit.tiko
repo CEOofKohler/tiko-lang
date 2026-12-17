@@ -512,7 +512,11 @@ private function GenericBody_( byref w as TkiWriter_, byval s as int32 ) as bool
     '' first word it was a 'const' declaration: Declaration_ found it at no level of its
     '' own and dropped it, so an importer instantiated nothing -- a call linked to the
     '' generic's own symbol and 'for each' found no GetIterator( ) (TKO0606).
+    '' ...and a STATIC one, 'static function Box( of T ).Make( )', was a 'static' declaration
+    '' with no 'shared' to Declaration_: dropped the same way, and an importer's
+    '' 'Box( of int64 ).Make( 7 )' was TKO0994 (RFC 0023 P2's cross-module test).
     if Kind_( w, kw ) = Tko.KW_CONST then kw += 1
+    if Kind_( w, kw ) = Tko.KW_STATIC then kw += 1
     select case Kind_( w, kw )
     case Tko.KW_SUB, Tko.KW_FUNCTION, Tko.KW_PROPERTY, Tko.KW_OPERATOR, _
          Tko.KW_CONSTRUCTOR, Tko.KW_DESTRUCTOR
