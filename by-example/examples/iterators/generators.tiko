@@ -1,0 +1,44 @@
+#import "std/containers"
+
+'' A generator writes an iterator as straight-line code.
+generator function Countdown( byval n as int32 ) as int32
+    for i as int32 = n to 1 step -1
+        yield i                        '' hand one element to the loop, stop here
+    next
+end function
+
+'' Endless: it runs only as far as a loop asks.
+generator function Squares( ) as int64
+    dim as int64 n = 1
+    do
+        yield n * n
+        n += 1
+    loop
+end function
+
+'' The cleanup runs however the walk ends.
+generator function Lines( byval name_ as ustring ) as ustring
+    print "open "; name_
+    defer print "close "; name_
+    yield "first"
+    yield "second"
+    yield "third"
+end function
+
+for each k as int32 in Countdown( 3 )
+    print k;
+next
+print
+
+for each sq as int64 in Squares( )
+    if sq > 50 then exit for
+    print sq;
+next
+print
+
+dim as containers.Generator( of ustring ) g = Lines( "notes.txt" )
+print "made, nothing ran yet"
+for each s as ustring in g
+    print s
+    if s = "second" then exit for      '' "third" is never made
+next

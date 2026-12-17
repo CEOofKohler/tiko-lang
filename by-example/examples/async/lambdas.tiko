@@ -1,0 +1,30 @@
+#import "std/async"
+
+async function Main( ) as int32
+    dim as int32 base_ = 100
+
+    '' An async lambda: a call makes a task, with base_ copied into it.
+    var add = async function[ byval base_ ]( byval n as int32 ) as int32
+        await async.Yield( )
+        return base_ + n
+    end function
+
+    dim as async.Task( of int32 ) t = add( 1 )
+    base_ = 999                        '' too late: the lambda holds its own copy
+    print await t
+
+    '' Its tasks combine like any other.
+    dim as async.Task( of int32 ) two = add( 2 ), three = add( 3 )
+    var ( a, b ) = await async.WhenAll( two, three )
+    print a; b
+
+    '' An async sub lambda makes a Task0.
+    var shout = async sub( byval s as ustring )
+        await async.Delay( 5 )
+        print ucase( s )
+    end sub
+    await shout( "done" )
+    return 0
+end function
+
+async.Run( Main( ) )

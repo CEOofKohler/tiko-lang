@@ -1,0 +1,51 @@
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+function ToBytes( byval s as ustring ) as Array( of ubyte )
+    dim as Array( of ubyte ) b
+    for i as int32 = 1 to len( s )         '' ASCII text: one byte a character
+        b.Push( asc( s, i ) )
+    next
+    return b
+end function
+
+'' The server writes its text in awkward pieces, a little apart:
+'' lines split across writes, CRLF and LF mixed, no LF at the very end.
+async sub Talk( byval l as aio.TcpListener )
+    dim as aio.StreamResult a = await l.Accept( )
+    if a.IsOk( ) = false then exit sub
+    dim as aio.TcpStream c = a.Value( )
+    dim pieces( 0 to 4 ) as ustring = { "first li", "ne" & chr( 13, 10 ) & "sec", _
+                                        "ond" & chr( 10, 10 ), "fourth" & chr( 13, 10 ), "last, no LF" }
+    for i as int32 = 0 to 4
+        dim as aio.BufResult w = await c.WriteAll( ToBytes( pieces( i ) ) )
+        if w.IsOk( ) = false then exit sub
+        await async.Delay( 5 )
+    next
+    discard c.Shutdown( net.SHUTDOWN_WRITE )   '' the end of the text
+end sub
+
+async function Main( ) as int32
+    dim as aio.TcpListener l
+    if l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1
+    dim as async.Task0 server = async.StartSub( Talk( l ) )
+
+    dim as aio.StreamResult cr = await aio.Connect( l.LocalAddress( ).Value( ) )
+    if cr.IsOk( ) = false then return 1
+
+    '' One element per line, whatever pieces it arrived in.
+    dim as int32 n = 0
+    for each await r in aio.ReadLines( cr.Value( ) )
+        if r.IsOk( ) = false then print "error: "; r.Failure( ).Message( ) : exit for
+        n += 1
+        print n; ": ["; r.Value( ); "]"
+    next
+    await server
+    return 0
+end function
+
+async.Run( Main( ) )

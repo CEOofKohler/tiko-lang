@@ -1,0 +1,53 @@
+#import "std/async"
+#import "std/tasks"
+#cmdline "-mt"
+
+using tasks
+
+'' A goroutine on the pool, sending to a channel.
+sub Producer( byval ch as Channel( of int32 ) )
+    for i as int32 = 1 to 4
+        ch.Send( i * i )
+    next
+    ch.Close( )
+end sub
+
+'' A task can be the sender too.
+async sub Speaker( byval ch as Channel( of ustring ) )
+    await async.Delay( 200 )
+    await ch.SendAsync( "hello" )
+end sub
+
+async function Main( ) as int32
+    '' ReceiveAsync: Receive for a task; false once closed and empty.
+    dim as Channel( of int32 ) nums = Channel( of int32 )( 0 )
+    spawn Producer( nums )
+    dim as int32 v, total = 0
+    while await nums.ReceiveAsync( v )
+        print "got"; v
+        total += v
+    wend
+    print "total"; total
+
+    '' select channel in a task waits as the task, not the thread.
+    dim as Channel( of ustring ) words = Channel( of ustring )( 0 )
+    dim as async.Task0 sp = async.StartSub( Speaker( words ) )
+    dim as ustring w
+    select channel
+    case receive w from words
+        print "word: "; w
+    case timeout 10                    '' a loop timer
+        print "no word yet"
+    end select
+    '' Wait long enough this time.
+    select channel
+    case receive w from words
+        print "word: "; w
+    case timeout 5000
+        print "still no word"
+    end select
+    await sp
+    return 0
+end function
+
+async.Run( Main( ) )

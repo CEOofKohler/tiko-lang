@@ -1,0 +1,48 @@
+#import "std/aio"
+#import "std/async"
+#import "std/fs"
+#import "std/tasks"
+#cmdline "-mt"
+
+'' An ordinary blocking function: on the loop it would stop every task.
+function SlowSquare( byval n as int32 ) as int32
+    sleep 100, 1
+    return n * n
+end function
+
+function Checksum( byval text as ustring ) as int32
+    dim as int32 sum = 0
+    for i as int32 = 1 to len( text )
+        sum += asc( text, i )
+    next
+    return sum
+end function
+
+async sub Ticker( )
+    await async.Delay( 10 )
+    print "the loop is still free"
+end sub
+
+async function Main( ) as int32
+    '' Offload: the call runs on the goroutine pool; the task waits for it.
+    dim as async.Task0 tick = async.StartSub( Ticker( ) )
+    dim as int32 sq = await async.Offload( of int32, int32 )( @SlowSquare, 12 )
+    print "square:"; sq
+    await tick
+
+    '' await spawn: a goroutine whose result the task waits for.
+    dim as int32 sum = await spawn Checksum( "tiko" )
+    print "checksum:"; sum
+
+    '' std/aio's file calls are std/fs's, offloaded.
+    dim as ustring p = fs.PathJoin( fs.TempDir( ).Value( ), "bx-async-notes.txt" )
+    dim as fs.FsResultBool w = await aio.WriteAllText( p, "buy milk" )
+    dim as fs.FsResultUStr t = await aio.ReadAllText( p )
+    if t.IsOk( ) then print "read back: "; t.Value( )
+    discard fs.RemoveFile( p )
+    t = await aio.ReadAllText( p )
+    print "after removing it, ok: "; t.IsOk( )
+    return 0
+end function
+
+async.Run( Main( ) )

@@ -38,6 +38,8 @@ This section covers:
   `MoveNext`.
 - [An iterable generic collection](ring.md): a ring buffer.
 - [Lazy sequences](lazy.md): elements computed as they are walked.
+- [Generators](generators.md): an iterator written as a function that
+  `yield`s.
 - [Changing a collection while walking it](changing.md).
 
 ### Activities

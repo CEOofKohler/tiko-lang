@@ -1,0 +1,47 @@
+#import "std/async"
+
+async function Work( byval n as int32 ) as int32
+    defer print "  work"; n; " ends"
+    await async.Delay( 10 * n )
+    return n * 10
+end function
+
+async sub Note( byval s as ustring )
+    await async.Yield( )
+    print "  note: "; s
+end sub
+
+async sub Leave( )
+    dim as async.TaskGroup( of int32 ) g
+    g.Start( Work( 1 ) )
+    g.Start( Work( 50 ) )
+    await async.Delay( 20 )
+    print "  leaving the scope"
+end sub                                '' g goes: Work( 50 ) is cancelled
+
+async function Main( ) as int32
+    '' A group of int32 tasks, joined together.
+    print "join:"
+    dim as async.TaskGroup( of int32 ) g
+    for n as int32 = 1 to 3
+        g.Start( Work( n ) )
+    next
+    await g.JoinAll( )
+    for i as int32 = 0 to g.Count( ) - 1
+        print "  child"; i; " gave"; g.Item( i ).Result( )
+    next
+
+    '' TaskGroup0 holds async subs.
+    print "subs:"
+    dim as async.TaskGroup0 notes
+    notes.Start( Note( "one" ) )
+    notes.Start( Note( "two" ) )
+    await notes.JoinAll( )
+
+    '' A group that goes out of scope cancels what is still running.
+    print "scope:"
+    await Leave( )
+    return 0
+end function
+
+async.Run( Main( ) )
