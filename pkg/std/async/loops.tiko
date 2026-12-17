@@ -1,0 +1,79 @@
+#module "async"
+'' std/async: loops -- 'async.RunLoops( n, @Entry )', one loop per thread on n threads, for a
+'' server that uses every core (decision record 0022, sections 6.3 and 6.7; P6). Needs -mt.
+''
+''     async function Serve( byval index as int32 ) as async.Task( of int32 )
+''         ...                                  '' this loop's listener and connections
+''     end function
+''
+''     async.RunLoops( 0, @Serve )              '' 0: one loop per hardware thread
+''
+'' NOTHING IS SHARED BETWEEN LOOPS except through channels and async.Post (loop.tiko): each task
+'' stays on the loop that first ran it, so tasks on one loop never race, but entries on two loops
+'' run at once, and data they share needs a mutex or a channel.
+
+#if __FB_MT__
+
+'' A loop's entry: called on the loop's own thread, with its index, 0 to n - 1; its task is the
+'' loop's root, and the loop ends when it does.
+public type LoopEntry as function( byval index as int32 ) as Task( of int32 )
+
+extern "C"
+    declare function tka_CpuCount alias "fb_CpuCount" ( ) as int32
+end extern
+
+type LoopsArg_
+    as LoopEntry entry
+    as int32     index
+    as int32     result
+end type
+
+'' THE REACTOR IS OPENED FIRST, so async.Post can wake the loop from its first turn.
+private async function LoopRoot_( byval entry as LoopEntry, byval index as int32 ) as int32
+    dim as EventLoop ptr lp = CurLoop_( )
+    if lp->react = 0 then ReactOpen_( lp )
+    return await entry( index )
+end function
+
+private sub LoopThread_( byval p as any ptr )
+    dim as LoopsArg_ ptr a = p
+    a->result = Run( LoopRoot_( a->entry, a->index ) )
+end sub
+
+'' Runs n loops, each on its own thread -- index 0 on this one, the rest on new threads with
+'' 1 MiB stacks -- each running entry( index ) to its end. Returns once every one has ended: the
+'' first non-zero result in index order, else 0. n <= 0: one per hardware thread.
+public function RunLoops( byval n as int32, byval entry as LoopEntry ) as int32
+    if entry = 0 then error 1
+    if n <= 0 then n = tka_CpuCount( )
+    if n < 1 then n = 1
+    dim as LoopsArg_ ptr args = callocate( n, sizeof( LoopsArg_ ) )
+    dim as any ptr ptr th = callocate( n, sizeof( any ptr ) )
+    for i as int32 = 0 to n - 1
+        args[i].entry = entry
+        args[i].index = i
+    next
+    for i as int32 = 1 to n - 1
+        th[i] = threadcreate( @LoopThread_, @args[i], 1 shl 20 )
+        if th[i] = 0 then error 1
+    next
+    LoopThread_( @args[0] )
+    for i as int32 = 1 to n - 1
+        threadwait( th[i] )
+    next
+    dim as int32 r = 0
+    for i as int32 = 0 to n - 1
+        if (r = 0) andalso (args[i].result <> 0) then r = args[i].result
+    next
+    deallocate( th )
+    deallocate( args )
+    return r
+end function
+
+'' The number RunLoops( 0, ... ) runs: the hardware threads.
+public function LoopCount( ) as int32
+    dim as int32 n = tka_CpuCount( )
+    return iif( n < 1, 1, n )
+end function
+
+#endif

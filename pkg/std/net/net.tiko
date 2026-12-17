@@ -90,7 +90,7 @@ public enum NetErrorCode
     '' APPENDED FOR UNIX DOMAIN SOCKETS: the enum is append-only.
     NET_PATH_TOO_LONG           '' a Unix socket path longer than the system's sun_path holds
     NET_NOT_FOUND               '' Connect: no socket file at that path
-    NET_NOT_SUPPORTED           '' no Unix domain sockets here (Windows before 10 1803)
+    NET_NOT_SUPPORTED           '' no Unix domain sockets here (Windows before 10 1803); no SO_REUSEPORT spreading
     '' APPENDED FOR std/aio's TLS STREAM.
     NET_INVALID_DATA            '' bytes that are not what the protocol allows: a TLS record that does not decrypt
 end enum
@@ -289,7 +289,10 @@ end type
 public type TcpListener
     declare constructor( )
     declare destructor( )
-    declare function Bind( byref addr as const SocketAddress, byval backlog as long = 128, byval dualStack as boolean = TRUE ) as NetResultBool
+    '' reusePort: SO_REUSEPORT, so several listeners -- one per loop -- share the port and the
+    '' kernel spreads connections over them. Linux and Android; elsewhere NET_NOT_SUPPORTED.
+    declare function Bind( byref addr as const SocketAddress, byval backlog as long = 128, byval dualStack as boolean = TRUE, _
+        byval reusePort as boolean = FALSE ) as NetResultBool
     declare function Accept( byref conn as TcpStream, byval timeoutMs as long = -1 ) as NetResultBool   '' NET_TIMED_OUT on expiry
     declare function LocalAddress( ) as NetResultAddr
     declare function Close( ) as NetResultBool

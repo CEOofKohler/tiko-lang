@@ -168,6 +168,7 @@ end sub
 '' Every task resumed from another thread since the last turn. The stack is newest first; it is
 '' reversed so they are scheduled in the order their wakes arrived.
 sub DrainRemote_( byval lp as EventLoop ptr )
+    if __tko_atomic_load( @lp->inbox, AO_RELAXED ) <> 0 then DrainPosts_( lp )
     if __tko_atomic_load( @lp->remote, AO_RELAXED ) = 0 then return
     dim as TaskHeader ptr top = __tko_atomic_xchg( @lp->remote, cast( TaskHeader ptr, 0 ), AO_ACQUIRE )
     dim as TaskHeader ptr fwd = 0
@@ -181,6 +182,61 @@ sub DrainRemote_( byval lp as EventLoop ptr )
         dim as TaskHeader ptr nx = fwd->remNext
         fwd->remNext = 0
         EndHold_( lp, fwd, true )
+        fwd = nx
+    wend
+end sub
+
+'' ------------------------------------------------------------------ Post (P6)
+
+'' What async.Post runs on a loop's thread: 'fn( arg )', from any thread.
+public type PostFn as sub( byval arg as any ptr )
+
+type PostNode_
+    as PostNode_ ptr nx
+    as PostFn        fn
+    as any ptr       arg
+end type
+
+'' RUNS fn( arg ) ON lp'S THREAD, at its next turn, in the order Posts arrive: from any thread,
+'' this one too. The way work crosses between loops (section 6.7): a socket accepted on one loop
+'' and not yet used, handed to another; a stop. arg is fn's to free.
+'' THE LOOP MUST BE ABLE TO BE WOKEN: a RunLoops loop, a hosted one, or one whose reactor is open
+'' (it has done I/O or held a Resumer); any other is runtime error 1. It must also still be
+'' running, which is the caller's to know: a Post to a loop that has ended is undefined.
+public sub Post( byval lp as EventLoop ptr, byval fn as PostFn, byval arg as any ptr )
+    if (lp = 0) orelse (fn = 0) then error 1
+    dim as boolean hosted = __tko_atomic_load( @lp->hostWake, AO_ACQUIRE ) <> 0
+    if (hosted = false) andalso (lp->react = 0) andalso (OnLoopThread_( lp ) = false) then error 1
+    dim as PostNode_ ptr n = new PostNode_
+    n->fn = fn
+    n->arg = arg
+    dim as any ptr top = __tko_atomic_load( @lp->inbox, AO_RELAXED )
+    do
+        n->nx = top
+    loop until __tko_atomic_cas( @lp->inbox, @top, cast( any ptr, n ), 1, AO_RELEASE, AO_RELAXED )
+    if OnLoopThread_( lp ) then
+        if hosted andalso (lp->draining = 0) then RequestDrain_( lp )
+    elseif hosted then
+        RequestDrain_( lp )
+    else
+        ReactWake_( lp )
+    end if
+end sub
+
+'' Every Post since the last turn, oldest first.
+sub DrainPosts_( byval lp as EventLoop ptr )
+    dim as PostNode_ ptr top = __tko_atomic_xchg( @lp->inbox, cast( any ptr, 0 ), AO_ACQUIRE )
+    dim as PostNode_ ptr fwd = 0
+    while top <> 0
+        dim as PostNode_ ptr nx = top->nx
+        top->nx = fwd
+        fwd = top
+        top = nx
+    wend
+    while fwd <> 0
+        dim as PostNode_ ptr nx = fwd->nx
+        fwd->fn( fwd->arg )
+        delete fwd
         fwd = nx
     wend
 end sub
@@ -223,7 +279,7 @@ end function
 
 '' The loop Run is running on this thread, or 0.
 public function CurrentLoop( ) as EventLoop ptr
-    return curLoop_
+    return CurLoop_( )
 end function
 
 '' Counts an operation the kernel owns until its completion arrives (IOCP); the reactor counts it

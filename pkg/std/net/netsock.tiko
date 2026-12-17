@@ -822,9 +822,13 @@ end function
 
 '' Rule 5: SO_EXCLUSIVEADDRUSE on Windows, SO_REUSEADDR on Linux; a v6 socket is
 '' dual-stack exactly when dualStack says so.
-function TcpListener.Bind( byref addr as const SocketAddress, byval backlog as long = 128, byval dualStack as boolean = TRUE ) as NetResultBool
+function TcpListener.Bind( byref addr as const SocketAddress, byval backlog as long = 128, byval dualStack as boolean = TRUE, _
+        byval reusePort as boolean = FALSE ) as NetResultBool
     dim as ustring subj = addr.ToString( )
     if( this.hFd <> -1 ) then return NetFail( of boolean )( NET_ALREADY_OPEN, 0, "Bind", subj )
+#if not ( defined( TIKO_OS_LINUX ) or defined( TIKO_OS_ANDROID ) )
+    if( reusePort ) then return NetFail( of boolean )( NET_NOT_SUPPORTED, 0, "Bind", subj )
+#endif
     dim as ubyte sa( 0 to 31 )
     dim as long n = hSockaddr( addr, @sa( 0 ) )
     if( n = 0 ) then return NetFail( of boolean )( NET_INVALID_ADDRESS, 0, "Bind", subj )
@@ -834,6 +838,9 @@ function TcpListener.Bind( byref addr as const SocketAddress, byval backlog as l
     hSetOpt( fd, TKN_SOL_SOCKET, TKN_SO_EXCLUSIVEADDRUSE, 1 )
 #elseif defined( __FB_UNIX__ )
     hSetOpt( fd, SOL_SOCKET, SO_REUSEADDR, 1 )
+  #if defined( TIKO_OS_LINUX ) or defined( TIKO_OS_ANDROID )
+    if( reusePort ) then hSetOpt( fd, SOL_SOCKET, 15, 1 )   '' SO_REUSEPORT: 15 on every Linux ABI tiko targets
+  #endif
 #else
     #error "net/netsock: no backend for this target"
 #endif

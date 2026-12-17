@@ -250,7 +250,7 @@ The results and errors are std/fs's. `ReadAllBytes( path )` gives an `aio.FileRe
 
 std/http has two awaited sides:
 - **`http.AsyncClient`** has the `Client`'s settings and rules, with `Send`, `Fetch`, `Head` and `Post` awaited; `http.FetchAsync` and `http.PostAsync` are the shorthands. It needs `-mt`, because a host name is looked up on the pool.
-- **`http.Server`** needs no `-mt`: each connection is a task on the loop that runs `Serve`. Its `Handler` is an async function that takes the request by value and gives a `Response`.
+- **`http.Server`** needs no `-mt`: each connection is a task on the loop that runs `Serve`. Its `Handler` is an async function that takes the request by value and gives a `Response`. With `Loops` above 1 (and `-mt`) it serves on that many loops: see [Many loops](#many-loops).
 
 ```freebasic
 #import "std/async"
@@ -307,6 +307,60 @@ Built with `-mt` for the client. The three requests share one connection.
 - `Close` stops it, and cancels any handler still running.
 
 [HTTP and TLS](Category-Http#async-asyncclient-and-server) has the details.
+
+## Many loops
+
+A loop runs on one thread. **`async.RunLoops( n, @Entry )`** runs `n` of them, one per thread -- this thread is loop 0 -- with `Entry( index )` as each loop's first task, and returns when every one has ended: the first non-zero result, else 0. `n` of 0 is one per hardware thread (`async.LoopCount( )`). It needs `-mt`.
+
+Nothing is shared between loops by default. A task stays on the loop that first ran it, so tasks on one loop still never race; tasks on two loops do, and data they share needs a mutex, an [atomic](Category-Atomics) or a channel. **`async.Post( lp, @Fn, arg )`** runs `Fn( arg )` on loop `lp`'s thread at its next turn, from any thread -- the way work, or a socket, goes from one loop to another.
+
+```freebasic
+#cmdline "-mt"
+#import "std/async"
+#include once "fbatomic.bi"
+using FB
+
+dim shared as async.EventLoop ptr loops( 0 to 3 )
+dim shared as Atomic( of int32 ) ready( 0 to 3 )
+dim shared as int32 got( 0 to 3 )
+
+sub Hello( byval arg as any ptr )                ' runs on the loop it was posted to
+    got( cast( integer, arg ) ) += 1
+end sub
+
+async function Worker( byval index as int32 ) as int32
+    loops( index ) = async.CurrentLoop( )
+    ready( index ).Store( 1, MemoryOrder.Release )
+    if index = 0 then
+        for i as int32 = 1 to 3
+            while ready( i ).Load( MemoryOrder.Acquire ) = 0
+                await async.Delay( 1 )
+            wend
+            async.Post( loops( i ), @Hello, cast( any ptr, cast( integer, i ) ) )
+        next
+    else
+        while got( index ) = 0                   ' written by Hello, on this loop's thread
+            await async.Delay( 1 )
+        wend
+    end if
+    return 0
+end function
+
+print async.RunLoops( 4, @Worker )
+print got( 1 ); got( 2 ); got( 3 )
+```
+
+```
+ 0
+ 1 1 1
+```
+
+- The loop posted to must still be running; a Post to a loop that has ended is undefined.
+- A socket belongs to the loop that first uses it. It may go to another loop only before that, handed over whole, as `http.Server` does with the connections it accepts.
+- On Linux and Android, `aio.TcpListener.Bind( addr, backlog, dualStack, reusePort )` lets one listener per loop share a port, and the kernel spreads connections over them (`SO_REUSEPORT`).
+- `http.Server.Loops` does all of this for HTTP: [HTTP and TLS](Category-Http#async-asyncclient-and-server).
+
+Under `-mt` every string assignment takes one process-wide lock, so string-heavy work stops scaling at a few loops: std/http's server peaks at four on a 16-core machine (`bench/http10k/RESULTS.md`).
 
 ## UI loops
 
@@ -461,7 +515,7 @@ To resume from **another thread**, call `k.Hold( )` in `Suspend` first: the loop
 
 ## Limits
 
-- One loop thread per process: `async.Run` is not re-entered from two threads, and a hosted loop is that one thread's.
+- One loop per thread, and one hosted (UI) loop per process. Strings take one process-wide lock under `-mt`, which caps how far [many loops](#many-loops) scale.
 - No Unix-domain sockets yet. Files are std/fs's calls on the pool (`aio.ReadAllText` and the rest), not overlapped I/O.
 - No async generators (`for each await`). A plain [generator](Category-Iterators#generators) -- `generator function` and `yield` -- is the same coroutine driven by `for each`.
 - A task always runs on its loop's thread. Other threads reach it through `await spawn`, async channels, `Offload` and a held `Resumer`.

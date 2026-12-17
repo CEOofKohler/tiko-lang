@@ -117,6 +117,17 @@ end function
 
 end extern
 
+extern "c"   '' NON-FBCALL: internal to tiko-rt, for std/async (pkg/std/async/task.tiko).
+
+'' STD/ASYNC'S SLOT, asked of the runtime rather than written into std/async: a program linked
+'' against a runtime that has no such slot (FB_TLSKEYS 8, before 0022 P6) fails to link, where
+'' a hard-coded 8 read past the key table and ran on someone else's context.
+function tkort_TlsAsyncKey alias "tkort_TlsAsyncKey" ( ) as int32
+	return FB_TLSKEY_ASYNC
+end function
+
+end extern
+
 extern "rtlib"
 
 sub tkort_TlsDelCtx alias "fb_TlsDelCtx" ( byval index_ as int32 )

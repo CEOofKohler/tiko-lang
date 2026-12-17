@@ -36,9 +36,9 @@
 '' and a plain call through the frame's pointers is undefined once the optimizer can see the
 '' target (measured, clang 18 -O2: docs/tiko-async/probes/p1 in claude-docs).
 ''
-'' ONE LOOP THREAD PER PROCESS, until P6. The loop a task belongs to is in its header, but
-'' 'the current loop' -- what Start schedules onto -- is a module variable, because tiko has no
-'' user-reachable thread-local storage yet. Run on two threads at once is not supported.
+'' ONE LOOP PER THREAD, ANY NUMBER OF THREADS (P6). The loop a task belongs to is in its header;
+'' 'the current loop' -- what Start schedules onto -- is the thread's, in the runtime's per-thread
+'' slot FB_TLSKEY_ASYNC (lib/rt inc/thread.ti). The task running now is its loop's 'running'.
 ''
 '' THE LOOP WAITS IN THE OS (P3, section 6.5): IOCP on Windows, epoll on Linux and Android,
 '' kqueue on macOS (react*.tiko), for its next timer, its next I/O completion, or a task resumed
@@ -109,10 +109,44 @@ public type EventLoop
     as int32                      posted   '' a drain is asked for and not yet begun; atomic
     as int32                      draining '' HostDrain is running
     as any ptr                    watch    '' the reactor's watcher thread (host*.tiko)
+    as TaskHeader ptr             running  '' the task resumed now, for IsCancelled
+    as any ptr                    inbox    '' Post's stack top, a PostNode_ ptr; atomic (loop.tiko)
 end type
 
-dim shared as EventLoop ptr curLoop_
-dim shared as TaskHeader ptr curTask_     '' the task running now, for IsCancelled
+'' THE THREAD'S OWN (P6): the runtime's per-thread context for its key FB_TLSKEY_ASYNC, zeroed when
+'' made and freed when the thread ends (fb_TlsFreeCtxTb). Without -mt it is one static slot. A
+'' read never makes one (tkort_TlsPeekCtx), so a thread that only asks has nothing to free. THE
+'' KEY IS THE RUNTIME'S ANSWER (tkort_TlsAsyncKey): a runtime from before P6 has no such slot, and
+'' then the program does not link -- a hard-coded 8 read past its key table (found in P6).
+
+type AsyncTls_
+    as EventLoop ptr loop                  '' the current loop: Run's, or a host's
+    as EventLoop ptr spent                 '' a closed host loop, deleted at the next close (host.tiko)
+end type
+
+extern "C"
+    declare function tka_TlsGetCtx alias "fb_TlsGetCtx" ( byval idx as int32, byval length as uinteger, _
+        byval dtor as any ptr ) as any ptr
+    declare function tka_TlsPeekCtx alias "tkort_TlsPeekCtx" ( byval idx as int32 ) as any ptr
+    declare function tka_TlsAsyncKey alias "tkort_TlsAsyncKey" ( ) as int32
+end extern
+
+function TlsAsync_( ) as AsyncTls_ ptr
+    dim as AsyncTls_ ptr t = tka_TlsGetCtx( tka_TlsAsyncKey( ), sizeof( AsyncTls_ ), 0 )
+    if t = 0 then error 1
+    return t
+end function
+
+function CurLoop_( ) as EventLoop ptr
+    dim as AsyncTls_ ptr t = tka_TlsPeekCtx( tka_TlsAsyncKey( ) )
+    if t = 0 then return 0
+    return t->loop
+end function
+
+sub SetCurLoop_( byval lp as EventLoop ptr )
+    if (lp = 0) andalso (tka_TlsPeekCtx( tka_TlsAsyncKey( ) ) = 0) then return
+    TlsAsync_( )->loop = lp
+end sub
 
 '' ------------------------------------------------------------------ the machinery
 
@@ -146,7 +180,7 @@ end sub
 
 private sub Schedule_( byval h as TaskHeader ptr )
     dim as EventLoop ptr lp = cast( EventLoop ptr, h->loop )
-    if lp = 0 then lp = curLoop_
+    if lp = 0 then lp = CurLoop_( )
     if lp = 0 then error 1                 '' no loop: a task is run by async.Run
     h->loop = lp
     h->state = TS_SCHEDULED
@@ -172,20 +206,24 @@ sub Resume_( byval h as TaskHeader ptr )
     case else
         error 1
     end select
-    if h->loop = 0 then h->loop = curLoop_
+    if h->loop = 0 then h->loop = CurLoop_( )
+    dim as EventLoop ptr hl = cast( EventLoop ptr, h->loop )
     h->state = TS_RUNNING
     '' 'err' IS THREAD STATE (section 7.3): what another task left in it is not this one's.
     err = 0
-    dim as TaskHeader ptr outerTask = curTask_
-    curTask_ = h
+    dim as TaskHeader ptr outerTask
+    if hl <> 0 then outerTask = hl->running : hl->running = h
     __tko_coro_resume( h->frame )
-    curTask_ = outerTask
+    if hl <> 0 then hl->running = outerTask
     '' DONE IS WRITTEN BY THE BODY, just before its final suspension returns here.
     select case h->state
     case TS_RUNNING : h->state = TS_SUSPENDED
     case TS_DONE    : Done_( h )
     end select
-    if (h->state = TS_SUSPENDED) andalso ((h->flags and TF_CANCELREQ) <> 0) then Destroy_( h )
+    '' CANCELLED WHILE IT RAN, it ends at this suspension -- a Yield's too, which left it SCHEDULED
+    '' (its queue entry is skipped, as TaskCancel's is). Found in P6.
+    if ((h->state = TS_SUSPENDED) orelse (h->state = TS_SCHEDULED)) andalso _
+       ((h->flags and TF_CANCELREQ) <> 0) then Destroy_( h )
 end sub
 
 '' CANCELLATION IS DESTRUCTION AT THE SUSPENSION POINT (section 5.6): the frame's destroy runs
@@ -218,8 +256,9 @@ end sub
 '' something it called, while it ran. It is destroyed at its next 'await' regardless; this is for
 '' a long stretch with none.
 public function IsCancelled( ) as boolean
-    if curTask_ = 0 then return false
-    return (curTask_->flags and TF_CANCELREQ) <> 0
+    dim as EventLoop ptr lp = CurLoop_( )
+    if (lp = 0) orelse (lp->running = 0) then return false
+    return (lp->running->flags and TF_CANCELREQ) <> 0
 end function
 
 public sub TaskCancel( byval h as TaskHeader ptr )
@@ -275,6 +314,7 @@ end sub
 '' -- its destructors and defers run -- and every reference the loop held is let go. A
 '' reference is taken on each queued task first, so nothing is freed while it is still listed.
 sub EndLoop_( byval lp as EventLoop ptr )
+    if __tko_atomic_load( @lp->inbox, AO_ACQUIRE ) <> 0 then DrainPosts_( lp )   '' what they start is cancelled below
     for i as int32 = lp->head to lp->ready.Count - 1
         lp->ready[i]->flags and= not TF_QUEUED
         lp->ready[i]->refs += 1
@@ -309,8 +349,8 @@ public sub RunLoop( byval root as TaskHeader ptr )
     dim as EventLoop lp
     lp.sweepAt = 64
     LoopInit_( @lp )
-    dim as EventLoop ptr outer = curLoop_
-    curLoop_ = @lp
+    dim as EventLoop ptr outer = CurLoop_( )
+    SetCurLoop_( @lp )
     if root->state = TS_COLD then root->loop = @lp : Schedule_( root )
     while (root->state <> TS_DONE) andalso (root->state <> TS_CANCELLED)
         DrainRemote_( @lp )
@@ -325,6 +365,7 @@ public sub RunLoop( byval root as TaskHeader ptr )
             if (lp.turns >= 64) andalso (lp.react <> 0) then lp.turns = 0 : ReactWait_( @lp, 0 )
         else
             dim as int32 ms = NextTimeout_( @lp )
+            if __tko_atomic_load( @lp.inbox, AO_ACQUIRE ) <> 0 then ms = 0
             if (ms < 0) andalso (lp.holds = 0) andalso (lp.remote = 0) then
                 error 1                    '' the root waits on nothing that can wake it
             end if
@@ -339,7 +380,7 @@ public sub RunLoop( byval root as TaskHeader ptr )
         if lp.owned.Count >= lp.sweepAt then SweepOwned_( @lp )
     wend
     EndLoop_( @lp )
-    curLoop_ = outer
+    SetCurLoop_( outer )
 end sub
 
 '' ------------------------------------------------------------------ Resumer, the awaiters

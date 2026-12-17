@@ -197,3 +197,8 @@ The copy is one string allocation and copy per element, about 26 ns here: worth 
 hot loop, small next to building the record. `push-move` is slower than `push-records` by the
 named variable's own construction and destruction, most likely (not traced).
 
+## http10k
+
+`http10k/`: std/http's Server on 1, 2, 4, ... loops (decision record 0022, P6) against a tiko
+load client holding 10 000 keep-alive connections; `bash bench/http10k/run.sh` appends its rows
+to [`http10k/RESULTS.md`](http10k/RESULTS.md), which also says why throughput stops rising after a few loops.

@@ -1,0 +1,227 @@
+'' The 10k-connection bench's load client (decision record 0022, P6): <conns> keep-alive
+'' connections spread over <loops> loops of its own (async.RunLoops), each sending GET / and
+'' reading the whole reply, one request at a time, for a warm-up and then a measured window.
+'' Prints the connections made, the requests in the window, requests/s, and p50/p99/max latency.
+'' THEN GET /quit, on a connection opened before the others: the server closes every connection
+'' first, and each waits for that close, so the TIME_WAITs are the server's -- on Windows a
+'' client's last 4 minutes, and 10k of them per run leave a 16k port range nearly empty.
+''
+''     client <conns> <seconds> <loops> <port>
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+const MAXLOOPS = 64
+const NB = 1000                                 '' latency buckets, 2% apart from 1 us: past a minute is the last
+const RATIO = 1.02
+const WARMUP = 2.0
+
+dim shared as int32 conns_, loops_, port_
+dim shared as float64 seconds_
+dim shared as int32 phase_                      '' atomic: 0 ramp, 1 warm-up, 2 measured, 3 stop
+dim shared as int32 connected_, failed_, errors_   '' atomic
+dim shared as int64 hist_( 0 to MAXLOOPS - 1, 0 to NB - 1 )   '' each loop's own row
+dim shared as int64 count_( 0 to MAXLOOPS - 1 )
+dim shared as float64 max_( 0 to MAXLOOPS - 1 )
+dim shared as int32 inflight_( 0 to MAXLOOPS - 1 ) '' connects under way, per loop
+
+function Phase( ) as int32
+    return __tko_atomic_load( @phase_, 1 )
+end function
+
+'' The reply's whole length once its head and Content-Length body are in, else 0.
+function ReplyLen( byval p as const ubyte ptr, byval n as int32 ) as int32
+    for i as int32 = 3 to n - 1
+        if (p[i] = 10) andalso (p[i - 1] = 13) andalso (p[i - 2] = 10) andalso (p[i - 3] = 13) then
+            dim as string head = space( i + 1 )
+            for j as int32 = 0 to i
+                head[j] = p[j]
+            next
+            dim as int32 k = instr( lcase( head ), "content-length:" )
+            dim as int32 body = iif( k > 0, valint( mid( head, k + 15 ) ), 0 )
+            if n >= i + 1 + body then return i + 1 + body
+            return 0
+        end if
+    next
+    return 0
+end function
+
+'' Reads until the peer closes.
+async function Drain( byval c as aio.TcpStream ) as int32
+    dim as Array( of ubyte ) b
+    do
+        dim as aio.BufResult r = await c.Read( move( b ) )
+        if r.IsOk( ) = false then return 0
+        b = r.Value( )
+        if b.Count( ) = 0 then return 0
+        b.SetCount( 0 )
+    loop
+end function
+
+'' One GET / and its whole reply: true when the server answered. A connect that completed is not
+'' yet accepted -- with the accept queue full, macOS's SYN cookies finish the handshake and the
+'' server then drops the connection, so the first write fails (EPIPE).
+async function Ping( byval c as aio.TcpStream ) as boolean
+    dim as string rq = !"GET / HTTP/1.1\r\nHost: bench\r\n\r\n"
+    dim as Array( of ubyte ) req, b, acc
+    for i as int32 = 0 to len( rq ) - 1
+        req.Push( rq[i] )
+    next
+    dim as aio.BufResult w = await c.WriteAll( move( req ) )
+    if w.IsOk( ) = false then return false
+    do
+        dim as aio.BufResult r = await c.Read( move( b ) )
+        if r.IsOk( ) = false then return false
+        b = r.Value( )
+        if b.Count( ) = 0 then return false
+        for i as int32 = 0 to b.Count( ) - 1
+            acc.Push( b[i] )
+        next
+        b.SetCount( 0 )
+    loop until ReplyLen( acc.Data( ), acc.Count( ) ) > 0
+    return true
+end function
+
+'' GET /quit on c, its reply read.
+async function Quit( byval c as aio.TcpStream ) as int32
+    dim as string rq = !"GET /quit HTTP/1.1\r\nHost: bench\r\nConnection: close\r\n\r\n"
+    dim as Array( of ubyte ) req
+    for i as int32 = 0 to len( rq ) - 1
+        req.Push( rq[i] )
+    next
+    dim as aio.BufResult w = await c.WriteAll( move( req ) )
+    if w.IsOk( ) = false then return 1
+    return await Drain( c )
+end function
+
+async function Conn( byval addr as net.SocketAddress, byval li as int32 ) as int32
+    dim as aio.TcpStream c
+    dim as boolean ok = false
+    for tries as int32 = 1 to 8
+        while inflight_( li ) >= iif( loops_ < 64, 64 \ loops_, 1 )   '' connects in flight, all loops: under the backlog, 128
+            await async.Delay( 1 )
+        wend
+        inflight_( li ) += 1
+        dim as aio.StreamResult cr = await aio.Connect( addr )
+        if cr.IsOk( ) then
+            c = cr.Value( )
+            ok = await Ping( c )                '' counted once the server has answered on it
+            if ok = false then c.Close( )
+        end if
+        inflight_( li ) -= 1
+        if ok then exit for
+        await async.Delay( 20 * tries )
+    next
+    if ok = false then
+        discard __tko_atomic_fetchadd( @failed_, 1, 3 )
+        return 0
+    end if
+    discard c.SetNoDelay( true )
+    discard __tko_atomic_fetchadd( @connected_, 1, 3 )
+    while Phase( ) = 0
+        await async.Delay( 10 )
+    wend
+    dim as string rq = !"GET / HTTP/1.1\r\nHost: bench\r\n\r\n"
+    dim as Array( of ubyte ) req
+    for i as int32 = 0 to len( rq ) - 1
+        req.Push( rq[i] )
+    next
+    dim as Array( of ubyte ) b, acc
+    b.Reserve( 4096 )
+    do while Phase( ) < 3
+        dim as float64 t0 = timer( )
+        dim as aio.BufResult w = await c.WriteAll( move( req ) )
+        if w.IsOk( ) = false then exit do
+        req = w.Value( )
+        acc.SetCount( 0 )
+        do
+            dim as aio.BufResult r = await c.Read( move( b ) )
+            if r.IsOk( ) = false then exit do, do
+            b = r.Value( )
+            if b.Count( ) = 0 then exit do, do
+            for i as int32 = 0 to b.Count( ) - 1
+                acc.Push( b[i] )
+            next
+            b.SetCount( 0 )
+        loop until ReplyLen( acc.Data( ), acc.Count( ) ) > 0
+        if Phase( ) = 2 then
+            dim as float64 us = ( timer( ) - t0 ) * 1e6
+            dim as int32 k = iif( us <= 1, 0, cint( log( us ) / log( RATIO ) ) )
+            if k >= NB then k = NB - 1
+            if k < 0 then k = 0
+            hist_( li, k ) += 1
+            count_( li ) += 1
+            if us > max_( li ) then max_( li ) = us
+        end if
+    loop
+    if Phase( ) < 3 then discard __tko_atomic_fetchadd( @errors_, 1, 3 )
+    discard await async.WithTimeout( 10000, Drain( c ) )   '' the server closes first
+    c.Close( )
+    return 0
+end function
+
+async function Entry( byval li as int32 ) as int32
+    dim as net.SocketAddress addr = net.SocketAddress( net.Loopback( ), port_ )
+    dim as int32 n = conns_ \ loops_ + iif( li < conns_ mod loops_, 1, 0 )
+    dim as aio.TcpStream qc
+    if li = 0 then
+        dim as aio.StreamResult qr = await aio.Connect( addr )
+        if qr.IsOk( ) = false then
+            print "client: no connection for /quit: "; qr.Failure( ).Message( )
+            end 1
+        end if
+        qc = qr.Value( )
+    end if
+    dim as async.TaskGroup( of int32 ) g
+    for i as int32 = 0 to n - 1
+        g.Start( Conn( addr, li ) )
+    next
+    if li = 0 then
+        '' LOOP 0 KEEPS THE CLOCK: ramp, warm-up, the measured window, stop.
+        dim as float64 t0 = timer( )
+        while __tko_atomic_load( @connected_, 1 ) + __tko_atomic_load( @failed_, 1 ) < conns_
+            await async.Delay( 20 )
+        wend
+        print using "ramp__s=###.##"; timer( ) - t0
+        __tko_atomic_store( @phase_, 1, 2 )
+        await async.Delay( cint( WARMUP * 1000 ) )
+        __tko_atomic_store( @phase_, 2, 2 )
+        await async.Delay( cint( seconds_ * 1000 ) )
+        __tko_atomic_store( @phase_, 3, 2 )
+        await async.Delay( 200 )                '' the last requests answered
+        if await Quit( qc ) <> 0 then print "client: /quit failed"
+        qc.Close( )
+    end if
+    await g.JoinAll( )
+    return 0
+end function
+
+conns_ = valint( command( 1 ) )
+seconds_ = val( command( 2 ) )
+loops_ = valint( command( 3 ) )
+port_ = valint( command( 4 ) )
+if (conns_ <= 0) orelse (seconds_ <= 0) orelse (loops_ <= 0) orelse (loops_ > MAXLOOPS) orelse (port_ <= 0) then
+    print "client <conns> <seconds> <loops> <port>"
+    end 2
+end if
+discard async.RunLoops( loops_, @Entry )
+dim as int64 total = 0
+dim as float64 mx = 0
+for li as int32 = 0 to loops_ - 1
+    total += count_( li )
+    if max_( li ) > mx then mx = max_( li )
+next
+dim as float64 p50 = 0, p99 = 0
+dim as int64 run_ = 0
+for k as int32 = 0 to NB - 1
+    for li as int32 = 0 to loops_ - 1
+        run_ += hist_( li, k )
+    next
+    if (p50 = 0) andalso (run_ * 2 >= total) then p50 = RATIO ^ k
+    if (p99 = 0) andalso (run_ * 100 >= total * 99) then p99 = RATIO ^ k
+next
+print "connected="; connected_; " failed="; failed_; " errors="; errors_; " requests="; total
+print using "rps=#########  p50__ms=#####.#  p99__ms=#####.#  max__ms=#####.#"; total / seconds_; p50 / 1000; p99 / 1000; mx / 1000

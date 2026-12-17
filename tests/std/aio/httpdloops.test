@@ -1,0 +1,12 @@
+'' std/http's Server on several loops (decision record 0022, section 6.7; P6), -mt: Loops = 4 and
+'' 400 requests on 400 connections from clients on two loops of their own -- every reply right,
+'' served on more than one loop -- then a handler on whichever loop closes the Server, and Serve
+'' returns with nothing open; Loops = 2 with keep-alive, HEAD, a 404, a POST and https.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -mt tests/std/aio/httpdloops.tiko -o tests/std/aio/httpdloops.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/std/aio/httpdloops.exe
+'' RUN: tests/std/aio/httpdloops.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: httpdloops:  13 passed, 0 failed
