@@ -351,7 +351,7 @@ function RewriteShadowedIntrinsic_ _
     q.pos = t0
     q.lambdaSeq = p0->lambdaSeq
     q.procNames = p0->procNames           '' 'name :' is a label only if no procedure
-    q.memberProcNames = p0->memberProcNames
+    q.memberProcNames = p0->memberProcNames : q.ifaceChains = p0->ifaceChains : q.selfChain = p0->selfChain   '' the chains: AsyncTaskRef (0022 P7)
     dim as Tko.NodeId fresh
     if (c.ast->Flags( id ) and Tko.NF_INTR_EXPR) <> 0 then
         fresh = Tko.Parse.Expression( q, Tko.PREC_POSTFIX )
@@ -911,7 +911,7 @@ sub InstantiatePendingProcs_( byref c as Ctx )
         '' every instantiation would hoist a procedure called __tko_lambda_<hash>_0.
         q.lambdaSeq = p0->lambdaSeq : q.lambdaKey = InstLambdaKey_( c, gn, c.pendProcArgs, argFirst, argCount )
         q.procNames = p0->procNames       '' 'name :' is a label only if no procedure
-        q.memberProcNames = p0->memberProcNames
+        q.memberProcNames = p0->memberProcNames : q.ifaceChains = p0->ifaceChains : q.selfChain = p0->selfChain   '' the chains: AsyncTaskRef (0022 P7)
 
         dim as Tko.NodeId fresh = Tko.Parse.Statement( q )
         p0->lambdaSeq = q.lambdaSeq   '' unchanged by a keyed re-parse's lambdas -- lambda.tiko LambdaTag_
@@ -1379,7 +1379,7 @@ private sub InstantiateMembers_ _
         q.silent = true
         q.lambdaSeq = p0->lambdaSeq : q.lambdaKey = InstLambdaKey_( c, gnode, c.pendInstArgs, argFirst, argCount )
         q.procNames = p0->procNames       '' 'name :' is a label only if no procedure
-        q.memberProcNames = p0->memberProcNames
+        q.memberProcNames = p0->memberProcNames : q.ifaceChains = p0->ifaceChains : q.selfChain = p0->selfChain   '' the chains: AsyncTaskRef (0022 P7)
 
         dim as Tko.NodeId fresh = Tko.Parse.Statement( q )
         p0->lambdaSeq = q.lambdaSeq   '' unchanged by a keyed re-parse's lambdas -- lambda.tiko LambdaTag_

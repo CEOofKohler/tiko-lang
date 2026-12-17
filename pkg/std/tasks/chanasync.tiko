@@ -1,6 +1,8 @@
 #module "tasks"
 '' std/tasks: chanasync -- a channel awaited by an async task: 'await ch.ReceiveAsync( v )',
-'' 'await ch.SendAsync( v )' (tiko-lang decision record 0022, section 6.4; P3b).
+'' 'await ch.SendAsync( v )' (tiko-lang decision record 0022, section 6.4; P3b), and walked:
+'' 'for each await v in ch' (section 5.8, P7) -- ReceiveAsync each time round, until the channel
+'' is closed and drained.
 ''
 '' THE SAME WAITER RECORD AS A GOROUTINE'S, woken another way. The record is a ChanWaiter in the
 '' awaiter, which lives in the task's coroutine frame; its 'wakefn' resumes the task through a
@@ -65,6 +67,29 @@ public type ChanSendAwaiter( of T )
     declare function Suspend( byref k as async.Resumer ) as boolean
     declare function Result( ) as boolean
 end type
+
+'' 'for each await v in ch': the walk holds the channel (a reference of its own) and a slot that
+'' each receive fills. Value( ) is the slot, valid until the next MoveNextAsync( ).
+public type ChanAsyncIter( of T )
+    as Channel( of T ) ch
+    as T cur
+    declare function MoveNextAsync( ) as ChanRecvAwaiter( of T )
+    declare function Value( ) byref as T
+end type
+
+function ChanAsyncIter( of T ).MoveNextAsync( ) as ChanRecvAwaiter( of T )
+    return this.ch.ReceiveAsync( this.cur )
+end function
+
+function ChanAsyncIter( of T ).Value( ) byref as T
+    return this.cur
+end function
+
+function Channel( of T ).GetAsyncIterator( ) as ChanAsyncIter( of T )
+    dim as ChanAsyncIter( of T ) it
+    it.ch = this
+    return it
+end function
 
 function Channel( of T ).ReceiveAsync( byref out as T ) as ChanRecvAwaiter( of T )
     dim as ChanRecvAwaiter( of T ) a
