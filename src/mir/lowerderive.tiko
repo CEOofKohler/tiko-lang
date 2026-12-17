@@ -682,7 +682,7 @@ end function
 private function RawNameOf_( byref c as Ctx, byval sid as Tko.SymbolId ) as string
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
     if s = nullptr then return "?"
-    dim as string folded = c.names->Spelling( s->name )
+    dim as string folded = Tko.Text.StripArity( c.names->Spelling( s->name ) )   '' not ``box`1`` (RFC 0023)
     if c.srcMgr = nullptr then return folded
     dim as Tko.FileId fid
     dim as int32 off = c.srcMgr->LocOffset( s->loc, fid )

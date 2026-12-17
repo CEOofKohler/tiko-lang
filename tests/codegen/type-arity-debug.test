@@ -1,0 +1,14 @@
+'' RFC 0023 (D23) P3: -g names a plain Box, Box( of T ) and Box( of T, U ) without the arity key --
+'' 'Box', 'box<6>', 'box<6,6>' and their Get, as a debugger shows them (CodeView on Windows is
+'' written from the same metadata). It was 'box`1<6>'. So does __FUNCTION__, 'BOX<6>.GET', and
+'' -exx's record of the procedure for an error's location.
+'' TEST: cli
+'' CLEAN: build/.tadbg
+'' ARGS: -target windows-x86_64 -g -exx --emit-ir tests/mangle/src/type-arity.tiko -o build/.tadbg/ta.ll
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE-HAS: build/.tadbg/ta.ll :: name: "Box",
+'' EXPECT-FILE-HAS: build/.tadbg/ta.ll :: name: "box<6>",
+'' EXPECT-FILE-HAS: build/.tadbg/ta.ll :: name: "box<6,6>",
+'' EXPECT-FILE-HAS: build/.tadbg/ta.ll :: name: "box<6>.Get",
+'' EXPECT-FILE-HAS: build/.tadbg/ta.ll :: c"BOX<6>.GET\00"
+'' EXPECT-FILE-NOT-HAS: build/.tadbg/ta.ll :: `
