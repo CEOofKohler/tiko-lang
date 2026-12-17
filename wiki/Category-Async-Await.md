@@ -31,7 +31,7 @@ async sub Name( byval p as T, ... )
 declare async function Name( ... ) as R      ' in a TYPE too: an async method
 ```
 
-- A **call runs nothing**. It returns a cold `async.Task( of R )` -- `async.Task0` for an `async sub` -- holding copies of the arguments.
+- A **call runs nothing**. It returns a cold [`async.Task( of R )`](Modern-Async-Task) -- [`async.Task0`](Modern-Async-Task0) for an `async sub` -- holding copies of the arguments.
 - Inside the body, `return` gives an `R`, as in any function.
 - **Every parameter is `byval`** (TKO1399). The task may outlive the call, so it must own what it reads. A string or a UDT is copied into the task.
 - `async` is a keyword only directly before `sub` or `function`. Everywhere else `async` and `await` stay ordinary names, so existing code keeps compiling.
@@ -56,10 +56,10 @@ Awaiting a **cold** task runs it right there, inline, until it first suspends. A
 
 | Call | What it does |
 | --- | --- |
-| `async.Run( t )` | runs a loop on this thread until `t` is done; gives its value |
-| `async.Start( t )` / `async.StartSub( t )` | schedules `t` on the current loop and gives it back; it runs from the loop's next turn |
-| `async.Delay( ms )` | a timer |
-| `async.Yield( )` | one turn of the loop: every task already ready runs first |
+| [`async.Run( t )`](Modern-Async-Run) | runs a loop on this thread until `t` is done; gives its value |
+| [`async.Start( t )`](Modern-Async-Start) / [`async.StartSub( t )`](Modern-Async-StartSub) | schedules `t` on the current loop and gives it back; it runs from the loop's next turn |
+| [`async.Delay( ms )`](Modern-Async-Delay) | a timer |
+| [`async.Yield( )`](Modern-Async-Yield) | one turn of the loop: every task already ready runs first |
 
 A started task keeps running when its last handle goes. A cold task whose last handle goes is destroyed, and nothing in it ever runs. When `Run`'s task is done, any task it started that is still pending is **cancelled**: its destructors and `defer`s run, since nothing will ever resume it.
 
@@ -73,21 +73,21 @@ t.Cancel( )                                  ' destroyed at the await it is stop
 
 There are no exceptions to unwind a task. Cancelling one **destroys it at its suspension point**: the destructors and `defer`s live there run, in the same order an early `return` from that point would run them. Code between two awaits is never interrupted.
 
-`await` on a cancelled task cancels the awaiting task too, since there is no value to go on with. To carry on instead, await its **outcome**:
+`await` on a cancelled task cancels the awaiting task too, since there is no value to go on with. To carry on instead, await its [**outcome**](Modern-Async-Outcome):
 
 ```freebasic
 dim as Optional( of int32 ) o = await async.Outcome( t )   ' None when t was cancelled
 ```
 
-`async.IsCancelled( )` is true inside a task that has been asked to stop while it runs. It is for long stretches with no await.
+[`async.IsCancelled( )`](Modern-Async-IsCancelled) is true inside a task that has been asked to stop while it runs. It is for long stretches with no await.
 
 ## Combining tasks
 
 | Call | Gives |
 | --- | --- |
-| `async.WhenAll( a, b )`, `( a, b, c )` | a tuple of every value. All are started together; one cancelled cancels the WhenAll. |
-| `async.WhenAny( a, b )`, `( a, b, c )` | `( index, value )` of the first to finish. The others keep running. |
-| `async.WithTimeout( ms, t )` | an `Optional`: `t`'s value, or None if it took longer, and then `t` has been cancelled |
+| [`async.WhenAll( a, b )`](Modern-Async-WhenAll), `( a, b, c )` | a tuple of every value. All are started together; one cancelled cancels the WhenAll. |
+| [`async.WhenAny( a, b )`](Modern-Async-WhenAny), `( a, b, c )` | `( index, value )` of the first to finish. The others keep running. |
+| [`async.WithTimeout( ms, t )`](Modern-Async-WithTimeout) | an `Optional`: `t`'s value, or None if it took longer, and then `t` has been cancelled |
 
 ```freebasic
 var ( i, v ) = await async.WhenAny( Fetch( 1, 40 ), Fetch( 2, 5 ) )   ' 1, "item 2"
@@ -103,7 +103,7 @@ await g.JoinAll( )
 print g.Item( 0 ).Result( ), g.Item( 1 ).Result( )
 ```
 
-A group is structured concurrency: children are started into it and joined explicitly. A group destroyed with children not yet done **cancels** them, because a destructor cannot wait.
+A [group](Modern-Async-TaskGroup) ([`TaskGroup0`](Modern-Async-TaskGroup0) for async subs) is structured concurrency: children are started into it and joined explicitly. A group destroyed with children not yet done **cancels** them, because a destructor cannot wait.
 
 ## Lambdas
 
@@ -127,7 +127,7 @@ An async method's task keeps `this`, a pointer to the object. Awaiting it in the
 
 ## Async streams
 
-An **`async generator function`** awaits and yields. Calling it gives an `async.AsyncStream( of T )`, and **`for each await`** walks it, awaiting each element:
+An **`async generator function`** awaits and yields. Calling it gives an [`async.AsyncStream( of T )`](Modern-Async-AsyncStream), and **`for each await`** walks it, awaiting each element:
 
 ```freebasic
 #cmdline "-mt"
@@ -190,12 +190,12 @@ done 10
 - **Leaving the walk early** -- `exit for`, `return`, the walker cancelled -- destroys the generator where it stands: its destructors and `defer`s run, and an `await` it was in is cancelled.
 - A stream is **walked once**. Copies share it, and two walks from different loops are runtime error 1.
 - `for each await` is allowed only in an async procedure (TKO1410). It takes one name, by value (TKO1411, TKO1412).
-- **Any type can be walked** if it has `GetAsyncIterator( )`, and that result has `MoveNextAsync( )` -- awaitable, giving a boolean -- and `Value( )` (TKO1413 names the one missing). `tasks.Channel` gives each value until the channel is closed and empty. `async.TaskGroup` and `TaskGroup0` give each child as it settles, cancelled ones included, so read them with `Outcome( )`.
+- **Any type can be walked** if it has [`GetAsyncIterator( )`](Modern-Async-AsyncStream-GetAsyncIterator), and that result has `MoveNextAsync( )` -- awaitable, giving a boolean -- and `Value( )` (TKO1413 names the one missing). `tasks.Channel` gives each value until the channel is closed and empty. `async.TaskGroup` and `TaskGroup0` [give each child as it settles](Modern-Async-TaskGroup-GetAsyncIterator), cancelled ones included, so read them with `Outcome( )`.
 - An async generator lambda is written `async generator function[ captures ]( ... ) as T`.
 
 ## Sockets: std/aio
 
-`std/aio` has the async versions of std/net's sockets: `aio.TcpListener`, `aio.TcpStream` and `aio.UdpSocket`. They wait on the loop's own reactor -- IOCP on Windows, epoll on Linux and Android, kqueue on macOS -- so one thread serves every connection.
+`std/aio` has the async versions of std/net's sockets: [`aio.TcpListener`](Modern-Aio-TcpListener), [`aio.TcpStream`](Modern-Aio-TcpStream) and [`aio.UdpSocket`](Modern-Aio-UdpSocket). They wait on the loop's own reactor -- IOCP on Windows, epoll on Linux and Android, kqueue on macOS -- so one thread serves every connection.
 
 ```freebasic
 #import "std/aio"
@@ -257,18 +257,18 @@ async.Run( Main( ) )
 
 | | |
 |---|---|
-| `l.Bind( addr )`, `await l.Accept( )` | a listening socket; each accept is an `aio.StreamResult` |
-| `await aio.Connect( addr )` | a connection to an address |
-| `await aio.ConnectHost( host, port )` | the name resolved, then each address tried (`-mt` only) |
-| `await s.Read( move( b ) )` | reads up to `b`'s capacity (64 KiB if it has none); 0 bytes is end of stream |
-| `await s.WriteAll( move( b ) )` | writes all of `b` |
-| `s.Shutdown( )`, `s.SetNoDelay( )`, `s.LocalAddress( )`, `s.PeerAddress( )`, `s.Close( )` | as std/net's |
-| `u.Bind( addr )`, `await u.SendTo( move( b ), addr )` | UDP |
-| `await u.ReceiveFrom( move( b ) )` | an `aio.Datagram`: `Bytes` and `Sender`. A datagram longer than `b` is `NET_MESSAGE_TOO_LONG` |
+| [`l.Bind( addr )`](Modern-Aio-TcpListener-Bind), [`await l.Accept( )`](Modern-Aio-TcpListener-Accept) | a listening socket; each accept is an `aio.StreamResult` |
+| [`await aio.Connect( addr )`](Modern-Aio-Connect) | a connection to an address |
+| [`await aio.ConnectHost( host, port )`](Modern-Aio-ConnectHost) | the name resolved, then each address tried (`-mt` only) |
+| [`await s.Read( move( b ) )`](Modern-Aio-TcpStream-Read) | reads up to `b`'s capacity (64 KiB if it has none); 0 bytes is end of stream |
+| [`await s.WriteAll( move( b ) )`](Modern-Aio-TcpStream-WriteAll) | writes all of `b` |
+| `s.Shutdown( )`, `s.SetNoDelay( )`, `s.LocalAddress( )`, `s.PeerAddress( )`, [`s.Close( )`](Modern-Aio-TcpStream-Close) | as std/net's |
+| `u.Bind( addr )`, [`await u.SendTo( move( b ), addr )`](Modern-Aio-UdpSocket-SendTo) | UDP |
+| [`await u.ReceiveFrom( move( b ) )`](Modern-Aio-UdpSocket-ReceiveFrom) | an `aio.Datagram`: `Bytes` and `Sender`. A datagram longer than `b` is `NET_MESSAGE_TOO_LONG` |
 
 Errors are std/net's `NetError`, in a `Result`.
 
-**`aio.ReadLines( s )`** is a stream's text a line at a time, for `for each await`. It takes an `aio.TcpStream`, or `@t` for an `aio.TlsStream`. Each element is an `aio.LineResult`: a line without its LF (a CR before it is dropped too), decoded from UTF-8. A last line with no LF is given when the peer closes. An error is the last element: the read's own, or `NET_MESSAGE_TOO_LONG` for a line past `maxLine` bytes (64 KiB by default).
+**[`aio.ReadLines( s )`](Modern-Aio-ReadLines)** is a stream's text a line at a time, for `for each await`. It takes an `aio.TcpStream`, or `@t` for an `aio.TlsStream`. Each element is an `aio.LineResult`: a line without its LF (a CR before it is dropped too), decoded from UTF-8. A last line with no LF is given when the peer closes. An error is the last element: the read's own, or `NET_MESSAGE_TOO_LONG` for a line past `maxLine` bytes (64 KiB by default).
 
 ```freebasic
 for each await r in aio.ReadLines( conn )
@@ -279,7 +279,7 @@ next
 
 ## Blocking calls: Offload
 
-A call that blocks -- a file read, a database driver, a name lookup -- would stop every task on the loop. With `-mt`, `async.Offload` runs it on the goroutine pool and resumes the task with its result:
+A call that blocks -- a file read, a database driver, a name lookup -- would stop every task on the loop. With `-mt`, [`async.Offload`](Modern-Async-Offload) runs it on the goroutine pool and resumes the task with its result:
 
 ```freebasic
 function CountLines( byval path as ustring ) as int64
@@ -293,7 +293,7 @@ The argument is copied in and the result copied out. A task cancelled while its 
 
 ## Files: std/aio
 
-With `-mt`, `aio.ReadAllText`, `ReadAllBytes`, `WriteAllText` and `WriteAllBytes` are std/fs's calls of the same names, awaited. They run on the goroutine pool through `Offload`, so the loop goes on while the disk works:
+With `-mt`, [`aio.ReadAllText`](Modern-Aio-ReadAllText), [`ReadAllBytes`](Modern-Aio-ReadAllBytes), [`WriteAllText`](Modern-Aio-WriteAllText) and [`WriteAllBytes`](Modern-Aio-WriteAllBytes) are std/fs's calls of the same names, awaited. They run on the goroutine pool through `Offload`, so the loop goes on while the disk works:
 
 ```freebasic
 #import "std/aio"
@@ -323,10 +323,10 @@ The results and errors are std/fs's. `ReadAllBytes( path )` gives an `aio.FileRe
 
 ## TLS and HTTP
 
-`aio.TlsStream` is TLS over an `aio.TcpStream`: `await t.Connect( tcp, "example.com", cfg )` or `await t.Accept( tcp, cfg )`, then `Read` and `WriteAll` with owned buffers, as the stream's own. The handshake reports `tls.TlsError`; reads and writes report `net.NetError`. One read and one write may be under way at once. A cancelled write closes the stream, since half a record cannot be taken back.
+[`aio.TlsStream`](Modern-Aio-TlsStream) is TLS over an `aio.TcpStream`: [`await t.Connect( tcp, "example.com", cfg )`](Modern-Aio-TlsStream-Connect) or [`await t.Accept( tcp, cfg )`](Modern-Aio-TlsStream-Accept), then [`Read`](Modern-Aio-TlsStream-Read) and [`WriteAll`](Modern-Aio-TlsStream-WriteAll) with owned buffers, as the stream's own. The handshake reports `tls.TlsError`; reads and writes report `net.NetError`. One read and one write may be under way at once. A cancelled write closes the stream, since half a record cannot be taken back.
 
 std/http has two awaited sides:
-- **`http.AsyncClient`** has the `Client`'s settings and rules, with `Send`, `Fetch`, `Head` and `Post` awaited; `http.FetchAsync` and `http.PostAsync` are the shorthands. It needs `-mt`, because a host name is looked up on the pool. **`Open`** gives the head only, an `http.AsyncResponse`, whose `Body( )` is a stream of chunks read as they arrive:
+- **[`http.AsyncClient`](Modern-Http-AsyncClient)** has the `Client`'s settings and rules, with [`Send`](Modern-Http-AsyncClient-Send), [`Fetch`](Modern-Http-AsyncClient-Fetch), `Head` and `Post` awaited; [`http.FetchAsync`](Modern-Http-FetchAsync) and [`http.PostAsync`](Modern-Http-PostAsync) are the shorthands. It needs `-mt`, because a host name is looked up on the pool. **[`Open`](Modern-Http-AsyncClient-Open)** gives the head only, an [`http.AsyncResponse`](Modern-Http-AsyncResponse), whose [`Body( )`](Modern-Http-AsyncResponse-Body) is a stream of chunks read as they arrive:
 
   ```freebasic
   dim as http.HttpResultAsyncResponse r = await cl.Open( http.Request( "GET", url ) )
@@ -337,7 +337,7 @@ std/http has two awaited sides:
       next
   end if
   ```
-- **`http.Server`** needs no `-mt`: each connection is a task on the loop that runs `Serve`. Its `Handler` is an async function that takes the request by value and gives a `Response`. With `Loops` above 1 (and `-mt`) it serves on that many loops: see [Many loops](#many-loops).
+- **[`http.Server`](Modern-Http-Server)** needs no `-mt`: each connection is a task on the loop that runs `Serve`. Its `Handler` is an async function that takes the request by value and gives a `Response`. With `Loops` above 1 (and `-mt`) it serves on that many loops: see [Many loops](#many-loops).
 
 ```freebasic
 #import "std/async"
@@ -391,15 +391,15 @@ async.RunSub( Main( ) )
 Built with `-mt` for the client. The three requests share one connection.
 - The server reads each request whole before the handler runs.
 - It refuses what it cannot take: 400, 413, 431 or 501, and 500 for a reply it cannot send.
-- `Close` stops it, and cancels any handler still running.
+- [`Close`](Modern-Http-Server-Close) stops it, and cancels any handler still running.
 
 [HTTP and TLS](Category-Http#async-asyncclient-and-server) has the details.
 
 ## Many loops
 
-A loop runs on one thread. **`async.RunLoops( n, @Entry )`** runs `n` of them, one per thread -- this thread is loop 0 -- with `Entry( index )` as each loop's first task, and returns when every one has ended: the first non-zero result, else 0. `n` of 0 is one per hardware thread (`async.LoopCount( )`). It needs `-mt`.
+A loop runs on one thread. **[`async.RunLoops( n, @Entry )`](Modern-Async-RunLoops)** runs `n` of them, one per thread -- this thread is loop 0 -- with `Entry( index )` as each loop's first task, and returns when every one has ended: the first non-zero result, else 0. `n` of 0 is one per hardware thread ([`async.LoopCount( )`](Modern-Async-LoopCount)). It needs `-mt`.
 
-Nothing is shared between loops by default. A task stays on the loop that first ran it, so tasks on one loop still never race; tasks on two loops do, and data they share needs a mutex, an [atomic](Category-Atomics) or a channel. **`async.Post( lp, @Fn, arg )`** runs `Fn( arg )` on loop `lp`'s thread at its next turn, from any thread -- the way work, or a socket, goes from one loop to another.
+Nothing is shared between loops by default. A task stays on the loop that first ran it, so tasks on one loop still never race; tasks on two loops do, and data they share needs a mutex, an [atomic](Category-Atomics) or a channel. **[`async.Post( lp, @Fn, arg )`](Modern-Async-Post)** runs `Fn( arg )` on loop `lp`'s thread at its next turn, from any thread -- the way work, or a socket, goes from one loop to another. [`async.CurrentLoop( )`](Modern-Async-CurrentLoop) gives the loop a task runs on.
 
 ```freebasic
 #cmdline "-mt"
@@ -519,7 +519,7 @@ end sub
 
 **Re-entrancy is the hazard**, as in any UI: a button clicked twice starts two tasks. Disable the control, await, enable it again -- with the enabling in a destructor or a `defer`, so a cancelled task does it too -- and keep the task to `Cancel` it.
 
-**Another UI.** `async.HostOpen( wake, arg )` makes the thread's loop and gives it a wake that may be called from any thread. The wake queues a call to `async.HostDrain( lp )` on the UI thread, which runs what is ready and returns the milliseconds to the next timer (`-1`: none), for one timer of the UI's own. `async.HostClose( lp )` ends it, cancelling what is pending. Sockets work under any of them: a small thread of the loop's own waits on the operating system and wakes the UI, and it needs no `-mt`.
+**Another UI.** [`async.HostOpen( wake, arg )`](Modern-Async-HostOpen) makes the thread's loop and gives it a wake that may be called from any thread. The wake queues a call to [`async.HostDrain( lp )`](Modern-Async-HostDrain) on the UI thread, which runs what is ready and returns the milliseconds to the next timer (`-1`: none), for one timer of the UI's own. [`async.HostClose( lp )`](Modern-Async-HostClose) ends it, cancelling what is pending. Sockets work under any of them: a small thread of the loop's own waits on the operating system and wakes the UI, and it needs no `-mt`.
 
 ## Goroutines and channels
 
@@ -579,7 +579,7 @@ no word yet
 ```
 
 - `await spawn F( args )` runs `F` as a goroutine and waits for its result. The arguments are copied in, as `spawn` copies them, and `F` is what `spawn` accepts: a sub or function declared at module level, with no `byref` parameter. A sub gives no value.
-- `await ch.ReceiveAsync( v )` and `await ch.SendAsync( v )` are `Receive` and `Send` for a task. The other end may be a goroutine or another task. `ReceiveAsync` gives `false` once the channel is closed and empty; `SendAsync` on a closed channel is an error, as `Send` is.
+- [`await ch.ReceiveAsync( v )`](Modern-Chan-Channel-ReceiveAsync) and [`await ch.SendAsync( v )`](Modern-Chan-Channel-SendAsync) are `Receive` and `Send` for a task. The other end may be a goroutine or another task. `ReceiveAsync` gives `false` once the channel is closed and empty; `SendAsync` on a closed channel is an error, as `Send` is.
 - `select channel` in an async procedure waits as the task, and its cases may `await`. `case timeout` is a loop timer.
 - A task cancelled at any of these ends at once. A waiting receive, send or select leaves its channels' queues. A goroutine already running finishes on the pool, and its result is dropped.
 
@@ -596,9 +596,9 @@ type MyAwaiter
 end type
 ```
 
-`Suspend` keeps `k` and calls `k.Resume( )` once, later, to put the task back on its loop. A second `Resume` is runtime error 1, and so is resuming a task that has finished.
+`Suspend` keeps `k`, an [`async.Resumer`](Modern-Async-Resumer), and calls [`k.Resume( )`](Modern-Async-Resumer-Resume) once, later, to put the task back on its loop. A second `Resume` is runtime error 1, and so is resuming a task that has finished.
 
-To resume from **another thread**, call `k.Hold( )` in `Suspend` first: the loop then waits for that task even when it has nothing else to do, and `k.Resume( )` may come from any thread. A held task that is cancelled instead calls `k.Unhold( )` from its awaiter's destructor.
+To resume from **another thread**, call [`k.Hold( )`](Modern-Async-Resumer-Hold) in `Suspend` first: the loop then waits for that task even when it has nothing else to do, and `k.Resume( )` may come from any thread. A held task that is cancelled instead calls [`k.Unhold( )`](Modern-Async-Resumer-Unhold) from its awaiter's destructor.
 
 ## Limits
 
@@ -606,6 +606,128 @@ To resume from **another thread**, call `k.Hold( )` in `Suspend` first: the loop
 - No Unix-domain sockets yet. Files are std/fs's calls on the pool (`aio.ReadAllText` and the rest), not overlapped I/O.
 - An async generator's `for each await` takes one name by value: no `byref`, no name list.
 - A task always runs on its loop's thread. Other threads reach it through `await spawn`, async channels, `Offload` and a held `Resumer`.
+
+<!-- finder:start -->
+
+## API reference
+
+Every entry, grouped by task. [Running things at once](Functions-Concurrency) lists them beside the rest of the area.
+
+### Send and receive values
+
+| Function | What it does | From |
+|---|---|---|
+| [Channel.SendAsync](Modern-Chan-Channel-SendAsync) | Sends a value from an async procedure, the task waiting rather than the thread. | `std/tasks` |
+| [Channel.ReceiveAsync](Modern-Chan-Channel-ReceiveAsync) | Receives a value in an async procedure, the task waiting; false once closed and drained. | `std/tasks` |
+
+### Run async procedures as tasks
+
+| Function | What it does | From |
+|---|---|---|
+| [Run](Modern-Async-Run) | Runs a loop on this thread until a task is done, then returns the task's value. | `std/async` |
+| [RunSub](Modern-Async-RunSub) | Runs a loop on this thread until an async sub's task is done. | `std/async` |
+| [Start](Modern-Async-Start) | Schedules a task on the current loop and returns it; it runs from the loop's next turn. | `std/async` |
+| [StartSub](Modern-Async-StartSub) | Schedules an async sub's task on the current loop and returns it. | `std/async` |
+| [Task](Modern-Async-Task) | Holds an async function's running or not-yet-started work; await it for the value. | `std/async` |
+| [Task.Result](Modern-Async-Task-Result) | Returns the value of a task that is done; runtime error 1 if it is not. | `std/async` |
+| [Task.IsDone](Modern-Async-Task-IsDone) | Returns true once a task has finished with a value; false while pending or if cancelled. | `std/async` |
+| [Task0](Modern-Async-Task0) | Holds an async sub's work, which gives no value; await it to wait for its end. | `std/async` |
+
+### Wait inside an async procedure
+
+| Function | What it does | From |
+|---|---|---|
+| [Delay](Modern-Async-Delay) | Returns a timer to await: the task waits ms milliseconds while the loop runs others. | `std/async` |
+| [Yield](Modern-Async-Yield) | Returns an awaitable that gives up one turn: every task already ready runs first. | `std/async` |
+| [Offload](Modern-Async-Offload) | Runs a blocking function on the goroutine pool and gives its result to the awaiting task. | `std/async` |
+
+### Wait for several tasks at once
+
+| Function | What it does | From |
+|---|---|---|
+| [WhenAll](Modern-Async-WhenAll) | Starts two or three tasks together and gives all their values as a tuple. | `std/async` |
+| [WhenAny](Modern-Async-WhenAny) | Starts two or three tasks and gives the index and value of the first to finish. | `std/async` |
+| [WithTimeout](Modern-Async-WithTimeout) | Gives a task's value as an Optional, or None and the task cancelled if it takes too long. | `std/async` |
+| [TaskGroup](Modern-Async-TaskGroup) | Holds child tasks started together and joined explicitly; dropped, it cancels the rest. | `std/async` |
+| [TaskGroup.Start](Modern-Async-TaskGroup-Start) | Starts a task on the current loop and adds it to the group. | `std/async` |
+| [TaskGroup.JoinAll](Modern-Async-TaskGroup-JoinAll) | Returns a task that waits for every child, in the order started. | `std/async` |
+| [TaskGroup.Count](Modern-Async-TaskGroup-Count) | Returns how many children have been started into the group, done or not. | `std/async` |
+| [TaskGroup.Item](Modern-Async-TaskGroup-Item) | Returns a handle to the child at an index, counting from 0 in the order started. | `std/async` |
+| [TaskGroup.GetAsyncIterator](Modern-Async-TaskGroup-GetAsyncIterator) | Returns the walk that for each await uses to give each child as it settles. | `std/async` |
+| [TaskGroup0](Modern-Async-TaskGroup0) | Holds async sub tasks started together and joined explicitly, as TaskGroup does. | `std/async` |
+
+### Cancel a task, or see that it was
+
+| Function | What it does | From |
+|---|---|---|
+| [WithTimeout](Modern-Async-WithTimeout) | Gives a task's value as an Optional, or None and the task cancelled if it takes too long. | `std/async` |
+| [IsCancelled](Modern-Async-IsCancelled) | Returns true inside a running task that has been asked to stop. | `std/async` |
+| [Outcome](Modern-Async-Outcome) | Returns an awaitable that gives a task's value as an Optional, None if it was cancelled. | `std/async` |
+| [Task.Cancel](Modern-Async-Task-Cancel) | Cancels a task: it is destroyed where it waits, running its destructors and defers. | `std/async` |
+| [Task.IsCancelled](Modern-Async-Task-IsCancelled) | Returns true once a task has been cancelled and destroyed. | `std/async` |
+
+### Walk an async stream
+
+| Function | What it does | From |
+|---|---|---|
+| [TaskGroup.GetAsyncIterator](Modern-Async-TaskGroup-GetAsyncIterator) | Returns the walk that for each await uses to give each child as it settles. | `std/async` |
+| [AsyncStream](Modern-Async-AsyncStream) | Holds an async generator's elements, produced one at a time as for each await asks. | `std/async` |
+| [AsyncStream.GetAsyncIterator](Modern-Async-AsyncStream-GetAsyncIterator) | Returns the walk over a stream: await MoveNextAsync for each element, then read Value. | `std/async` |
+
+### Run loops on several threads or under a UI
+
+| Function | What it does | From |
+|---|---|---|
+| [RunLoops](Modern-Async-RunLoops) | Runs n loops, one per thread, each with its own first task; returns when all have ended. | `std/async` |
+| [Post](Modern-Async-Post) | Runs a sub on a given loop's thread at its next turn, from any thread. | `std/async` |
+| [LoopCount](Modern-Async-LoopCount) | Returns how many loops RunLoops( 0, ... ) runs: one per hardware thread. | `std/async` |
+| [CurrentLoop](Modern-Async-CurrentLoop) | Returns the loop running on this thread, or 0 when there is none. | `std/async` |
+| [HostOpen](Modern-Async-HostOpen) | Makes a loop on this thread that a UI's own event pump drives, and returns it. | `std/async` |
+| [HostDrain](Modern-Async-HostDrain) | Runs what a hosted loop has ready and returns the milliseconds to its next timer. | `std/async` |
+| [HostClose](Modern-Async-HostClose) | Ends a hosted loop, cancelling every task still pending so that its cleanup runs. | `std/async` |
+
+### Write your own awaitable
+
+| Function | What it does | From |
+|---|---|---|
+| [Resumer](Modern-Async-Resumer) | Holds the handle an awaiter keeps to put its suspended task back on the loop. | `std/async` |
+| [Resumer.Resume](Modern-Async-Resumer-Resume) | Puts the suspended task back on its loop's ready queue; called once per suspension. | `std/async` |
+| [Resumer.Hold](Modern-Async-Resumer-Hold) | Marks the task as waiting for a Resume from another thread or from I/O. | `std/async` |
+| [Resumer.Unhold](Modern-Async-Resumer-Unhold) | Ends a hold with no Resume, when the wake will not come; on the loop's thread. | `std/async` |
+
+### Change a shared value without a lock
+
+| Function | What it does | From |
+|---|---|---|
+| [FB.Atomic](Category-Atomics) | Holds one value that threads read and change in indivisible steps, with a memory order. | `fbatomic.bi` |
+
+### Also in this category
+
+- [aio.Connect](Modern-Aio-Connect)
+- [aio.ConnectHost](Modern-Aio-ConnectHost)
+- [aio.TcpListener](Modern-Aio-TcpListener)
+- [aio.TcpListener.Bind](Modern-Aio-TcpListener-Bind)
+- [aio.TcpListener.Accept](Modern-Aio-TcpListener-Accept)
+- [aio.TcpStream](Modern-Aio-TcpStream)
+- [aio.TcpStream.Read](Modern-Aio-TcpStream-Read)
+- [aio.TcpStream.WriteAll](Modern-Aio-TcpStream-WriteAll)
+- [aio.TcpStream.Close](Modern-Aio-TcpStream-Close)
+- [aio.UdpSocket](Modern-Aio-UdpSocket)
+- [aio.UdpSocket.SendTo](Modern-Aio-UdpSocket-SendTo)
+- [aio.UdpSocket.ReceiveFrom](Modern-Aio-UdpSocket-ReceiveFrom)
+- [aio.TlsStream](Modern-Aio-TlsStream)
+- [aio.TlsStream.Connect](Modern-Aio-TlsStream-Connect)
+- [aio.TlsStream.Accept](Modern-Aio-TlsStream-Accept)
+- [aio.TlsStream.Read](Modern-Aio-TlsStream-Read)
+- [aio.TlsStream.WriteAll](Modern-Aio-TlsStream-WriteAll)
+- [aio.TlsStream.Close](Modern-Aio-TlsStream-Close)
+- [aio.ReadAllText](Modern-Aio-ReadAllText)
+- [aio.ReadAllBytes](Modern-Aio-ReadAllBytes)
+- [aio.WriteAllText](Modern-Aio-WriteAllText)
+- [aio.WriteAllBytes](Modern-Aio-WriteAllBytes)
+- [aio.ReadLines](Modern-Aio-ReadLines)
+
+<!-- finder:end -->
 
 ## See Also
 

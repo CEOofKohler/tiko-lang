@@ -58,7 +58,7 @@ Looking for a function by what it does? The [Function Finder](Function-Finder) g
 - [Hardware](Category-Hardware) — 1 pages
 - [Process](Category-Process) — 1 pages
 - [Net](Category-Net) — 1 pages
-- [HTTP and TLS](Category-Http) — 1 pages
+- [HTTP and TLS](Category-Http) — 13 pages
 - [Config](Category-Config) — 1 pages
 - [JSON](Category-JSON) — 1 pages
 - [Result](Category-Result) — 10 pages
@@ -74,7 +74,7 @@ Looking for a function by what it does? The [Function Finder](Function-Finder) g
 - [tkControls](Category-tkControls) — 38 pages
 - [sys/win](Category-Sys-Win) — 111 pages
 - [Goroutines and Channels](Category-Goroutines-and-Channels) — 13 pages
-- [Async and Await](Category-Async-Await) — 2 pages
+- [Async and Await](Category-Async-Await) — 63 pages
 - [Atomics](Category-Atomics) — 1 pages
 - [LLVM Backend](Category-LLVM-Backend) — 1 pages
 - [tiko build](Category-Tiko-Build) — 1 pages
