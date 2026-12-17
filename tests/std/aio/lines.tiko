@@ -121,7 +121,7 @@ async function Main( ) as int32
     dim as aio.TcpListener l
     Check( l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ), "bind" )
     dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
-    dim as async.Task0 acc = async.StartSub( Acceptor( l, false ) )
+    dim as async.Task acc = async.StartSub( Acceptor( l, false ) )
 
     dim as ustring s = await Walk( addr )
     Check( s = "alpha|beta||gamma|delta", "split CRLF/LF lines, an empty one, the last without LF: " & s )
@@ -170,7 +170,7 @@ async function Main( ) as int32
     dim as aio.TcpListener tl
     Check( tl.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ), "bind (TLS)" )
     dim as net.SocketAddress taddr = tl.LocalAddress( ).Value( )
-    dim as async.Task0 tacc = async.StartSub( Acceptor( tl, true ) )
+    dim as async.Task tacc = async.StartSub( Acceptor( tl, true ) )
     scope
         dim as aio.StreamResult cr = await aio.Connect( taddr )
         dim as aio.TlsStream t

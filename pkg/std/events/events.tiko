@@ -3,13 +3,13 @@
 ''
 ''     #import "std/events"
 ''
-''     dim as events.Event1( of ustring ) saved
+''     dim as events.Event( of ustring ) saved
 ''     dim as int32 token = saved.Add( sub( byref p as ustring ) : print "saved "; p : end sub )
 ''     saved.Add( @auditLog.OnSaved )          '' a bound method: auditLog is borrowed, not kept
 ''     saved.Raise( "report.pdf" )             '' calls both, in the order they were added
 ''     saved.Remove( token )
 ''
-'' Event0, Event1( of A ) and Event2( of A, B ) take handlers of no, one and two arguments,
+'' Event, Event( of A ) and Event( of A, B ) take handlers of no, one and two arguments,
 '' each passed BYREF: 'delegate sub( )', 'delegate sub( byref a as A )' and
 '' 'delegate sub( byref a as A, byref b as B )'. A handler is any delegate of that type -- a
 '' procedure, a lambda, a capturing lambda, a bound method.
@@ -25,7 +25,7 @@
 
 #import "std/containers"
 
-public type Event0
+public type Event
     private:
     as containers.Array( of delegate sub( ) ) hs
     as containers.Array( of int32 ) toks
@@ -42,14 +42,14 @@ public type Event0
     declare sub Clear( )
 end type
 
-function Event0.Add( byval h as delegate sub( ) ) as int32
+function Event.Add( byval h as delegate sub( ) ) as int32
     this.last_ += 1
     this.hs.Push( h )
     this.toks.Push( this.last_ )
     return this.last_
 end function
 
-function Event0.Remove( byval token as int32 ) as boolean
+function Event.Remove( byval token as int32 ) as boolean
     for i as int32 = 0 to this.toks.Count( ) - 1
         if( this.toks[ i ] = token ) then
             this.toks.Remove( i )
@@ -60,7 +60,7 @@ function Event0.Remove( byval token as int32 ) as boolean
     return FALSE
 end function
 
-sub Event0.Raise( )
+sub Event.Raise( )
     dim as containers.Array( of delegate sub( ) ) snap = this.hs
     for i as int32 = 0 to snap.Count( ) - 1
         dim as delegate sub( ) h = snap[ i ]
@@ -68,16 +68,16 @@ sub Event0.Raise( )
     next
 end sub
 
-function Event0.Count( ) as int32
+function Event.Count( ) as int32
     return this.hs.Count( )
 end function
 
-sub Event0.Clear( )
+sub Event.Clear( )
     this.hs.Clear( )
     this.toks.Clear( )
 end sub
 
-public type Event1( of A )
+public type Event( of A )
     private:
     as containers.Array( of delegate sub( byref a as A ) ) hs
     as containers.Array( of int32 ) toks
@@ -94,14 +94,14 @@ public type Event1( of A )
     declare sub Clear( )
 end type
 
-function Event1( of A ).Add( byval h as delegate sub( byref a as A ) ) as int32
+function Event( of A ).Add( byval h as delegate sub( byref a as A ) ) as int32
     this.last_ += 1
     this.hs.Push( h )
     this.toks.Push( this.last_ )
     return this.last_
 end function
 
-function Event1( of A ).Remove( byval token as int32 ) as boolean
+function Event( of A ).Remove( byval token as int32 ) as boolean
     for i as int32 = 0 to this.toks.Count( ) - 1
         if( this.toks[ i ] = token ) then
             this.toks.Remove( i )
@@ -112,7 +112,7 @@ function Event1( of A ).Remove( byval token as int32 ) as boolean
     return FALSE
 end function
 
-sub Event1( of A ).Raise( byref a as A )
+sub Event( of A ).Raise( byref a as A )
     dim as containers.Array( of delegate sub( byref a as A ) ) snap = this.hs
     for i as int32 = 0 to snap.Count( ) - 1
         dim as delegate sub( byref a as A ) h = snap[ i ]
@@ -120,16 +120,16 @@ sub Event1( of A ).Raise( byref a as A )
     next
 end sub
 
-function Event1( of A ).Count( ) as int32
+function Event( of A ).Count( ) as int32
     return this.hs.Count( )
 end function
 
-sub Event1( of A ).Clear( )
+sub Event( of A ).Clear( )
     this.hs.Clear( )
     this.toks.Clear( )
 end sub
 
-public type Event2( of A, B )
+public type Event( of A, B )
     private:
     as containers.Array( of delegate sub( byref a as A, byref b as B ) ) hs
     as containers.Array( of int32 ) toks
@@ -146,14 +146,14 @@ public type Event2( of A, B )
     declare sub Clear( )
 end type
 
-function Event2( of A, B ).Add( byval h as delegate sub( byref a as A, byref b as B ) ) as int32
+function Event( of A, B ).Add( byval h as delegate sub( byref a as A, byref b as B ) ) as int32
     this.last_ += 1
     this.hs.Push( h )
     this.toks.Push( this.last_ )
     return this.last_
 end function
 
-function Event2( of A, B ).Remove( byval token as int32 ) as boolean
+function Event( of A, B ).Remove( byval token as int32 ) as boolean
     for i as int32 = 0 to this.toks.Count( ) - 1
         if( this.toks[ i ] = token ) then
             this.toks.Remove( i )
@@ -164,7 +164,7 @@ function Event2( of A, B ).Remove( byval token as int32 ) as boolean
     return FALSE
 end function
 
-sub Event2( of A, B ).Raise( byref a as A, byref b as B )
+sub Event( of A, B ).Raise( byref a as A, byref b as B )
     dim as containers.Array( of delegate sub( byref a as A, byref b as B ) ) snap = this.hs
     for i as int32 = 0 to snap.Count( ) - 1
         dim as delegate sub( byref a as A, byref b as B ) h = snap[ i ]
@@ -172,11 +172,11 @@ sub Event2( of A, B ).Raise( byref a as A, byref b as B )
     next
 end sub
 
-function Event2( of A, B ).Count( ) as int32
+function Event( of A, B ).Count( ) as int32
     return this.hs.Count( )
 end function
 
-sub Event2( of A, B ).Clear( )
+sub Event( of A, B ).Clear( )
     this.hs.Clear( )
     this.toks.Clear( )
 end sub

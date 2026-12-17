@@ -2,7 +2,7 @@
 '' and 8.2; P7). A channel is walked until it is closed and drained -- fed by a task, by a
 '' goroutine, buffered and not, left early with 'exit for', and with a walker cancelled while it
 '' waits. A group gives each child as it settles: done ones first, then in completion order, a
-'' cancelled child too (its Outcome says so), a child started during the walk, a TaskGroup0's,
+'' cancelled child too (its Outcome says so), a child started during the walk, a TaskGroup's,
 '' and a walk dropped while it waits lets the children go. -mt, as async channels are.
 
 #import "std/async"
@@ -60,7 +60,7 @@ async function Main( ) as int32
     scope
         dim as ustring got
         dim as tasks.Channel( of ustring ) ch = tasks.Channel( of ustring )( 0 )
-        dim as async.Task0 p = async.StartSub( Producer( ch, 4 ) )
+        dim as async.Task p = async.StartSub( Producer( ch, 4 ) )
         for each await m in ch
             got = Joined( got, m )
         next
@@ -156,16 +156,16 @@ async function Main( ) as int32
         Check( got = "10,20,30", "settled first, then one started in the walk: " & got )
     end scope
 
-    '' A TaskGroup0.
+    '' A TaskGroup.
     scope
-        dim as async.TaskGroup0 g
+        dim as async.TaskGroup g
         g.Start( async.SleepTask( 10 ) )
         g.Start( async.SleepTask( 5 ) )
         dim as int32 n = 0
         for each await t in g
             n += iif( t.IsDone( ), 1, 0 )
         next
-        Check( n = 2, "a TaskGroup0 walked: " & str( n ) )
+        Check( n = 2, "a TaskGroup walked: " & str( n ) )
     end scope
 
     '' A walk left while it waits lets the children go: another task may await one after.

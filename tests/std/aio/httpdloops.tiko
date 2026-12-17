@@ -119,7 +119,7 @@ async function Entry( byval i as int32 ) as int32
     srv.Loops = 4
     srv_ = @srv
     Check( srv.Listen( "127.0.0.1:0" ).IsOk( ), "Listen, four loops" )
-    dim as async.Task0 st = async.StartSub( srv.Serve( ) )
+    dim as async.Task st = async.StartSub( srv.Serve( ) )
     __tko_atomic_store( @port_, srv.Port( ), 2 )
     while __tko_atomic_load( @clientsDone_, 1 ) < 2
         await async.Delay( 5 )
@@ -146,7 +146,7 @@ async function Entry( byval i as int32 ) as int32
     discard s2.Tls.SetIdentityPem( LEAF_PEM, LEAF_KEY )
     discard s2.Listen( "127.0.0.1:0" )
     srv_ = @s2
-    dim as async.Task0 st2 = async.StartSub( s2.Serve( ) )
+    dim as async.Task st2 = async.StartSub( s2.Serve( ) )
     dim as http.AsyncClient c
     discard c.TlsOptions.AddRootPem( CA_PEM )
     dim as ustring base_ = "https://localhost:" & s2.Port( )

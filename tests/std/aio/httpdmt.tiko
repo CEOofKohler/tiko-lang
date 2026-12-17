@@ -51,7 +51,7 @@ async sub Main( )
     dim as http.Server srv
     srv.Handler = @Handle
     Check( srv.Listen( "127.0.0.1:0" ).IsOk( ), "Listen" )
-    dim as async.Task0 st = async.StartSub( srv.Serve( ) )
+    dim as async.Task st = async.StartSub( srv.Serve( ) )
     dim as ustring base_ = "http://127.0.0.1:" & srv.Port( )
 
     dim as http.AsyncClient c
@@ -82,7 +82,7 @@ async sub Main( )
     ts.Handler = @Handle
     discard ts.Tls.SetIdentityPem( LEAF_PEM, LEAF_KEY )
     discard ts.Listen( "127.0.0.1:0" )
-    dim as async.Task0 tt = async.StartSub( ts.Serve( ) )
+    dim as async.Task tt = async.StartSub( ts.Serve( ) )
     dim as http.AsyncClient sc
     discard sc.TlsOptions.AddRootPem( CA_PEM )
     r = await sc.Fetch( "https://localhost:" & ts.Port( ) & "/hello" )

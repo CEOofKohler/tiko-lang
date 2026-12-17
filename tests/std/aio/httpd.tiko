@@ -272,7 +272,7 @@ async sub Main( )
     srv.IdleTimeoutMs = 400
     dim as http.HttpResultBool b = srv.Listen( "127.0.0.1:0" )
     Check( b.IsOk( ) andalso srv.Port( ) > 0, "Listen" )
-    dim as async.Task0 st = async.StartSub( srv.Serve( ) )
+    dim as async.Task st = async.StartSub( srv.Serve( ) )
 
     await Plain( @srv, false )
     await Idle( @srv )
@@ -282,7 +282,7 @@ async sub Main( )
     ts.Handler = @Handle
     Check( ts.Tls.SetIdentityPem( LEAF_PEM, LEAF_KEY ).IsOk( ), "identity" )
     discard ts.Listen( "127.0.0.1:0" )
-    dim as async.Task0 tt = async.StartSub( ts.Serve( ) )
+    dim as async.Task tt = async.StartSub( ts.Serve( ) )
     await Plain( @ts, true )
     ts.Close( )
     await tt
