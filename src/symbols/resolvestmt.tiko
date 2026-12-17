@@ -80,6 +80,32 @@ private sub GenericMemberList_ ( byref c as Ctx, byval id as Tko.NodeId, byval h
                      c.names->Spelling( gs->name ) & "." & c.names->Spelling( sp->name ), want )
 end sub
 
+'' 'sub Box.Get( )' OVER TWO OR MORE GENERICS OF THE NAME AND NO PLAIN ONE: the bare owner names
+'' none of them (RFC 0023 R4) -- TKO0815, as a bare reference to them is. Unjudged, the body
+'' resolved with no owner at all: 'v' and 'T' undeclared, the real fault never said.
+private sub AmbiguousOwner_ ( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.ScopeId )
+    if c.ast->Kind( id ) <> Tko.N_PROC then return
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    dim as Tko.InternId own = sp->ownerName
+    select case cast( Tko.TokenKind, sp->op )
+    case Tko.KW_CONSTRUCTOR, Tko.KW_DESTRUCTOR
+        if own = 0 then own = sp->name
+    end select
+    if (own = 0) orelse ((sp->extra and Tko.PF_GENERIC_PROC) <> 0) then return
+    dim as string os = c.names->Spelling( own )
+    if (instr( os, "." ) > 0) orelse (instr( os, "`" ) > 0) then return
+    if c.syms->LookupTyped( here, own, true ) <> Tko.SYMBOL_NONE then return
+    dim as int32 found = 0
+    for n as int32 = 1 to TKO_MAX_TYPE_ARITY
+        if c.syms->LookupTyped( here, c.names->ArityKey( own, n ), true ) <> Tko.SYMBOL_NONE then found += 1
+    next
+    if found < 2 then return
+    dim as uint32 at = cast( uint32, c.ast->Loc( id ) )
+    if c.genArgSeen.Contains( at ) then return
+    c.genArgSeen.Put( at, 1 )
+    c.diags->Report( Tko.TKO0815, Tko.PointRange( c.ast->Loc( id ) ), os )
+end sub
+
 #include once "symbols/resolvedefer.tiko"
 
 '' A NAME THAT IS ONLY A LABEL -- 'on n goto s10', 'restore lbl'. A label is declared under
@@ -96,5 +122,6 @@ sub StatementChecks_ ( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko
     DeferAtModule_( c, id, here )
     DeferCrossing_( c, id, here )
     GenericMemberList_( c, id, here ) : VfRecord_( c, id, here )   '' visitfields.tiko (RFC 0020)
+    AmbiguousOwner_( c, id, here )
     ResolveWhen_( c, id, here ) : StaticFail_( c, id, here )        '' 'when', 'static_fail': resolvewhen.tiko
 end sub

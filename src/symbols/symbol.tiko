@@ -331,6 +331,29 @@ function SymbolTable.LookupInNamespace _
     return SYMBOL_NONE
 end function
 
+function SymbolTable.LookupArityFamily _
+    ( byval scope_ as ScopeId, byval nm as InternId, byval how as int32 ) as SymbolId
+
+    if (nm = INTERN_NONE) orelse (this.names = nullptr) then return SYMBOL_NONE
+    if instr( this.names->Spelling( nm ), "`" ) > 0 then return SYMBOL_NONE
+    dim as SymbolId hit = SYMBOL_NONE
+    for n as int32 = 1 to 16
+        dim as InternId k = this.names->ArityKey( nm, n )
+        dim as SymbolId f
+        select case how
+        case 1    : f = this.LookupLocalTyped( scope_, k, true )
+        case 2    : f = this.LookupInNamespaceTyped( scope_, k, true )
+        case else : f = this.LookupTyped( scope_, k, true )
+        end select
+        dim as Symbol ptr fs = this.SymbolAt( f )
+        if fs = nullptr then continue for
+        if fs->kind <> cast( uint8, SYM_UDT ) then continue for
+        if hit <> SYMBOL_NONE then return SYMBOL_NONE      '' two counts: which one is not ours to pick
+        hit = f
+    next
+    return hit
+end function
+
 '' The same, WANTING A TYPE NAME (or wanting not to be one). LookupTyped's using loop
 '' probed the used namespace ONCE and stopped, so a using that leads through a second
 '' using found nothing:

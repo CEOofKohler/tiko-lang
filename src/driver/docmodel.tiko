@@ -50,6 +50,19 @@ private function NameAt_( byref s as string ) as string
     return left( s, e )
 end function
 
+'' A GENERIC TYPE'S '( of T, U )', as written after its name in s, else "": its HEADING is
+'' 'Box( of T )', since 'Box', 'Box( of T )' and 'Box( of T, U )' may all be declared (RFC 0023).
+'' Its name stays 'Box', which its members' 'Box.Get' and the index are keyed by.
+private function OfList_( byref s as string ) as string
+    dim as int32 e = len( NameAt_( s ) )
+    dim as string t = ltrim( mid( s, e + 1 ), any chr( 32, 9 ) )
+    if left( t, 1 ) <> "(" then return ""
+    if Lower_( left( ltrim( mid( t, 2 ), any chr( 32, 9 ) ), 3 ) ) <> "of " then return ""
+    dim as int32 k = instr( t, ")" )
+    if k = 0 then return ""
+    return left( t, k )
+end function
+
 '' 's' without a leading word 'w' (and the blanks after it), else s unchanged; 'had' says which.
 private function Strip_( byref s as string, byref w as string, byref had as boolean ) as string
     had = false
@@ -488,6 +501,7 @@ sub FromInterface _
             end if
             dim as string nm = NameAt_( rest )
             cur = ItemFor_( outm, head, nm, ns )
+            outm.items[cur].ofList = OfList_( rest )
             curVis = "public"
             AddSig_( outm.items[cur].sigs, sig, file_, srcLine )
             outm.items[cur].doc = DocAbove( outm.src, file_, srcLine )

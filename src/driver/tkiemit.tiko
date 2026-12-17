@@ -512,7 +512,11 @@ private function GenericBody_( byref w as TkiWriter_, byval s as int32 ) as bool
     '' first word it was a 'const' declaration: Declaration_ found it at no level of its
     '' own and dropped it, so an importer instantiated nothing -- a call linked to the
     '' generic's own symbol and 'for each' found no GetIterator( ) (TKO0606).
+    '' ...and a STATIC one, 'static function Box( of T ).Make( )', was a 'static' declaration
+    '' with no 'shared' to Declaration_: dropped the same way, and an importer's
+    '' 'Box( of int64 ).Make( 7 )' was TKO0994 (RFC 0023 P2's cross-module test).
     if Kind_( w, kw ) = Tko.KW_CONST then kw += 1
+    if Kind_( w, kw ) = Tko.KW_STATIC then kw += 1
     select case Kind_( w, kw )
     case Tko.KW_SUB, Tko.KW_FUNCTION, Tko.KW_PROPERTY, Tko.KW_OPERATOR, _
          Tko.KW_CONSTRUCTOR, Tko.KW_DESTRUCTOR
@@ -846,7 +850,7 @@ private sub Qualify_( byref w as TkiWriter_ )
         case Tko.N_TYPEREF
             dim as Tko.StmtPayload ptr tp = w.ast->StmtOf( id )
             if tp->ownerName <> Tko.INTERN_NONE then continue for
-            nm = tp->name
+            nm = w.ctx->names.ArityKey( tp->name, tp->count )     '' 'array`1' (RFC 0023)
         case Tko.N_IDENT
             nm = w.ast->IdentOf( id )->name
         case else
@@ -872,7 +876,7 @@ private sub Qualify_( byref w as TkiWriter_ )
         '' 'span( of T )' IS WRITTEN '__tko_span( of T )': 'span' is contextual, and an importer's
         '' own type of that name would capture it (docs/tiko-slices RFC-0003 §1).
         if (sid = Tko.SYMBOL_NONE) andalso (w.ast->Kind( nd ) = Tko.N_TYPEREF) then
-            if Tko.Slices.IsSpanType( w.ctx->types, w.info->TypeOf_( nd ) ) andalso (Tko.Text.LowerAscii( w.ctx->names.Spelling( nm ) ) = "span") then
+            if Tko.Slices.IsSpanType( w.ctx->types, w.info->TypeOf_( nd ) ) andalso (Tko.Text.LowerAscii( Tko.Text.StripArity( w.ctx->names.Spelling( nm ) ) ) = "span") then
                 dim as int32 st_ = TokAt_( w, cast( uint32, w.ast->Loc( nd ) ) )
                 for j as int32 = st_ to st_ + 6
                     if (st_ < 0) orelse (j >= w.toks->Count) then exit for
@@ -896,7 +900,7 @@ private sub Qualify_( byref w as TkiWriter_ )
         if len( lv ) = 0 then q = Qualifier_( w, sid, from_ )
         if (len( q ) = 0) andalso (len( lv ) = 0) then continue for
         '' The node starts at its first token -- 'const', '..' -- and the name is a few on.
-        dim as string want = Tko.Text.LowerAscii( w.ctx->names.Spelling( nm ) )
+        dim as string want = Tko.Text.LowerAscii( Tko.Text.StripArity( w.ctx->names.Spelling( nm ) ) )
         for j as int32 = t to t + 6
             if Kind_( w, j ) <> Tko.TK_IDENT then continue for
             dim as string sp = Tko.PpSpell( w.ctx->sources, w.ctx->names, w.ctx->ppLits, (*w.toks)[j] )
@@ -1004,7 +1008,7 @@ private function RequiredHeaders_ _
             dim as Tko.InternId nm = Tko.INTERN_NONE
             select case w.ast->Kind( nd )
             case Tko.N_TYPEREF
-                nm = w.ast->StmtOf( id )->name
+                nm = w.ctx->names.ArityKey( w.ast->StmtOf( id )->name, w.ast->StmtOf( id )->count )
             case Tko.N_IDENT
                 nm = w.ast->IdentOf( id )->name
             case else

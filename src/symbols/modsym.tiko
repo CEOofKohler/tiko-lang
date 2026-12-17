@@ -362,7 +362,7 @@ private function Exposed_ _
     if ow->kind <> cast( uint8, Tko.SYM_UDT ) then return false
     if (ow->flags and PUB) <> PUB then return false
     if (s->flags and (Tko.SYMF_MEMB_PRIVATE or Tko.SYMF_MEMB_PROTECTED)) <> 0 then return false
-    what = syms.names->Spelling( ow->name ) & "." & what
+    what = Tko.Text.StripArity( syms.names->Spelling( ow->name ) ) & "." & what
     return true
 end function
 
@@ -407,7 +407,7 @@ sub CheckPublicTypes _
         end if
         if h = Tko.SYMBOL_NONE then continue for
         diags.Report( Tko.TKO0868, Tko.PointRange( s->loc ), _
-                      syms.names->Spelling( syms.SymbolAt( h )->name ), what )
+                      Tko.Text.StripArity( syms.names->Spelling( syms.SymbolAt( h )->name ) ), what )
     next
     syms.usePos = savePos
 end sub

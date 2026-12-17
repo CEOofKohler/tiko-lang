@@ -1124,7 +1124,8 @@ function TypeContext.Name( byval t as TypeId ) as string
             '' A GENERIC INSTANCE IS NAMED BY ITS KEY, 'orderedmapiterator<6,6>' -- the argument
             '' type ids (symbols/generic.tiko). Spelled as the source writes it, '( of long, long )',
             '' with '#' back to '.'; a key that is not all ids is shown as it is (BUG-iterators-1).
-            dim as string ks = this.names->Spelling( nm )
+            '' A GENERIC'S KEY CARRIES ITS COUNT, 'box`1' (RFC 0023); a diagnostic says 'box'.
+            dim as string ks = Tko.Text.StripArity( this.names->Spelling( nm ) )
             '' THE STRING SLICES are prelude TYPEs under reserved names (parser/prelude.tiko); a
             '' diagnostic says what the program wrote, 'slice' (docs/tiko-slices).
             if (lcase( left( ks, 6 ) ) = "__tko_") andalso (lcase( right( ks, 8 ) ) = "strslice") then return prefix & lcase( mid( ks, 7, len( ks ) - 14 ) ) & "slice"   '' __tko_ustrslice -> uslice

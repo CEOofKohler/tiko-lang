@@ -11,7 +11,7 @@
 ''
 ''     print async.Run( Twice( 21 ) )      '' 42
 ''
-'' A CALL TO AN ASYNC PROCEDURE RUNS NOTHING. It returns a cold Task( of T ) -- Task0 for an
+'' A CALL TO AN ASYNC PROCEDURE RUNS NOTHING. It returns a cold Task( of T ) -- the plain Task for an
 '' 'async sub' -- holding the copied arguments; 'await' runs it in place, async.Start schedules
 '' it, async.Run runs a loop on this thread until it is done.
 ''
@@ -503,22 +503,22 @@ function OutcomeAwaiter( of T ).Result( ) as Optional( of T )
     return Some( *cptr( T ptr, cptr( ubyte ptr, this.h ) + TASK_RESULT_OFFSET ) )
 end function
 
-public type TaskAwaiter0
+public type TaskAwaiter
     as TaskHeader ptr h
     declare function IsReady( ) as boolean
     declare function Suspend( byref k as Resumer ) as boolean
     declare sub Result( )
 end type
 
-function TaskAwaiter0.IsReady( ) as boolean
+function TaskAwaiter.IsReady( ) as boolean
     return this.h->state = TS_DONE
 end function
 
-function TaskAwaiter0.Suspend( byref k as Resumer ) as boolean
+function TaskAwaiter.Suspend( byref k as Resumer ) as boolean
     return TaskSuspend( this.h, k )
 end function
 
-sub TaskAwaiter0.Result( )
+sub TaskAwaiter.Result( )
     if this.h->state <> TS_DONE then error 1
 end sub
 
@@ -595,53 +595,53 @@ function Task( of T ).Result( ) as T
 end function
 
 '' THE TASK OF AN 'async sub' (section 14 Q5).
-public type Task0 mustuse
+public type Task mustuse
     as TaskHeader ptr h
     declare constructor( )
-    declare constructor( byref rhs as Task0 )
-    declare operator let( byref rhs as Task0 )
+    declare constructor( byref rhs as Task )
+    declare operator let( byref rhs as Task )
     declare destructor( )
-    declare function GetAwaiter( ) as TaskAwaiter0
+    declare function GetAwaiter( ) as TaskAwaiter
     declare sub Cancel( )
     declare function IsDone( ) as boolean
     declare function IsCancelled( ) as boolean
 end type
 
-constructor Task0( )
+constructor Task( )
     this.h = 0
 end constructor
 
-constructor Task0( byref rhs as Task0 )
+constructor Task( byref rhs as Task )
     this.h = rhs.h
     if this.h <> 0 then this.h->refs += 1
 end constructor
 
-operator Task0.let( byref rhs as Task0 )
+operator Task.let( byref rhs as Task )
     if rhs.h <> 0 then rhs.h->refs += 1
     TaskRelease( this.h )
     this.h = rhs.h
 end operator
 
-destructor Task0( )
+destructor Task( )
     TaskRelease( this.h )
 end destructor
 
-function Task0.GetAwaiter( ) as TaskAwaiter0
-    dim as TaskAwaiter0 w
+function Task.GetAwaiter( ) as TaskAwaiter
+    dim as TaskAwaiter w
     w.h = this.h
     return w
 end function
 
-sub Task0.Cancel( )
+sub Task.Cancel( )
     TaskCancel( this.h )
 end sub
 
-function Task0.IsDone( ) as boolean
+function Task.IsDone( ) as boolean
     if this.h = 0 then return false
     return this.h->state = TS_DONE
 end function
 
-function Task0.IsCancelled( ) as boolean
+function Task.IsCancelled( ) as boolean
     if this.h = 0 then return false
     return this.h->state = TS_CANCELLED
 end function
@@ -655,7 +655,7 @@ public function Run( of T )( byval t as Task( of T ) ) as T
     return t.Result( )
 end function
 
-public sub RunSub( byval t as Task0 )
+public sub RunSub( byval t as Task )
     RunLoop( t.h )
     if t.IsDone( ) = false then error 1
 end sub
@@ -675,7 +675,7 @@ public function Start( of T )( byval t as Task( of T ) ) as Task( of T )
     return t
 end function
 
-public function StartSub( byval t as Task0 ) as Task0
+public function StartSub( byval t as Task ) as Task
     TaskStart( t.h )
     return t
 end function

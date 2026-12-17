@@ -160,14 +160,14 @@ print containers.ReduceIter( evens, 0, function( byval acc as int32, byref x as 
 
 ```freebasic
 #import "std/events"
-dim as events.Event1( of ustring ) saved
+dim as events.Event( of ustring ) saved
 dim as int32 token = saved.Add( sub( byref p as ustring ) : print "saved "; p : end sub )
 saved.Add( @auditLog.OnSaved )
 saved.Raise( "report.pdf" )      ' calls both, in the order added
 saved.Remove( token )            ' by the token Add returned: delegates have no equality
 ```
 
-`Event0`, `Event1( of A )` and `Event2( of A, B )` take handlers of no, one and two `byref` arguments. Raise calls a snapshot, so a handler may add or remove handlers while it runs.
+`Event`, `Event( of A )` and `Event( of A, B )` take handlers of no, one and two `byref` arguments. Raise calls a snapshot, so a handler may add or remove handlers while it runs.
 
 ## Diagnostics
 

@@ -483,6 +483,13 @@ namespace Tko
             ( byval nsScope as ScopeId, byval nm as InternId, _
               byval wantType as boolean, byval depth as int32 = 0 ) as SymbolId
 
+        '' THE ONE GENERIC TYPE OF THIS NAME IN VIEW, whatever its count (RFC 0023): a generic is
+        '' keyed 'name`n', so 'sub Box.Put' (fbc-modern writes no '( of T )' there) and 'Maybe.Nothing'
+        '' find it only this way. Nothing when no count, or more than one, is declared. 'nm' is
+        '' the bare name; 'how' is 0 for the scope chain, 1 for this scope alone, 2 for a namespace.
+        declare function LookupArityFamily _
+            ( byval scope_ as ScopeId, byval nm as InternId, byval how as int32 ) as SymbolId
+
         '' A name reachable only through a USING in effect at 'scope_' -- the scope's
         '' own and every enclosing one's, and NOT the scopes' own declarations. That
         '' is what a leading '.name' needs: it must not see an ordinary local.

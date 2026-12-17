@@ -136,6 +136,7 @@ private function LookupDottedType_ _
                 bdepth += 1
             loop
         end if
+        if (sid = Tko.SYMBOL_NONE) andalso (dot = 0) then sid = c.syms->LookupArityFamily( sc, c.names->GetString( Tko.Text.StripArity( comp ) ), iif( first_, 0, 1 ) )   '' 'sub Box.Put': RFC 0023
         dim as Tko.Symbol ptr sym = c.syms->SymbolAt( sid )
         if sym = nullptr then return Tko.SYMBOL_NONE
         found = sid
@@ -224,7 +225,7 @@ private sub LookPastField_ _
     if ns_->kind <> cast( uint8, Tko.SYM_NAMESPACE ) then return
     if (fs_->parent <> scope_) andalso (ModuleView_( c, nsid ) = false) then return
     c.syms->privileged = c.syms->IsImportNs( nsid )
-    dim as Tko.SymbolId msid = c.syms->LookupInNamespace( ns_->inner, IdentNameOf( c, mrhs ) )
+    dim as Tko.SymbolId msid = NsMemberName_( c, ns_->inner, mrhs )   '' resolvetype.tiko
     c.syms->privileged = false
     if msid <> Tko.SYMBOL_NONE then c.info->SetRef( mlhs, nsid )
 end sub

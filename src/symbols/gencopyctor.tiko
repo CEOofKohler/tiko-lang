@@ -46,7 +46,10 @@ function GenericCopyCtorHidden_ _
             dim as NodeId tr = c.ast->StmtOf( prm )->a
             if (tr = NODE_NONE) orelse (c.ast->Kind( tr ) <> N_TYPEREF) then exit for
             dim as StmtPayload ptr trp = c.ast->StmtOf( tr )
-            copyCtor = (trp->op = cast( uint16, TK_IDENT )) andalso (trp->name = gname)
+            '' By its key, 'box`1' (RFC 0023), or bare inside the template, as fbc-modern allows.
+            copyCtor = (trp->op = cast( uint16, TK_IDENT )) andalso _
+                       ((c.names->ArityKey( trp->name, trp->count ) = c.names->Fold( gname )) orelse _
+                        ((trp->count = 0) andalso (c.names->Fold( trp->name ) = c.names->Fold( c.names->GetString( Tko.Text.StripArity( c.names->Spelling( gname ) ) ) ))))
             exit for
         next
         if copyCtor = false then continue for

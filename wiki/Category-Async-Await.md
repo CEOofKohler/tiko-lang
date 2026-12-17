@@ -31,7 +31,7 @@ async sub Name( byval p as T, ... )
 declare async function Name( ... ) as R      ' in a TYPE too: an async method
 ```
 
-- A **call runs nothing**. It returns a cold `async.Task( of R )` -- `async.Task0` for an `async sub` -- holding copies of the arguments.
+- A **call runs nothing**. It returns a cold `async.Task( of R )` -- the plain `async.Task` for an `async sub` -- holding copies of the arguments.
 - Inside the body, `return` gives an `R`, as in any function.
 - **Every parameter is `byval`** (TKO1399). The task may outlive the call, so it must own what it reads. A string or a UDT is copied into the task.
 - `async` is a keyword only directly before `sub` or `function`. Everywhere else `async` and `await` stay ordinary names, so existing code keeps compiling.
@@ -96,7 +96,7 @@ var ( i, v ) = await async.WhenAny( Fetch( 1, 40 ), Fetch( 2, 5 ) )   ' 1, "item
 ## TaskGroup
 
 ```freebasic
-dim as async.TaskGroup( of int32 ) g        ' TaskGroup0 for async subs
+dim as async.TaskGroup( of int32 ) g        ' the plain TaskGroup for async subs
 g.Start( Work( 1 ) )
 g.Start( Work( 2 ) )
 await g.JoinAll( )
@@ -190,7 +190,7 @@ done 10
 - **Leaving the walk early** -- `exit for`, `return`, the walker cancelled -- destroys the generator where it stands: its destructors and `defer`s run, and an `await` it was in is cancelled.
 - A stream is **walked once**. Copies share it, and two walks from different loops are runtime error 1.
 - `for each await` is allowed only in an async procedure (TKO1410). It takes one name, by value (TKO1411, TKO1412).
-- **Any type can be walked** if it has `GetAsyncIterator( )`, and that result has `MoveNextAsync( )` -- awaitable, giving a boolean -- and `Value( )` (TKO1413 names the one missing). `tasks.Channel` gives each value until the channel is closed and empty. `async.TaskGroup` and `TaskGroup0` give each child as it settles, cancelled ones included, so read them with `Outcome( )`.
+- **Any type can be walked** if it has `GetAsyncIterator( )`, and that result has `MoveNextAsync( )` -- awaitable, giving a boolean -- and `Value( )` (TKO1413 names the one missing). `tasks.Channel` gives each value until the channel is closed and empty. `async.TaskGroup( of T )` and the plain `TaskGroup` give each child as it settles, cancelled ones included, so read them with `Outcome( )`.
 - An async generator lambda is written `async generator function[ captures ]( ... ) as T`.
 
 ## Sockets: std/aio
@@ -231,7 +231,7 @@ async function Main( ) as int32
     dim as aio.TcpListener l
     if l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1   ' port 0: the system picks
     dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
-    dim as async.Task0 server = async.StartSub( AcceptAll( l ) )
+    dim as async.Task server = async.StartSub( AcceptAll( l ) )
 
     dim as aio.TcpStream c = ( await aio.Connect( addr ) ).Value( )
     dim as Array( of ubyte ) msg
@@ -364,7 +364,7 @@ async sub Main( )
     srv.Handler = @Greet
     dim as http.HttpResultBool b = srv.Listen( "127.0.0.1:0" )        ' port 0: any free port
     if b.IsOk( ) = false then print b.Failure( ).Message( ) : return
-    dim as async.Task0 serving = async.StartSub( srv.Serve( ) )
+    dim as async.Task serving = async.StartSub( srv.Serve( ) )
 
     dim as ustring url = "http://127.0.0.1:" & srv.Port( )
     dim as http.AsyncClient c

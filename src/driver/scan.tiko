@@ -161,6 +161,7 @@ private function NamedTypeText_( byref h as Harvest_, byval t as Tko.TypeId, _
             p = q + 1
         wend
     end if
+    folded = Tko.Text.StripArity( folded )   '' 'box`1' is looked up by its key and shown as 'box' (RFC 0023)
     dim as string outs = folded
     dim as Tko.ScopeId sc = cast( Tko.ScopeId, h.ctx->types.DeclScopeOf( t ) )
     dim as Tko.SymbolId sid = h.syms->LookupLocalTyped( sc, nm, true )
@@ -587,7 +588,7 @@ private sub HarvestSymbol_ _
         end if
     end if
 
-    dim as string folded = Spell_( h, s->name )
+    dim as string folded = Tko.Text.StripArity( Spell_( h, s->name ) )   '' 'box`1' is 'box' to an editor (RFC 0023)
     dim as string shown = ""
     if folded = "__ctor" then shown = "Constructor"
     if folded = "__dtor" then shown = "Destructor"

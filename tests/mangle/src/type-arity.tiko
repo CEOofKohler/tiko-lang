@@ -1,0 +1,37 @@
+'' RFC 0023 (D23) P3: a plain Box, Box( of T ) and Box( of T, U ) in one object, each mangled by
+'' its source spelling with no arity key. See tests/mangle/type-arity.test and
+'' tests/codegen/type-arity-debug.test.
+type Box
+    as int32 n
+    declare function Get( ) as int32
+end type
+type Box( of T )
+    as T v
+    declare function Get( ) as T
+end type
+type Box( of T, U )
+    as T v
+    as U w
+    declare function Get( ) as U
+end type
+function Box.Get( ) as int32
+    return n
+end function
+function Box( of T ).Get( ) as T
+    print __FUNCTION__
+    return v
+end function
+function Box( of T, U ).Get( ) as U
+    return w
+end function
+sub Take overload ( byref b as Box )
+end sub
+sub Take overload ( byref b as Box( of int32 ) )
+end sub
+sub Take overload ( byref b as Box( of int32, int32 ) )
+end sub
+dim as Box a
+dim as Box( of int32 ) b
+dim as Box( of int32, int32 ) c
+Take( a ) : Take( b ) : Take( c )
+print a.Get( ); b.Get( ); c.Get( )

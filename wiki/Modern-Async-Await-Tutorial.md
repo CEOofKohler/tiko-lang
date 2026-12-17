@@ -55,8 +55,8 @@ async sub Count( byval name_ as ustring, byval n as int32 )
 end sub
 
 async function Main( ) as int32
-    dim as async.Task0 a = async.StartSub( Count( "a", 3 ) )
-    dim as async.Task0 b = async.StartSub( Count( "b", 3 ) )
+    dim as async.Task a = async.StartSub( Count( "a", 3 ) )
+    dim as async.Task b = async.StartSub( Count( "b", 3 ) )
     await a
     await b
     print "both done"

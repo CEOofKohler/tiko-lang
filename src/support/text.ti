@@ -79,6 +79,16 @@ namespace Tko.Text
     declare sub LowerAsciiInto _
         ( byval src as const uint8 ptr, byval n as int32, byval dst as uint8 ptr )
 
+    '' A GENERIC TYPE'S KEY CARRIES ITS TYPE-PARAMETER COUNT (RFC 0023, D23): 'Box( of T )'
+    '' is keyed 'box`1', so a plain 'Box' and 'Box( of T, U )' ('box`2') live beside it. A
+    '' backtick is no identifier character, so no user name can collide. ArityKeyText builds
+    '' the key (n = 0 is the name itself); StripArity removes every '`<digits>' for display.
+    declare function ArityKeyText( byval s as string, byval n as int32 ) as string
+    declare function StripArity( byval s as string ) as string
+    '' ...and the same inside a DIAGNOSTIC'S ARGUMENT, which may hold source text too: only a
+    '' '`<digits>' right after an identifier character and not followed by one is a key's.
+    declare function StripArityIdents( byval s as string ) as string
+
     '' THE BYTES ONE ESCAPED LITERAL BODY STANDS FOR -- '!"..."' with its backslash
     '' escapes decoded. The rules were measured by RUNNING programs fbc compiled;
     '' tools/gen/check-escape.sh replays all 47 answers.

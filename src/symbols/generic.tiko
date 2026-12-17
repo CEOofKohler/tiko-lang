@@ -184,7 +184,7 @@ function InstantiateGeneric_ _
     '' FOR THE MANGLER, which spells this 3BoxI8FBSTRINGE by the DECLARED name.
     scope
         dim as Tko.InternId gspell = StmtOf( c, gn )->rawName
-        if gspell = 0 then gspell = gname
+        if gspell = 0 then gspell = c.names->GetString( Tko.Text.StripArity( c.names->Spelling( gname ) ) )   '' not ``box`1`` (RFC 0023)
         Tko.Mangle.RegisterInst( *c.types, inm, gspell, argTypes )
     end scope
     '' The symbol is published BEFORE the fields are walked, so a generic that refers
@@ -418,23 +418,7 @@ function InstArgsOf_ _
     return (outv.Count > 0)
 end function
 
-'' ...AND OF THE SAME GENERIC. The decode above reads ANY instantiation's arguments, so
-'' 'Take( of T )( byref b as Box( of T ) )' given an 'Other( of long )' inferred T = long
-'' and bound an instance whose parameter is a Box -- 'take<6>', never emitted, and the
-'' link failed. 'select channel' over a RecvChan is that shape: SelectAddRecv takes a
-'' 'Channel( of T )'. fbc answers both with error 340 (measured, fbc-modern 1.20). Compared
-'' on the last component, case-folded: 'FB.Channel( of T )' and 'channel<6>'.
-function SameGeneric_ _
-    ( byref c as Ctx, byval argT as Tko.TypeId, byval want as Tko.InternId ) as boolean
-    dim as string an = lcase( c.names->Spelling( c.types->NameOf( c.types->Unqualify( argT ) ) ) )
-    dim as string wn = lcase( c.names->Spelling( want ) )
-    dim as int32 lt_ = instr( an, "<" )
-    if (lt_ = 0) orelse (len( wn ) = 0) then return false
-    an = left( an, lt_ - 1 )
-    if instrrev( an, "." ) > 0 then an = mid( an, instrrev( an, "." ) + 1 )
-    if instrrev( wn, "." ) > 0 then wn = mid( wn, instrrev( wn, "." ) + 1 )
-    return an = wn
-end function
+'' SameGeneric_ is in genericset.tiko (RFC 0023 moved it, for the file's line cap).
 
 '' ...AND EVERY ARGUMENT THAT BINDS A TYPE PARAMETER MUST AGREE. The first one used to
 '' win: 'Max( v + v, v )' over 'Max( of T )( byval a as T, byval b as T )' took T from
@@ -564,7 +548,7 @@ private function InferProcTypeArgs_ _
                 '' candidate cannot apply, and saying so is what lets the concrete
                 '' overloads be considered.
                 dim as containers.Array( of uint32 ) iargs
-                if (InstArgsOf_( c, argT, iargs ) = false) orelse (SameGeneric_( c, argT, tp->name ) = false) then
+                if (InstArgsOf_( c, argT, iargs ) = false) orelse (SameGeneric_( c, argT, tp->name, tp->count ) = false) then
                     if IfaceInstArgs_( c, argT, tp->name, iargs ) = false then return false     '' genericiface.tiko
                 end if
                 if at_ >= iargs.Count then return false
@@ -1209,7 +1193,7 @@ private sub InstantiateGlobalOpsFor_ _
             dim as Tko.NodeId tn = StmtOf( c, prm )->a
             if tn <> Tko.NODE_NONE then
                 if c.ast->Kind( tn ) = Tko.N_TYPEREF then
-                    overThis = (StmtOf( c, tn )->name = gname)
+                    overThis = (c.names->ArityKey( StmtOf( c, tn )->name, StmtOf( c, tn )->count ) = c.names->Fold( gname ))   '' keyed: RFC 0023
                 end if
             end if
             exit for
@@ -1327,40 +1311,25 @@ private sub InstantiateMembers_ _
         end if
     end if
 
+    '' A MEMBER WRITTEN OVER THE BARE NAME, 'sub Box.Put' as fbc-modern allows, is this generic's
+    '' when no plain type of that name sits beside it (RFC 0023 R4).
+    dim as Tko.InternId bareG = Tko.INTERN_NONE
+    scope
+        dim as string gs_ = c.names->Spelling( gname )
+        if instr( gs_, "`" ) > 0 then
+            bareG = c.names->Fold( c.names->GetString( Tko.Text.StripArity( gs_ ) ) )
+            if c.syms->LookupLocalTyped( scope_, bareG, true ) <> Tko.SYMBOL_NONE then bareG = Tko.INTERN_NONE
+        end if
+    end scope
     dim as int32 n0 = c.ast->tokenRanges.Count
     for i as int32 = 0 to n0 - 3 step 3
         dim as Tko.NodeId dn = cast( Tko.NodeId, c.ast->tokenRanges[i] )
         if c.ast->Kind( dn ) <> Tko.N_PROC then continue for
         dim as Tko.StmtPayload ptr dp = StmtOf( c, dn )
-        '' A GENERIC'S CONSTRUCTOR AND DESTRUCTOR NAME THE TYPE, WITH NO DOT --
-        '' 'constructor G( of T )( )' -- so the parser records no ownerName for one
-        '' and this filter threw every structor away. An ordinary member is written
-        '' 'function G( of T ).Get( )', HAS the dot, and passed; that is why member
-        '' functions instantiated and structors did not.
-        ''
-        '' Nothing then declared __ctor or __dtor in the instantiation's scope, so
-        '' StructorOf found none and every caller concluded the type had none: a
-        '' 'dim' of a generic ran no constructor, an initialiser copied the bytes
-        '' instead of calling the copy constructor, and scope exit ran no destructor.
-        '' Silently -- it lowered and it verified.
-        ''
-        '' That is ComPtr's and SharedPtr's refcounting, LinkedList's teardown and
-        '' Channel's reference count, none of which were running.
         dim as boolean isStructor = _
             (dp->op = cast( uint16, Tko.KW_CONSTRUCTOR )) orelse _
             (dp->op = cast( uint16, Tko.KW_DESTRUCTOR ))
-        dim as boolean mine = (dp->ownerName = gname)
-        if mine = false then
-            if isStructor then mine = (dp->name = gname)
-        end if
-        '' ...AND WRITTEN BESIDE THIS GENERIC. 'function Cell( of T ).Get( )' inside namespace
-        '' NS and the same line at module level are the members of two generics that share
-        '' a spelling; matched by name alone, each instantiation took both, and the second
-        '' 'Get' was TKO0677. A definition with no recorded scope keeps the name rule.
-        if mine then
-            dim as Tko.ScopeId dh = DefHome_( c, dn )
-            if (dh <> Tko.SCOPE_NONE) andalso (dh <> scope_) then mine = false
-        end if
+        dim as boolean mine = MemberOfGeneric_( c, dn, dp, isStructor, gname, bareG, scope_ )   '' genericdefaults.tiko
         if mine = false then continue for
         if dp->b = Tko.NODE_NONE then continue for
 

@@ -143,7 +143,7 @@ end sub
 public async function WithTimeout( of T )( byval ms as int32, byval t as Task( of T ) ) as Optional( of T )
     TaskStart( t.h )
     defer t.Cancel( )                   '' WithTimeout cancelled: so is t (started, so nothing else would); done: a no-op
-    dim as Task0 d = StartSub( SleepTask( ms ) )
+    dim as Task d = StartSub( SleepTask( ms ) )
     defer d.Cancel( )
     dim as AnyWait w
     w.hs( 0 ) = t.h : w.hs( 1 ) = d.h : w.n = 2
@@ -198,7 +198,7 @@ sub ManyWait.Result( )
 end sub
 
 '' A GROUP'S WALK: each child as it settles (TaskGroup's comment). G is the group, K its children's
-'' task type -- Task( of T ) or Task0.
+'' task type -- Task( of T ) or the plain Task.
 public async generator function GroupWalk_( of G, K )( byval g as G ptr ) as K
     dim as Array( of boolean ) given
     dim as int32 n = 0
@@ -282,41 +282,41 @@ destructor TaskGroup( of T )( )
 end destructor
 
 '' The same for 'async sub' children.
-public type TaskGroup0
-    as Array( of Task0 ) items
-    declare sub Start( byval t as Task0 )
+public type TaskGroup
+    as Array( of Task ) items
+    declare sub Start( byval t as Task )
     declare async sub JoinAll( )
     declare function Count( ) as int32
-    declare function Item( byval i as int32 ) as Task0
-    declare function GetAsyncIterator( ) as AsyncIter( of Task0 )
+    declare function Item( byval i as int32 ) as Task
+    declare function GetAsyncIterator( ) as AsyncIter( of Task )
     declare destructor( )
 end type
 
-sub TaskGroup0.Start( byval t as Task0 )
+sub TaskGroup.Start( byval t as Task )
     TaskStart( t.h )
     this.items.Push( t )
 end sub
 
-async sub TaskGroup0.JoinAll( )
+async sub TaskGroup.JoinAll( )
     for i as int32 = 0 to this.items.Count - 1
-        dim as Task0 c = this.items[i]
+        dim as Task c = this.items[i]
         await c
     next
 end sub
 
-function TaskGroup0.Count( ) as int32
+function TaskGroup.Count( ) as int32
     return this.items.Count
 end function
 
-function TaskGroup0.Item( byval i as int32 ) as Task0
+function TaskGroup.Item( byval i as int32 ) as Task
     return this.items[i]
 end function
 
-function TaskGroup0.GetAsyncIterator( ) as AsyncIter( of Task0 )
-    return GroupWalk_( of TaskGroup0, Task0 )( @this ).GetAsyncIterator( )
+function TaskGroup.GetAsyncIterator( ) as AsyncIter( of Task )
+    return GroupWalk_( of TaskGroup, Task )( @this ).GetAsyncIterator( )
 end function
 
-destructor TaskGroup0( )
+destructor TaskGroup( )
     for i as int32 = 0 to this.items.Count - 1
         this.items[i].Cancel( )
     next

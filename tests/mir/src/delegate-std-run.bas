@@ -27,17 +27,17 @@ var adults = containers.FilterArray( people, function[ byval minAge ]( byref q a
 print names[ 0 ], names[ 1 ], adults.Count( ), adults[ 0 ].name
 
 dim as Log_ auditLog
-dim as events.Event1( of ustring ) saved
+dim as events.Event( of ustring ) saved
 dim as int32 token = saved.Add( sub( byref s as ustring ) : print "saved "; s : end sub )
 saved.Add( @auditLog.OnSaved )
 saved.Raise( "report.pdf" )
 print saved.Remove( token ), saved.Remove( token ), saved.Count( )
 saved.Raise( "b.pdf" )
-dim as events.Event0 tick
+dim as events.Event tick
 dim as long ticks = 0
 tick.Add( sub[ byref ticks ]( ) : ticks += 1 : end sub )
 tick.Raise( ) : tick.Raise( )
 print "ticks"; ticks
-dim as events.Event2( of string, long ) kv
+dim as events.Event( of string, long ) kv
 kv.Add( sub( byref k as string, byref v as long ) : print k; "="; v : end sub )
 kv.Raise( "x", 5 )

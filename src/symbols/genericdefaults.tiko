@@ -248,3 +248,66 @@ private function DefHome_( byref c as Ctx, byval dn as Tko.NodeId ) as Tko.Scope
     return Tko.SCOPE_NONE
 end function
 
+
+'' A QUALIFIER'S SCOPE: 'ns' or 'a.b' of 'function ns.Box( of T ).Get( )', each component a
+'' namespace, the first seen from where the definition was written -- SCOPE_NONE otherwise.
+private function QualScope_( byref c as Ctx, byval home as Tko.ScopeId, byref q as string ) as Tko.ScopeId
+    dim as Tko.ScopeId sc = home
+    dim as int32 at = 0
+    while at < len( q )
+        dim as int32 dot = instr( at + 1, q, "." )
+        if dot = 0 then dot = len( q ) + 1
+        dim as Tko.InternId cid = c.names->GetString( mid( q, at + 1, dot - at - 1 ) )
+        dim as Tko.SymbolId sid = iif( at = 0, c.syms->Lookup( sc, cid ), c.syms->LookupLocal( sc, cid ) )
+        dim as Tko.Symbol ptr sym = c.syms->SymbolAt( sid )
+        if sym = nullptr then return Tko.SCOPE_NONE
+        if sym->kind <> cast( uint8, Tko.SYM_NAMESPACE ) then return Tko.SCOPE_NONE
+        sc = sym->inner
+        at = dot
+    wend
+    return sc
+end function
+
+'' IS THE DEFINITION dn A MEMBER OF THE GENERIC gname, declared in scope_? Its owner names it:
+''
+'' - 'function G( of T ).Get( )' by the generic's key, ``g`1`` (RFC 0023), in ownerName.
+''   A GENERIC'S CONSTRUCTOR AND DESTRUCTOR NAME THE TYPE, WITH NO DOT --
+''   'constructor G( of T )( )' -- so the parser records no ownerName for one, and the type
+''   is in 'name'. Matching on ownerName alone threw every structor away: nothing declared
+''   __ctor or __dtor in the instantiation's scope, a 'dim' of a generic ran no constructor,
+''   an initialiser copied the bytes instead of calling the copy constructor, and scope exit
+''   ran no destructor -- ComPtr's and SharedPtr's refcounting, LinkedList's teardown and
+''   Channel's reference count, none of which were running.
+'' - 'sub G.Put( )', the BARE name as fbc-modern allows, when bareG says no plain type of
+''   that name sits beside the generic (RFC 0023 R4).
+'' - and WRITTEN BESIDE THIS GENERIC. 'function Cell( of T ).Get( )' inside namespace NS and
+''   the same line at module level are the members of two generics that share a spelling;
+''   matched by name alone, each instantiation took both, and the second 'Get' was TKO0677.
+''   A definition with no recorded scope keeps the name rule.
+'' - ...or QUALIFIED to it from outside: 'function NS.Box( of T ).Get( )' at module level
+''   is ``ns.box`1``, and its 'ns' must open scope_. Never matched before RFC 0023 P2: no
+''   instantiation took the body, and a call was TKO0994.
+private function MemberOfGeneric_ _
+    ( byref c as Ctx, byval dn as Tko.NodeId, byval dp as Tko.StmtPayload ptr, byval isStructor as boolean, _
+      byval gname as Tko.InternId, byval bareG as Tko.InternId, byval scope_ as Tko.ScopeId ) as boolean
+
+    dim as string owner_
+    if isStructor then
+        owner_ = c.names->Spelling( dp->name )
+        if dp->ownerName <> 0 then owner_ = c.names->Spelling( dp->ownerName ) & "." & owner_
+    elseif dp->ownerName <> 0 then
+        owner_ = c.names->Spelling( dp->ownerName )
+    else
+        return false
+    end if
+    dim as int32 cut = instrrev( owner_, "." )
+    dim as Tko.InternId last = c.names->Fold( c.names->GetString( mid( owner_, cut + 1 ) ) )
+    if (last <> gname) andalso ((bareG = Tko.INTERN_NONE) orelse (last <> bareG)) then
+        if (isStructor = false) orelse (dp->ownerName <> gname) then return false
+        cut = 0                                   '' 'constructor G( of T ).G' -- ownerName
+    end if
+    dim as Tko.ScopeId dh = DefHome_( c, dn )
+    if dh = Tko.SCOPE_NONE then return true
+    if cut > 0 then dh = QualScope_( c, dh, left( owner_, cut - 1 ) )
+    return dh = scope_
+end function

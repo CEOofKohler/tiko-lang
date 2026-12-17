@@ -50,6 +50,23 @@ function SideTableFind _
     return -1
 end function
 
+sub AstArena.RecordIdentTypeArgs( byval id as NodeId, byval argCount as int32 )
+    if id = NODE_NONE then return
+    if argCount <= 0 then return
+    if this.Kind( id ) = N_MEMBER then id = this.BinaryOf( id )->rhs   '' 'ns.Maybe( of T )'
+    if this.Kind( id ) <> N_IDENT then return
+    this.identTypeArgs.Push( cast( uint32, id ) )
+    this.identTypeArgs.Push( cast( uint32, argCount ) )
+end sub
+
+function AstArena.IdentTypeArgCount( byval id as NodeId ) as int32
+    if id = NODE_NONE then return 0
+    if this.identTypeArgs.Count = 0 then return 0
+    dim as int32 i = SideTableFind( this.identTypeArgAt, this.identTypeArgs, 2, id )
+    if i < 0 then return 0
+    return cast( int32, this.identTypeArgs[i + 1] )
+end function
+
 end namespace
 
 '' THE -g POOL CHECK'S FAULT (ast/nodes.ti AstArena.StmtOf and its siblings): a node read from a

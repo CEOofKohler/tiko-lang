@@ -43,6 +43,11 @@ private function Qual_( byref it as DocItem ) as string
     return iif( len( it.nsPath ) > 0, it.nsPath & "." & it.name, it.name )
 end function
 
+'' ...as a heading: a generic type's with its '( of T )' (RFC 0023).
+private function Title_( byref it as DocItem ) as string
+    return Qual_( it ) & it.ofList
+end function
+
 private function Base_( byref p as string ) as string
     dim as int32 k = len( p )
     while k > 0
@@ -105,7 +110,7 @@ function Markdown( byref m as DocModule ) as string
             dim as string line_ = ""
             for k as int32 = 0 to m.items.Count - 1
                 if Section_( m.items[k].kind ) <> s then continue for
-                line_ &= iif( len( line_ ) > 0, " · ", "" ) & "[" & Qual_( m.items[k] ) & "](#" & m.items[k].anchor & ")"
+                line_ &= iif( len( line_ ) > 0, " · ", "" ) & "[" & Title_( m.items[k] ) & "](#" & m.items[k].anchor & ")"
             next
             if len( line_ ) > 0 then r &= "- **" & SectionTitle_( s ) & ":** " & line_ & NL_( )
         next
@@ -118,7 +123,7 @@ function Markdown( byref m as DocModule ) as string
             if any_ = false then r &= "## " & SectionTitle_( s ) & NL_( ) & NL_( ) : any_ = true
             dim as DocItem it = m.items[k]
             r &= "<a id=""" & it.anchor & """></a>" & NL_( ) & NL_( )
-            r &= "### " & Qual_( it ) & NL_( ) & NL_( )
+            r &= "### " & Title_( it ) & NL_( ) & NL_( )
             r &= MdCode_( it.sigs ) & NL_( )
             if len( it.doc ) > 0 then r &= it.doc & NL_( ) & NL_( )
             if it.members.Count > 0 then
@@ -269,7 +274,7 @@ function Html( byref m as DocModule ) as string
             if Section_( m.items[k].kind ) <> s then continue for
             if any_ = false then b &= "<h2>" & SectionTitle_( s ) & "</h2>" & NL_( ) : any_ = true
             dim as DocItem it = m.items[k]
-            b &= "<h3 id=""" & it.anchor & """>" & HtmlEsc( Qual_( it ) ) & " <span class=""kind"">" & it.kind & "</span></h3>" & NL_( )
+            b &= "<h3 id=""" & it.anchor & """>" & HtmlEsc( Title_( it ) ) & " <span class=""kind"">" & it.kind & "</span></h3>" & NL_( )
             b &= HtmlCode_( it.sigs )
             if len( it.doc ) > 0 then b &= TextToHtml( it.doc )
             if it.members.Count > 0 then

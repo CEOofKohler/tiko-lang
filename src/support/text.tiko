@@ -358,6 +358,63 @@ sub LowerAsciiInto _
     next
 end sub
 
+function ArityKeyText( byval s as string, byval n as int32 ) as string
+    if n <= 0 then return s
+    return s & "`" & str( n )
+end function
+
+function StripArity( byval s as string ) as string
+    dim as int32 at = instr( s, "`" )
+    if at = 0 then return s
+    dim as string r = ""
+    dim as int32 i = 1
+    while i <= len( s )
+        dim as uint8 b = s[i - 1]
+        if b = 96 then                       '' '`' and the digits after it
+            i += 1
+            while (i <= len( s )) andalso (s[i - 1] >= 48) andalso (s[i - 1] <= 57)
+                i += 1
+            wend
+        else
+            r &= chr( b )
+            i += 1
+        end if
+    wend
+    return r
+end function
+
+private function IsIdentByte_( byval b as uint8 ) as boolean
+    return ((b >= 48) andalso (b <= 57)) orelse ((b >= 65) andalso (b <= 90)) orelse _
+           ((b >= 97) andalso (b <= 122)) orelse (b = 95)
+end function
+
+function StripArityIdents( byval s as string ) as string
+    if instr( s, "`" ) = 0 then return s
+    dim as string r = ""
+    dim as int32 n = len( s )
+    dim as int32 i = 0
+    while i < n
+        dim as uint8 b = s[i]
+        if (b = 96) andalso (i > 0) andalso (i + 1 < n) then
+            if IsIdentByte_( s[i - 1] ) andalso (s[i + 1] >= 48) andalso (s[i + 1] <= 57) then
+                dim as int32 j = i + 1
+                while (j < n) andalso (s[j] >= 48) andalso (s[j] <= 57)
+                    j += 1
+                wend
+                dim as boolean tail = false
+                if j < n then tail = IsIdentByte_( s[j] )
+                if tail = false then
+                    i = j
+                    continue while
+                end if
+            end if
+        end if
+        r &= chr( b )
+        i += 1
+    wend
+    return r
+end function
+
 function LowerAscii( byval s as string ) as string
     dim as string r = s
     if len( r ) = 0 then return r

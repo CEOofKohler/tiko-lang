@@ -293,3 +293,29 @@ private function FirstOrdinaryOf_ _
     wend
     return Tko.SYMBOL_NONE
 end function
+
+'' ...AND OF THE SAME GENERIC. InstArgsOf_ (generic.tiko) reads ANY instantiation's arguments, so
+'' 'Take( of T )( byref b as Box( of T ) )' given an 'Other( of long )' inferred T = long
+'' and bound an instance whose parameter is a Box -- 'take<6>', never emitted, and the
+'' link failed. 'select channel' over a RecvChan is that shape: SelectAddRecv takes a
+'' 'Channel( of T )'. fbc answers both with error 340 (measured, fbc-modern 1.20). Compared
+'' on the last component, case-folded: 'FB.Channel( of T )' and 'channel<6>'.
+function SameGeneric_ _
+    ( byref c as Ctx, byval argT as Tko.TypeId, byval want as Tko.InternId, byval wantCount as int32 = -1 ) as boolean
+    dim as string an = lcase( c.names->Spelling( c.types->NameOf( c.types->Unqualify( argT ) ) ) )
+    dim as string wn = lcase( c.names->Spelling( want ) )
+    dim as int32 lt_ = instr( an, "<" )
+    if (lt_ = 0) orelse (len( wn ) = 0) then return false
+    an = left( an, lt_ - 1 )
+    if instrrev( an, "." ) > 0 then an = mid( an, instrrev( an, "." ) + 1 )
+    if instrrev( wn, "." ) > 0 then wn = mid( wn, instrrev( wn, "." ) + 1 )
+    '' THE INSTANCE'S GENERIC IS KEYED WITH ITS COUNT, 'array`1' (RFC 0023). A symbol's name is
+    '' keyed too and compares whole; a WRITTEN name is bare, and compares bare -- and by the
+    '' count written when the caller has one, so Event( of A ) is not Event( of A, B ).
+    if instr( wn, "`" ) > 0 then return an = wn
+    if wantCount >= 0 then
+        if an <> Tko.Text.ArityKeyText( wn, wantCount ) then return false
+        return true
+    end if
+    return Tko.Text.StripArity( an ) = wn
+end function

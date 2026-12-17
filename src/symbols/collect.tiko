@@ -159,7 +159,9 @@ private function LookupDottedOwner_ _
 
     dim as string qpath = w.names->Spelling( path )
     if instr( qpath, "." ) = 0 then
-        return w.syms->LookupTyped( scope_, path, true )
+        dim as Tko.SymbolId hit1 = w.syms->LookupTyped( scope_, path, true )
+        if hit1 = Tko.SYMBOL_NONE then hit1 = w.syms->LookupArityFamily( scope_, w.names->GetString( Tko.Text.StripArity( qpath ) ), 0 )   '' RFC 0023
+        return hit1
     end if
 
     dim as Tko.ScopeId sc = scope_
@@ -180,6 +182,7 @@ private function LookupDottedOwner_ _
         else
             sid = w.syms->LookupLocalTyped( sc, cid, true )
         end if
+        if (sid = Tko.SYMBOL_NONE) andalso (dot = 0) then sid = w.syms->LookupArityFamily( sc, w.names->Fold( w.names->GetString( Tko.Text.StripArity( comp ) ) ), iif( first_, 0, 1 ) )   '' RFC 0023
         dim as Tko.Symbol ptr sym = w.syms->SymbolAt( sid )
         if sym = nullptr then return Tko.SYMBOL_NONE
         found = sid

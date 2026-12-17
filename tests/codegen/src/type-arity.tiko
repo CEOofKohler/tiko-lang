@@ -1,0 +1,38 @@
+'' RFC 0023 (D23) P1: one type name per number of type arguments -- a plain type and two
+'' generics of the same name, at module level and in a namespace, each reference picking
+'' the declaration of the count it writes. See tests/codegen/type-arity-run.test.
+type Box
+    as int32 n
+end type
+type Box( of T )
+    as T v
+end type
+type Box( of T, U )
+    as T v
+    as U w
+end type
+
+namespace NS
+    type Cell( of T )
+        as T v
+    end type
+    type Cell
+        as int32 n
+    end type
+end namespace
+
+dim as Box b0
+dim as Box( of int32 ) b1
+dim as Box( of ustring, int32 ) b2
+b0.n = 1
+b1.v = 2
+b2.v = "three"
+b2.w = 4
+print b0.n; b1.v; " "; b2.v; b2.w
+print sizeof( Box ); sizeof( Box( of int64 ) ); sizeof( Box( of int32, int32 ) )
+
+dim as NS.Cell c0
+dim as NS.Cell( of float64 ) c1
+c0.n = 5
+c1.v = 6.5
+print c0.n; c1.v
