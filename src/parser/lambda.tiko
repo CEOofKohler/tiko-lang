@@ -60,7 +60,7 @@ function TryLambdaExpr( byref p as Tko.ParserState ) as Tko.NodeId
 
     dim as Tko.StmtPayload probe
     if CoroHere( p ) then Advance( p )   '' 'async function( ... )', 'generator function( ... )' (0022)
-    if GeneratorHere( p ) then Advance( p )   '' 'async generator function( ... )', refused (TKO1409)
+    if GeneratorHere( p ) then Advance( p )   '' 'async generator function( ... )': an async stream (P7)
     dim as Tko.TokenKind kw = Peek( p )
     Advance( p )
     select case Peek( p )
@@ -248,7 +248,7 @@ private function LambdaExpr( byref p as Tko.ParserState ) as Tko.NodeId
     '' capture, which the task could outlive, is TKO1400.
     dim as boolean lamAsync = AsyncHere( p ), lamGen = GeneratorHere( p )
     if lamAsync orelse lamGen then Advance( p )
-    if lamAsync andalso GeneratorHere( p ) then lamGen = true : Advance( p )   '' P7's async stream: TKO1409
+    if lamAsync andalso GeneratorHere( p ) then lamGen = true : Advance( p )   '' an async stream (0022 P7)
     dim as Tko.Token t = Cur( p )
     dim as Tko.StmtPayload sp
     dim as Tko.TokenKind kw = Peek( p )

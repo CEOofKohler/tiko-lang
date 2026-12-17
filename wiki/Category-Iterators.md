@@ -265,7 +265,7 @@ close notes.txt
 - THE ELEMENT is the loop's until the next step, which destroys it. `for each v as T` copies it.
 - The body ends at `end function` or a bare `return`; `return x` is an error (TKO1404). Only a `function` can be a generator (TKO1403), its parameters are `byval` (TKO1407, the generator may outlive what a reference points to), and inside its body `yield` is a keyword (TKO1405). `yield` cannot be used in a `defer` or a `select channel` (TKO1406), the body cannot use `on error` (TKO1396), and a generator cannot be called while compiling (TKO1408).
 - A METHOD, a GENERIC and a LAMBDA can each be a generator: `declare generator function Items( ) as T` in a TYPE, `generator function Repeat( of T )( ... ) as T`, `generator function[ byval k ]( ... ) as T`. A lambda's captures are copied (TKO1400 for `byref`).
-- A generator is not thread-safe, and an `async generator` is not supported yet (TKO1409).
+- A generator is not thread-safe. An `async generator function` is one that also awaits: `for each await` walks it, in an async procedure ([async streams](Category-Async-Await#async-streams)).
 
 It is the same coroutine an [async function](Category-Async-Await) is, driven by the loop instead of an event loop: no thread, one heap frame per call.
 

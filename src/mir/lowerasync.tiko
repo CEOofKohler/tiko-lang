@@ -24,6 +24,11 @@
 '' A GENERATOR (section 5.8) is the same coroutine with another driver: std/containers'
 '' Generator( of T ) in place of the Task, the header's offset 48 the slot each 'yield' fills, and
 '' a body lowered as a sub -- completion is DONE with no value. LowerYield_ is its one suspension.
+''
+'' AN ASYNC GENERATOR (section 5.8, P7) is both: a generator's element and completion, a task's
+'' awaits. Its call type is std/async's AsyncStream( of T ), and its 'yield' writes TS_YIELDED (6),
+'' which std/async's Resume_ reads as "an element is ready" -- a sync generator's YIELDED is 3,
+'' which std/async calls SUSPENDED.
 
 #import "std/containers"
 #include once "mir/lowerctx.ti"
@@ -41,6 +46,7 @@ const HDR_REFS    = 12
 const HDR_RESULT  = 48
 const TS_DONE     = 4
 const GS_YIELDED  = 3    '' std/containers/generator.tiko's GEN_YIELDED
+const TS_YIELDED  = 6    '' std/async/task.tiko's: an async generator's element is ready
 
 private function PromAddr_( byref c as Ctx ) as MirValue
     dim as MirValue a
@@ -129,14 +135,15 @@ sub CoroBegin_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byref rt as Tko.TypeId, byref sv as CoroSave_ )
 
     sv.on_ = c.coroOn : sv.prom = c.coroProm : sv.hdl = c.coroHdl
-    sv.exit_ = c.coroExit : sv.resT = c.coroResT : sv.elemT = c.coroElemT
+    sv.exit_ = c.coroExit : sv.resT = c.coroResT : sv.elemT = c.coroElemT : sv.stream = c.coroStream
     c.coroOn = false
     c.coroElemT = Tko.TYPE_NONE
+    c.coroStream = false
     dim as boolean gen = ((StmtOf( c, id )->extra and Tko.PF_GENERATOR) <> 0)
     if ((StmtOf( c, id )->extra and Tko.PF_ASYNC) = 0) andalso (gen = false) then return
     if rt = Tko.TYPE_NONE then return
     '' T IS Task( of T ).Result( )'s type; a Task0 has none. A GENERATOR'S is Generator( of T )'s
-    '' Current( ), which returns the slot by reference.
+    '' Current( ), which returns the slot by reference -- an async one's AsyncStream( of T )'s.
     dim as Tko.TypeId t = Tko.TYPE_NONE
     dim as Tko.Symbol ptr rs = c.syms->SymbolAt( UdtMemberNamed_( c, c.types->Unqualify( rt ), iif( gen, "current", "result" ) ) )
     if rs <> nullptr then t = rs->type_
@@ -147,6 +154,7 @@ sub CoroBegin_ _
     c.coroOn = true
     c.coroResT = iif( gen, Tko.TYPE_NONE, t )
     if gen then c.coroElemT = t
+    c.coroStream = gen andalso ((StmtOf( c, id )->extra and Tko.PF_ASYNC) <> 0)
     c.f->isCoro = true
     c.coroProm = NewTempLocal( c, MT_AGG, HDR_RESULT + tsz )
 
@@ -295,7 +303,7 @@ sub CoroEnd_( byref c as Ctx, byref sv as CoroSave_ )
         c.curBlock = -1
     end if
     c.coroOn = sv.on_ : c.coroProm = sv.prom : c.coroHdl = sv.hdl
-    c.coroExit = sv.exit_ : c.coroResT = sv.resT : c.coroElemT = sv.elemT
+    c.coroExit = sv.exit_ : c.coroResT = sv.resT : c.coroElemT = sv.elemT : c.coroStream = sv.stream
 end sub
 
 '' A MEMBER'S MIR RESULT TYPE from its symbol: MemberCallRetTy_ asks the module, which has not
@@ -422,7 +430,7 @@ function LowerYield_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
     else
         EmitFieldInit_( c, sa, t, e )
     end if
-    StoreThrough( c, PromField_( c, HDR_STATE ), ConstInt( c, GS_YIELDED, MT_I32 ) )
+    StoreThrough( c, PromField_( c, HDR_STATE ), ConstInt( c, iif( c.coroStream, TS_YIELDED, GS_YIELDED ), MT_I32 ) )
 
     dim as int32 resumeB = NewBlock( c, "yield.resume" )
     dim as int32 cancelB = NewBlock( c, "yield.cancel" )
@@ -482,6 +490,44 @@ function AwaitStrTerm_ _
     dim as MirValue v = LowerAwait_( c, term )
     if v.kind = cast( uint8, MV_NONE ) then SkipHere( c ) : return true
     PushStrArg( args, v )
+    return true
+end function
+
+'' 'for each await' (section 5.8, P7), as parser/async.tiko ForEachAwait rewrote it: the test is
+'' the loop's one child, 'await $fa.MoveNextAsync( )', and runs first; the body opens with the
+'' element's 'var'. N_WHILE's shape, with FOR's kind, so 'exit for' leaves and 'continue for' goes
+'' to the test. The iterator is the enclosing scope's: its release, wherever the loop is left, is
+'' that scope's cleanup.
+''
+''     each.test:  t = await $fa.MoveNextAsync( ) ; br t, each.body, each.exit
+''     each.body:  var v = $fa.Value( ) ; BODY ; br each.test
+''     each.exit:
+function LowerForEachAwait_( byref c as Ctx, byval id as Tko.NodeId ) as boolean
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    if sp->count <> 1 then return false
+    dim as int32 testB = NewBlock( c, "each.test" )
+    dim as int32 bodyB = NewBlock( c, "each.body" )
+    dim as int32 exitB = NewBlock( c, "each.exit" )
+    Terminate( c, MTERM_BR, testB, -1, NoVal( ) )
+    c.curBlock = testB
+    dim as int32 umark = c.udtTemps.Count             '' the awaiter's temporary dies each time round
+    dim as MirValue cond = LowerCondition( c, cast( Tko.NodeId, c.ast->ChildSlot( sp->first ) ) )
+    ReleaseUdtTemps_( c, umark )
+    Terminate( c, MTERM_CONDBR, bodyB, exitB, cond )
+    c.curBlock = bodyB
+    c.breakTo.Push( exitB )
+    c.contTo.Push( testB )
+    c.loopScope.Push( c.scopeMark.Count )
+    c.loopKind.Push( cast( int32, Tko.KW_FOR ) )
+    PushScope( c, cast( uint32, sp->b ) or SCOPE_KEY_OPT )   '' lowerlabel.tiko's key for an N_FOREACH body
+    LowerBlock( c, sp->b )
+    CloseScope( c )
+    c.loopScope.Pop( )
+    c.loopKind.Pop( )
+    c.breakTo.Pop( )
+    c.contTo.Pop( )
+    Terminate( c, MTERM_BR, testB, -1, NoVal( ) )
+    c.curBlock = exitB
     return true
 end function
 

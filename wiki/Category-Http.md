@@ -169,7 +169,11 @@ These are for code running on a [std/async](Category-Async-Await) loop. [TLS and
 Its `Send`, `Fetch`, `Head` and `Post` are awaited, and `http.FetchAsync( url )` and `http.PostAsync( url, type, body )` are the shorthands.
 - `TimeoutMs` bounds the connect, the handshake and each read or write; the step it beats is cancelled.
 - Cancelling a `Send` closes its connection.
-- The body is always read whole: there is no awaited `ResponseStream`.
+- `Send` and the rest read the body whole. **`Open( req )`** stops after the head: it gives an `http.HttpResultAsyncResponse`, whose `http.AsyncResponse` has `StatusCode`, `Reason`, `Proto`, `Url`, `Header`, `ContentLength( )` (-1 when not known), `IsSuccess( )` and **`Body( )`, an [async stream](Category-Async-Await#async-streams)** of `http.HttpResultBytes` chunks:
+  - a chunk is what one read gave, the chunked framing removed;
+  - an error is the walk's last element: the read's, `HTTP_BAD_RESPONSE` for a body cut short or bad chunking, `HTTP_BODY_TOO_LARGE` past `MaxBodyBytes`, `HTTP_TIMED_OUT` for a read past `TimeoutMs`;
+  - the connection goes back to the client only when the body was read to its end. A walk left early, or a response dropped unread, closes it;
+  - `Body( )` reads once: a second walk gives an `HTTP_INVALID_ARGUMENT` Err. The `AsyncClient` must outlive the walk.
 - It needs `-mt`, because a host name is looked up on the goroutine pool.
 
 **`http.Server`** answers HTTP/1.1 and 1.0 on one loop with no `-mt`, or on several with `Loops`:

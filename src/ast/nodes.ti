@@ -223,6 +223,11 @@ namespace Tko
     '' Shares its bit with NF_IS_UNION, which is N_TYPE's and can never appear on an
     '' N_FOREACH, the same way NF_TYPE_LITERAL shares with NF_UNTIL.
     const NF_DESTRUCTURE as uint16 = &h0200
+    '' N_FOREACH: 'for each await v in s' (0022 section 5.8, P7), rewritten by parser/async.tiko
+    '' ForEachAwait. No loop variable; its one child is 'await $fa<n>.MoveNextAsync( )', the
+    '' test, and the body opens with 'var v = $fa<n>.Value( )'. The loop sits in a scope that
+    '' declares '$fa<n> = s.GetAsyncIterator( )'. Shares NF_POST_COND's bit, which is N_DO's.
+    const NF_EACH_AWAIT as uint16 = &h0100
 
     '' PLACEMENT NEW -- 'new( p ) T'. The placement expression is CHILD 0 and the
     '' constructor arguments (or the array count) follow it, so the two uses of the
@@ -614,6 +619,10 @@ namespace Tko
         '' parser/spawn.tiko. The N_SPAWN is in no tree: Resolve reaches it from the await, in the
         '' site's scope, and builds the frame from it (resolvesynth.tiko AwaitSpawn_).
         as ChildPool   awaitSpawn
+        '' 'for each await' (0022 section 5.8, P7): the N_MEMBER nodes parser/async.tiko ForEachAwait
+        '' built for GetAsyncIterator, MoveNextAsync and Value -- a miss on one is TKO1413, which
+        '' names the protocol, rather than TKO0739 (latesweeps2.tiko).
+        as ChildPool   eachAwaitMember
 
         '' COLLECTION INITIALISERS -- 'dim a as Array( of integer ) = { 1, 2 }', a tiko
         '' extension. Triples (item, original brace list, N_BLOCK of the method-call

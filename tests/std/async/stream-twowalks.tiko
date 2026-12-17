@@ -1,0 +1,29 @@
+'' A SECOND WALK WHILE ONE WAITS is runtime error 1 (decision record 0022 section 5.8, P7): two
+'' tasks share one stream, and the second asks for the next element while the first is waiting
+'' for it. A stream has one walker at a time.
+
+#import "std/async"
+
+async generator function Slow( ) as int32
+    await async.Delay( 50 )
+    yield 1
+end function
+
+async function Walk( byval s as async.AsyncStream( of int32 ) ) as int32
+    dim as async.AsyncIter( of int32 ) it = s.GetAsyncIterator( )
+    while await it.MoveNextAsync( )
+    wend
+    return 0
+end function
+
+async function Main( ) as int32
+    dim as async.AsyncStream( of int32 ) s = Slow( )
+    dim as async.Task( of int32 ) a = async.Start( Walk( s ) )
+    await async.Yield( )
+    print "start"
+    await Walk( s )                            '' error 1: 'a' is waiting on the body
+    print "not reached"
+    return 0
+end function
+
+discard async.Run( Main( ) )

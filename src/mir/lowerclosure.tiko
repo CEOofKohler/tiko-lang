@@ -163,3 +163,23 @@ function LowerClosure_ _
     outv = LowerExprLoad( c, addr, MT_AGG )
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
+
+'' A LAMBDA CALLED WHERE IT IS WRITTEN -- 'async function( ... ) ... end function( 4 )' -- binds to
+'' nothing: its callee is '@<the hoisted lambda>'. A UDT result through a hidden pointer is the
+'' temporary's address, as a closure call's is (lowerarr.tiko LowerAddr). Without it 'dim t as
+'' Task( of T ) = <that>' fell to the value path: t default-constructed, the temporary's bytes
+'' stored over it and the temporary DESTROYED -- the frame freed under t. Found in 0022 P7; an
+'' async or generator lambda called in place has done it since P1 and P2.
+function LambdaCallAddr_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
+    if c.ast->Kind( id ) <> Tko.N_CALL then return false
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( id )
+    if (lp->target = Tko.NODE_NONE) orelse (c.ast->Kind( lp->target ) <> Tko.N_ADDROF) then return false
+    if c.info->RefOf( id ) <> Tko.SYMBOL_NONE then return false
+    if c.info->RefOf( lp->target ) <> Tko.SYMBOL_NONE then return false
+    dim as Tko.TypeId rt = c.info->TypeOf_( id )
+    if rt = Tko.TYPE_NONE then return false
+    if c.types->Kind( c.types->Unqualify( rt ) ) <> Tko.TK_UDT then return false
+    if UsesSretReturn( c, rt ) = false then return false
+    outv = LowerCallParts( c, lp->target, Tko.SYMBOL_NONE, lp->first, lp->count, MT_PTR, true )
+    return (outv.kind <> cast( uint8, MV_NONE ))
+end function

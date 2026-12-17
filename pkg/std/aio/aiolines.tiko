@@ -1,0 +1,120 @@
+#module "aio"
+'' std/aio: lines -- a stream's text a line at a time, walked with 'for each await' (decision record
+'' 0022 section 5.8; P7):
+''
+''     for each await r in aio.ReadLines( conn )               '' a TcpStream; '@tls' for a TlsStream
+''         if r.IsOk( ) = false then print r.Failure( ).Message( ) : exit for
+''         print r.Value( )
+''     next
+''
+'' A LINE ENDS AT LF, and a CR before it is dropped, so CRLF and LF text read the same. The bytes are
+'' UTF-8, decoded as std/http's Text( ) decodes a body (bad bytes become U+FFFD). A last line with
+'' no LF is given when the peer closes; an empty stream gives nothing.
+''
+'' AN ERROR IS THE LAST ELEMENT, an Err: the stream's own read error, or NET_MESSAGE_TOO_LONG for a
+'' line longer than maxLine bytes (MAX_LINE_BYTES, 64 KiB, unless given) -- a peer that never sends
+'' an LF does not grow the buffer without bound. Nothing follows an Err.
+''
+'' THE WALK READS THE STREAM, so nothing else may read it meanwhile (one read at a time, runtime
+'' error 1). A TlsStream is not copyable: it is passed by pointer, and must outlive the walk.
+'' Leaving the walk early -- 'exit for', a cancelled walker -- cancels a read in flight; bytes
+'' already read past the last line given are dropped with the walk.
+
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#import "std/outcome" as linesout_
+
+using containers
+using linesout_
+
+public type LineResult as Result( of ustring, net.NetError )
+
+public const MAX_LINE_BYTES = 65536
+
+const LINES_READ_BYTES = 16384
+
+'' n bytes from p, a CR at the end dropped, decoded from UTF-8.
+private function LineText_( byval p as ubyte ptr, byval n as int32 ) as ustring
+    if (n > 0) andalso (p[n - 1] = 13) then n -= 1
+    if n <= 0 then return ""
+    dim as string b = space( n )
+    for i as int32 = 0 to n - 1
+        b[i] = p[i]
+    next
+    dim as ustring u = b
+    return u
+end function
+
+private sub AppendBytes_( byref dst as Array( of ubyte ), byval p as ubyte ptr, byval n as int32 )
+    if n <= 0 then return
+    dim as int32 at_ = dst.Count( )
+    if at_ + n > dst.Capacity( ) then dst.Reserve( iif( at_ + n > 2 * dst.Capacity( ), at_ + n, 2 * dst.Capacity( ) ) )
+    dst.SetCount( at_ + n )
+    dim as ubyte ptr q = dst.Data( ) + at_
+    for i as int32 = 0 to n - 1
+        q[i] = p[i]
+    next
+end sub
+
+private function TooLong_( byval maxLine as int32 ) as LineResult
+    return Fail( of ustring, net.NetError )( net.NetError( net.NET_MESSAGE_TOO_LONG, 0, "ReadLines", "a line longer than " & str( maxLine ) & " bytes" ) )
+end function
+
+'' THE ONE READER behind both: 'tls' when it is not null, else 'tcp'.
+private async generator function Lines_( byval tcp as TcpStream, byval tls as TlsStream ptr, byval maxLine as int32 ) as LineResult
+    if maxLine <= 0 then maxLine = MAX_LINE_BYTES
+    dim as Array( of ubyte ) pend                       '' the line so far, its LF not yet read
+    dim as Array( of ubyte ) b
+    do
+        b.Clear( )
+        b.Reserve( LINES_READ_BYTES )
+        dim as BufResult r
+        if tls <> 0 then
+            r = await tls->Read( move( b ) )
+        else
+            r = await tcp.Read( move( b ) )
+        end if
+        if r.IsOk( ) = false then
+            yield Fail( of ustring, net.NetError )( r.Failure( ) )
+            return
+        end if
+        b = r.Value( )
+        if b.Count( ) = 0 then                          '' the peer closed its end
+            if pend.Count( ) > 0 then yield Ok( of ustring, net.NetError )( LineText_( pend.Data( ), pend.Count( ) ) )
+            return
+        end if
+        dim as int32 start = 0
+        for i as int32 = 0 to b.Count( ) - 1
+            if b[i] <> 10 then continue for
+            if pend.Count( ) + (i - start) > maxLine then
+                yield TooLong_( maxLine )
+                return
+            end if
+            if pend.Count( ) = 0 then
+                yield Ok( of ustring, net.NetError )( LineText_( b.Data( ) + start, i - start ) )
+            else
+                AppendBytes_( pend, b.Data( ) + start, i - start )
+                yield Ok( of ustring, net.NetError )( LineText_( pend.Data( ), pend.Count( ) ) )
+                pend.Clear( )
+            end if
+            start = i + 1
+        next
+        AppendBytes_( pend, b.Data( ) + start, b.Count( ) - start )
+        if pend.Count( ) > maxLine then
+            yield TooLong_( maxLine )
+            return
+        end if
+    loop
+end function
+
+'' The lines of a TCP stream (a shared handle: the walk keeps it open).
+public function ReadLines overload ( byval s as TcpStream, byval maxLine as int32 = MAX_LINE_BYTES ) as async.AsyncStream( of LineResult )
+    return Lines_( s, 0, maxLine )
+end function
+
+'' The lines of a TLS stream, which must outlive the walk.
+public function ReadLines overload ( byval s as TlsStream ptr, byval maxLine as int32 = MAX_LINE_BYTES ) as async.AsyncStream( of LineResult )
+    dim as TcpStream none_
+    return Lines_( none_, s, maxLine )
+end function

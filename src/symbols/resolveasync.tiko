@@ -12,8 +12,9 @@
 '' (TKO1399), since the task can outlive what a reference points to -- the 'spawn' rule, TKO0812.
 ''
 '' A GENERATOR (section 5.8) is held to the same rules with its own words: only a function
-'' (TKO1403), byval parameters (TKO1407), 'yield' no name (TKO1405); and not async too, which is P7's
-'' async stream (TKO1409). Its call type is std/containers' Generator( of T ).
+'' (TKO1403), byval parameters (TKO1407), 'yield' no name (TKO1405). Its call type is std/containers'
+'' Generator( of T ). AN ASYNC GENERATOR (P7) is a generator by those rules, 'await' no name
+'' either; its call type is std/async's AsyncStream( of T ). TKO1409, which refused it, is retired.
 
 #import "std/containers"
 #include once "symbols/resolvectx.ti"
@@ -43,10 +44,7 @@ sub CheckAsyncProc_( byref c as Ctx, byval id as Tko.NodeId )
     dim as Tko.Symbol ptr ps = c.syms->SymbolAt( c.info->RefOf( id ) )
     if (ps <> nullptr) andalso (cast( Tko.NodeId, ps->payload ) <> id) then return
 
-    if gen andalso ((sp->extra and Tko.PF_ASYNC) <> 0) then
-        c.diags->Report( Tko.TKO1409, Tko.PointRange( c.ast->Loc( id ) ) )
-        return
-    end if
+    dim as boolean both = gen andalso ((sp->extra and Tko.PF_ASYNC) <> 0)
     dim as string what
     if gen andalso (cast( Tko.TokenKind, sp->op ) = Tko.KW_SUB) then what = "sub"
     select case cast( Tko.TokenKind, sp->op )
@@ -69,6 +67,8 @@ sub CheckAsyncProc_( byref c as Ctx, byval id as Tko.NodeId )
         dim as string pnm = c.names->Spelling( StmtOf( c, prm )->name )
         if lcase( pnm ) = iif( gen, "yield", "await" ) then
             c.diags->Report( iif( gen, Tko.TKO1405, Tko.TKO1393 ), Tko.PointRange( c.ast->Loc( prm ) ), pnm )
+        elseif both andalso (lcase( pnm ) = "await") then
+            c.diags->Report( Tko.TKO1393, Tko.PointRange( c.ast->Loc( prm ) ), pnm )
         end if
         '' An array parameter is passed by its descriptor: a reference too.
         if (c.ast->Flags( prm ) and (Tko.NF_BYREF or Tko.NF_ARRAY)) = 0 then continue for
@@ -83,12 +83,17 @@ sub CheckAwaitNames_( byref c as Ctx, byval id as Tko.NodeId )
     if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return
     if (StmtOf( c, pn )->extra and (Tko.PF_ASYNC or Tko.PF_GENERATOR)) = 0 then return
     dim as boolean gen = ((StmtOf( c, pn )->extra and Tko.PF_GENERATOR) <> 0)
+    dim as boolean both = gen andalso ((StmtOf( c, pn )->extra and Tko.PF_ASYNC) <> 0)
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
     for i as int32 = 0 to sp->count - 1
         dim as Tko.NodeId it = c.ast->ChildAt( sp->first, i )
         if c.ast->Kind( it ) <> Tko.N_VAR_ITEM then continue for
         dim as string nm = c.names->Spelling( StmtOf( c, it )->name )
-        if lcase( nm ) = iif( gen, "yield", "await" ) then c.diags->Report( iif( gen, Tko.TKO1405, Tko.TKO1393 ), Tko.PointRange( c.ast->Loc( it ) ), nm )
+        if lcase( nm ) = iif( gen, "yield", "await" ) then
+            c.diags->Report( iif( gen, Tko.TKO1405, Tko.TKO1393 ), Tko.PointRange( c.ast->Loc( it ) ), nm )
+        elseif both andalso (lcase( nm ) = "await") then
+            c.diags->Report( Tko.TKO1393, Tko.PointRange( c.ast->Loc( it ) ), nm )
+        end if
     next
 end sub
 

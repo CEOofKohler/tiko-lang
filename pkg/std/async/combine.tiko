@@ -9,6 +9,9 @@
 ''     dim as async.TaskGroup( of int32 ) g
 ''     g.Start( F( 1 ) ) : g.Start( F( 2 ) )
 ''     await g.JoinAll( )                                       '' g.Item( 0 ).Result( ) ...
+''     for each await t in g                                    '' each child as it settles (P7)
+''         print await async.Outcome( t )
+''     next
 ''
 '' THE COMBINATORS ARE ASYNC PROCEDURES THEMSELVES: they start what they are given and await it.
 '' Generic, so each body is compiled in the module that uses it, and what a body calls is public.
@@ -150,16 +153,100 @@ public async function WithTimeout( of T )( byval ms as int32, byval t as Task( o
     return None( of T )( )
 end function
 
+'' THE WAIT FOR ANY OF MANY -- a group's walk: AnyWait's, over a list. Result( ) lets them all go;
+'' so must whoever is cancelled while it waits (ManyUnhook, in a defer).
+public type ManyWait
+    as Array( of TaskHeader ptr ) hs
+    declare function GetAwaiter( ) as ManyWait
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as Resumer ) as boolean
+    declare sub Result( )
+end type
+
+function ManyWait.GetAwaiter( ) as ManyWait
+    return this
+end function
+
+function ManyWait.IsReady( ) as boolean
+    for i as int32 = 0 to this.hs.Count - 1
+        if Settled_( this.hs[i] ) then return true
+    next
+    return this.hs.Count = 0
+end function
+
+function ManyWait.Suspend( byref k as Resumer ) as boolean
+    for i as int32 = 0 to this.hs.Count - 1
+        if this.hs[i]->awaiter <> 0 then error 1    '' one awaiter per task
+    next
+    for i as int32 = 0 to this.hs.Count - 1
+        this.hs[i]->awaiter = k.h
+        this.hs[i]->flags or= TF_SETTLE
+    next
+    return true
+end function
+
+public sub ManyUnhook( byref w as ManyWait )
+    for i as int32 = 0 to w.hs.Count - 1
+        if w.hs[i] = 0 then continue for
+        w.hs[i]->awaiter = 0
+        w.hs[i]->flags and= not TF_SETTLE
+    next
+end sub
+
+sub ManyWait.Result( )
+    ManyUnhook( this )
+end sub
+
+'' A GROUP'S WALK: each child as it settles (TaskGroup's comment). G is the group, K its children's
+'' task type -- Task( of T ) or Task0.
+public async generator function GroupWalk_( of G, K )( byval g as G ptr ) as K
+    dim as Array( of boolean ) given
+    dim as int32 n = 0
+    do
+        while given.Count < g->items.Count
+            given.Push( false )
+        wend
+        dim as int32 hit = -1
+        for i as int32 = 0 to g->items.Count - 1
+            if given[i] then continue for
+            dim as TaskHeader ptr h = g->items[i].h                   '' Settled_, which is private
+            if (h->state = TS_DONE) orelse (h->state = TS_CANCELLED) then hit = i : exit for
+        next
+        if hit >= 0 then
+            given[hit] = true
+            n += 1
+            yield g->items[hit]
+            continue do
+        end if
+        if n = g->items.Count then exit do
+        scope
+            dim as ManyWait w
+            for i as int32 = 0 to g->items.Count - 1
+                if given[i] = false then w.hs.Push( g->items[i].h )
+            next
+            defer ManyUnhook( w )
+            await w
+        end scope
+    loop
+end function
+
 '' ------------------------------------------------------------------ TaskGroup
 
 '' STRUCTURED CONCURRENCY (section 8.3): children started into a group, joined explicitly. A group
 '' destroyed with children not yet done CANCELS them -- a destructor cannot await.
+''
+'' WALKED, 'for each await t in g' gives each child as it settles (0022 section 8.2, P7): one done
+'' already first, in the order started, then each as it finishes. A cancelled child is given too
+'' -- 'await async.Outcome( t )' says which it was. The walk ends once every child started
+'' before it got there has been given. It borrows the group: it must not outlive it, and while it
+'' waits no other task may await a child it has not given yet (one awaiter per task, error 1).
 public type TaskGroup( of T )
     as Array( of Task( of T ) ) items
     declare sub Start( byval t as Task( of T ) )
     declare async sub JoinAll( )
     declare function Count( ) as int32
     declare function Item( byval i as int32 ) as Task( of T )
+    declare function GetAsyncIterator( ) as AsyncIter( of Task( of T ) )
     declare destructor( )
 end type
 
@@ -184,6 +271,10 @@ function TaskGroup( of T ).Item( byval i as int32 ) as Task( of T )
     return this.items[i]
 end function
 
+function TaskGroup( of T ).GetAsyncIterator( ) as AsyncIter( of Task( of T ) )
+    return GroupWalk_( of TaskGroup( of T ), Task( of T ) )( @this ).GetAsyncIterator( )
+end function
+
 destructor TaskGroup( of T )( )
     for i as int32 = 0 to this.items.Count - 1
         this.items[i].Cancel( )
@@ -197,6 +288,7 @@ public type TaskGroup0
     declare async sub JoinAll( )
     declare function Count( ) as int32
     declare function Item( byval i as int32 ) as Task0
+    declare function GetAsyncIterator( ) as AsyncIter( of Task0 )
     declare destructor( )
 end type
 
@@ -218,6 +310,10 @@ end function
 
 function TaskGroup0.Item( byval i as int32 ) as Task0
     return this.items[i]
+end function
+
+function TaskGroup0.GetAsyncIterator( ) as AsyncIter( of Task0 )
+    return GroupWalk_( of TaskGroup0, Task0 )( @this ).GetAsyncIterator( )
 end function
 
 destructor TaskGroup0( )

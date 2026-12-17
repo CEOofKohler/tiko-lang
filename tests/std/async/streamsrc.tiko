@@ -1,0 +1,185 @@
+'' 'for each await' over a channel and over a TaskGroup (decision record 0022, sections 5.8, 6.4
+'' and 8.2; P7). A channel is walked until it is closed and drained -- fed by a task, by a
+'' goroutine, buffered and not, left early with 'exit for', and with a walker cancelled while it
+'' waits. A group gives each child as it settles: done ones first, then in completion order, a
+'' cancelled child too (its Outcome says so), a child started during the walk, a TaskGroup0's,
+'' and a walk dropped while it waits lets the children go. -mt, as async channels are.
+
+#import "std/async"
+#import "std/tasks"
+#import "std/outcome"
+using outcome
+
+dim shared as int32 passed_, failed_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+function Joined( byref s as ustring, byref x as const ustring ) as ustring
+    return iif( len( s ) = 0, x, s & "," & x )
+end function
+
+async sub Producer( byval ch as tasks.Channel( of ustring ), byval n as int32 )
+    for i as int32 = 1 to n
+        await ch.SendAsync( "m" & str( i ) )
+        await async.Delay( 1 )
+    next
+    ch.Close( )
+end sub
+
+sub Feeder( byval ch as tasks.Channel( of int32 ) )
+    for i as int32 = 1 to 5
+        ch.Send( i * i )
+    next
+    ch.Close( )
+end sub
+
+async function Job( byval ms as int32, byval v as int32 ) as int32
+    await async.Delay( ms )
+    return v
+end function
+
+dim shared as int32 chanSeen_, chanAfter_
+
+async function ChanWalker( byval ch as tasks.Channel( of int32 ) ) as int32
+    for each await v in ch
+        chanSeen_ += v
+    next
+    chanAfter_ += 1
+    return 0
+end function
+
+async function Main( ) as int32
+    '' A channel fed by a task, closed at the end: every value, in order, then the walk ends.
+    scope
+        dim as ustring got
+        dim as tasks.Channel( of ustring ) ch = tasks.Channel( of ustring )( 0 )
+        dim as async.Task0 p = async.StartSub( Producer( ch, 4 ) )
+        for each await m in ch
+            got = Joined( got, m )
+        next
+        Check( got = "m1,m2,m3,m4", "a channel fed by a task gave " & got )
+        Check( ch.IsClosed( ), "the walk ended at the close" )
+    end scope
+
+    '' Buffered, closed before the walk: what is buffered still comes out.
+    scope
+        dim as tasks.Channel( of int32 ) ch = tasks.Channel( of int32 )( 8 )
+        for i as int32 = 1 to 3
+            ch.Send( i )
+        next
+        ch.Close( )
+        dim as int32 sum = 0
+        for each await v as int32 in ch
+            sum += v
+        next
+        Check( sum = 6, "a closed channel is drained: " & str( sum ) )
+    end scope
+
+    '' Fed by a goroutine.
+    scope
+        dim as tasks.Channel( of int32 ) ch = tasks.Channel( of int32 )( 0 )
+        spawn Feeder( ch )
+        dim as int32 sum = 0
+        for each await v in ch
+            sum += v
+        next
+        Check( sum = 55, "a channel fed by a goroutine: " & str( sum ) )
+    end scope
+
+    '' 'exit for' leaves the channel open for the next receiver.
+    scope
+        dim as tasks.Channel( of int32 ) ch = tasks.Channel( of int32 )( 8 )
+        for i as int32 = 1 to 4
+            ch.Send( i )
+        next
+        for each await v in ch
+            if v = 2 then exit for
+        next
+        dim as int32 rest = 0
+        ch.Close( )
+        for each await v in ch
+            rest += v
+        next
+        Check( rest = 7, "exit for left the rest for the next walk: " & str( rest ) )
+    end scope
+
+    '' A walker cancelled while it waits on an empty channel.
+    scope
+        dim as tasks.Channel( of int32 ) ch = tasks.Channel( of int32 )( 0 )
+        dim as async.Task( of int32 ) t = async.Start( ChanWalker( ch ) )
+        await ch.SendAsync( 5 )
+        await async.Delay( 5 )
+        t.Cancel( )
+        await async.Delay( 5 )
+        Check( (chanSeen_ = 5) andalso (chanAfter_ = 0), "a walker cancelled while it waits stops there" )
+        Check( ch.TrySend( 6 ) = false, "no receiver is left waiting on the channel" )
+    end scope
+
+    '' A group: completion order, a cancelled child given too.
+    scope
+        dim as ustring got
+        dim as async.TaskGroup( of int32 ) g
+        g.Start( Job( 60, 3 ) )
+        g.Start( Job( 20, 1 ) )
+        g.Start( Job( 40, 2 ) )
+        g.Start( Job( 2000, 99 ) )
+        for each await t in g
+            dim as Optional( of int32 ) o = await async.Outcome( t )
+            if o.HasValue( ) then
+                got = Joined( got, str( o.Value( ) ) )
+                if o.Value( ) = 2 then g.Item( 3 ).Cancel( )
+            else
+                got = Joined( got, "cancelled" )
+            end if
+        next
+        Check( got = "1,2,cancelled,3", "a group in completion order gave " & got )
+    end scope
+
+    '' Done children first, in the order started; one started during the walk is given too.
+    scope
+        dim as ustring got
+        dim as async.TaskGroup( of int32 ) g
+        g.Start( Job( 1, 10 ) )
+        g.Start( Job( 1, 20 ) )
+        await async.Delay( 20 )
+        for each await t in g
+            got = Joined( got, str( await t ) )
+            if g.Count( ) = 2 then g.Start( Job( 5, 30 ) )
+        next
+        Check( got = "10,20,30", "settled first, then one started in the walk: " & got )
+    end scope
+
+    '' A TaskGroup0.
+    scope
+        dim as async.TaskGroup0 g
+        g.Start( async.SleepTask( 10 ) )
+        g.Start( async.SleepTask( 5 ) )
+        dim as int32 n = 0
+        for each await t in g
+            n += iif( t.IsDone( ), 1, 0 )
+        next
+        Check( n = 2, "a TaskGroup0 walked: " & str( n ) )
+    end scope
+
+    '' A walk left while it waits lets the children go: another task may await one after.
+    scope
+        dim as async.TaskGroup( of int32 ) g
+        g.Start( Job( 1, 1 ) )
+        g.Start( Job( 30, 2 ) )
+        for each await t in g
+            exit for                               '' the walk is dropped before child 2 settles
+        next
+        Check( (await g.Item( 1 )) = 2, "a child the dropped walk waited on can be awaited" )
+    end scope
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "streamsrc: "; passed_; " passed,"; failed_; " failed"

@@ -1,0 +1,397 @@
+'' std/async: async streams -- what an 'async generator function' returns, and 'for each await'
+'' (decision record 0022, section 5.8; P7). First walks written out by hand -- GetAsyncIterator( ),
+'' 'await MoveNextAsync( )', Value( ) -- then the same with 'for each await'. Order with awaits
+'' between yields; int, string and UDT elements, 'as T' converting; a walk dropped early ('exit
+'' for', a dropped iterator) runs the body's cleanup once, a stream never walked runs none of it,
+'' a walker cancelled while the body waits takes the body's cleanup with it; 'continue for';
+'' nested loops; a stream walking another; lambdas, also one called where it is written (P7
+'' found that one freed its frame: lowerclosure.tiko LambdaCallAddr_); a type of the program's
+'' own with the protocol; and 'await' still a variable's name outside an async procedure.
+'' stream-o2.test runs the same program at -O2.
+
+#import "std/async"
+
+dim shared as int32 passed_, failed_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+dim shared as int32 guards_, defers_, live_
+
+type Guard
+    as int32 k
+    declare destructor( )
+end type
+destructor Guard( )
+    guards_ += 1
+end destructor
+
+type Box
+    as int32 v
+    as ustring tag
+    declare constructor( )
+    declare constructor( byref rhs as Box )
+    declare operator let( byref rhs as Box )
+    declare destructor( )
+end type
+constructor Box( )
+    live_ += 1
+end constructor
+constructor Box( byref rhs as Box )
+    v = rhs.v : tag = rhs.tag : live_ += 1
+end constructor
+operator Box.let( byref rhs as Box )
+    v = rhs.v : tag = rhs.tag
+end operator
+destructor Box( )
+    live_ -= 1
+end destructor
+
+'' Each element after a real wait.
+async generator function Count( byval n as int32 ) as int32
+    dim as Guard g
+    defer defers_ += 1
+    for i as int32 = 1 to n
+        await async.Delay( 1 )
+        yield i * 10
+    next
+end function
+
+async generator function Words( byval prefix as ustring ) as ustring
+    yield prefix & "alpha"
+    await async.Yield( )
+    yield prefix & "beta" & str( 2 )
+    yield ""                                   '' an empty string is an element too
+end function
+
+async generator function Boxes( byval n as int32 ) as Box
+    for i as int32 = 1 to n
+        dim as Box b
+        b.v = i : b.tag = "box" & str( i )
+        yield b
+        await async.Yield( )
+    next
+end function
+
+'' A stream walking another: each element doubled, odd ones dropped.
+async generator function Doubled( byval s as async.AsyncStream( of int32 ) ) as int32
+    dim as async.AsyncIter( of int32 ) it = s.GetAsyncIterator( )
+    while await it.MoveNextAsync( )
+        if (it.Value( ) \ 10) mod 2 = 1 then yield it.Value( ) * 2
+    wend
+end function
+
+'' Ends early with a bare return; nothing after it runs.
+async generator function Stops( byval n as int32 ) as int32
+    for i as int32 = 1 to 100
+        if i > n then return
+        yield i
+    next
+    yield -1
+end function
+
+'' The cancellation case: the walker is cancelled during the second wait.
+async generator function Slow( ) as int32
+    dim as Guard g
+    defer defers_ += 1
+    yield 1
+    await async.Delay( 2000 )
+    yield 2
+end function
+
+dim shared as int32 slowSeen_, slowAfter_
+
+async function SlowWalker( ) as int32
+    dim as async.AsyncIter( of int32 ) it = Slow( ).GetAsyncIterator( )
+    while await it.MoveNextAsync( )
+        slowSeen_ += it.Value( )
+    wend
+    slowAfter_ += 1
+    return 0
+end function
+
+'' THE PROTOCOL IS STRUCTURAL: a type of the program's own, its MoveNextAsync an async method.
+type Countdown
+    as int32 n
+    declare function GetAsyncIterator( ) as Countdown
+    declare async function MoveNextAsync( ) as boolean
+    declare function Value( ) as int32
+end type
+function Countdown.GetAsyncIterator( ) as Countdown
+    return this
+end function
+async function Countdown.MoveNextAsync( ) as boolean
+    await async.Yield( )
+    this.n -= 1
+    return this.n >= 0
+end function
+function Countdown.Value( ) as int32
+    return this.n
+end function
+
+dim shared as int32 eachSeen_, eachAfter_
+
+async function EachWalker( ) as int32
+    for each await v in Slow( )
+        eachSeen_ += v
+    next
+    eachAfter_ += 1
+    return 0
+end function
+
+function Joined( byref s as ustring, byref x as const ustring ) as ustring
+    return iif( len( s ) = 0, x, s & "," & x )
+end function
+
+async function Main( ) as int32
+    '' Order, with real waits between the elements; the body's cleanup once at its end.
+    scope
+        dim as ustring got
+        dim as async.AsyncStream( of int32 ) s = Count( 3 )
+        Check( s.IsDone( ) = false, "a stream not walked yet is not done" )
+        dim as async.AsyncIter( of int32 ) it = s.GetAsyncIterator( )
+        while await it.MoveNextAsync( )
+            got = Joined( got, str( it.Value( ) ) )
+        wend
+        Check( got = "10,20,30", "Count( 3 ) gave " & got )
+        Check( (guards_ = 1) andalso (defers_ = 1), "the body's cleanup ran once at its end" )
+        Check( s.IsDone( ), "a stream walked to its end is done" )
+        Check( (await it.MoveNextAsync( )) = false, "MoveNextAsync( ) after the end is false" )
+    end scope
+    Check( guards_ = 1, "dropping a finished stream runs nothing more" )
+
+    '' Strings.
+    scope
+        dim as ustring got
+        dim as int32 n = 0
+        dim as async.AsyncIter( of ustring ) it = Words( "w-" ).GetAsyncIterator( )
+        while await it.MoveNextAsync( )
+            got = Joined( got, it.Value( ) ) : n += 1
+        wend
+        Check( (n = 3) andalso (got = "w-alpha,w-beta2,"), "Words gave " & got )
+    end scope
+
+    '' UDTs: every copy accounted for.
+    scope
+        dim as ustring got
+        dim as async.AsyncIter( of Box ) it = Boxes( 3 ).GetAsyncIterator( )
+        while await it.MoveNextAsync( )
+            dim as Box b = it.Value( )
+            got = Joined( got, b.tag )
+        wend
+        Check( got = "box1,box2,box3", "Boxes gave " & got )
+    end scope
+    Check( live_ = 0, "every Box destroyed: " & str( live_ ) )
+
+    '' Dropped after its first element: the body is destroyed at its 'yield', cleanup once.
+    guards_ = 0 : defers_ = 0
+    scope
+        dim as async.AsyncIter( of int32 ) it = Count( 5 ).GetAsyncIterator( )
+        Check( (await it.MoveNextAsync( )) andalso (it.Value( ) = 10), "the first of five" )
+    end scope
+    Check( (guards_ = 1) andalso (defers_ = 1), "a walk dropped early ran the cleanup once" )
+
+    '' Dropped mid-UDT walk: the yielded Box goes with the body.
+    scope
+        dim as async.AsyncIter( of Box ) it = Boxes( 4 ).GetAsyncIterator( )
+        discard await it.MoveNextAsync( )
+        Check( it.Value( ).v = 1, "the first Box" )
+    end scope
+    Check( live_ = 0, "a UDT walk dropped early leaves no Box: " & str( live_ ) )
+
+    '' Never walked: the body never ran, so none of its cleanup runs.
+    guards_ = 0 : defers_ = 0
+    scope
+        dim as async.AsyncStream( of int32 ) s = Count( 2 )
+        dim as async.AsyncStream( of int32 ) s2 = s           '' a copy shares the body
+    end scope
+    Check( (guards_ = 0) andalso (defers_ = 0), "a stream never walked runs no cleanup" )
+
+    '' A walker cancelled while the body waits: the body's cleanup goes with it.
+    guards_ = 0 : defers_ = 0
+    scope
+        dim as async.Task( of int32 ) t = async.Start( SlowWalker( ) )
+        await async.Delay( 20 )
+        Check( slowSeen_ = 1, "the walker saw the first element" )
+        t.Cancel( )
+        await async.Delay( 5 )
+        Check( (guards_ = 1) andalso (defers_ = 1), "the cancelled walker's stream ran its cleanup once" )
+        Check( slowAfter_ = 0, "the cancelled walker did not go on" )
+    end scope
+
+    '' A stream walking another.
+    scope
+        dim as ustring got
+        dim as async.AsyncIter( of int32 ) it = Doubled( Count( 5 ) ).GetAsyncIterator( )
+        while await it.MoveNextAsync( )
+            got = Joined( got, str( it.Value( ) ) )
+        wend
+        Check( got = "20,60,100", "Doubled( Count( 5 ) ) gave " & got )
+    end scope
+
+    '' A bare return ends the stream.
+    scope
+        dim as ustring got
+        dim as async.AsyncIter( of int32 ) it = Stops( 2 ).GetAsyncIterator( )
+        while await it.MoveNextAsync( )
+            got = Joined( got, str( it.Value( ) ) )
+        wend
+        Check( got = "1,2", "Stops( 2 ) gave " & got )
+    end scope
+
+    '' Lambdas: called where written, and through a variable.
+    scope
+        dim as async.AsyncStream( of int32 ) sq = async generator function( byval n as int32 ) as int32
+            for i as int32 = 1 to n
+                await async.Yield( )
+                yield i * i
+            next
+        end function( 4 )
+        dim as int32 sum = 0
+        dim as async.AsyncIter( of int32 ) it = sq.GetAsyncIterator( )
+        while await it.MoveNextAsync( )
+            sum += it.Value( )
+        wend
+        Check( sum = 30, "a stream lambda called where written: " & str( sum ) )
+        dim f as function( byval n as int32 ) as async.AsyncStream( of int32 ) = _
+            async generator function( byval n as int32 ) as int32
+                for i as int32 = n to 1 step -1
+                    yield i
+                next
+            end function
+        sum = 0
+        dim as async.AsyncIter( of int32 ) it2 = f( 4 ).GetAsyncIterator( )
+        while await it2.MoveNextAsync( )
+            sum = sum * 10 + it2.Value( )
+        wend
+        Check( sum = 4321, "a stream lambda through a variable: " & str( sum ) )
+    end scope
+
+    '' An async lambda called where written (the same LowerAddr fix).
+    scope
+        dim as async.Task( of int32 ) t = async function( byval n as int32 ) as int32
+            await async.Yield( )
+            return n * 2
+        end function( 21 )
+        Check( (await t) = 42, "an async lambda called where written" )
+    end scope
+    return 0
+end function
+
+'' THE SAME WALKS WITH 'for each await'.
+async function EachMain( ) as int32
+    scope
+        dim as ustring got
+        for each await v in Count( 3 )
+            got = Joined( got, str( v ) )
+        next
+        Check( got = "10,20,30", "for each await over Count( 3 ) gave " & got )
+    end scope
+
+    '' 'as T' converts each element, as 'dim v as T = e' would.
+    scope
+        dim as double sum = 0
+        for each await v as double in Count( 2 )
+            sum += v / 4
+        next
+        Check( sum = 7.5, "for each await v as double: " & str( sum ) )
+    end scope
+
+    '' Strings, with 'continue for'.
+    scope
+        dim as ustring got
+        for each await w as ustring in Words( "e-" )
+            if w = "e-beta2" then continue for
+            got = Joined( got, w )
+        next
+        Check( got = "e-alpha,", "continue for skipped one: " & got )
+    end scope
+
+    '' UDTs, one copy per element and none left over.
+    scope
+        dim as int32 total = 0
+        for each await b in Boxes( 3 )
+            total += b.v
+        next
+        Check( total = 6, "for each await over Boxes( 3 )" )
+    end scope
+    Check( live_ = 0, "for each await left no Box: " & str( live_ ) )
+
+    '' 'exit for' releases the iterator, and the body's cleanup runs once.
+    guards_ = 0 : defers_ = 0
+    scope
+        dim as ustring got
+        for each await v in Count( 10 )
+            if v = 30 then exit for
+            got = Joined( got, str( v ) )
+        next
+        Check( got = "10,20", "exit for at 30: " & got )
+        Check( (guards_ = 1) andalso (defers_ = 1), "exit for ran the body's cleanup once" )
+    end scope
+
+    '' Nested loops: the inner stream runs once per outer element.
+    guards_ = 0 : defers_ = 0
+    scope
+        dim as int32 total = 0
+        for each await a in Count( 2 )
+            for each await b in Count( 3 )
+                total += a * b
+            next
+        next
+        Check( total = 1800, "nested for each await: " & str( total ) )
+        Check( (guards_ = 3) andalso (defers_ = 3), "every stream's cleanup once: " & str( guards_ ) )
+    end scope
+
+    '' A walker cancelled at its 'for each await': the stream's cleanup goes with it.
+    guards_ = 0 : defers_ = 0
+    scope
+        dim as async.Task( of int32 ) t = async.Start( EachWalker( ) )
+        await async.Delay( 20 )
+        Check( eachSeen_ = 1, "the for each await walker saw the first element" )
+        t.Cancel( )
+        await async.Delay( 5 )
+        Check( (guards_ = 1) andalso (defers_ = 1), "the cancelled loop's stream ran its cleanup once" )
+        Check( eachAfter_ = 0, "the cancelled loop did not go on" )
+    end scope
+
+    '' A lambda, and a type of the program's own.
+    scope
+        dim as int32 sum = 0
+        for each await v in async generator function( byval n as int32 ) as int32
+                for i as int32 = 1 to n
+                    yield i
+                next
+            end function( 4 )
+            sum += v
+        next
+        Check( sum = 10, "for each await over a lambda: " & str( sum ) )
+        dim as ustring got
+        dim as Countdown cd
+        cd.n = 3
+        for each await v in cd
+            got = Joined( got, str( v ) )
+        next
+        Check( got = "2,1,0", "for each await over Countdown: " & got )
+    end scope
+    return 0
+end function
+
+discard async.Run( Main( ) )
+discard async.Run( EachMain( ) )
+
+'' OUTSIDE AN ASYNC PROCEDURE 'await' is a name, and 'for each await in xs' walks a variable.
+scope
+    dim as int32 xs( 0 to 2 ) = { 4, 5, 6 }
+    dim as int32 sum = 0
+    for each await in xs
+        sum += await
+    next
+    Check( sum = 15, "'await' as a loop variable's name outside async" )
+end scope
+print "stream: "; passed_; " passed,"; failed_; " failed"

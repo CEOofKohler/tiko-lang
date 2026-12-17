@@ -761,7 +761,10 @@ private sub LowerAssign _
         end if
     end if
     if LowerDelegateAssign_( c, target, value, atl ) then return   '' 'f = <into a delegate>': lowerdelegate.tiko
-    dim as Tko.TypeId avt = c.info->TypeOf_( value )
+    '' 'x = this' and 'w.h = this' in a method: 'this' is its POINTEE, as an initialiser's is. As the
+    '' pointer it matched no 'let', and the object was copied bit for bit -- a channel's handle
+    '' taken with no reference counted, freed under its owner (0022 P7, chanasync.tiko).
+    dim as Tko.TypeId avt = InitSourceType_( c, value )
     if avt = Tko.TYPE_NONE then avt = UntypedCallResult_( c, value )
     '' A CONST SOURCE IS THE SAME TYPE: 'x2 = x1' over 'dim x1 as const UDT' bit-copied (implicit-methods.bas).
     if avt <> Tko.TYPE_NONE then avt = c.types->Unqualify( avt )
@@ -811,7 +814,7 @@ private sub LowerAssign _
                 dim as MirValue sa
                 dim as int32 tmark = c.udtTemps.Count
                 if BareCallSourceAddr_( c, value, sa ) = false then
-                    sa = LowerAddr( c, value )
+                    sa = InitSourceAddr_( c, value )   '' 'this': the pointer's value (lowerarr.tiko)
                 end if
                 if (da.kind <> cast( uint8, MV_NONE )) andalso _
                    (sa.kind <> cast( uint8, MV_NONE )) then

@@ -1,0 +1,194 @@
+'' std/aio ReadLines -- a line-reader stream over TCP and TLS, walked with 'for each await'
+'' (decision record 0022 section 5.8; P7, its "done when"). A loopback server writes each
+'' connection's script in pieces, a few milliseconds apart, so lines arrive split: CRLF and LF
+'' mixed, an empty line, a last line with no LF, UTF-8 split inside a character, a line past
+'' maxLine (the walk's last element is an Err), an empty stream, a thousand lines at once, a
+'' walk left early, and the same lines over TLS.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#import "std/tls"
+
+using containers
+
+#include once "../../codegen/src/std-tls-pki.ti"
+
+dim shared as int32 passed_, failed_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+dim shared as tls.TlsConfig good_, roots_
+
+function Bytes_( byref s as const string ) as Array( of ubyte )
+    dim as Array( of ubyte ) b
+    for i as int32 = 0 to len( s ) - 1
+        b.Push( s[i] )
+    next
+    return b
+end function
+
+'' Each connection's script: pieces, written one at a time with a pause between.
+function Script_( byval k as int32 ) as Array( of string )
+    dim as Array( of string ) p
+    select case k
+    case 0
+        p.Push( "alpha" & chr( 13, 10 ) & "be" ) : p.Push( "ta" & chr( 10, 10 ) & "gam" )
+        p.Push( "ma" & chr( 13 ) ) : p.Push( chr( 10 ) & "delta" )
+    case 1
+        p.Push( "h" & chr( &hC3 ) ) : p.Push( chr( &hA9 ) & "llo" & chr( 10 ) )
+    case 2
+        p.Push( "ok" & chr( 10 ) & string( 150, "x" ) ) : p.Push( string( 10, "y" ) & chr( 10 ) & "never" & chr( 10 ) )
+    case 3
+        '' nothing: closed at once
+    case 4
+        dim as string all_
+        for i as int32 = 1 to 1000
+            all_ &= "line " & str( i ) & chr( 10 )
+        next
+        p.Push( all_ )
+    case 5
+        for i as int32 = 1 to 5
+            p.Push( "early " & str( i ) & chr( 10 ) )
+        next
+    end select
+    return p
+end function
+
+async sub Play_( byval w as aio.TcpStream, byval t as aio.TlsStream ptr, byval k as int32 )
+    dim as Array( of string ) p = Script_( k )
+    for i as int32 = 0 to p.Count( ) - 1
+        dim as Array( of ubyte ) b = Bytes_( p[i] )
+        dim as aio.BufResult r
+        if t <> 0 then r = await t->WriteAll( move( b ) ) else r = await w.WriteAll( move( b ) )
+        if r.IsOk( ) = false then exit sub
+        await async.Delay( 3 )
+    next
+end sub
+
+dim shared as int32 conns_
+
+async sub Serve( byval c as aio.TcpStream )
+    dim as int32 k = conns_
+    conns_ += 1
+    discard c.SetNoDelay( true )
+    await Play_( c, 0, k )
+    c.Close( )
+end sub
+
+async sub ServeTls( byval c as aio.TcpStream )
+    dim as aio.TlsStream t
+    dim as tls.TlsResultBool h = await t.Accept( c, good_ )
+    if h.IsOk( ) = false then exit sub
+    dim as aio.TcpStream none_
+    await Play_( none_, @t, 0 )
+    discard await t.Close( )
+end sub
+
+async sub Acceptor( byval l as aio.TcpListener, byval tlsOn as boolean )
+    while true
+        dim as aio.StreamResult r = await l.Accept( )
+        if r.IsOk( ) = false then exit sub
+        if tlsOn then discard async.StartSub( ServeTls( r.Value( ) ) ) else discard async.StartSub( Serve( r.Value( ) ) )
+    wend
+end sub
+
+'' Every line of one connection, joined with '|'; an Err is "!" and its message's code.
+async function Walk( byval addr as net.SocketAddress, byval maxLine as int32 = aio.MAX_LINE_BYTES ) as ustring
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk( ) = false then return "connect failed"
+    dim as ustring got
+    dim as int32 n = 0
+    for each await r in aio.ReadLines( cr.Value( ), maxLine )
+        if n > 0 then got &= "|"
+        n += 1
+        if r.IsOk( ) then got &= r.Value( ) else got &= "!" & str( cast( int32, r.Failure( ).Code( ) ) )
+    next
+    return got
+end function
+
+async function Main( ) as int32
+    Check( good_.SetIdentityPem( LEAF_PEM, LEAF_KEY ).IsOk( ), "SetIdentityPem" )
+    Check( roots_.AddRootPem( CA_PEM ).IsOk( ), "AddRootPem" )
+    dim as aio.TcpListener l
+    Check( l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ), "bind" )
+    dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
+    dim as async.Task0 acc = async.StartSub( Acceptor( l, false ) )
+
+    dim as ustring s = await Walk( addr )
+    Check( s = "alpha|beta||gamma|delta", "split CRLF/LF lines, an empty one, the last without LF: " & s )
+    s = await Walk( addr )
+    Check( s = "h" & wchr( &hE9 ) & "llo", "UTF-8 split inside a character: " & s )
+    s = await Walk( addr, 100 )
+    Check( s = "ok|!" & str( cast( int32, net.NET_MESSAGE_TOO_LONG ) ), "a line past maxLine ends the walk with an Err: " & s )
+    s = await Walk( addr )
+    Check( s = "", "an empty stream gives nothing: " & s )
+
+    '' A thousand lines in one write.
+    scope
+        dim as aio.StreamResult cr = await aio.Connect( addr )
+        Check( cr.IsOk( ), "connect (1000 lines)" )
+        if cr.IsOk( ) = false then return 1
+        dim as int32 n = 0
+        dim as boolean inOrder = true
+        for each await r in aio.ReadLines( cr.Value( ) )
+            n += 1
+            if (r.IsOk( ) = false) orelse (r.Value( ) <> "line " & str( n )) then inOrder = false
+        next
+        Check( (n = 1000) andalso inOrder, "a thousand lines, in order: " & str( n ) )
+    end scope
+
+    '' Left early: the read in flight is cancelled with the walk, and the socket is still usable.
+    scope
+        dim as aio.StreamResult cr = await aio.Connect( addr )
+        Check( cr.IsOk( ), "connect (early exit)" )
+        if cr.IsOk( ) = false then return 1
+        dim as aio.TcpStream c = cr.Value( )
+        dim as int32 n = 0
+        for each await r in aio.ReadLines( c )
+            n += 1
+            if n = 2 then exit for
+        next
+        Check( n = 2, "exit for after two lines" )
+        dim as int32 more = 0
+        for each await r in aio.ReadLines( c )
+            if r.IsOk( ) then more += 1
+        next
+        Check( (more >= 1) andalso (more <= 3), "a second walk reads on: " & str( more ) )
+    end scope
+    l.Close( )
+
+    '' TLS: the same first script, through a TlsStream.
+    dim as aio.TcpListener tl
+    Check( tl.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ), "bind (TLS)" )
+    dim as net.SocketAddress taddr = tl.LocalAddress( ).Value( )
+    dim as async.Task0 tacc = async.StartSub( Acceptor( tl, true ) )
+    scope
+        dim as aio.StreamResult cr = await aio.Connect( taddr )
+        dim as aio.TlsStream t
+        dim as tls.TlsResultBool h = await t.Connect( cr.Value( ), "localhost", roots_ )
+        Check( h.IsOk( ), "TLS handshake" )
+        dim as ustring got
+        dim as int32 n = 0
+        for each await r in aio.ReadLines( @t )
+            if n > 0 then got &= "|"
+            n += 1
+            if r.IsOk( ) then got &= r.Value( ) else got &= "!"
+        next
+        Check( got = "alpha|beta||gamma|delta", "TLS lines: " & got )
+        discard await t.Close( )
+    end scope
+    tl.Close( )
+    return 0
+end function
+
+discard async.Run( Main( ) )
+print "lines: "; passed_; " passed,"; failed_; " failed"

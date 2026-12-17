@@ -337,6 +337,11 @@ declare function ArgOrElided _
     declare sub LeaveCoro( byref p as Tko.ParserState, byval saved as int32 )
     declare function AwaitHere( byref p as Tko.ParserState ) as boolean
     declare function AwaitExpr( byref p as Tko.ParserState ) as Tko.NodeId
+    '' After 'for each': 'await' and a name, '(' or 'byref' -- 'for each await v in s' (P7). Outside
+    '' an async body too, where ForEachAwait refuses it (TKO1410) rather than read 'await' as a name.
+    declare function ForEachAwaitHere( byref p as Tko.ParserState ) as boolean
+    '' The rest of 'for each await ...' through its NEXT, rewritten (see NF_EACH_AWAIT). 't' is FOR.
+    declare function ForEachAwait( byref p as Tko.ParserState, byref t as Tko.Token ) as Tko.NodeId
     '' 'await spawn f( ... )': the operand, and the N_SPAWN Resolve builds the frame from (spawn.tiko).
     declare function MakeAwaitSpawn_( byref p as Tko.ParserState, byref t as Tko.Token, _
         byval callNode as Tko.NodeId, byref spawnN as Tko.NodeId ) as Tko.NodeId
