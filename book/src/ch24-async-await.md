@@ -38,7 +38,7 @@ Three things happen here that an ordinary function does not do:
 
 - **A call runs nothing.** `Fetch( 1, 20 )` returns an `async.Task( of ustring )` — a *cold* task
   holding copies of its arguments — and "made the task" is printed before Fetch's first line.
-  An `async sub` gives an `async.Task0`, a task with no value.
+  An `async sub` gives the plain `async.Task`, a task with no value.
 - **`await t` runs the task** until it has to wait, and `Main` waits with it. When Fetch reaches
   `await async.Delay( 20 )` both are suspended, and the thread is free; 20 ms later Fetch carries
   on, returns, and `Main` gets its value from the same `await`.
@@ -71,7 +71,7 @@ back a result, return it — or return a `Result`, as below.
 ## Several tasks on one thread
 
 `async.Start( t )` schedules a task on the current loop and gives it back; `async.StartSub` does
-the same for a `Task0`. The task runs from the loop's next turn, whether or not anyone awaits it:
+the same for the plain `Task`. The task runs from the loop's next turn, whether or not anyone awaits it:
 
 ```tiko
 {{#include ../examples/ch24/several.tiko}}
@@ -143,7 +143,7 @@ ask `async.IsCancelled( )` and stop early.
 ## TaskGroup
 
 Starting tasks and keeping their handles is enough for two or three. For a number decided at run
-time, an **`async.TaskGroup( of T )`** holds them — `TaskGroup0` for `async sub`s:
+time, an **`async.TaskGroup( of T )`** holds them — the plain `TaskGroup` for `async sub`s:
 
 ```tiko
 {{#include ../examples/ch24/group.tiko}}
@@ -426,13 +426,13 @@ something cannot be awaited.
 ## Summary
 
 - `async function` / `async sub` declare tasks; a call gives a cold `async.Task( of T )` or
-  `Task0` and runs nothing. Parameters are `byval` (`TKO1399`). `#import "std/async"` (`TKO1392`).
+  the plain `Task`, and runs nothing. Parameters are `byval` (`TKO1399`). `#import "std/async"` (`TKO1392`).
 - `await` runs a cold task or waits for a started one; `async.Run` is the loop at the bottom.
   `Start`/`StartSub` schedule, `Delay` waits, `Yield` gives one turn.
 - `WhenAll` gives a tuple, `WhenAny` the first with its index, `WithTimeout` an `Optional`.
 - Cancelling destroys a task at its `await`: destructors and `defer`s run. `Outcome` survives it;
   `IsCancelled` asks.
-- `TaskGroup( of T )` / `TaskGroup0`: `Start`, `JoinAll`, `Count`, `Item`; destroyed, it cancels.
+- `TaskGroup( of T )` / the plain `TaskGroup`: `Start`, `JoinAll`, `Count`, `Item`; destroyed, it cancels.
 - Lambdas copy captures; async methods borrow `this` (`TKO1401` when the task is stored).
 - No `on error` (`TKO1396`): `Result` and `?`.
 - std/aio: sockets on the loop's reactor, buffers moved in and back; never block the loop.
