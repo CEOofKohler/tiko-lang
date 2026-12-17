@@ -6,7 +6,7 @@ Each phase can then show what it changed and what it did not.
 
 | File | What it pins | Changes in |
 | --- | --- | --- |
-| `hashes.tiko` | Every built-in hash std/containers computes today: `HashInt`, `HashBytes`, and each `HashOf` overload, over fixed inputs. R5 moves them into the runtime **with the same values**. | **never** |
+| `hashes.tiko` | Every built-in hash std/containers computes today: `HashInt`, `HashBytes`, and each `HashOf` overload, over fixed inputs. R5 moves them into the runtime **with the same values**. | once, on purpose: `.p4-trace` (issue #15, below) |
 | `eqorder.tiko` | The **oracle** for `derive equal, order` (R2, R3): the operators written by hand, following the rule in its header. It prints truth tables for `Plain` and `Mixed` (a base, a float, a string, a ustring, a fixed and a dynamic array, a nested type, an enum and a pointer). | never; P1/P2 add a derived twin that must print the same |
 | `hashkey.tiko` | The **oracle** for `derive hash` (R4): the fold `h = HashInt( h ) xor <field hash>`, written by hand. It also checks that this is book ch24's hand-written `Cell` hash, and that `Map` finds equal keys, `-0.0` included. | never; P1 adds a derived twin with no `Hashable` |
 | `text.tiko` | The **oracle** for `derive text` (R6): `ToText( ) as ustring`, written by hand, in the section 5.3 format, edge cases included. | never; P2 adds a derived twin |
@@ -50,6 +50,12 @@ master build before P1 starts; it should report 7 same.
   tiko bug. `chr( 0 ) & "x"` therefore hashes like `""`. That is a collision, not a wrong
   answer: `=` still tells the two apart. R5 keeps every value, so it keeps this too. A
   derived hash of a STRING field gets the same value, because it uses the built-in hash.
+  **Changed 2026-12-17 (issue #15):** the collision put every key sharing a prefix before a
+  NUL in one probe chain, so a Map of them loaded in quadratic time. A STRING now hashes all
+  its `len( )` bytes, through `hashvalue( k )` and `containers.HashOf` alike (a new `byref as
+  string` overload, which fbc gives a non-const STRING ahead of `const zstring ptr`).
+  `hashes.p4-trace` and `hashedge.p4-trace` (and their `.linux` copies) differ from P3 in one
+  row each, `nul+x` and `ab+nul+cd`; p4 here is that change, not RFC 0019's P4.
 - **`redim m( i ).dyn( ... )` is rejected by both compilers** (tiko TKO0723, fbc error 54).
   The spelling that works in both is `redim ( m( i ).dyn )( ... )`. This is not new; it is
   recorded here because the probes need it.
