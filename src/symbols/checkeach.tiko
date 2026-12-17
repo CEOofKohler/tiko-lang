@@ -324,6 +324,7 @@ sub CheckForEach_( byref c as Ctx )
         dim as Tko.StmtPayload ptr sp = _
             c.ast->StmtOf( n )
         if sp->count <> 1 then continue for
+        if (c.ast->Flags( n ) and Tko.NF_EACH_AWAIT) <> 0 then continue for   '' its child is the awaited test (parser/async.tiko)
 
         dim as Tko.NodeId seqE = cast( Tko.NodeId, c.ast->ChildSlot( sp->first ) )
         dim as Tko.TypeId seqT = TypeOf_( c, seqE )

@@ -11,6 +11,7 @@
 #include once "lowerstore.ti"
 #include once "lowerslice.ti"
 #include once "mir/lowercall.ti"
+#include once "mir/lowerasync.ti"
 
 namespace Tko.Mir
 
@@ -1028,6 +1029,7 @@ function LowerForEachArray _
 
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
     if sp->count <> 1 then return false
+    if (c.ast->Flags( id ) and Tko.NF_EACH_AWAIT) <> 0 then return LowerForEachAwait_( c, id )   '' lowerasync.tiko
     if sp->a = Tko.NODE_NONE then return false
     dim as Tko.NodeId seqE = cast( Tko.NodeId, c.ast->ChildSlot( sp->first ) )
 

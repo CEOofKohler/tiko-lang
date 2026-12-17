@@ -178,6 +178,130 @@ function AwaitExpr( byref p as Tko.ParserState ) as Tko.NodeId
     return operand
 end function
 
+'' THE REST OF 'for each': Block and AcceptNext_ are parser.tiko's and parserend.tiko's.
+declare function Block( byref p as Tko.ParserState ) as Tko.NodeId
+declare function AcceptNext_( byref p as Tko.ParserState, byval openedAt as Tko.SourceLoc = 0, byval isEach as boolean = false ) as boolean
+
+function ForEachAwaitHere( byref p as Tko.ParserState ) as boolean
+    if IdentSpelledAt( p, p.pos, "await" ) = false then return false
+    if p.inAsync then return true                     '' a keyword there (TKO1393)
+    if HasTok( p, p.pos + 1 ) = false then return false
+    select case cast( Tko.TokenKind, p.toks->At( p.pos + 1 ).kind )
+    case Tko.TK_LPAREN, Tko.KW_BYREF
+        return true
+    case Tko.TK_IDENT
+        return IdentSpelledAt( p, p.pos + 1, "in" ) = false   '' 'for each await in xs' walks a variable 'await'
+    end select
+    return false
+end function
+
+private function SynthIdent_( byref p as Tko.ParserState, byval loc as Tko.SourceLoc, byval nm as Tko.InternId ) as Tko.NodeId
+    dim as Tko.IdentPayload ip
+    ip.name = nm
+    p.ast->PushIdent( ip )
+    return NewNodeAt( p, Tko.N_IDENT, loc, cast( uint32, p.ast->IdentPoolCount( ) - 1 ) )
+end function
+
+'' 'base.Name( )', built: a member call with no arguments.
+private function SynthCall_ _
+    ( byref p as Tko.ParserState, byval loc as Tko.SourceLoc, byval base_ as Tko.NodeId, byref nm as const string ) as Tko.NodeId
+    dim as Tko.BinaryPayload bp
+    bp.op = cast( uint16, Tko.TK_DOT )
+    bp.lhs = base_
+    bp.rhs = SynthIdent_( p, loc, p.names->Fold( p.names->GetString( nm ) ) )
+    p.ast->PushBinary( bp )
+    dim as Tko.NodeId m = NewNodeAt( p, Tko.N_BINARY, loc, p.ast->BinaryPoolCount( ) - 1 )
+    p.ast->SetKind( m, cast( uint16, Tko.N_MEMBER ) )
+    p.ast->eachAwaitMember.Push( cast( uint32, m ) )
+    dim as Tko.NodeIdVec none_
+    return MakeList( p, Tko.N_CALL, loc, m, none_ )
+end function
+
+'' 'var nm = init' or 'dim nm as T = init': one N_VAR of one item, synthesized (no NF_DECL_WRITTEN).
+private function SynthVar_ _
+    ( byref p as Tko.ParserState, byval loc as Tko.SourceLoc, byval nm as Tko.InternId, _
+      byval ty as Tko.NodeId, byval init as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.StmtPayload ep
+    ep.name = nm
+    ep.a = ty
+    ep.b = init
+    dim as Tko.NodeId item = MakeStmt( p, Tko.N_VAR_ITEM, loc, ep )
+    dim as Tko.StmtPayload vp
+    vp.op = cast( uint16, iif( ty = Tko.NODE_NONE, Tko.KW_VAR, Tko.KW_DIM ) )
+    vp.first = p.ast->ChildPoolCount( )
+    vp.count = 1
+    p.ast->PushChild( cast( uint32, item ) )
+    return MakeStmt( p, Tko.N_VAR, loc, vp )
+end function
+
+'' 'for each await v [as T] in s ... next' (decision record 0022 section 5.8, P7), 'each' read and
+'' 'await' current. Rewritten here, as the name-list form is, into what later passes know:
+''
+''     scope
+''         var $fa<n> = (s).GetAsyncIterator( )
+''         for each <NF_EACH_AWAIT> ... (await $fa<n>.MoveNextAsync( ))    '' the test, run first
+''             var v = $fa<n>.Value( )          '' or 'dim v as T = ...': a copy per element
+''             BODY
+''         next
+''     end scope
+''
+'' The loop stays an N_FOREACH, so 'exit for' and 'continue for' find it (continue goes to the
+'' test); lowerasync.tiko LowerForEachAwait_ lowers it. The iterator is released when the scope
+'' closes -- at the end, at 'exit for', and when the procedure is cancelled at the await -- and
+'' its release ends a body still running (std/async stream.tiko). Each piece is ordinary code,
+'' so a sequence without the protocol is the missing member's own diagnostic, which Check turns
+'' into TKO1413 (checkeach.tiko). Inside a 'defer' the await is TKO1395, as any is.
+function ForEachAwait( byref p as Tko.ParserState, byref t as Tko.Token ) as Tko.NodeId
+    dim as Tko.Token at_ = Cur( p )
+    Advance( p )                                      '' past 'await'
+    if p.inAsync = false then p.diags->Report( Tko.TKO1410, Tko.PointRange( at_.loc ) )
+    if p.awaitBan = 1 then p.diags->Report( Tko.TKO1395, Tko.PointRange( at_.loc ) )
+    if Peek( p ) = Tko.KW_BYREF then return ErrorNode( p, Tko.TKO1411 )
+    if Peek( p ) = Tko.TK_LPAREN then return ErrorNode( p, Tko.TKO1412 )
+    if Peek( p ) <> Tko.TK_IDENT then return ErrorNode( p, Tko.TKO0406 )
+    dim as Tko.Token vt = Cur( p )
+    dim as Tko.InternId vnm = cast( Tko.InternId, vt.literal )
+    Advance( p )
+    dim as Tko.NodeId ty = Tko.NODE_NONE
+    if Accept( p, Tko.KW_AS ) then ty = TypeRef( p )
+    if IdentSpelledAt( p, p.pos, "in" ) then Advance( p )
+    dim as Tko.NodeId seq = Expression( p )
+    if seq = Tko.NODE_NONE then return Tko.NODE_NONE
+
+    p.destructureSeq += 1
+    dim as Tko.InternId itNm = p.names->GetString( "$fa" & str( p.destructureSeq ) )
+    dim as Tko.NodeId itDecl = SynthVar_( p, t.loc, itNm, Tko.NODE_NONE, SynthCall_( p, t.loc, seq, "GetAsyncIterator" ) )
+    dim as Tko.NodeId test_ = MakeAwait_( p, at_.loc, SynthCall_( p, at_.loc, SynthIdent_( p, at_.loc, itNm ), "MoveNextAsync" ) )
+
+    p.forDepth += 1
+    dim as Tko.NodeId body = Block( p )
+    p.forDepth -= 1
+    dim as Tko.NodeIdVec stmts
+    stmts.Push( cast( uint32, SynthVar_( p, vt.loc, vnm, ty, SynthCall_( p, vt.loc, SynthIdent_( p, vt.loc, itNm ), "Value" ) ) ) )
+    if (body <> Tko.NODE_NONE) andalso (p.ast->Kind( body ) = Tko.N_BLOCK) then
+        dim as Tko.ListPayload ptr bl = p.ast->ListOf( body )
+        for i as int32 = 0 to bl->count - 1
+            stmts.Push( p.ast->ChildSlot( bl->first + i ) )
+        next
+    end if
+    AcceptNext_( p, t.loc, true )
+
+    dim as Tko.StmtPayload sp
+    sp.b = MakeList( p, Tko.N_BLOCK, t.loc, Tko.NODE_NONE, stmts )
+    sp.first = p.ast->ChildPoolCount( )
+    sp.count = 1
+    p.ast->PushChild( cast( uint32, test_ ) )
+    dim as Tko.NodeId loop_ = MakeStmt( p, Tko.N_FOREACH, t.loc, sp )
+    p.ast->OrFlags( loop_, Tko.NF_EACH_AWAIT )
+
+    dim as Tko.NodeIdVec outer
+    outer.Push( cast( uint32, itDecl ) )
+    outer.Push( cast( uint32, loop_ ) )
+    dim as Tko.StmtPayload scp
+    scp.b = MakeList( p, Tko.N_BLOCK, t.loc, Tko.NODE_NONE, outer )
+    return MakeStmt( p, Tko.N_SCOPE, t.loc, scp )
+end function
+
 end namespace
 
 namespace Tko.Parse

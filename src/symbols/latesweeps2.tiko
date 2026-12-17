@@ -603,6 +603,18 @@ private sub CheckMemberExists_ ( byref c as Ctx, byval id as NodeId )
     wend
     '' A 'match' pattern's positional field past the type's last: semmatch.tiko's TKO1253 says so.
     if left( c.names->Spelling( want ), 9 ) = "__tko_pos" then return
+    '' ...ONE 'for each await' BUILT names its protocol (parser/async.tiko ForEachAwait, 0022 P7).
+    for k as int32 = 0 to c.ast->eachAwaitMember.Count - 1
+        if cast( NodeId, c.ast->eachAwaitMember[k] ) <> id then continue for
+        dim as string pnm = c.names->Spelling( want )
+        select case pnm
+        case "getasynciterator" : pnm = "GetAsyncIterator( )"
+        case "movenextasync"    : pnm = "MoveNextAsync( )"
+        case "value"            : pnm = "Value( )"
+        end select
+        c.diags->Report( TKO1413, PointRange( c.ast->Loc( mp->rhs ) ), tnm, pnm )
+        return
+    next
     c.diags->Report( TKO0739, PointRange( c.ast->Loc( mp->rhs ) ), _
                      tnm, c.names->Spelling( want ) )
 end sub

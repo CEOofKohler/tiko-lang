@@ -1,0 +1,30 @@
+'' An async generator and 'for each await' in MIR (0022 section 5.8, P7): the generator's yield
+'' writes its element at 48 and the state 6 (TS_YIELDED); the loop gets its iterator from
+'' GetAsyncIterator, tests first -- each.test awaits MoveNextAsync, whose cancel edge releases the
+'' iterator -- then each.body copies Value( ) into v; 'exit for' and the end meet at each.exit,
+'' which releases the iterator.
+'' TEST: cli
+'' ARGS: --dump-ir tests/mir/src/async-stream.bas
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: verify: ok
+'' EXPECT-OUT: 0 statements not lowered
+'' EXPECT-OUT-SEQ: func ptr COUNT(ptr $0, i32 $1) {
+'' EXPECT-OUT-SEQ: coro.begin
+'' EXPECT-OUT-SEQ: field.addr @$tmp0, 48
+'' EXPECT-OUT-SEQ: const i32 6
+'' EXPECT-OUT-SEQ: coro.suspend
+'' EXPECT-OUT-SEQ: func ptr SUM(ptr $0) {
+'' EXPECT-OUT-SEQ: GETASYNCITERATOREv(@$fa1,
+'' EXPECT-OUT-SEQ: br each.test4
+'' EXPECT-OUT-SEQ: each.test4:
+'' EXPECT-OUT-SEQ: MOVENEXTASYNCEv(@$fa1)
+'' EXPECT-OUT-SEQ: each.body5:
+'' EXPECT-OUT-SEQ: VALUEEv(@$fa1)
+'' EXPECT-OUT-SEQ: store @v,
+'' EXPECT-OUT-SEQ: each.exit6:
+'' EXPECT-OUT-SEQ: call void _ZN3STD5ASYNC9AsyncIterIiED1Ev(@$fa1)
+'' EXPECT-OUT-SEQ: STREAMNEXT6RESULTEv(
+'' EXPECT-OUT-SEQ: condbr %30, each.body5, each.exit6
+'' EXPECT-OUT-SEQ: await.cancel10:
+'' EXPECT-OUT-SEQ: call void _ZN3STD5ASYNC9AsyncIterIiED1Ev(@$fa1)
+'' EXPECT-OUT-SEQ: br each.test4

@@ -493,4 +493,42 @@ function AwaitStrTerm_ _
     return true
 end function
 
+'' 'for each await' (section 5.8, P7), as parser/async.tiko ForEachAwait rewrote it: the test is
+'' the loop's one child, 'await $fa.MoveNextAsync( )', and runs first; the body opens with the
+'' element's 'var'. N_WHILE's shape, with FOR's kind, so 'exit for' leaves and 'continue for' goes
+'' to the test. The iterator is the enclosing scope's: its release, wherever the loop is left, is
+'' that scope's cleanup.
+''
+''     each.test:  t = await $fa.MoveNextAsync( ) ; br t, each.body, each.exit
+''     each.body:  var v = $fa.Value( ) ; BODY ; br each.test
+''     each.exit:
+function LowerForEachAwait_( byref c as Ctx, byval id as Tko.NodeId ) as boolean
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    if sp->count <> 1 then return false
+    dim as int32 testB = NewBlock( c, "each.test" )
+    dim as int32 bodyB = NewBlock( c, "each.body" )
+    dim as int32 exitB = NewBlock( c, "each.exit" )
+    Terminate( c, MTERM_BR, testB, -1, NoVal( ) )
+    c.curBlock = testB
+    dim as int32 umark = c.udtTemps.Count             '' the awaiter's temporary dies each time round
+    dim as MirValue cond = LowerCondition( c, cast( Tko.NodeId, c.ast->ChildSlot( sp->first ) ) )
+    ReleaseUdtTemps_( c, umark )
+    Terminate( c, MTERM_CONDBR, bodyB, exitB, cond )
+    c.curBlock = bodyB
+    c.breakTo.Push( exitB )
+    c.contTo.Push( testB )
+    c.loopScope.Push( c.scopeMark.Count )
+    c.loopKind.Push( cast( int32, Tko.KW_FOR ) )
+    PushScope( c, cast( uint32, sp->b ) or SCOPE_KEY_OPT )   '' lowerlabel.tiko's key for an N_FOREACH body
+    LowerBlock( c, sp->b )
+    CloseScope( c )
+    c.loopScope.Pop( )
+    c.loopKind.Pop( )
+    c.breakTo.Pop( )
+    c.contTo.Pop( )
+    Terminate( c, MTERM_BR, testB, -1, NoVal( ) )
+    c.curBlock = exitB
+    return true
+end function
+
 end namespace
