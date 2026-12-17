@@ -1,0 +1,310 @@
+'' std/http's AsyncClient.Open (decision record 0022, P7): the head awaited, the body walked with
+'' 'for each await' as chunks arrive -- by length, chunked, to the close, none (HEAD), after a
+'' redirect, over TLS; split across writes; the connection back in the pool only after a whole
+'' read, closed after an early exit or an unread response; a body cut short, bad chunking, a read
+'' timeout, MaxBodyBytes, a second walk. The blocking loopback server of httpc.tiko. Loopback only.
+#import "std/async"
+#import "std/http"
+#import "std/tls"
+#import "std/net"
+#import "std/fs"
+#import "std/containers"
+using containers
+
+#include once "../../codegen/src/std-tls-pki.ti"
+
+dim shared as int32 passed_, failed_
+dim shared as long accepted = 0            '' plain connections the server accepted
+
+sub Check( byref what as string, byval ok as boolean )
+    if ok then
+        passed_ += 1
+    else
+        print "FAIL "; what
+        failed_ += 1
+    end if
+end sub
+
+sub Same( byref what as string, byref got as const ustring, byref want as const ustring )
+    if got = want then
+        passed_ += 1
+    else
+        print "FAIL "; what; ": got '"; got; "' want '"; want; "'"
+        failed_ += 1
+    end if
+end sub
+
+'' ---------------------------------------------------------------- the server
+'' A thread nobody waits for (tiko has no THREADDETACH): the handle is dropped.
+sub Detach( byval th as any ptr )
+end sub
+
+type Conn
+    as net.TcpStream tcp
+    as tls.TlsStream t
+    as boolean secure
+end type
+
+type Listen
+    as net.TcpListener ptr lis
+    as tls.TlsConfig ptr cfg                 '' nullptr: plain
+end type
+
+function S_( byval c as Conn ptr ) as fs.Stream ptr
+    if c->secure then return @c->t
+    return @c->tcp
+end function
+
+'' One line ending CRLF, without it; FALSE at the end or on an error.
+function ReadLine_( byval s as fs.Stream ptr, byref ln as string ) as boolean
+    ln = ""
+    dim as ubyte ch
+    do
+        dim r as fs.FsResultI64 = s->Read( @ch, 1 )
+        if ( r.IsOk( ) = false ) orelse ( r.Value( ) = 0 ) then return false
+        if ch = 10 then
+            if right( ln, 1 ) = chr( 13 ) then ln = left( ln, len( ln ) - 1 )
+            return true
+        end if
+        ln &= chr( ch )
+    loop
+end function
+
+sub Send_( byval s as fs.Stream ptr, byref text as const string )
+    discard s->WriteAll( cptr( const ubyte ptr, strptr( text ) ), len( text ) )
+end sub
+
+function Reply( byval status as string, byref body as const string, byref extra as const string = "" ) as string
+    return "HTTP/1.1 " & status & !"\r\nContent-Length: " & len( body ) & !"\r\n" & extra & !"\r\n" & body
+end function
+
+sub ServeConn( byval p as any ptr )
+    dim as Conn ptr c = p
+    dim as fs.Stream ptr s = S_( c )
+    do
+        dim as string ln, method_, path, hdrs, body
+        if ReadLine_( s, ln ) = false then exit do
+        dim as long sp1 = instr( ln, " " ), sp2 = instrrev( ln, " " )
+        method_ = left( ln, sp1 - 1 )
+        path = mid( ln, sp1 + 1, sp2 - sp1 - 1 )
+        dim as long clen = 0
+        dim as boolean closeAfter = false
+        do
+            if ReadLine_( s, ln ) = false then exit do
+            if len( ln ) = 0 then exit do
+            hdrs &= ln & !"\n"
+            if lcase( left( ln, 15 ) ) = "content-length:" then clen = valint( mid( ln, 16 ) )
+            if lcase( ln ) = "connection: close" then closeAfter = true
+        loop
+        if clen > 0 then
+            body = space( clen )
+            discard s->ReadExact( cptr( ubyte ptr, strptr( body ) ), clen )
+        end if
+        dim as string q
+        dim as long qa = instr( path, "?" )
+        if qa > 0 then
+            q = mid( path, qa + 1 )
+            path = left( path, qa - 1 )
+        end if
+        select case path
+        case "/len"
+            Send_( s, Reply( "200 OK", "hello" ) )
+        case "/chunk"
+            Send_( s, !"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3;ext=1\r\nhel\r\n8\r\nlo world\r\n0\r\nX-Trailer: t\r\n\r\n" )
+        case "/close"
+            Send_( s, !"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nuntil the end" )
+            exit do
+        case "/head"
+            Send_( s, !"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" )
+        case "/redir"
+            Send_( s, Reply( "302 Found", "moved", !"Location: /len\r\n" ) )
+        case "/big"
+            Send_( s, Reply( "200 OK", string( 300000, "x" ) ) )
+        case "/split"                                 '' the body in two writes, apart
+            Send_( s, !"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nfirst" )
+            sleep 150, 1
+            Send_( s, "later" )
+        case "/splitchunk"
+            Send_( s, !"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nfirst\r\n" )
+            sleep 150, 1
+            Send_( s, !"5\r\nlater\r\n0\r\n\r\n" )
+        case "/short"
+            Send_( s, !"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello" )
+            exit do
+        case "/badchunk"
+            Send_( s, !"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n" )
+            exit do
+        case "/stall"                                 '' part of the body, then nothing
+            Send_( s, !"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc" )
+            sleep 1500, 1
+            exit do
+        case else
+            Send_( s, Reply( "500 Internal Server Error", path ) )
+        end select
+        if closeAfter then exit do
+    loop
+    if c->secure then discard c->t.Close( )
+    discard c->tcp.Close( )
+    delete c
+end sub
+
+sub Acceptor( byval p as any ptr )
+    dim as Listen ptr l = p
+    do
+        dim as Conn ptr c = new Conn
+        if l->lis->Accept( c->tcp, 30000 ).IsOk( ) = false then
+            delete c
+            exit do
+        end if
+        discard c->tcp.SetReadTimeout( 10000 )
+        if l->cfg <> nullptr then
+            if c->t.Accept( c->tcp, *l->cfg ).IsOk( ) = false then
+                discard c->tcp.Close( )
+                delete c
+                continue do
+            end if
+            c->secure = true
+        else
+            accepted += 1
+        end if
+        Detach( threadcreate( @ServeConn, c, 1024 * 1024 ) )
+    loop
+end sub
+
+'' ---------------------------------------------------------------- the client
+
+dim shared as int32 port_, sport_
+
+dim shared as int32 n                        '' the last walk's chunks
+dim shared as http.HttpErrorCode e          '' the last walk's Err code, HTTP_OK when none
+
+'' Walks r's body: the bytes joined; n and e set.
+async function Walk( byval r as http.AsyncResponse ) as ustring
+    dim as string all_
+    n = 0
+    e = http.HTTP_OK
+    for each await ch in r.Body( )
+        if ch.IsOk( ) = false then
+            e = ch.Failure( ).Code( )
+            exit for
+        end if
+        n += 1
+        for i as int32 = 0 to ch.Value( ).Count( ) - 1
+            all_ &= chr( ch.Value( ).Item( i ) )
+        next
+    next
+    return all_
+end function
+
+async function Main( ) as int32
+    dim as ustring base_ = "http://127.0.0.1:" & port_
+    dim as http.AsyncClient cl
+
+    dim as http.HttpResultAsyncResponse r = await cl.Open( http.Request( "GET", base_ & "/len" ) )
+    Check( "open ok", r.IsOk( ) )
+    if r.IsOk( ) = false then return 1
+    Check( "status before the body", r.Value( ).StatusCode = 200 andalso r.Value( ).IsSuccess( ) )
+    Check( "ContentLength", r.Value( ).ContentLength( ) = 5 )
+    Check( "not back in the pool before the body is read", cl.IdleCount( ) = 0 )
+    Same( "length body", await Walk( r.Value( ) ), "hello" )
+    Check( "back in the pool after a whole read", cl.IdleCount( ) = 1 )
+    dim as ustring again = await Walk( r.Value( ) )
+    Check( "a second walk is an Err", e = http.HTTP_INVALID_ARGUMENT andalso again = "" )
+
+    dim as long before = accepted
+    r = await cl.Open( http.Request( "GET", base_ & "/chunk" ) )
+    Check( "chunked ContentLength unknown", r.IsOk( ) andalso r.Value( ).ContentLength( ) = -1 )
+    if r.IsOk( ) then Same( "chunked body", await Walk( r.Value( ) ), "hello world" )
+    Check( "chunked: the pooled connection reused", accepted = before andalso cl.IdleCount( ) = 1 )
+
+    r = await cl.Open( http.Request( "GET", base_ & "/split" ) )
+    if r.IsOk( ) then Same( "split body", await Walk( r.Value( ) ), "firstlater" )
+    Check( "split: two chunks, as they arrived", n = 2 )
+    r = await cl.Open( http.Request( "GET", base_ & "/splitchunk" ) )
+    if r.IsOk( ) then Same( "split chunked body", await Walk( r.Value( ) ), "firstlater" )
+    Check( "split chunked: two chunks", n = 2 )
+
+    r = await cl.Open( http.Request( "GET", base_ & "/big" ) )
+    dim as ustring big
+    if r.IsOk( ) then big = await Walk( r.Value( ) )
+    Check( "300000 bytes in several chunks", len( big ) = 300000 andalso n > 1 andalso e = http.HTTP_OK )
+
+    before = accepted
+    r = await cl.Open( http.Request( "GET", base_ & "/close" ) )
+    if r.IsOk( ) then Same( "to the close", await Walk( r.Value( ) ), "until the end" )
+    r = await cl.Open( http.Request( "HEAD", base_ & "/head" ) )
+    Check( "HEAD: no body, the connection pooled at once", r.IsOk( ) andalso r.Value( ).ContentLength( ) = 0 andalso cl.IdleCount( ) = 1 )
+    if r.IsOk( ) then Same( "HEAD walk", await Walk( r.Value( ) ), "" )
+    Check( "HEAD: no chunks", n = 0 )
+
+    r = await cl.Open( http.Request( "GET", base_ & "/redir" ) )
+    Check( "redirect followed", r.IsOk( ) andalso r.Value( ).Url = base_ & "/len" )
+    if r.IsOk( ) then Same( "redirect body", await Walk( r.Value( ) ), "hello" )
+
+    '' left early, and never read: the connection is closed, not pooled
+    cl.CloseIdle( )
+    r = await cl.Open( http.Request( "GET", base_ & "/splitchunk" ) )
+    if r.IsOk( ) then
+        dim as int32 k = 0
+        for each await ch in r.Value( ).Body( )
+            k += 1
+            exit for
+        next
+        Check( "exit for after one chunk", k = 1 )
+    end if
+    r = await cl.Open( http.Request( "GET", base_ & "/len" ) )
+    r = await cl.Open( http.Request( "GET", base_ & "/len" ) )   '' the first dropped unread
+    Check( "open", r.IsOk( ) )
+    if r.IsOk( ) = false then return 1
+    dim as http.AsyncResponse unread = r.Value( )
+    r = http.HttpResultAsyncResponse( )
+    Check( "early exit and unread: nothing pooled", cl.IdleCount( ) = 0 )
+    unread = http.AsyncResponse( )
+
+    r = await cl.Open( http.Request( "GET", base_ & "/short" ) )
+    if r.IsOk( ) then discard await Walk( r.Value( ) )
+    Check( "cut short: HTTP_BAD_RESPONSE", e = http.HTTP_BAD_RESPONSE )
+    r = await cl.Open( http.Request( "GET", base_ & "/badchunk" ) )
+    if r.IsOk( ) then discard await Walk( r.Value( ) )
+    Check( "bad chunking: HTTP_BAD_RESPONSE", e = http.HTTP_BAD_RESPONSE )
+    dim as http.AsyncClient quick
+    quick.TimeoutMs = 300
+    r = await quick.Open( http.Request( "GET", base_ & "/stall" ) )
+    dim as ustring part
+    if r.IsOk( ) then part = await Walk( r.Value( ) )
+    Check( "a stalled body times out after its first bytes", part = "abc" andalso e = http.HTTP_TIMED_OUT )
+    dim as http.AsyncClient small
+    small.MaxBodyBytes = 100
+    r = await small.Open( http.Request( "GET", base_ & "/big" ) )
+    if r.IsOk( ) then discard await Walk( r.Value( ) )
+    Check( "MaxBodyBytes", e = http.HTTP_BODY_TOO_LARGE )
+
+    dim as http.AsyncClient hc
+    Check( "root", hc.TlsOptions.AddRootPem( CA_PEM ).IsOk( ) )
+    r = await hc.Open( http.Request( "GET", "https://localhost:" & sport_ & "/splitchunk" ) )
+    if r.IsOk( ) then Same( "https body", await Walk( r.Value( ) ), "firstlater" )
+    Check( "https pooled", hc.IdleCount( ) = 1 )
+    hc.CloseIdle( )
+    cl.CloseIdle( )
+    return 0
+end function
+
+dim lis as net.TcpListener
+Check( "Bind", lis.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) )
+port_ = lis.LocalAddress( ).Value( ).Port
+dim plain as Listen
+plain.lis = @lis
+Detach( threadcreate( @Acceptor, @plain, 1024 * 1024 ) )
+dim scfg as tls.TlsConfig
+Check( "identity", scfg.SetIdentityPem( LEAF_PEM, LEAF_KEY ).IsOk( ) )
+dim slis as net.TcpListener
+Check( "Bind tls", slis.Bind( net.SocketAddress( net.AnyAddress( true ), 0 ) ).IsOk( ) )
+sport_ = slis.LocalAddress( ).Value( ).Port
+dim secure as Listen
+secure.lis = @slis
+secure.cfg = @scfg
+Detach( threadcreate( @Acceptor, @secure, 1024 * 1024 ) )
+
+discard async.Run( Main( ) )
+sleep 200, 1
+print "httpcstream: "; passed_; " passed,"; failed_; " failed"
