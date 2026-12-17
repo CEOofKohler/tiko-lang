@@ -35,6 +35,23 @@ function AsyncCallType_( byref c as Ctx, byval id as Tko.NodeId, byval here as T
     return ResolveTypeRef( c, tr, here )
 end function
 
+'' THE BODY'S RESULT: the declared T of the async procedure being walked, or TYPE_NONE when it is
+'' not async. 'return Ok( 3 )' infers from it (genericinfer.tiko's ReturnTarget_), as in an
+'' ordinary function; the symbol's own type is the callers' Task( of T ).
+function AsyncBodyResultType_( byref c as Ctx, byval here as Tko.ScopeId ) as Tko.TypeId
+    dim as Tko.Symbol ptr ps = c.syms->SymbolAt( c.currentProc )
+    if ps = nullptr then return Tko.TYPE_NONE
+    dim as Tko.NodeId pn = cast( Tko.NodeId, ps->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return Tko.TYPE_NONE
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, pn )
+    if (sp->extra and Tko.PF_ASYNC) = 0 then return Tko.TYPE_NONE
+    if (sp->extra and (Tko.PF_GENERATOR or Tko.PF_ARRAY_RESULT)) <> 0 then return Tko.TYPE_NONE
+    if sp->a = Tko.NODE_NONE then return Tko.TYPE_NONE
+    dim as Tko.TypeId t = c.info->TypeOf_( sp->a )
+    if t = Tko.TYPE_NONE then t = ResolveTypeRef( c, sp->a, here )
+    return t
+end function
+
 sub CheckAsyncProc_( byref c as Ctx, byval id as Tko.NodeId )
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
     if (sp->extra and (Tko.PF_ASYNC or Tko.PF_GENERATOR)) = 0 then return

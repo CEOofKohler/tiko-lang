@@ -1,0 +1,48 @@
+'' 'return Ok( x )' / 'return Fail( e )' IN AN ASYNC BODY infer their type arguments from the
+'' DECLARED result T, exactly as in an ordinary function -- not from the Task( of T ) a caller
+'' sees. They were TKO0809 'cannot infer the type arguments of ok' (book chapter 24).
+
+#import "std/async"
+#import "std/outcome"
+using outcome
+
+type Price as Result( of int32, ustring )
+
+function Plain( byval n as int32 ) as Price          '' the ordinary function, for comparison
+    if n < 0 then return Fail( "negative" )
+    return Ok( n * 3 )
+end function
+
+async function Quote( byval n as int32 ) as Price
+    if n < 0 then return Fail( "negative" )
+    return Ok( n * 3 )
+end function
+
+async function Later( byval n as int32 ) as Price    '' after an await
+    dim as Price q = await Quote( n )
+    if q.IsOk( ) = false then return Fail( "later: " & q.Failure( ) )
+    return Ok( q.Value( ) + 1 )
+end function
+
+function Shown( byref r as Price ) as ustring
+    if r.IsOk( ) then return "ok " & r.Value( )
+    return "fail " & r.Failure( )
+end function
+
+async function Main( ) as int32
+    var f = async function( byval n as int32 ) as Price   '' an async lambda's body too
+        if n = 0 then return Fail( "zero" )
+        return Ok( 100 \ n )
+    end function
+    dim as Price a = await Quote( 2 ), b = await Quote( -1 ), c = await Later( 4 ), d = await Later( -5 )
+    dim as Price e = await f( 4 ), g = await f( 0 )
+    print "quote: "; Shown( a ); ", "; Shown( b )
+    print "later: "; Shown( c ); ", "; Shown( d )
+    print "lambda: "; Shown( e ); ", "; Shown( g )
+    dim as Price h = Plain( 2 )
+    print "plain: "; Shown( h )
+    return 7
+end function
+
+dim as int32 rc = async.Run( Main( ) )
+print "exit"; rc

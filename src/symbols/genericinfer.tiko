@@ -52,6 +52,13 @@ function ProcPtrTypeOfName_ _
         ret = ResolveTypeRef( c, pp->a, psc )
         if ret = Tko.TYPE_NONE then return Tko.TYPE_NONE
     end if
+    '' AN ASYNC LAMBDA (or generator) IS CALLED FOR ITS Task( of T ), not the T its body returns
+    '' (resolveasync.tiko): 'var t = f( 1 )' over it then fed WhenAll's 'Task( of A )' an int32.
+    if (pp->extra and (Tko.PF_ASYNC or Tko.PF_GENERATOR)) <> 0 then
+        ret = AsyncCallType_( c, pn, psc )
+        if ret = Tko.TYPE_NONE then return Tko.TYPE_NONE
+        pp = StmtOf( c, pn )    '' re-fetched: resolving may instantiate a generic and move ast.stmts
+    end if
     dim as Tko.TypeIdVec2 ps
     for i as int32 = 0 to pp->count - 1
         dim as Tko.NodeId prm = c.ast->ChildAt( pp->first, i )
@@ -67,6 +74,43 @@ function ProcPtrTypeOfName_ _
     '' one P for the type and one for the written 'ptr' -- so the pointer is built
     '' in here, exactly as ResolveTypeRef does for a written signature.
     return c.types->Pointer_( c.types->ProcType( ret, ps, false, (pp->extra and Tko.PF_PASCAL) <> 0 ) )
+end function
+
+'' ...AND A CAPTURING LAMBDA'S CALL. Its closure type's signature is noted only by Check
+'' (NoteClosureSig), after this pass, so the result is read off the hoisted '__fbinvoke' itself
+'' (resolvesynth.tiko) -- the Task( of T ) of an async one, as above. TYPE_NONE when 't' is no
+'' closure.
+private function ClosureCallResult_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
+
+    dim as Tko.TypeId u = c.types->Unqualify( t )
+    if c.types->Kind( u ) <> Tko.TK_UDT then return Tko.TYPE_NONE
+    dim as Tko.InternId tn = c.types->NameOf( u )
+    if tn = 0 then return Tko.TYPE_NONE
+    dim as Tko.Symbol ptr ts = c.syms->SymbolAt( _
+        c.syms->LookupLocalTyped( cast( Tko.ScopeId, c.types->DeclScopeOf( u ) ), tn, true ) )
+    if (ts = nullptr) orelse (ts->inner = Tko.SCOPE_NONE) then return Tko.TYPE_NONE
+    dim as Tko.Symbol ptr isy = c.syms->SymbolAt( _
+        c.syms->LookupLocal( ts->inner, c.names->Fold( c.names->GetString( "__fbinvoke" ) ) ) )
+    if (isy = nullptr) orelse (isy->kind <> cast( uint8, Tko.SYM_PROC )) then return Tko.TYPE_NONE
+    dim as Tko.Symbol ptr ps = c.syms->SymbolAt( cast( Tko.SymbolId, isy->payload ) )
+    if (ps = nullptr) orelse (ps->kind <> cast( uint8, Tko.SYM_PROC )) then return Tko.TYPE_NONE
+    dim as Tko.TypeId ret = ps->type_
+    if ret = Tko.TYPE_NONE then
+        dim as Tko.NodeId pn = cast( Tko.NodeId, ps->payload )
+        if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return Tko.TYPE_NONE
+        dim as Tko.ScopeId psc = ps->parent
+        if psc = Tko.SCOPE_NONE then psc = scope_
+        if (StmtOf( c, pn )->extra and (Tko.PF_ASYNC or Tko.PF_GENERATOR)) <> 0 then
+            ret = AsyncCallType_( c, pn, psc )
+        elseif StmtOf( c, pn )->a = Tko.NODE_NONE then
+            ret = c.types->Builtin( Tko.TY_VOID )
+        else
+            ret = ResolveTypeRef( c, StmtOf( c, pn )->a, psc )
+        end if
+    end if
+    if (ret <> Tko.TYPE_NONE) andalso (c.types->Kind( ret ) = Tko.TK_REFERENCE) then ret = c.types->Inner( ret )
+    return ret
 end function
 
 '' A LAMBDA PASSED FOR A 'delegate function( ... ) as U' PARAMETER (claude-docs CLOSURES-0.2.0.md
@@ -541,6 +585,30 @@ function InferArgType_ _
                         return c.types->Unqualify( ael )
                     end if
                 end if
+                '' ...AND A CALL THROUGH A PROCEDURE VALUE IS ITS SIGNATURE'S RESULT: 'var f =
+                '' function( ... ) ...' then 'var t1 = f( 1 )' and 'WhenAll( t1, t2 )' inferred
+                '' nothing from t1 -- TKO0809 -- where 'dim as Task( of int32 ) t1 = f( 1 )' compiled.
+                '' A pointer to a procedure, a delegate's signature, a closure's invoke.
+                if avVar then
+                    dim as Tko.TypeId pvt = InferArgType_( c, ctgt, scope_ )
+                    if pvt <> Tko.TYPE_NONE then
+                        pvt = c.types->Unqualify( pvt )
+                        dim as Tko.TypeId pcs = c.types->ClosureSig( pvt )
+                        if pcs = Tko.TYPE_NONE then
+                            dim as Tko.TypeId ccr = ClosureCallResult_( c, pvt, scope_ )
+                            if ccr <> Tko.TYPE_NONE then return ccr
+                            pcs = c.types->CallableSig( pvt )
+                        end if
+                        pcs = c.types->Unqualify( pcs )
+                        if c.types->Kind( pcs ) = Tko.TK_POINTER then pcs = c.types->Unqualify( c.types->Inner( pcs ) )
+                        if c.types->Kind( pcs ) = Tko.TK_PROC then
+                            dim as Tko.TypeId prt = c.types->Inner( pcs )
+                            if prt = Tko.TYPE_NONE then return Tko.TYPE_NONE
+                            if c.types->Kind( prt ) = Tko.TK_REFERENCE then prt = c.types->Inner( prt )
+                            return prt
+                        end if
+                    end if
+                end if
             end if
         end if
         '' A CONVERSION INTRINSIC IS ITS OWN TYPE. 'csng( x )' parses as a CALL over an
@@ -903,10 +971,12 @@ end function
 '' must appear bare among the result's arguments, and the target must be an instance of the
 '' same generic, or this declines and the arguments infer (or TKO0809). THE TARGET ANSWERS FIRST:
 '' 'return Some( "ada" )' there is Some( of ustring ), its argument converted, where the argument
-'' alone says string and the result would not convert -- a declaration's type decides.
-sub ReturnTarget_( byref c as Ctx, byval v as Tko.NodeId )
+'' alone says string and the result would not convert -- a declaration's type decides. AN ASYNC
+'' BODY's 'return' judges against the DECLARED T, not the symbol's Task( of T ) (resolveasync.tiko).
+sub ReturnTarget_( byref c as Ctx, byval v as Tko.NodeId, byval here as Tko.ScopeId )
     c.targetNode = v
-    c.targetType = Tko.TYPE_NONE
+    c.targetType = AsyncBodyResultType_( c, here )
+    if c.targetType <> Tko.TYPE_NONE then exit sub
     dim as Tko.Symbol ptr ps = c.syms->SymbolAt( c.currentProc )
     if ps <> nullptr then c.targetType = ps->type_
 end sub
