@@ -1,0 +1,38 @@
+'' memberconst.tiko -- see memberconst.ti.
+''
+'' Moved out of assigncheck.tiko (MemberOfConst_) when overload resolution needed the answer
+'' too: check.tiko is its own compilation unit and could not reach a private helper in
+'' another one (redimrank.tiko's reason).
+
+#import "std/containers"
+#include once "symbols/memberconst.ti"
+
+namespace Tko.MemberConst
+
+'' The chain is walked one FIELD at a time: a '.' asks its object, a '->' its pointee.
+function OfConst _
+    ( byref ast as AstArena, byref syms as SymbolTable, byref types as TypeContext, _
+      byref info as SemanticInfo, byval m as NodeId ) as boolean
+
+    for guard as int32 = 0 to 31
+        if (m = NODE_NONE) orelse (ast.Kind( m ) <> N_MEMBER) then return false
+        dim as Symbol ptr fs = syms.SymbolAt( info.RefOf( m ) )
+        if (fs = nullptr) orelse (fs->kind <> cast( uint8, SYM_FIELD )) then return false
+        if (fs->flags and SYMF_STATIC) <> 0 then return false
+        if types.IsConst( fs->type_ ) then return true
+        dim as NodeId lhs = ast.BinaryOf( m )->lhs
+        if lhs = NODE_NONE then return false
+        dim as TypeId lt = info.TypeOf_( lhs )
+        if lt = TYPE_NONE then return false
+        if types.Kind( types.Unqualify( lt ) ) = TK_REFERENCE then lt = types.Inner( types.Unqualify( lt ) )
+        if (ast.Flags( m ) and NF_ARROW) <> 0 then
+            if types.Kind( types.Unqualify( lt ) ) <> TK_POINTER then return false
+            return types.IsConst( types.Inner( types.Unqualify( lt ) ) )
+        end if
+        if types.IsConst( lt ) then return true
+        m = lhs
+    next
+    return false
+end function
+
+end namespace

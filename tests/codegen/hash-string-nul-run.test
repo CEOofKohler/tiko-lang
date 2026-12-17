@@ -1,0 +1,14 @@
+'' RUN: issue #15 -- a STRING hashes every one of its len( ) bytes, chr( 0 ) included, in
+'' hashvalue( k ) and containers.HashOf alike; and a field of a const object binds a 'byref as
+'' const string' overload, not 'byref as string' or 'const zstring ptr', as fbc does.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/hash-string-nul.tiko -o tests/codegen/hashstringnul.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/hashstringnul.exe
+'' RUN: tests/codegen/hashstringnul.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: 1 3 1 3 1 2
+'' EXPECT-RUN-OUT: true true
+'' EXPECT-RUN-OUT: true true true
+'' EXPECT-RUN-OUT: 08325007B4EB10C5 E71FA2190541574B

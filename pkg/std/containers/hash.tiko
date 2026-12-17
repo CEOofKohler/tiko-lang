@@ -221,6 +221,20 @@ end function
 ''
 '' By CONTENT, not by address, because two strings with the same characters
 '' compare equal and therefore must hash equal.
+''
+'' A STRING HASHES EVERY ONE OF ITS len( ) BYTES, embedded NULs included, as hashvalue( k )
+'' does. That takes BOTH string overloads: with only 'byref as const string' beside 'const
+'' zstring ptr', fbc's resolution gives a NON-const STRING argument -- a variable, a field, an
+'' 's & t' -- the zstring ptr one, which stops at the first NUL (fbc-modern 1.20 and 1.10.1,
+'' measured 2026-12-17). 'byref as string' takes those, 'byref as const string' takes a const
+'' one, and a literal or a zstring still goes to 'const zstring ptr' (issue #15).
+
+public function HashOf overload ( byref v as string ) as ulongint
+    if( len( v ) = 0 ) then
+        return FNV_OFFSET_BASIS
+    end if
+    function = HashBytes( cptr( const ubyte ptr, strptr( v ) ), len( v ) )
+end function
 
 public function HashOf overload ( byref v as const string ) as ulongint
     if( len( v ) = 0 ) then

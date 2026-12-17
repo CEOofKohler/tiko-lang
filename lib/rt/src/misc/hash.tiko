@@ -53,9 +53,8 @@ function tkort_HashBytes alias "tko_HashBytes" _
 	return h
 end function
 
-'' The bytes of a NUL-terminated string, up to the NUL. A STRING reaches the containers'
-'' hash through this shape: overload resolution gives a STRING argument the 'const zstring
-'' ptr' overload (fbc 1.20 does the same), so a STRING hashes up to its first NUL.
+'' The bytes of a NUL-terminated string, up to the NUL: a ZSTRING PTR, and a ZSTRING * N by
+'' its address. Not a STRING -- tko_HashStr below covers every byte of one.
 function tkort_HashZ alias "tko_HashZ" ( byval p as const ubyte ptr ) as uint64
 	dim as uinteger n = 0
 	if( p <> 0 ) then
@@ -66,8 +65,11 @@ function tkort_HashZ alias "tko_HashZ" ( byval p as const ubyte ptr ) as uint64
 	return tkort_HashBytes( p, n )
 end function
 
-'' A STRING: its bytes up to the first NUL, which is what the 'const zstring ptr' overload
-'' measured (strlen). Bounded by the length, so a descriptor's data is never over-read.
+'' A STRING: every one of its len( ) bytes, embedded NULs included, because '=' compares
+'' them all. Until issue #15 this stopped at the first NUL (it copied what the 'const zstring
+'' ptr' overload of containers.HashOf measured), so every key sharing a prefix before a
+'' chr( 0 ) landed in one probe chain and a Map of them loaded in quadratic time. A string
+'' with no NUL hashes as it always did.
 function tkort_HashStr alias "tko_HashStr" _
 	( byval s as any ptr, byval s_size as integer ) as uint64
 
@@ -75,11 +77,8 @@ function tkort_HashStr alias "tko_HashStr" _
 	dim as integer n = any
 	FB_STRSETUP_FIX( s, s_size, p, n )
 	dim as uinteger k = 0
-	if( p <> nullptr ) then
-		dim as const ubyte ptr b = cptr( const ubyte ptr, p )
-		while( (cast( integer, k ) < n) andalso (b[k] <> 0) )
-			k += 1
-		wend
+	if( (p <> nullptr) andalso (n > 0) ) then
+		k = cast( uinteger, n )
 	end if
 	dim as uint64 h = tkort_HashBytes( cptr( const ubyte ptr, p ), k )
 	if( (s <> nullptr) andalso (s_size = FB_STRSIZEVARLEN) ) then

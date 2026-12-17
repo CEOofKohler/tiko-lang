@@ -906,6 +906,7 @@ private function ResolveCall_ _
                     '' against a parameter that must be written.
                     if ai >= argT.Count then exit for
                     dim as Tko.TypeId at2 = cast( Tko.TypeId, argT[ai] )
+                    if (at2 <> Tko.TYPE_NONE) andalso (ai < argCount) andalso (c.types->IsConst( at2 ) = false) andalso Tko.MemberConst.OfConst( *c.ast, *c.syms, *c.types, *c.info, cast( Tko.NodeId, c.ast->ChildSlot( argFirst + ai ) ) ) then at2 = c.types->Qualify( at2, Tko.TF_CONST )   '' A CONST OBJECT'S FIELD costs as const, as in fbc: 'f( ck.name )' binds 'byref as const string' over 'byref as string' and 'const zstring ptr' (memberconst.ti)
                     refA = Tko.TYPE_NONE : refP = Tko.TYPE_NONE
                     if at2 = Tko.TYPE_NONE then
                         if sp2->b = Tko.NODE_NONE then

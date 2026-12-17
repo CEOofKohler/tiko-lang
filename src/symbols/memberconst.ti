@@ -1,0 +1,28 @@
+'' memberconst.ti -- DOES A MEMBER CHAIN REACH A CONST OBJECT?
+''
+'' 't.a' over 'byref t as const T', 'pc->a' over a const pointee, 'x.k' over a const field:
+'' Check types 't.a' as the field's own type, so the object's const never shows on the
+'' member. Two passes ask: the post-Check const-byref rule (assigncheck.tiko, TKO0699) and
+'' overload resolution, which must not choose a non-const 'byref' overload for one --
+'' 'f( ck.name )' with both 'byref as string' and 'byref as const string' offered binds the
+'' const one in fbc (fbc-modern 1.20 and 1.10.1, 2026-12-17).
+
+#ifndef TKO_MEMBERCONST_BI
+#define TKO_MEMBERCONST_BI
+
+#include once "ast/nodes.ti"
+#include once "symbols/symbol.ti"
+#include once "symbols/resolve.ti"
+#include once "types/type.ti"
+
+namespace Tko.MemberConst
+
+    '' True when member chain 'm' reaches a const object. False for anything not an
+    '' N_MEMBER, a static field, and a '->' whose pointee is not const.
+    declare function OfConst _
+        ( byref ast as AstArena, byref syms as SymbolTable, byref types as TypeContext, _
+          byref info as SemanticInfo, byval m as NodeId ) as boolean
+
+end namespace
+
+#endif
