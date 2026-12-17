@@ -1,0 +1,58 @@
+'' A CALL THROUGH A PROCEDURE VALUE infers as its signature's result: 'var t1 = f( 1 )' over an
+'' async lambda is the lambda's Task( of int32 ), which WhenAll's 'Task( of A )' matches. It was
+'' TKO0809 'cannot infer the type arguments of whenall' (book chapter 24), where 'dim as
+'' async.Task( of int32 ) t1 = f( 1 )' compiled. A synchronous procedure pointer, a capturing
+'' closure and a pointer to a named async function answer the same way.
+
+#import "std/async"
+
+async function Fetch( byval n as int32 ) as int32
+    return n + 1000
+end function
+
+function Echo( of T )( byval x as T ) as T
+    return x
+end function
+
+function Doubled( of T )( byval p as T ptr ) as T
+    return *p * 2
+end function
+
+async function Main( ) as int32
+    var f = async function( byval n as int32 ) as int32
+        return n * 10
+    end function
+    var t1 = f( 1 ) : var t2 = f( 2 )
+    var ( a, b ) = await async.WhenAll( t1, t2 )
+    print "lambda"; a; b
+
+    dim as int32 k = 7
+    var g = async function[ byval k ]( byval n as int32 ) as int32
+        return n + k
+    end function
+    var u1 = g( 1 ) : var u2 = g( 2 )
+    var ( c, d ) = await async.WhenAll( u1, u2 )
+    print "closure"; c; d
+
+    var h = @Fetch
+    var v1 = h( 1 ) : var v2 = h( 2 )
+    var ( e, e2 ) = await async.WhenAll( v1, v2 )
+    print "pointer"; e; e2
+    return a + b + c + d
+end function
+
+var sp = function( byval n as int32 ) as int32 ptr
+    static as int32 v
+    v = n
+    return @v
+end function
+var p = sp( 21 )
+print "sync"; Doubled( p )
+dim as int32 m = 5
+var cl = function[ byval m ]( byval n as int32 ) as int32
+    return n * m
+end function
+var r = cl( 3 )
+print "sync closure"; Echo( r )
+dim as int32 rc = async.Run( Main( ) )
+print "exit"; rc
