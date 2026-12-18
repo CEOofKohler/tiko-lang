@@ -243,15 +243,6 @@ exception. A sum declared without a value, `dim as Payment p`, is its **first** 
 nothing, so the first variant's fields must have default constructors (`TKO0657` otherwise, with a
 note saying why). `Payment` puts `Cash`, which has no fields, first.
 
-```admonish warning title="Status in this version"
-A `match` used as a value cannot yet mix a string literal with `ustring` text: `Cash => "cash"`
-beside `Card( last4 ) => "card ending " & last4` is refused with `TKO0946: iif cannot choose
-between a narrow string and a ustring` (`examples/ch10/sumvalue.tiko`), a message about `iif`
-that the program never wrote. Work item T102 is fixed after 0.2.1, and the next release carries
-the fix; with 0.2.1, write such a `match` as a statement with a `return` in each arm, as
-`Describe` does.
-```
-
 ## Fields narrower than a byte
 
 ```tiko

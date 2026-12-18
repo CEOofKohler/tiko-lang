@@ -114,14 +114,6 @@ evaluated. A lambda that pushes onto it changes its copy, and the caller's conta
 old contents.
 ````
 
-```admonish warning title="Status in this version"
-A `byval` capture of a `ustring` holds the wrong text: `examples/ch21/ustringcapture.tiko` should
-print `hello 5` and prints the right length with garbled characters. A `string` captured `byval`
-and a `ustring` captured `byref` are right. Work item T103 is fixed after 0.2.1, and the next
-release carries the fix; with 0.2.1, capture text `byref`, or copy it into a `string` and capture
-that.
-```
-
 A capture must name a variable that exists. In `sub[ byref totl ]( … )`, where only `total`
 exists, the capture itself is `TKO0743: 'totl' is not declared`, and a use of `total` in the body
 is reported too, because the capture did not bring it in.

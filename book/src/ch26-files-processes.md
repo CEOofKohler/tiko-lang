@@ -928,7 +928,8 @@ real program prints `c.Name`, `c.Cores`, each disk's `Model` and `SizeBytes`. `C
 counts the whole machine, where `os.CpuCount( )` counts what this process may use.
 
 **A value the system keeps back is empty, not an error.** On Linux a serial number and a UUID need
-root, and `SystemInfo.Restricted` is then `true`; a virtual machine may have no firmware tables at
+root, and `SystemInfo.Restricted` is then `true`; on an ARM machine the processor's name needs
+root too. A virtual machine may have no firmware tables at
 all, and WSL2 has none, so `GetFirmware( )` fails there. A program that identifies a machine by its
 UUID should be ready for an empty one.
 
