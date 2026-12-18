@@ -19,11 +19,6 @@ The model to keep in mind:
 - **It initialises COM.** Every constructor calls `CoInitialize( NULL )` and the destructor
   calls `CoUninitialize()` to match, so a program that only uses `CDispInvoke` needs neither.
   One that calls `CoInitialize` itself must destroy its `CDispInvoke`s before `CoUninitialize`.
-- **Creating an object from a ProgID** (`"Scripting.Dictionary"`) keeps the pointer the object
-  returns for `IUnknown` and does not ask it for `IDispatch`. For most scripting objects the two
-  are the same; for some, `WScript.Shell` among them, they are not, and the first call crashes.
-  Create those from their CLSID instead, which asks for `IDispatch`: see
-  [Constructor](#constructor).
 - **Errors are reported, not raised.** Each call stores its `HRESULT`;
   [GetLastResult](#getlastresult-setresult) returns it and [GetErrorInfo](#geterrorinfo)
   describes it. A failed call returns an empty `DVARIANT`.
@@ -149,21 +144,13 @@ Every form first initialises COM on the thread.
   reference. Any other type gives an empty `CDispInvoke`. This is how an object returned by
   [Get](#get) or [Invoke](#invoke) becomes callable.
 - **A ProgID or CLSID string**, such as `"Scripting.Dictionary"` or a CLSID in braces
-  (`"{…}"`), with an optional licence key: creates an in-process object. The pointer kept is the
-  object's `IUnknown`, not asked for `IDispatch`; see the introduction.
-- **A CLSID string and an IID string**: has the same parameter types as the form above. With two
-  string literals the build stops with an internal compiler error; with two `wstring` variables
-  it compiles, but did not create `Scripting.Dictionary` from its CLSID and the IID of
-  `IDictionary` in a test. Use the `CLSID` and `IID` form instead.
+  (`"{…}"`), with an optional licence key: creates an in-process object.
 - **A `CLSID`**, optionally with an `IID`: creates an in-process object and asks it for
   `IDispatch`. If the object has none, the pointer it returned is kept anyway, and calls on it
   are not safe.
 - **A DLL path, a CLSID and an IID** (as GUIDs or strings), with an optional licence key: loads
   the DLL itself and creates the object from its class factory, without the registry. Ask for
-  `IID_IDispatch` or a dual interface. This suits only in-process components that are not part
-  of Windows or of an application and do not need a container. Do not pass a licence key to
-  these forms: with one they ask the DLL for `IClassFactory` and then call it as an
-  `IClassFactory2`.
+  `IID_IDispatch` or a dual interface.
 
 | Parameter | Meaning |
 | --- | --- |

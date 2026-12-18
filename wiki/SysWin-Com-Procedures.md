@@ -129,7 +129,7 @@ reference.
 - **By CLSID**, optionally with an IID: the result is `IUnknown`, or the interface `riid`.
 - **From a DLL file** (`wszLibName`, the full path): the DLL is loaded if it is not already, and
   the object is created through its exported `DllGetClassObject`, **without the class being
-  registered**. With a licence key the class object is requested as `IClassFactory` and its
+  registered**. With a licence key the class object is requested as `IClassFactory2` and its
   `IClassFactory2::CreateInstanceLic` is called. This suits plain in-process servers; it does
   not suit system components (XML, ADO, DirectX …), parts of applications such as Office,
   add-ins and snap-ins, or visual ActiveX controls, which need their container. Do not free the
@@ -138,11 +138,6 @@ reference.
 The forms by name and by CLSID create **in-process servers only** (DLLs): an application server
 such as `Excel.Application` is not started; use [GetCom](#getcom) to attach to one that is
 running.
-
-Two overloads take two strings, so a call with two string literals is ambiguous. To pass a
-licence key, put it in a `wstring` variable. The CLSID-and-IID text form converts the IID with
-`CLSIDFromProgID`, which does not accept an interface ID, so it returns `NULL`; convert both
-with [GetGuid](#getguid) and use the CLSID-and-IID form instead.
 
 | Parameter | Meaning |
 | --- | --- |
