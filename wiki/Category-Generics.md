@@ -78,7 +78,7 @@ dim c as Box( of int32, ustring )   '' Box( of K, V )
 
 std uses this for the shapes of one idea: `async.Task` is the task of an `async sub`, `async.Task( of T )` the task of an `async function`, and `events.Event`, `Event( of A )` and `Event( of A, B )` take handlers of no, one and two arguments.
 
-fbc-modern refuses a second type of the same name with error 4, whatever its count, so this accepts only programs fbc-modern rejects. Generic procedures already overloaded on their type-parameter count (see [Generic Procedures](#generic-procedures)).
+fbc refuses a second type of the same name with error 4, whatever its count, so this accepts only programs fbc rejects. Generic procedures already overloaded on their type-parameter count (see [Generic Procedures](#generic-procedures)).
 
 ## Instantiation AND Identity
 
@@ -189,7 +189,7 @@ function Sum( of T as Integral )( byval a as T ) as ustring
 function Sum( of T as Floating )( byval a as T ) as ustring
 ```
 
-fbc-modern refuses every such set (its error 4, "Duplicated definition"), so no fbc program changes meaning. `std/containers` uses one: `Sort`, `StableSort` and `IsSorted` take an Array or a LinkedList, with or without a comparer, and `LowerBound`, `BinarySearch` and the rest take an optional comparer; the old `SortBy`, `SortList`, `...By` names remain, deprecated.
+fbc refuses every such set (its error 4, "Duplicated definition"), so no fbc program changes meaning. `std/containers` uses one: `Sort`, `StableSort` and `IsSorted` take an Array or a LinkedList, with or without a comparer, and `LowerBound`, `BinarySearch` and the rest take an optional comparer; the old `SortBy`, `SortList`, `...By` names remain, deprecated.
 
 ## WHEN AND static_fail
 
