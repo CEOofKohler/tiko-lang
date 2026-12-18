@@ -413,17 +413,19 @@ function DebugStaticsInSubprogram( byref triple as string ) as boolean
 end function
 
 '' LLVM.CORO.END'S RESULT IS THE CLANG'S TOO: i1 through LLVM 21 (the NDK's clang, Apple's 21),
-'' void from 23, and each rejects the other -- clang 18 aborts on the void form (tiko-lang decision
-'' record 0022 section 16.2; docs/tiko-async/probes in claude-docs). Asked as the statics form is:
-'' a module calling the I1 form is compiled back to IR; void is the form if that FAILS.
+'' void from LLVM 22, and each rejects the other (tiko-lang decision record 0022 section 16.2;
+'' docs/tiko-async/probes in claude-docs). Asked as the statics form is: a module calling the I1
+'' form is compiled back to IR; void is the form if that FAILS.
 ''
-'' THE I1 FORM, NOT THE VOID ONE: only LLVM 23's IR reader checks the intrinsic's result ("invalid
-'' LLVM IR input: intrinsic return type expected void, but got i1"). Clang 18 and 20 read the void
-'' form back to IR with exit 0, so asking about void said void to every clang. A release clang runs
-'' with -disable-llvm-verifier and CoroCleanup lowers the call, so a small program even links; the
-'' compiler's own modules did not -- "Intrinsic has incorrect return type! ptr @llvm.coro.end" on
-'' CI's clang 18.1.3 and 20.1.8 with seed-13 (2026-12-18). Measured: the void form -S -emit-llvm
-'' exits 0 on clang 18.1.8 and 23.1.5; the i1 form exits 0 on 18.1.8 and 1 on 23.1.5.
+'' THE I1 FORM, NOT THE VOID ONE: every void-form clang measured rejects i1 when it READS the IR
+'' (Homebrew 22.1.8 "Intrinsic has incorrect return type!", 23.1.5 "intrinsic return type expected
+'' void, but got i1"), but LLVM's own builds of 18 and 20 read the void form with exit 0 -- only
+'' Apple's 21 checks it there -- so asking about void said void to clang 18 and 20. A release clang
+'' runs with -disable-llvm-verifier and CoroCleanup lowers the call, so a small program even links;
+'' the compiler's own modules did not -- "Intrinsic has incorrect return type! ptr @llvm.coro.end"
+'' on CI's clang 18.1.3 and 20.1.8 with seed-13 (2026-12-18). Measured: void form -S -emit-llvm
+'' exits 0 on 18.1.8, 22.1.8, 23.1.5 and 1 on Apple 21.0.0; i1 form exits 0 on 18.1.8 and Apple
+'' 21.0.0 and 1 on 22.1.8 and 23.1.5.
 function CoroEndIsVoid( byref triple as string ) as boolean
     dim as string clang_ = FoundClang( )
     if len( clang_ ) = 0 then return true
