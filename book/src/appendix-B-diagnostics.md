@@ -916,4 +916,4 @@ Text like ‹arg1› marks where the compiler substitutes a name, type or path.
 | `TKO1412` | error | 'for each await' takes one name: a name list '( a, b )' is not supported |
 | `TKO1413` | error | 'for each await' needs a sequence with 'GetAsyncIterator( )', whose result has 'MoveNextAsync( )' and 'Value( )'; '‹arg1›' has no '‹arg2›' |
 
-<!-- 768 rows, generated 2026-12-18 from src/diag/diagids.ti at 58360945e -->
+<!-- 768 rows, generated 2026-12-18 from src/diag/diagids.ti at fdd31c1c2 -->
