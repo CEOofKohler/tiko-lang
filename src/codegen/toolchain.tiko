@@ -415,7 +415,15 @@ end function
 '' LLVM.CORO.END'S RESULT IS THE CLANG'S TOO: i1 through LLVM 21 (the NDK's clang, Apple's 21),
 '' void from 23, and each rejects the other -- clang 18 aborts on the void form (tiko-lang decision
 '' record 0022 section 16.2; docs/tiko-async/probes in claude-docs). Asked as the statics form is:
-'' a module calling the void form is compiled back to IR, and it is the form if that succeeds.
+'' a module calling the I1 form is compiled back to IR; void is the form if that FAILS.
+''
+'' THE I1 FORM, NOT THE VOID ONE: only LLVM 23's IR reader checks the intrinsic's result ("invalid
+'' LLVM IR input: intrinsic return type expected void, but got i1"). Clang 18 and 20 read the void
+'' form back to IR with exit 0, so asking about void said void to every clang. A release clang runs
+'' with -disable-llvm-verifier and CoroCleanup lowers the call, so a small program even links; the
+'' compiler's own modules did not -- "Intrinsic has incorrect return type! ptr @llvm.coro.end" on
+'' CI's clang 18.1.3 and 20.1.8 with seed-13 (2026-12-18). Measured: the void form -S -emit-llvm
+'' exits 0 on clang 18.1.8 and 23.1.5; the i1 form exits 0 on 18.1.8 and 1 on 23.1.5.
 function CoroEndIsVoid( byref triple as string ) as boolean
     dim as string clang_ = FoundClang( )
     if len( clang_ ) = 0 then return true
@@ -428,14 +436,14 @@ function CoroEndIsVoid( byref triple as string ) as boolean
         TKO_DISCARD fs.RemoveDirAll( dir_ )
         return true
     end if
-    print #fh, "declare void @llvm.coro.end(ptr, i1, token)" & chr( 10 ) & _
+    print #fh, "declare i1 @llvm.coro.end(ptr, i1, token)" & chr( 10 ) & _
                "define void @f(ptr %h) {" & chr( 10 ) & _
-               "  call void @llvm.coro.end(ptr %h, i1 false, token none)" & chr( 10 ) & _
+               "  %r = call i1 @llvm.coro.end(ptr %h, i1 false, token none)" & chr( 10 ) & _
                "  ret void" & chr( 10 ) & "}"
     close #fh
     dim as Tko.Spawn.Proc p = Tko.Spawn.Start( clang_, "-target " & Q( triple ) & _
         " -Wno-override-module -S -emit-llvm " & Q( src_ ) & " -o " & Q( out_ ), true )
-    dim as boolean isVoid = (Tko.Spawn.Wait( p ) = 0)
+    dim as boolean isVoid = (Tko.Spawn.Wait( p ) <> 0)
     TKO_DISCARD fs.RemoveDirAll( dir_ )
     return isVoid
 end function
