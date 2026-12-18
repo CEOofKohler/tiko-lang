@@ -190,7 +190,7 @@ print "cube root of 27 ="; cbrt( 27.0 )
 ```
 
 Every snippet on this page was compiled and run with the packaged Windows toolchain of
-tiko 0.2.2 on 2026-12-18.
+tiko 0.2.3 on 2026-12-18.
 
 ## Diagnostics that point at the problem
 
