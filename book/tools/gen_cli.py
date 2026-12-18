@@ -78,6 +78,17 @@ How arguments are parsed
 SUB_RE = re.compile(r'outp \+= "  tiko (\w+)\s+([^"]+)" & chr')
 
 
+def cell(text):
+    """A help text as a table cell. Outside `code` spans: '|' would end the cell, '<n>' is an
+    HTML tag to mdbook (the text vanishes), and '@version' a citation to pandoc (the PDF build
+    stops: "label `<version>` does not exist")."""
+    parts = text.split("`")
+    for i in range(0, len(parts), 2):
+        parts[i] = (parts[i].replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
+                    .replace("@", "\\@"))
+    return "`".join(parts)
+
+
 def main() -> int:
     here = pathlib.Path(__file__).resolve().parent.parent
     ap = argparse.ArgumentParser()
@@ -118,7 +129,7 @@ def main() -> int:
             "|---|---|",
         ]
         for word, text in subs:
-            lines.append(f"| `tiko {word}` | {text.replace('|', chr(92) + '|')} |")
+            lines.append(f"| `tiko {word}` | {cell(text)} |")
         lines.append("")
 
     # A category the compiler grew and this script does not know about must never be
@@ -143,7 +154,7 @@ def main() -> int:
         ]
         for spell, kind, _cat, arg, help_text in chunk:
             form = spell + KIND_FORM.get(kind, "").format(arg=arg or "value")
-            text = help_text.replace('""', '"').replace("|", "\\|")
+            text = cell(help_text.replace('""', '"'))
             if spell in NOTES:
                 text += f" **Note:** {NOTES[spell]}"
             lines.append(f"| `{form}` | {text} |")

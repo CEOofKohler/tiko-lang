@@ -45,16 +45,16 @@ A subcommand is the first word on the command line. It builds a project from its
 | `tiko check` | every diagnostic a build would give, through lowering; nothing written |
 | `tiko test` | build the project's tests into one program and run them |
 | `tiko doc` | write the API documentation of the project's modules into out/doc |
-| `tiko add` | add a dependency: owner/name[@version] from the index [--as <n>] [--dev], or --url, or --git --tag |
+| `tiko add` | add a dependency: owner/name[\@version] from the index [--as &lt;n&gt;] [--dev], or --url, or --git --tag |
 | `tiko remove` | remove a dependency from tiko.toml |
 | `tiko update` | raise requirements to the newest versions in the index, [name] or all; --major crosses majors |
 | `tiko fetch` | fetch everything tiko.lock names into the package store; --verify re-hashes it |
-| `tiko tree` | show the locked packages; --why <name> shows what pulls one in |
-| `tiko search` | search the package index: tiko search <words> |
+| `tiko tree` | show the locked packages; --why &lt;name&gt; shows what pulls one in |
+| `tiko search` | search the package index: tiko search &lt;words&gt; |
 | `tiko vendor` | copy everything tiko.lock names into vendor/, the project's own package store |
-| `tiko new` | make a package ready to publish: tiko new --lib [--natives] <name> |
-| `tiko publish` | check and publish a tagged version: --check [--open-pr]; --yank\|--unyank <version> |
-| `tiko c2t` | translate a C header into a tiko header: tiko c2t <in.h> [-o <out.ti>\|-] |
+| `tiko new` | make a package ready to publish: tiko new --lib [--natives] &lt;name&gt; |
+| `tiko publish` | check and publish a tagged version: --check [--open-pr]; --yank\|--unyank &lt;version&gt; |
+| `tiko c2t` | translate a C header into a tiko header: tiko c2t &lt;in.h&gt; [-o &lt;out.ti&gt;\|-] |
 | `tiko fmt` | format sources in place: tiko fmt [--check\|--stdout] [--indent N] [--tabs] |
 
 ## General {#app-cli-general}
@@ -67,7 +67,7 @@ A subcommand is the first word on the command line. It builds a project from its
 | `-restart` | accepted and ignored; a '#cmdline' restarts by itself |
 | `--print-graph` | print the modules the inputs import, in build order, and stop |
 | `--emit-tki` | print the interface of the module directory given, and stop |
-| `--emit-doc ‹dir›` | write the documentation of the module directory given into <dir>, and stop ('tiko doc') |
+| `--emit-doc ‹dir›` | write the documentation of the module directory given into &lt;dir&gt;, and stop ('tiko doc') |
 | `--test` | compile 'test' blocks and '*_test.tiko' files and register them with std/testing ('tiko test') |
 | `--frontend-only` | report every diagnostic a build would, through lowering; write no object, link nothing ('tiko check') |
 | `--no-module-cache` | build imported modules without reading or writing the module cache |
@@ -80,7 +80,7 @@ A subcommand is the first word on the command line. It builds a project from its
 | Option | What it does |
 |---|---|
 | `-i ‹dir›` | add an include search path |
-| `--pkg-dir ‹dir›` | the package tree for #import std/... is found in (else TIKO_PKG, else <exe-dir>/pkg) |
+| `--pkg-dir ‹dir›` | the package tree for #import std/... is found in (else TIKO_PKG, else &lt;exe-dir&gt;/pkg) |
 | `--package-root ‹dir›` | the root of the package the inputs belong to when no project.toml/tiko.toml names one |
 | `--offline` | fetch nothing: url and git dependencies come from the package store or fail |
 | `--locked` | refuse to change tiko.lock: a lock out of date with the manifests is an error |
@@ -105,8 +105,8 @@ A subcommand is the first word on the command line. It builds a project from its
 | `-dylib` | same as -dll |
 | `-lib` | build a static library |
 | `-app` | build an Android app (.apk) of an SDL3 program; android targets only |
-| `-appid ‹id›` | the app's application id (default org.tiko.<name>) |
-| `-applabel ‹text›` | the app's label under its icon (default <name>) |
+| `-appid ‹id›` | the app's application id (default org.tiko.&lt;name&gt;) |
+| `-applabel ‹text›` | the app's label under its icon (default &lt;name&gt;) |
 | `-appassets ‹dir›` | a directory whose files go into the app's assets |
 | `-appversion ‹name[,code]›` | the app's version name and code (default 1.0,1) |
 | `-appicon ‹png›` | the app's launcher icon, a PNG (default Android's) |
@@ -157,7 +157,7 @@ A subcommand is the first word on the command line. It builds a project from its
 | `-fmax-errors ‹n›` | stop after n errors |
 | `--color ‹when›` | always, never or auto |
 | `--diagnostics-format ‹fmt›` | fbc or gnu |
-| `--diagnostics-file ‹path›` | also write every diagnostic to <path> as tab-separated records |
+| `--diagnostics-file ‹path›` | also write every diagnostic to &lt;path&gt; as tab-separated records |
 | `--allow-unlowered` | warn (TKO0995) instead of failing when a statement could not be compiled |
 
 ## C header import (`#cinclude` and `-cimport`) {#app-cli-cimport}
