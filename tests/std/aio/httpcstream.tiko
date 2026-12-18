@@ -15,6 +15,9 @@ using containers
 
 dim shared as int32 passed_, failed_
 dim shared as long accepted = 0            '' plain connections the server accepted
+dim shared as boolean stopping_ = false    '' the acceptors stop at the next connection
+dim shared as long live_ = 0               '' ServeConn threads still running, under liveLock_
+dim shared as any ptr liveLock_
 
 sub Check( byref what as string, byval ok as boolean )
     if ok then
@@ -146,6 +149,7 @@ sub ServeConn( byval p as any ptr )
     if c->secure then discard c->t.Close( )
     discard c->tcp.Close( )
     delete c
+    mutexlock( liveLock_ ) : live_ -= 1 : mutexunlock( liveLock_ )
 end sub
 
 sub Acceptor( byval p as any ptr )
@@ -153,6 +157,11 @@ sub Acceptor( byval p as any ptr )
     do
         dim as Conn ptr c = new Conn
         if l->lis->Accept( c->tcp, 30000 ).IsOk( ) = false then
+            delete c
+            exit do
+        end if
+        if stopping_ then
+            discard c->tcp.Close( )
             delete c
             exit do
         end if
@@ -167,6 +176,7 @@ sub Acceptor( byval p as any ptr )
         else
             accepted += 1
         end if
+        mutexlock( liveLock_ ) : live_ += 1 : mutexunlock( liveLock_ )
         Detach( threadcreate( @ServeConn, c, 1024 * 1024 ) )
     loop
 end sub
@@ -289,12 +299,13 @@ async function Main( ) as int32
     return 0
 end function
 
+liveLock_ = mutexcreate( )
 dim lis as net.TcpListener
 Check( "Bind", lis.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) )
 port_ = lis.LocalAddress( ).Value( ).Port
 dim plain as Listen
 plain.lis = @lis
-Detach( threadcreate( @Acceptor, @plain, 1024 * 1024 ) )
+dim as any ptr thPlain = threadcreate( @Acceptor, @plain, 1024 * 1024 )
 dim scfg as tls.TlsConfig
 Check( "identity", scfg.SetIdentityPem( LEAF_PEM, LEAF_KEY ).IsOk( ) )
 dim slis as net.TcpListener
@@ -303,8 +314,28 @@ sport_ = slis.LocalAddress( ).Value( ).Port
 dim secure as Listen
 secure.lis = @slis
 secure.cfg = @scfg
-Detach( threadcreate( @Acceptor, @secure, 1024 * 1024 ) )
+dim as any ptr thSecure = threadcreate( @Acceptor, @secure, 1024 * 1024 )
 
 discard async.Run( Main( ) )
-sleep 200, 1
+'' THE SERVER IS STOPPED AND JOINED, NOT LEFT RUNNING: lis, slis, scfg, plain and secure go when
+'' the program ends, and an acceptor still in Accept, or a ServeConn thread still reading, then
+'' touched freed memory -- an access violation after the last line, about 1 run in 70 under load.
+'' One connection to each listener wakes its acceptor, which sees stopping_ and returns.
+stopping_ = true
+scope
+    dim as net.TcpStream w1, w2
+    discard w1.Connect( net.SocketAddress( net.Loopback( ), port_ ), 5000 )
+    discard w2.Connect( net.SocketAddress( net.Loopback( ), sport_ ), 5000 )
+    discard w1.Close( )
+    discard w2.Close( )
+end scope
+threadwait( thPlain )
+threadwait( thSecure )
+dim as long waited = 0
+do
+    mutexlock( liveLock_ ) : dim as long n = live_ : mutexunlock( liveLock_ )
+    if n = 0 orelse waited >= 30000 then exit do
+    sleep 10, 1 : waited += 10
+loop
+Check( "server threads done", waited < 30000 )
 print "httpcstream: "; passed_; " passed,"; failed_; " failed"
