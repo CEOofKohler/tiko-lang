@@ -1,0 +1,48 @@
+#import "std/async"
+#cmdline "-mt"
+#include once "fbatomic.bi"
+using FB
+
+'' Four loops, one per thread. Nothing is shared unless it is made safe.
+dim shared as async.EventLoop ptr loops( 0 to 3 )
+dim shared as Atomic( of int32 ) ready( 0 to 3 )
+dim shared as Atomic( of int64 ) total
+dim shared as int32 greeted( 0 to 3 )      '' each written only on its own loop's thread
+
+'' Runs on the loop it was posted to.
+sub Hello( byval arg as any ptr )
+    greeted( cast( integer, arg ) ) += 1
+end sub
+
+'' Each loop's first task; index 0 is this thread's loop.
+async function Worker( byval index as int32 ) as int32
+    loops( index ) = async.CurrentLoop( )
+    ready( index ).Store( 1, MemoryOrder.Release )
+
+    '' Some work of this loop's own.
+    dim as int64 sum = 0
+    for i as int32 = 1 to 1000
+        sum += i
+    next
+    total.FetchAdd( sum, MemoryOrder.Relaxed )
+
+    if index = 0 then
+        '' Loop 0 posts a greeting to every other loop, once it is running.
+        for i as int32 = 1 to 3
+            while ready( i ).Load( MemoryOrder.Acquire ) = 0
+                await async.Delay( 1 )
+            wend
+            async.Post( loops( i ), @Hello, cast( any ptr, cast( integer, i ) ) )
+        next
+    else
+        while greeted( index ) = 0           '' set by Hello, on this thread
+            await async.Delay( 1 )
+        wend
+    end if
+    return 0
+end function
+
+dim as int32 code = async.RunLoops( 4, @Worker )
+print "RunLoops gave"; code
+print "greetings:"; greeted( 1 ); greeted( 2 ); greeted( 3 )
+print "total:"; total.Load( MemoryOrder.Relaxed )

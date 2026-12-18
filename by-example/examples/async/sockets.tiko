@@ -1,0 +1,89 @@
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+
+using containers
+
+function ToBytes( byval s as ustring ) as Array( of ubyte )
+    dim as Array( of ubyte ) b
+    for i as int32 = 1 to len( s )         '' ASCII text: one byte a character
+        b.Push( asc( s, i ) )
+    next
+    return b
+end function
+
+function ToText( byref b as Array( of ubyte ) ) as ustring
+    dim as ustring s
+    for i as int32 = 0 to b.Count( ) - 1
+        s &= chr( b[i] )
+    next
+    return s
+end function
+
+'' One connection: echo everything back until the client closes.
+async sub Serve( byval c as aio.TcpStream )
+    dim as Array( of ubyte ) b
+    while true
+        dim as aio.BufResult r = await c.Read( move( b ) )   '' the buffer goes in ...
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )                                       '' ... and comes back filled
+        if b.Count( ) = 0 then exit while                    '' 0 bytes: the peer closed
+        r = await c.WriteAll( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )
+        b.SetCount( 0 )
+    wend
+    print "server: client gone"
+end sub
+
+'' Each accepted connection is a task of its own.
+async sub AcceptAll( byval l as aio.TcpListener )
+    while true
+        dim as aio.StreamResult r = await l.Accept( )
+        if r.IsOk( ) then discard async.StartSub( Serve( r.Value( ) ) )
+    wend
+end sub
+
+'' Send one message and read until the whole echo is back.
+async function Ask( byval c as aio.TcpStream, byval text as ustring ) as ustring
+    dim as aio.BufResult w = await c.WriteAll( ToBytes( text ) )
+    if w.IsOk( ) = false then return "write failed"
+    dim as ustring got
+    while len( got ) < len( text )
+        dim as aio.BufResult r = await c.Read( Array( of ubyte )( ) )
+        if r.IsOk( ) = false then return "read failed"
+        dim as Array( of ubyte ) b = r.Value( )
+        if b.Count( ) = 0 then exit while
+        got &= ToText( b )
+    wend
+    return got
+end function
+
+async function Main( ) as int32
+    dim as aio.TcpListener l
+    if l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1
+    dim as net.SocketAddress addr = l.LocalAddress( ).Value( )   '' port 0: the system picked one
+    dim as async.Task server = async.StartSub( AcceptAll( l ) )
+
+    '' The client is a task on the same loop and thread as the server.
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk( ) = false then return 1
+    dim as aio.TcpStream c = cr.Value( )
+    dim as ustring back = await Ask( c, "hello" )
+    print "echo: "; back
+    back = await Ask( c, "from the loopback" )
+    print "echo: "; back
+
+    '' Done sending: the server reads 0 bytes, ends, and closes its side,
+    '' and then this side reads 0 bytes too.
+    discard c.Shutdown( net.SHUTDOWN_WRITE )
+    dim as aio.BufResult r = await c.Read( Array( of ubyte )( ) )
+    if r.IsOk( ) then print "client: server closed, read"; r.Value( ).Count( ); " bytes"
+
+    server.Cancel( )                       '' the accept loop ends at its await
+    return 0
+end function
+
+dim as int32 code = async.Run( Main( ) )
+print "exit code"; code

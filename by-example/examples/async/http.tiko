@@ -1,0 +1,45 @@
+#import "std/async"
+#import "std/http"
+#cmdline "-mt"
+
+'' The handler: an async function from a request to a response.
+async function Notes( byval req as http.ServerRequest ) as http.Response
+    dim as http.Response r
+    if req.Path( ) = "/hello" then
+        r.StatusCode = 200
+        dim as ustring who = req.Query( )
+        if len( who ) = 0 then who = "world"
+        r.SetBody( "hello, " & who )
+    elseif req.Method = "POST" andalso req.Path( ) = "/notes" then
+        r.StatusCode = 201
+        r.SetBody( "stored '" & req.Text( ) & "'" )
+    else
+        r.StatusCode = 404
+    end if
+    return r
+end function
+
+async function Main( ) as int32
+    '' A server on a free port of this machine, serving as a task.
+    dim as http.Server srv
+    srv.Handler = @Notes
+    dim as http.HttpResultBool b = srv.Listen( "127.0.0.1:0" )
+    if b.IsOk( ) = false then print b.Failure( ).Message( ) : return 1
+    dim as async.Task serving = async.StartSub( srv.Serve( ) )
+
+    '' A client on the same loop. Every call is awaited.
+    dim as ustring url = "http://127.0.0.1:" & srv.Port( )
+    dim as http.AsyncClient c
+    dim as http.HttpResultResponse r = await c.Fetch( url & "/hello?tiko" )
+    if r.IsOk( ) then print r.Value( ).StatusCode; " "; r.Value( ).Text( )
+    r = await c.Post( url & "/notes", "text/plain", "buy milk" )
+    if r.IsOk( ) then print r.Value( ).StatusCode; " "; r.Value( ).Text( )
+    r = await c.Fetch( url & "/missing" )
+    if r.IsOk( ) then print r.Value( ).StatusCode
+
+    srv.Close( )                       '' stops the server; Serve returns
+    await serving
+    return 0
+end function
+
+async.Run( Main( ) )

@@ -26,6 +26,7 @@ CONTEXTUAL = [
     "defer", "each", "in", "of", "spawn",
     "channel", "receive", "send", "timeout", "from",
     "override", "naked",
+    "async", "await", "generator", "yield",     # decision record 0022: async/await, generators
 ]
 
 KW_RE = re.compile(r'KW\(\s*KW_[A-Z0-9_]+,\s*"([A-Z0-9_]+)",\s*KWCLASS_([A-Z]+)\s*\)')

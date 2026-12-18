@@ -1,0 +1,58 @@
+#import "std/async"
+#import "std/tasks"
+#cmdline "-mt"
+
+'' An async generator awaits and yields.
+async generator function Ticks( byval n as int32, byval ms as int32 ) as int32
+    defer print "  ticks cleaned up"
+    for i as int32 = 1 to n
+        await async.Delay( ms )
+        yield i
+    next
+end function
+
+async function Work( byval id as int32, byval ms as int32 ) as int32
+    await async.Delay( ms )
+    return id * 10
+end function
+
+sub Producer( byval ch as tasks.Channel( of ustring ) )
+    ch.Send( "red" ) : ch.Send( "green" ) : ch.Send( "blue" )
+    ch.Close( )
+end sub
+
+async function Main( ) as int32
+    '' for each await walks a stream, awaiting each element.
+    print "ticks:"
+    for each await t in Ticks( 3, 5 )
+        print "  tick"; t
+    next
+
+    '' Leaving early destroys the generator where it stands.
+    print "ticks, left early:"
+    for each await t in Ticks( 100, 5 )
+        print "  tick"; t
+        if t = 2 then exit for
+    next
+
+    '' A channel: each value until it is closed and empty.
+    print "channel:"
+    dim as tasks.Channel( of ustring ) ch = tasks.Channel( of ustring )( 0 )
+    spawn Producer( ch )
+    for each await s in ch
+        print "  got "; s
+    next
+
+    '' A TaskGroup: each child as it finishes.
+    print "group:"
+    dim as async.TaskGroup( of int32 ) g
+    g.Start( Work( 1, 150 ) )
+    g.Start( Work( 2, 10 ) )
+    g.Start( Work( 3, 80 ) )
+    for each await w in g
+        print "  done"; w.Result( )
+    next
+    return 0
+end function
+
+async.Run( Main( ) )

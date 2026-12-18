@@ -1,0 +1,33 @@
+#import "std/async"
+
+async function Twice( byval n as int32 ) as int32
+    print "Twice starts with"; n
+    await async.Delay( 10 )
+    print "Twice resumes"
+    return n * 2                       '' an int32, as in any function
+end function
+
+async sub Greet( byval who as ustring )
+    await async.Yield( )
+    print "hello, "; who
+end sub
+
+async function Main( ) as int32
+    '' A call runs nothing: it makes a task holding a copy of 21.
+    dim as async.Task( of int32 ) t = Twice( 21 )
+    print "task made, nothing ran"
+    dim as int32 r = await t           '' runs it, waits, gives its value
+    print "result"; r
+
+    '' An async sub makes a plain Task, which gives no value.
+    dim as async.Task g = Greet( "tiko" )
+    await g
+
+    '' await takes the call directly, too.
+    dim as int32 again = await Twice( 5 )
+    print "again"; again
+    return r
+end function
+
+dim as int32 code = async.Run( Main( ) )
+print "Run gave"; code
