@@ -190,7 +190,7 @@ print "cube root of 27 ="; cbrt( 27.0 )
 ```
 
 Every snippet on this page was compiled and run with the packaged Windows toolchain of
-tiko 0.2.1 on 2026-12-11.
+tiko 0.2.2 on 2026-12-18.
 
 ## Diagnostics that point at the problem
 
@@ -326,10 +326,9 @@ Source files are `.tiko` and headers are `.ti`. `tiko --help` lists every option
 
 - **Self-hosting.** Built by itself twice, the compiler is byte-identical at `-O0` and `-O2`
   on Windows, Linux x86-64 and Linux arm64, and at `-O0` on macOS.
-- **Tested.** 2,980 suite tests pass on Windows. Behaviour is checked differentially: 2,000
+- **Tested.** 3,221 suite tests pass on Windows. Behaviour is checked differentially: 2,000
   fuzz-generated programs print the same output as under the reference implementation.
-- **Not there yet:** ARM64 on Windows, installers, a package manager, and CodeView debug
-  info.
+- **Not there yet:** ARM64 on Windows, installers, and CodeView debug info.
 
 ## Coming from FreeBASIC
 
