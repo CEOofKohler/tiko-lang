@@ -1,0 +1,49 @@
+#import "std/async"
+#import "std/tasks"
+#cmdline "-mt"
+using tasks
+
+'' Ordinary blocking functions, run on the goroutine pool.
+function Checksum( byval text as ustring ) as int32
+    dim as int32 sum = 0
+    for i as int32 = 1 to len( text )
+        sum += asc( text, i )
+    next
+    return sum
+end function
+
+sub Producer( byval ch as Channel( of int32 ) )
+    for i as int32 = 1 to 3
+        ch.Send( i )
+    next
+    ch.Close( )
+end sub
+
+async function Main( ) as int32
+    '' A goroutine; the task waits for its result.
+    dim as int32 sum = await spawn Checksum( "tiko" )
+    '' The same, through a pointer to the function.
+    dim as int32 sum2 = await async.Offload( of int32, ustring )( _
+        @Checksum, "async" )
+
+    dim as Channel( of int32 ) nums = Channel( of int32 )( 0 )
+    spawn Producer( nums )
+    dim as int32 v, total = 0
+    while await nums.ReceiveAsync( v ) '' false once closed, empty
+        total += v
+    wend
+
+    dim as Channel( of ustring ) words = Channel( of ustring )( 0 )
+    dim as ustring w
+    select channel                 '' the task waits, not the thread
+    case receive w from words
+        print "word: "; w
+    case timeout 50
+        print "no word yet"
+    end select
+
+    print sum; sum2; total
+    return 0
+end function
+
+print async.Run( Main( ) )

@@ -1,0 +1,62 @@
+#import "std/async"
+
+type Gate as Gate_                     '' declared below
+
+'' What 'await' talks to.
+type GateAwaiter
+    as Gate ptr g
+    declare function IsReady( ) as boolean
+    declare function Suspend( byref k as async.Resumer ) as boolean
+    declare sub Result( )
+end type
+
+'' A gate one task waits at until another opens it.
+type Gate_
+    as boolean isOpen
+    as boolean hasWaiter
+    as async.Resumer waiter
+    declare sub Open( )
+    declare function GetAwaiter( ) as GateAwaiter
+end type
+
+sub Gate_.Open( )
+    isOpen = true
+    if hasWaiter then hasWaiter = false : waiter.Resume( )
+end sub
+
+function Gate_.GetAwaiter( ) as GateAwaiter
+    return type( @this )
+end function
+
+function GateAwaiter.IsReady( ) as boolean
+    return g->isOpen                   '' open: no need to stop
+end function
+
+function GateAwaiter.Suspend( byref k as async.Resumer ) as boolean
+    g->waiter = k                      '' kept, to resume later
+    g->hasWaiter = true
+    return true                        '' the task stops here
+end function
+
+sub GateAwaiter.Result( )               '' a sub: await gives no value
+end sub
+
+dim shared as Gate door
+
+async sub Opener( )
+    await async.Delay( 20 )
+    print "opening"
+    door.Open( )
+end sub
+
+async function Main( ) as int32
+    discard async.StartSub( Opener( ) )
+    print "waiting"
+    await door
+    print "through"
+    await door                         '' open now: IsReady says go on
+    print "through again"
+    return 0
+end function
+
+discard async.Run( Main( ) )

@@ -1,0 +1,64 @@
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+using containers
+
+'' Echoes everything back until the client closes.
+async sub Serve( byval c as aio.TcpStream )
+    dim as Array( of ubyte ) b
+    while true
+        dim as aio.BufResult r = await c.Read( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )                 '' the buffer comes back filled
+        if b.Count( ) = 0 then exit while   '' 0 bytes: peer closed
+        r = await c.WriteAll( move( b ) )
+        if r.IsOk( ) = false then exit while
+        b = r.Value( )
+        b.SetCount( 0 )
+    wend
+end sub
+
+async sub AcceptAll( byval l as aio.TcpListener )
+    while true
+        dim as aio.StreamResult r = await l.Accept( )
+        if r.IsOk( ) then discard async.StartSub( Serve( r.Value( ) ) )
+    wend
+end sub
+
+function Bytes( byval s as string ) as Array( of ubyte )
+    dim as Array( of ubyte ) b
+    for each ch as ubyte in s
+        b.Push( ch )
+    next
+    return b
+end function
+
+async function Main( ) as int32
+    dim as aio.TcpListener l
+    '' Port 0: the system picks a free one.
+    dim as net.SocketAddress any_ = _
+        net.SocketAddress( net.Loopback( ), 0 )
+    if l.Bind( any_ ).IsOk( ) = false then return 1
+    dim as net.SocketAddress addr = l.LocalAddress( ).Value( )
+    dim as async.Task server = async.StartSub( AcceptAll( l ) )
+
+    dim as aio.StreamResult cr = await aio.Connect( addr )
+    if cr.IsOk( ) = false then return 1
+    dim as aio.TcpStream c = cr.Value( )
+    dim as string words( 0 to 1 ) = { "hello", "async" }
+    for each word as string in words
+        dim as aio.BufResult w = await c.WriteAll( Bytes( word ) )
+        dim as aio.BufResult r = await c.Read( Array( of ubyte )( ) )
+        if r.IsOk( ) = false then return 1
+        dim as Array( of ubyte ) back = r.Value( )
+        for i as int32 = 0 to back.Count( ) - 1
+            print chr( back[i] );
+        next
+        print
+    next
+    server.Cancel( )                   '' the accept loop ends here
+    return 0
+end function
+
+print async.Run( Main( ) )

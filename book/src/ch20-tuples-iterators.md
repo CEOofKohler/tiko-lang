@@ -370,6 +370,50 @@ pointer into storage that has since moved. Changing an element's *value* through
 binding is fine; that is what `byref` is for. To add or remove while walking, collect the changes
 in a second collection and apply them after the loop.
 
+## Generators
+
+Writing `Fibonacci` took a type, an iterator type and four members, and the state of the walk —
+the two most recent terms — had to be kept in fields between calls. A **generator** writes the
+same thing as straight-line code. Each `yield` hands one element to the loop; the body stops there
+and carries on from the same place when the loop asks for the next:
+
+```tiko
+{{#include ../examples/ch20/generators.tiko}}
+```
+
+```text
+{{#include ../examples/ch20/generators.out}}
+```
+
+A `generator function`'s `as T` is the element type, and a call returns a
+`containers.Generator( of T )`, which `for each` walks like any iterable; the file needs
+`#import "std/containers"` (`TKO1402`). The state of the walk is simply the body's local
+variables, kept between steps.
+
+- **A call runs nothing.** The body starts when the walk does, and runs only as far as the walk
+  asks.
+- **Leaving early runs the cleanup.** `exit for` destroys the body where it is stopped: every live
+  local's destructor and every `defer` it has passed run, as a `return` from that `yield` would.
+  Above, `close` is printed although the third line was never asked for.
+- **One walk.** A `Generator` is a handle; copies share one body. Call the function again for a
+  fresh walk.
+- The body ends at `end function` or a bare `return`; `return x` is refused (`TKO1404`), and so
+  are `byref` parameters (`TKO1407`) — the generator may outlive what they refer to.
+
+Because the walk decides how far the body runs, a generator can be endless:
+
+```tiko
+{{#include ../examples/ch20/genendless.tiko}}
+```
+
+```text
+{{#include ../examples/ch20/genendless.out}}
+```
+
+`TakeIter` asks for ten elements and then stops asking; the `while true` never ends on its own and
+does not need to. A method, a generic and a lambda can each be a generator too. Chapter 24 adds the
+**async generator**, one that may also wait between elements.
+
 ## What it costs
 
 - **A tuple is a record.** Returning one costs what returning the equivalent `type` costs, and a
@@ -380,6 +424,8 @@ in a second collection and apply them after the loop.
 - **A by-value `Value( )` copies each element.** For a `ustring` or a large record, that is an
   allocation or a copy per pass; a `byref` `Value( )` avoids it.
 - **A lazy sequence stores nothing**, and recomputes everything each time it is walked.
+- **A generator costs one heap frame per call**, holding its locals; each step is a call that
+  resumes it. No thread and no stack are involved.
 
 ## Summary
 
@@ -401,6 +447,8 @@ in a second collection and apply them after the loop.
 - `std/containers`' `MapIter`, `FilterIter`, `TakeIter` and the rest chain lazy sequences over
   any iterable; `ToArray`, `ReduceIter` and `CountIter` walk one.
 - Bounds are read once; changing a collection's structure invalidates its iterators.
+- A `generator function` writes an iterator as code: `yield` gives an element, and `exit for`
+  destroys the body where it stopped, running its cleanup.
 
 ## Exercises
 

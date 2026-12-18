@@ -401,7 +401,7 @@ names procedures only. The same build catches the other memory errors a program 
 
 A project gets all of it from one option: **`tiko build --profile asan`** uses a built-in profile,
 `-g -exx -O1 -fsanitize=address -eoverflow -etrace`, and builds into `out/asan/` beside the debug
-build (Chapter 31).
+build (Chapter 32).
 Code that has to know is told: `__TIKO_ASAN__` is defined, as `1`, in a checked build.
 
 The runtime that does the checking is clang's, from the LLVM tiko already uses. On Windows its DLL,

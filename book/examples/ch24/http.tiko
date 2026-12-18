@@ -1,0 +1,46 @@
+#import "std/async"
+#import "std/http"
+#cmdline "-mt"
+
+'' The server runs this for each request, as a task.
+async function Greet( byval req as http.ServerRequest ) _
+        as http.Response
+    dim as http.Response r
+    if req.Path( ) = "/hello" then
+        r.StatusCode = 200
+        dim as ustring who = req.Query( )
+        if len( who ) = 0 then who = "world"
+        r.SetBody( "hello, " & who )
+    elseif req.Method = "POST" then
+        r.StatusCode = 201
+        r.SetBody( "stored " & req.Body.Count( ) & " bytes" )
+    else
+        r.StatusCode = 404
+    end if
+    return r
+end function
+
+sub Show( byref r as http.HttpResultResponse )
+    if r.IsOk( ) = false then print r.Failure( ).Message( ) : return
+    dim as ustring body = r.Value( ).Text( )
+    print r.Value( ).StatusCode; " "; body
+end sub
+
+async sub Main( )
+    dim as http.Server srv
+    srv.Handler = @Greet
+    dim as http.HttpResultBool b = srv.Listen( "127.0.0.1:0" )
+    if b.IsOk( ) = false then print b.Failure( ).Message( ) : return
+    dim as async.Task serving = async.StartSub( srv.Serve( ) )
+
+    dim as ustring url = "http://127.0.0.1:" & srv.Port( )
+    dim as http.AsyncClient c
+    Show( await c.Fetch( url & "/hello?tiko" ) )
+    Show( await c.Post( url & "/notes", "text/plain", "buy milk" ) )
+    Show( await c.Fetch( url & "/missing" ) )   '' a 404 is a reply
+
+    srv.Close( )                       '' Serve returns
+    await serving
+end sub
+
+async.RunSub( Main( ) )

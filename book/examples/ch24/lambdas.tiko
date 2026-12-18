@@ -1,0 +1,33 @@
+#import "std/async"
+
+type Counter
+    as int32 total
+    declare async function AddLater( byval n as int32 ) as int32
+end type
+
+'' An async method's task keeps a pointer to its object.
+async function Counter.AddLater( byval n as int32 ) as int32
+    await async.Yield( )
+    total += n
+    return total
+end function
+
+async function Main( ) as int32
+    dim as int32 base_ = 100
+    '' The capture is copied into each task the lambda makes.
+    var addBase = async function[ byval base_ ]( byval n as int32 ) _
+            as int32
+        await async.Delay( 10 )
+        return base_ + n
+    end function
+    base_ = 0                          '' too late to change the tasks
+    var ( x, y ) = await async.WhenAll( addBase( 1 ), addBase( 2 ) )
+    print x; y
+
+    dim as Counter c
+    print await c.AddLater( 5 )        '' awaited at once: always safe
+    print await c.AddLater( 7 )
+    return 0
+end function
+
+discard async.Run( Main( ) )

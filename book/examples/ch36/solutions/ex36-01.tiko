@@ -1,26 +1,36 @@
-'' Exercise 36-1: a column that counts characters, so that a character
-'' outside the BMP, which a ustring holds as two units, counts once.
-'' A low surrogate is the second half of such a pair.
+'' Exercise 34-1: spending by category, largest first, over the
+'' whole ledger.
+#import "../ledger"
+#import "../ui"
+#import "std/containers"
+#import "std/money"
 
-'' How many characters lie between lineStart and offset, both 0-based
-'' unit offsets into text.
-function CharsBetween( byref text as const ustring, _
-                       byval lineStart as int32, _
-                       byval offset as int32 ) as int32
-    dim as int32 n
-    for i as int32 = lineStart + 1 to offset
-        select case asc( text, i )
-        case &hDC00 to &hDFFF
-        case else
-            n += 1
-        end select
+ledger.OpenLedger( ":memory:" )
+dim problems as containers.Array( of ustring )
+ledger.ImportCsv( "../bank.csv", problems )
+
+dim txns as ui.TxnArray
+ledger.ListTxns( txns )
+dim byCat as containers.OrderedMap( of ustring, money.Decimal )
+for each t in txns
+    if t.amount.IsNegative( ) then
+        byCat[ t.category ] = byCat[ t.category ] + t.amount
+    end if
+next
+
+'' Most negative first: a simple selection, the map is small.
+dim cats as containers.Array( of ustring )
+for each kv in byCat
+    cats.Push( kv.key )
+next
+for i as int32 = 0 to cats.Count( ) - 2
+    for j as int32 = i + 1 to cats.Count( ) - 1
+        if byCat[ cats[ j ] ] < byCat[ cats[ i ] ] then
+            swap cats[ i ], cats[ j ]
+        end if
     next
-    return n
-end function
-
-dim as ustring s = wchr( &h1F600 ) & wchr( &h1F600 ) & "x" & _
-                   wchr( &hE9 ) & "y"
-print "units in the line:      "; len( s )
-print "column of the end:      "; CharsBetween( s, 0, len( s ) ) + 1
-print "column after the first: "; CharsBetween( s, 0, 2 ) + 1
-print "column of the x:        "; CharsBetween( s, 0, 4 ) + 1
+next
+for each c in cats
+    print left( c & space( 12 ), 12 ); ui.MoneyCell( byCat[ c ], 12 )
+next
+ledger.CloseLedger( )

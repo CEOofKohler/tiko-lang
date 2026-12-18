@@ -368,7 +368,7 @@ platform symbols tiko defines:
 | `TIKO_OS_WINDOWS` | Windows |
 | `TIKO_OS_LINUX` | Linux |
 | `TIKO_OS_MACOS` | macOS |
-| `TIKO_OS_ANDROID` | Android (Chapter 31) |
+| `TIKO_OS_ANDROID` | Android (Chapter 32) |
 | `TIKO_ARCH_X86_64` | `windows-x86_64`, `linux-x86_64` and `android-x86_64` |
 | `TIKO_ARCH_ARM64` | `linux-arm64`, `macos-arm64` and `android-arm64` |
 | `__FB_64BIT__` | every 64-bit target |

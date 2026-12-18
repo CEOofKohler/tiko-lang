@@ -1,31 +1,29 @@
-'' Exercise 23-1: the three most frequent words.
-#import "std/containers"
+'' Exercise 24-1: three lookups at once, each with its own time limit.
+#import "std/async"
+#import "std/outcome"
 
-type WordCount
-    word as ustring
-    n as int32
-end type
+async function Price( byval item as ustring, byval ms as int32 ) _
+        as int32
+    await async.Delay( ms )            '' a slow service
+    return len( item )
+end function
 
-dim text( 0 to 11 ) as ustring = { "a", "rose", "is", "a", "rose", _
-    "is", "a", "rose", "and", "a", "rose", "too" }
+'' A price, or 0 and a note if it took longer than 100 ms.
+async function Limited( byval item as ustring, byval ms as int32 ) _
+        as int32
+    dim as outcome.Optional( of int32 ) o
+    o = await async.WithTimeout( 100, Price( item, ms ) )
+    if o.HasValue( ) then return o.Value( )
+    print item; " timed out"
+    return 0
+end function
 
-dim counts as containers.Map( of ustring, int32 )
-for each t in text
-    counts[ t ] += 1
-next
+async function Main( ) as int32
+    var ( a, b, c ) = await async.WhenAll( Limited( "tea", 10 ), _
+                                           Limited( "cake", 20 ), _
+                                           Limited( "jam", 2000 ) )
+    print "total:"; a + b + c
+    return 0
+end function
 
-dim ranked as containers.Array( of WordCount )
-for each (word, n) in counts.Pairs( )
-    dim wc as WordCount
-    wc.word = word : wc.n = n
-    ranked.Push( wc )
-next
-'' Most frequent first; ties alphabetically, so the order is fixed.
-containers.SortBy( ranked, function( byref a as WordCount, _
-                                     byref b as WordCount ) as boolean
-    if a.n <> b.n then return a.n > b.n
-    return a.word < b.word
-end function )
-for i as int32 = 0 to 2
-    print ranked[i].word; ranked[i].n
-next
+discard async.Run( Main( ) )

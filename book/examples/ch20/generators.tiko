@@ -1,0 +1,27 @@
+#import "std/containers"
+
+'' Each yield hands the loop one element.
+generator function Countdown( byval n as int32 ) as int32
+    for i as int32 = n to 1 step -1
+        yield i
+    next
+end function
+
+generator function Lines( byval path as ustring ) as ustring
+    print "open "; path
+    defer print "close "; path       '' runs however the walk ends
+    yield "first"
+    yield "second"
+    yield "third"
+end function
+
+var c = Countdown( 3 )                 '' a call runs nothing yet
+for each k as int32 in c
+    print k;
+next
+print
+
+for each s as ustring in Lines( "notes.txt" )
+    print s
+    if s = "second" then exit for
+next

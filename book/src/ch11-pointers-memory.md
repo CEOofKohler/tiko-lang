@@ -271,7 +271,7 @@ to give. Assigning `""` releases the characters a string had, so this applies to
 emptied, not only one that started empty.
 
 A C function handed that pointer as "a string" will usually crash on it. Check for an empty string
-at the boundary and pass a pointer to a real empty literal instead — Chapter 29 shows the pattern.
+at the boundary and pass a pointer to a real empty literal instead — Chapter 30 shows the pattern.
 ```
 
 ## Reading and writing raw memory

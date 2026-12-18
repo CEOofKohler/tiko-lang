@@ -1,0 +1,32 @@
+#import "std/async"
+#import "std/outcome"
+using outcome
+
+type Price as Result( of int32, ustring )
+
+async function Lookup( byval item as ustring ) as Price
+    await async.Delay( 10 )            '' a slow service, say
+    select case item
+    case "tea"    : return Ok( 3 )
+    case "coffee" : return Ok( 4 )
+    end select
+    return Fail( "no price for " & item )
+end function
+
+'' The first failure is the order's own: '?' returns it at once.
+async function Order( byval a as ustring, byval b as ustring ) _
+        as Price
+    dim as int32 pa = ( await Lookup( a ) )?
+    dim as int32 pb = ( await Lookup( b ) )?
+    return Ok( pa + pb )
+end function
+
+async function Main( ) as int32
+    dim as Price p = await Order( "tea", "coffee" )
+    if p.IsOk( ) then print "total:"; p.Value( )
+    p = await Order( "tea", "cake" )
+    if p.IsOk( ) = false then print "failed: "; p.Failure( )
+    return 0
+end function
+
+discard async.Run( Main( ) )

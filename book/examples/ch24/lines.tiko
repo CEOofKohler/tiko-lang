@@ -1,0 +1,44 @@
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+using containers
+
+'' Sends some text with mixed line ends, then closes.
+async sub Talk( byval l as aio.TcpListener )
+    dim as aio.StreamResult r = await l.Accept( )
+    if r.IsOk( ) = false then return
+    dim as aio.TcpStream c = r.Value( )
+    dim as string text = "first" & !"\r\n" & "second" & !"\n" & "last"
+    dim as Array( of ubyte ) b
+    for each ch as ubyte in text
+        b.Push( ch )
+    next
+    dim as aio.BufResult w = await c.WriteAll( move( b ) )
+    c.Close( )
+end sub
+
+async function Main( ) as int32
+    dim as aio.TcpListener l
+    dim as net.SocketAddress any_ = _
+        net.SocketAddress( net.Loopback( ), 0 )
+    if l.Bind( any_ ).IsOk( ) = false then return 1
+    dim as async.Task talker = async.StartSub( Talk( l ) )
+
+    dim as aio.StreamResult cr = await aio.Connect( _
+        l.LocalAddress( ).Value( ) )
+    if cr.IsOk( ) = false then return 1
+    dim as int32 n = 0
+    for each await r in aio.ReadLines( cr.Value( ) )
+        if r.IsOk( ) = false then
+            print r.Failure( ).Message( )
+            exit for
+        end if
+        n += 1
+        print n; ": "; r.Value( )
+    next
+    await talker
+    return 0
+end function
+
+print async.Run( Main( ) )

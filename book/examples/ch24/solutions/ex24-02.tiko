@@ -1,15 +1,23 @@
-'' Exercise 23-2: when is the next booking at or after a given time?
-#import "std/containers"
+'' Exercise 24-2: an endless async generator, walked until it is big.
+#import "std/async"
 
-dim booked as containers.OrderedSet( of int32 ) = { 900, 1000, 1400 }
-dim asks( 0 to 2 ) as int32 = { 930, 1000, 1500 }
-dim as int32 nxt
-for each a in asks
-    if booked.Contains( a ) then
-        print a; " is booked"
-    elseif booked.TryCeiling( a, nxt ) then
-        print a; " is free until"; nxt
-    else
-        print a; " is free for the rest of the day"
-    end if
-next
+async generator function Fib( byval ms as int32 ) as int64
+    defer print "(Fib destroyed)"
+    dim as int64 a = 0, b = 1
+    while true
+        await async.Delay( ms )
+        yield b
+        var t = a + b
+        a = b : b = t
+    wend
+end function
+
+async function Main( ) as int32
+    for each await v in Fib( 5 )
+        print v;
+        if v > 50 then print : exit for   '' the only way out
+    next
+    return 0
+end function
+
+discard async.Run( Main( ) )

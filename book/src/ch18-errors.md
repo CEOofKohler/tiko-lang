@@ -373,7 +373,7 @@ That is a `Transfer` that opens a `Connection`, schedules `print "transfer done"
 procedure that has something to clean up pays about 5 ns a call for it, so it is not on for every
 compile: FreeBASIC's rule, and fbc's own tests, expect the error path to skip them, and a plain
 `tiko file.tiko` keeps that. `tiko build`'s `debug` and `asan` profiles turn it on, `release`
-leaves it off, and `cleanup = false` in a `[profile]` table turns it off (Chapter 31). A strict
+leaves it off, and `cleanup = false` in a `[profile]` table turns it off (Chapter 32). A strict
 file (below) turns it on for its own procedures.
 
 ```admonish tip title="Coming from FreeBASIC"
@@ -449,7 +449,7 @@ Stack trace (most recent call first):
   (module level) at line 12 of demo.tiko
 ```
 
-`tiko build`, `tiko run` and `tiko test` add both under their default `debug` profile (Chapter 31).
+`tiko build`, `tiko run` and `tiko test` add both under their default `debug` profile (Chapter 32).
 
 ## Strict files
 

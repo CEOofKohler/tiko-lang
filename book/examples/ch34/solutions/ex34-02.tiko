@@ -1,42 +1,51 @@
-'' Exercise 33-2: two walkers, one per directory, feeding one channel.
-'' Neither walker closes it: a third goroutine, CloseWhenDone, waits on
-'' the WaitGroup until both have finished, and then closes it.
-#import "std/tasks"
-#cmdline "-mt"
-#import "std/fs"
-#import "std/containers"
+'' Exercise 32-2: match whole words, so 'dog' does not match 'dogma'.
+#import "../search"
 
-sub Walk( byval root as ustring, _
-          byval paths as tasks.SendChan( of ustring ), _
-          byval wg as tasks.WaitGroup ptr )
-    for each r in fs.WalkDir( root )
-        if r.IsOk( ) andalso r.Value( ).IsFile( ) then
-            paths.Send( r.Value( ).Name( ) )
+'' One byte of the UTF-8 text. Every byte of a character outside
+'' ASCII is 128 or more and counts as part of a word, so 'dog' is not
+'' a whole word of a German compound that ends in it. The price:
+'' punctuation outside ASCII, such as a long dash, joins words too.
+function IsWordChar( byval c as int32 ) as boolean
+    select case c
+    case asc( "a" ) to asc( "z" ), asc( "A" ) to asc( "Z" ), _
+         asc( "0" ) to asc( "9" ), asc( "_" ), 128 to 255
+        return true
+    end select
+    return false
+end function
+
+function WordMatches( byref line_ as ustring, byref word as ustring, _
+                      byval ignoreCase as boolean ) as boolean
+    dim as ustring hay = line_, needle = word
+    if ignoreCase then
+        hay = lcase( hay )
+        needle = lcase( needle )
+    end if
+    dim as int32 at = instr( hay, needle )
+    do while at > 0
+        dim as boolean startOk = ( at = 1 )
+        if startOk = false then
+            startOk = not IsWordChar( hay[ at - 2 ] )
         end if
-    next
-    wg->Done( )
-end sub
+        dim as int32 after = at + len( needle )
+        dim as boolean endOk = ( after > len( hay ) )
+        if endOk = false then
+            endOk = not IsWordChar( hay[ after - 1 ] )
+        end if
+        if startOk andalso endOk then return true
+        at = instr( at + 1, hay, needle )
+    loop
+    return false
+end function
 
-sub CloseWhenDone( byval wg as tasks.WaitGroup ptr, _
-                   byval paths as tasks.Channel( of ustring ) )
-    wg->Wait( )
-    paths.Close( )
-end sub
-
-var paths = tasks.Channel( of ustring )( 4 )
-dim wg as tasks.WaitGroup
-wg.Add( )
-spawn Walk( "../sample/docs", paths, @wg )
-wg.Add( )
-spawn Walk( "../sample/photos", paths, @wg )
-spawn CloseWhenDone( @wg, paths )
-
-'' The two walkers interleave, so sort before printing.
-dim names as containers.Array( of ustring )
-for each p in paths
-    names.Push( p )
-next
-containers.Sort( names )
-for each n in names
-    print n
+dim tests( ... ) as ustring = { "the lazy dog.", "dogma", _
+                                "hot-dog stand", "Dog days", _
+                                "underdog", !"dog\u00E9", _
+                                !"Sch\u00E4dog" }
+for each text in tests
+    print left( text & space( 16 ), 16 ); _
+          "substring: "; _
+          search.LineMatches( text, "dog", true ); _
+          ", word: "; _
+          WordMatches( text, "dog", true )
 next

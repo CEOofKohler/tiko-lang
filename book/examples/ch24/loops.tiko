@@ -1,0 +1,36 @@
+#import "std/async"
+#include once "fbatomic.bi"
+#cmdline "-mt"
+using FB
+
+dim shared as async.EventLoop ptr loops( 0 to 3 )
+dim shared as Atomic( of int32 ) ready( 0 to 3 )
+dim shared as int32 got( 0 to 3 )
+
+'' Runs on the thread of the loop it was posted to.
+sub Hello( byval arg as any ptr )
+    got( cast( integer, arg ) ) += 1
+end sub
+
+'' Each loop's first task; loop 0 is this thread.
+async function Worker( byval index as int32 ) as int32
+    loops( index ) = async.CurrentLoop( )
+    ready( index ).Store( 1, MemoryOrder.Release )
+    if index = 0 then
+        for i as int32 = 1 to 3
+            while ready( i ).Load( MemoryOrder.Acquire ) = 0
+                await async.Delay( 1 )
+            wend
+            async.Post( loops( i ), @Hello, _
+                        cast( any ptr, cast( integer, i ) ) )
+        next
+    else
+        while got( index ) = 0         '' written on this loop's thread
+            await async.Delay( 1 )
+        wend
+    end if
+    return 0
+end function
+
+print async.RunLoops( 4, @Worker )
+print got( 1 ); got( 2 ); got( 3 )

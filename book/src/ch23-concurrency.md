@@ -297,7 +297,7 @@ its context runs to the end, and one blocked in a system call cannot see the req
 returns. That is deliberate — stopping a thread from outside would skip its destructors and its
 `defer`s, the cleanup the language promises.
 
-`tasks.InterruptContext( )` is a context that **Ctrl-C** cancels (Chapter 25's `os.CatchInterrupt`,
+`tasks.InterruptContext( )` is a context that **Ctrl-C** cancels (Chapter 26's `os.CatchInterrupt`,
 started for you). Derive from it and every goroutine that watches its context stops on Ctrl-C with
 no code of its own:
 
@@ -372,6 +372,8 @@ that depend on each other inside one goroutine.
 - **Reach for goroutines and channels first.** They copy arguments, pass results back by value,
   and make the order of events visible in the code. Most concurrent programs — fan-out work,
   pipelines, timeouts — are shorter and easier to get right this way.
+- **Wait in tasks.** A program that mostly waits — on sockets, timers or a user — can wait on one
+  thread with async procedures instead, and hand only its computing to goroutines: Chapter 24.
 - **Use an OS thread for something that must own its thread**: a loop that blocks for a long time,
   code that keeps per-thread state, or anything that belongs to one thread for its whole life.
 - **Never touch a window from a goroutine.** A window belongs to the thread that created it, and a
