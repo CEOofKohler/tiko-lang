@@ -14,20 +14,9 @@
 '' unpredictable from its input.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
-
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 	declare function tkrt_UAllocTempDesc alias "fb_hUStrAllocTempDesc" ( ) as FBUSTRING ptr
@@ -92,19 +81,19 @@ extern "rtlib"
 
 function tkort_UStrUcase alias "fb_UStrUcase" _
 	( byval src as any ptr, byval src_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 	dim as FBUSTRING ptr dst = hCase( src, src_size, 1 )
 	hRelTemp( src, src_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 
 function tkort_UStrLcase alias "fb_UStrLcase" _
 	( byval src as any ptr, byval src_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 	dim as FBUSTRING ptr dst = hCase( src, src_size, 0 )
 	hRelTemp( src, src_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 

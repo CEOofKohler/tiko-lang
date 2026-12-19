@@ -55,17 +55,7 @@ extern "rtlib"
 	declare function fb_hUStrToUpper alias "fb_hUStrToUpper" ( byval c as FB_UCHAR ) as FB_UCHAR
 	declare function fb_hUStrToLower alias "fb_hUStrToLower" ( byval c as FB_UCHAR ) as FB_UCHAR
 	declare function tkrt_WstrToUStr alias "fb_WstrToUStr" ( byval w as wstring ptr ) as FBUSTRING ptr
-	declare sub fb_StrLock alias "fb_StrLock" ( )
-	declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
 end extern
-
-#ifdef ENABLE_MT
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 '' ------------------------------------------- the 16-bit instantiation
 ''
@@ -156,9 +146,7 @@ end sub
 
 private sub hWstrRel( byval tok as HWSTRARG ptr )
 	if( tok->tmp <> nullptr ) then
-		STRLOCK()
 		tkrt_UDelTempNoLock( tok->tmp )
-		STRUNLOCK()
 		tok->tmp = nullptr
 	end if
 end sub

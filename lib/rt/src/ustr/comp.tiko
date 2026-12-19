@@ -12,18 +12,6 @@
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
 
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
-
 extern "rtlib"
 	declare function tkrt_UAllocTempDesc alias "fb_hUStrAllocTempDesc" ( ) as FBUSTRING ptr
 	declare function tkrt_UDelTempDesc alias "fb_hUStrDelTempDesc" ( byval s as FBUSTRING ptr ) as int32
@@ -67,18 +55,9 @@ function tkort_UStrCompare alias "fb_UStrCompare" _
 
 	dim as int32 res = tkrt_UCompare( p1, l1, p2, l2 )
 
-	'' BOTH operands are released, and the lock is taken once rather than per
-	'' operand: comparing two concatenations must not leak either of them.
-	dim as integer any_temp = 0
-	if( s1_size = FB_USTRSIZEVARLEN ) then any_temp = -1
-	if( s2_size = FB_USTRSIZEVARLEN ) then any_temp = -1
-
-	if( any_temp ) then
-		STRLOCK()
-		if( s1_size = FB_USTRSIZEVARLEN ) then tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, s1 ) )
-		if( s2_size = FB_USTRSIZEVARLEN ) then tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, s2 ) )
-		STRUNLOCK()
-	end if
+	'' BOTH operands are released: comparing two concatenations must not leak either of them.
+	if( s1_size = FB_USTRSIZEVARLEN ) then tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, s1 ) )
+	if( s2_size = FB_USTRSIZEVARLEN ) then tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, s2 ) )
 
 	return res
 

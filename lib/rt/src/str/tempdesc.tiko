@@ -40,17 +40,7 @@
 
 extern "rtlib"
 	declare function fb_hStrAllocTempDesc alias "fb_hStrAllocTempDesc" ( ) as FBSTRING ptr
-	declare sub fb_StrLock alias "fb_StrLock" ( )
-	declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
 end extern
-
-#ifdef ENABLE_MT
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 
@@ -58,9 +48,7 @@ function tkort_StrAllocTempDescZEx alias "fb_StrAllocTempDescZEx" _
 	( byval s as zstring ptr, byval length as integer ) as FBSTRING ptr
 
 	'' Only the pool call is locked -- the descriptor is private once handed out.
-	STRLOCK()
 	dim as FBSTRING ptr dsc = fb_hStrAllocTempDesc( )
-	STRUNLOCK()
 
 	if( dsc = nullptr ) then return TKORT_NULLSTR( )
 
@@ -86,9 +74,7 @@ end function
 function tkort_StrAllocTempDescF alias "fb_StrAllocTempDescF" _
 	( byval s as zstring ptr, byval str_size as integer ) as FBSTRING ptr
 
-	STRLOCK()
 	dim as FBSTRING ptr dsc = fb_hStrAllocTempDesc( )
-	STRUNLOCK()
 
 	if( dsc = nullptr ) then return TKORT_NULLSTR( )
 

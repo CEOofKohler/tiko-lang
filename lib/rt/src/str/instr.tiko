@@ -21,27 +21,14 @@
 '' A ONE-CHARACTER PATTERN takes a memchr fast path rather than Boyer-Moore --
 '' the tables would cost more than the search.
 ''
-'' Both operands are consumed, inside ONE critical section (fbc takes FB_STRLOCK
-'' around the pair and uses the _NoLock releases). Reproduced here, unlike the
-'' earlier modules which take the lock twice: with two releases adjacent there is
-'' a real reason to hold it across both.
+'' Both operands are consumed.
 
 #include once "inc/descriptors.ti"
 
 extern "rtlib"
 	declare function tkrt_DelTempNoLock alias "fb_hStrDelTemp_NoLock" _
 		( byval s as FBSTRING ptr ) as int32
-	declare sub fb_StrLock alias "fb_StrLock" ( )
-	declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
 end extern
-
-#ifdef ENABLE_MT
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 
@@ -174,10 +161,8 @@ function tkort_StrInstr alias "fb_StrInstr" _
 		end if
 	end if
 
-	STRLOCK()
 	tkrt_DelTempNoLock( src )
 	tkrt_DelTempNoLock( patt )
-	STRUNLOCK()
 
 	return r
 

@@ -288,8 +288,9 @@ mixed: `delete` or `deallocate` on such memory starts at the wrong address.
 {{#include ../examples/ch12/stringbuilder.out}}
 ```
 
-Joining text with `&=` in a loop copies everything built so far on every pass. `StringBuilder` keeps
-spare room in its buffer, writes each piece into it with Chapter 9's `mid` statement — which
+`&=` keeps a little spare room and, when it runs out, moves everything built so far into a block only
+slightly larger; `s = piece & s` copies everything on every pass. `StringBuilder` keeps more spare
+room in its buffer, writes each piece into it with Chapter 9's `mid` statement — which
 overwrites in place and copies nothing — and grows by doubling, so growth is rare.
 
 The copy at the end is the point. `StringBuilder` owns a buffer, and yet it has no copy constructor,

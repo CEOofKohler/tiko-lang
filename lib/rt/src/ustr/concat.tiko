@@ -10,20 +10,9 @@
 '' amortised O(1) rather than one realloc per pass.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
-
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 	declare function tkrt_UAllocTempDesc alias "fb_hUStrAllocTempDesc" ( ) as FBUSTRING ptr
@@ -56,7 +45,7 @@ function tkort_UStrConcat alias "fb_UStrConcat" _
 	  byval str1 as any ptr, byval str1_size as integer, _
 	  byval str2 as any ptr, byval str2_size as integer ) as FBUSTRING ptr
 
-	STRLOCK()
+	STRHOLD( str1, str1_size, str2, str2_size )
 
 	dim as FB_UCHAR ptr p1 = any, p2 = any
 	dim as integer l1 = any, l2 = any
@@ -76,7 +65,7 @@ function tkort_UStrConcat alias "fb_UStrConcat" _
 	hRelTemp( str1, str1_size )
 	hRelTemp( str2, str2_size )
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function
@@ -87,12 +76,12 @@ function tkort_UStrConcatAssign alias "fb_UStrConcatAssign" _
 	  byval src as any ptr, byval src_size as integer, _
 	  byval fill_rem as int32 ) as any ptr
 
-	STRLOCK()
+	STRHOLD( dst, dst_size, src, src_size )
 
 	'' A NULL destination still CONSUMES the source.
 	if( dst = nullptr ) then
 		hRelTemp( src, src_size )
-		STRUNLOCK()
+		STRRELEASE()
 		return dst
 	end if
 
@@ -149,7 +138,7 @@ function tkort_UStrConcatAssign alias "fb_UStrConcatAssign" _
 
 	hRelTemp( src, src_size )
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function

@@ -16,20 +16,9 @@
 '' gives the dying stack frame something it could free a second time.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
-
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 	declare function tkrt_UAllocTempDesc alias "fb_hUStrAllocTempDesc" ( ) as FBUSTRING ptr
@@ -60,12 +49,12 @@ extern "rtlib"
 function tkort_UStrAllocTempResult alias "fb_UStrAllocTempResult" _
 	( byval src as FBUSTRING ptr ) as FBUSTRING ptr
 
-	STRLOCK()
+	STRHOLD( src, FB_USTRSIZEVARLEN, nullptr, 0 )
 
 	dim as FBUSTRING ptr dsc = tkrt_UAllocTempDesc( )
 	if( dsc = nullptr ) then
 		'' The shared empty descriptor, not NULL -- the caller dereferences it.
-		STRUNLOCK()
+		STRRELEASE()
 		return TKORT_UNULLSTR()
 	end if
 
@@ -79,7 +68,7 @@ function tkort_UStrAllocTempResult alias "fb_UStrAllocTempResult" _
 	src->len  = 0
 	src->size = 0
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dsc
 
 end function

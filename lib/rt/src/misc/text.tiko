@@ -9,20 +9,9 @@
 '' No fbc counterpart, so 'tko_' (build/symbols.sh admits the prefix).
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
-
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 	declare function tkrt_UAllocTempNoLock alias "fb_hUStrAllocTemp_NoLock" _
@@ -36,7 +25,7 @@ extern "rtlib"
 function tkort_UStrQuote alias "tko_UStrQuote" _
 	( byval s as any ptr, byval s_size as integer ) as FBUSTRING ptr
 
-	STRLOCK()
+	STRHOLD( s, s_size, nullptr, 0 )
 
 	dim as FB_UCHAR ptr p = any
 	dim as integer l = any
@@ -66,7 +55,7 @@ function tkort_UStrQuote alias "tko_UStrQuote" _
 		tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, s ) )
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function

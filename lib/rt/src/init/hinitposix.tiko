@@ -83,6 +83,7 @@
 '' its loop condition is __fb_con.inited, which fb_hEnd clears first.
 
 #include once "inc/descriptors.ti"
+#include once "inc/threaded.ti"
 '' inc/console.ti IS DELIBERATELY NOT INCLUDED. It declares __fb_con as an
 '' opaque `ubyte` for the modules that read the struct through byte offsets;
 '' this file DEFINES the real object, and having both in scope is a
@@ -328,29 +329,8 @@ end sub
 sub tkort_Unlock alias "fb_Unlock" ( )
 	c_pthread_mutex_unlock3( @tkort_global_mutex )
 end sub
-'' THE STRING LOCK IS TAKEN ONLY ONCE THE PROCESS MAY HAVE A SECOND THREAD (discussion #9 bug 3).
-'' Every temporary string takes it, so '-mt' made single-threaded string work about 50% slower on
-'' Linux -- and std/tasks needs '-mt', so a program paid it from linking the package, before any
-'' spawn. With one thread there is nothing to exclude. The answer is the OS's, not the runtime's,
-'' so a thread started outside it -- a raw pthread_create, a library's callback thread -- counts
-'' too: glibc's __libc_single_threaded (2.32; tiko's floor is 2.35) and Darwin's
-'' pthread_is_threaded_np, each set by the first pthread_create and never cleared. Only the
-'' thread that exists can create one, and never from inside a string operation, so a lock is
-'' never skipped and then released; were it, a recursive mutex refuses the release (EPERM).
-'' Android keeps the lock always; so does Windows (hinitwin.tiko), which has no such answer.
-#if defined( __FB_LINUX__ )
-	extern "c"   '' NON-FBCALL: glibc data.
-		extern tkort_libc_single_threaded alias "__libc_single_threaded" as byte
-	end extern
-	#define TKORT_MAYBE_THREADED( ) (tkort_libc_single_threaded = 0)
-#elseif defined( __FB_DARWIN__ )
-	extern "c"   '' NON-FBCALL: libSystem.
-		declare function c_pthread_is_threaded_np alias "pthread_is_threaded_np" ( ) as int32
-	end extern
-	#define TKORT_MAYBE_THREADED( ) (c_pthread_is_threaded_np( ) <> 0)
-#else
-	#define TKORT_MAYBE_THREADED( ) true
-#endif
+'' Skipped while the process has one thread (inc/threaded.ti). A lock is never skipped and then
+'' released; were it, a recursive mutex refuses the release (EPERM).
 sub tkort_StrLock alias "fb_StrLock" ( )
 	if TKORT_MAYBE_THREADED( ) then c_pthread_mutex_lock3( @tkort_string_mutex )
 end sub

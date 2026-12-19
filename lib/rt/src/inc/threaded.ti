@@ -1,0 +1,29 @@
+#ifndef __TKORT_THREADED_BI__
+#define __TKORT_THREADED_BI__
+
+'' threaded.ti -- TKORT_MAYBE_THREADED( ): can this process have a second thread yet?
+''
+'' The string locks are taken only once it may (discussion #9 bug 3). std/tasks needs '-mt', so a
+'' program paid for them from linking the package, before any spawn. With one thread there is
+'' nothing to exclude. The answer is the OS's, not the runtime's, so a thread started outside it
+'' -- a raw pthread_create, a library's callback thread -- counts too: glibc's
+'' __libc_single_threaded (2.32; tiko's floor is 2.35) and Darwin's pthread_is_threaded_np, each
+'' set by the first pthread_create and never cleared. Only the thread that exists can create one,
+'' and never from inside a string operation. Android and Windows have no such answer, so there it
+'' is always true.
+
+#if defined( __FB_LINUX__ )
+	extern "c"   '' NON-FBCALL: glibc data.
+		extern tkort_libc_single_threaded alias "__libc_single_threaded" as byte
+	end extern
+	#define TKORT_MAYBE_THREADED( ) (tkort_libc_single_threaded = 0)
+#elseif defined( __FB_DARWIN__ )
+	extern "c"   '' NON-FBCALL: libSystem.
+		declare function c_pthread_is_threaded_np alias "pthread_is_threaded_np" ( ) as int32
+	end extern
+	#define TKORT_MAYBE_THREADED( ) (c_pthread_is_threaded_np( ) <> 0)
+#else
+	#define TKORT_MAYBE_THREADED( ) true
+#endif
+
+#endif '' __TKORT_THREADED_BI__

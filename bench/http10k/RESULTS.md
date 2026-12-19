@@ -18,21 +18,41 @@
 | 2026-12-16 | macOS | Apple M1 | 08a7fa060 | 2 | 4 | 10000 | 40823 | 272.5 | 283.5 | 428.1 |
 | 2026-12-16 | macOS | Apple M1 | 08a7fa060 | 4 | 4 | 10000 | 30167 | 493.5 | 534.2 | 468.5 |
 | 2026-12-16 | macOS | Apple M1 | 08a7fa060 | 8 | 4 | 10000 | 17512 | 0.9 | 1437.9 | 422.4 |
+| 2026-12-19 | Windows 11 | AMD Ryzen 9 7950X3D 16-Core Processor | feat/string-lock | 1 | 4 | 10000 | 19249 | 513.5 | 544.9 | 418.7 |
+| 2026-12-19 | Windows 11 | AMD Ryzen 9 7950X3D 16-Core Processor | feat/string-lock | 2 | 4 | 10000 | 36940 | 267.1 | 338.8 | 418.3 |
+| 2026-12-19 | Windows 11 | AMD Ryzen 9 7950X3D 16-Core Processor | feat/string-lock | 4 | 4 | 10000 | 67859 | 136.2 | 237.2 | 487.1 |
+| 2026-12-19 | Windows 11 | AMD Ryzen 9 7950X3D 16-Core Processor | feat/string-lock | 8 | 4 | 10000 | 108306 | 84.7 | 172.8 | 554.1 |
+| 2026-12-19 | Windows 11 | AMD Ryzen 9 7950X3D 16-Core Processor | feat/string-lock | 16 | 4 | 10000 | 101664 | 83.0 | 241.9 | 480.0 |
+| 2026-12-19 | Windows 11 | AMD Ryzen 9 7950X3D 16-Core Processor | feat/string-lock | 32 | 4 | 10000 | 43353 | 183.4 | 948.7 | 474.7 |
 
 ## Notes
 
 - **One machine.** The client (4 loops of its own) and the server share it, so these are a
   floor, not the server's ceiling. 10 000 keep-alive connections, each with one request always
   outstanding: latency is the queue, by Little's law about connections / requests per second.
-- **Throughput peaks at 4 server loops on the 16-core machine, then falls; on the 8-core M1
-  (four performance cores, and the client's 4 loops on the same chip) it peaks at 1.** Under `-mt` every string assignment and
-  concatenation takes one process-wide lock (`fb_StrLock`, fbc's design, which tiko-rt kept),
-  and a request is many of them. Measured directly (`-O2`, the same 2 million concatenations
-  split over N threads): 1 thread 0.23 s, 2 0.31, 4 0.45, 8 1.09, 16 2.67 on Windows; 0.20,
-  0.60, 0.56, 0.87, 1.64 s under WSL. More loops than that only add contention.
+- **The 2026-12-16 rows peak at 4 server loops on the 16-core machine, then fall; on the 8-core
+  M1 (four performance cores, and the client's 4 loops on the same chip) at 1.** Under `-mt` every
+  string operation then took one process-wide lock (`fb_StrLock`, fbc's design), and a request is
+  many of them.
+- **The 2026-12-19 rows are after that lock went** (`lib/rt/src/str/strsync.tiko`: sharded pools
+  of temporaries, and a lock per variable): 8 loops serve 3.5 times as many requests as before and
+  16 loops 8.6 times. The two sets are three days apart, so old and new runtime were also run in
+  turn over one source on 2026-12-19 (6 s each; up to 4 loops the middle of three runs, above
+  that one run):
+
+  | Server loops | Old runtime, req/s | New runtime, req/s |
+  | ---: | ---: | ---: |
+  | 1 | 18513 | 18791 |
+  | 2 | 33958 | 35554 |
+  | 4 | 54027 | 63110 |
+  | 8 | 39303 | 89156 |
+  | 16 | 16806 | 73959 |
+
+  Both runtimes were slower that day at 1 and 2 loops than the 2026-12-16 rows; why was not
+  looked into. Linux and macOS have not been re-measured.
 - **About 42 KB of server memory per connection**, mostly the 16 KiB read buffer
   (`AREAD`, std/http) each idle connection's pending read holds, and its frames.
-- Windows: 32 loops beats 16. macOS at 8 loops: p50 0.9 ms against p99 1438 ms, so some
+- Windows, 2026-12-16: 32 loops beats 16. macOS at 8 loops: p50 0.9 ms against p99 1438 ms, so some
   connections were served at once while others waited. Neither is explained; recorded as measured.
 - **macOS: a connect is not an accept.** Its SYN cookies let a connect past a full accept queue
   (`kern.ipc.somaxconn` 128) finish, and the server then drops it: the client's first write gets

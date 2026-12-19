@@ -41,8 +41,8 @@
 ''
 '' PROBE-15: fb_hStrAllocTemp( NULL, 20 ) returns a fully-formed temporary --
 '' descriptor from the pool, data allocated, temp bit set. So AllocTemp touches
-'' the pool, which is why the _NoLock twins exist: a caller already holding the
-'' string lock would otherwise deadlock on it.
+'' the pool, which is why fbc has the _NoLock twins: a caller already holding the
+'' string lock would otherwise take it again.
 ''
 '' NOT established, and therefore left as the safest reading:
 ''   - what fbc does when the 256-entry pool is exhausted -- MEASURED since: an
@@ -54,45 +54,12 @@
 '' ===========================================================================
 
 #include once "inc/descriptors.ti"
-#include once "inc/list.ti"
+#include once "inc/strsync.ti"
 #include once "inc/sysbind.ti"
 
-'' fb_StrLock / fb_StrUnlock are FBCALL and remain fbc's. Under a
-'' single-threaded build fb.h defines FB_STRLOCK() to nothing, and so do we:
-'' the calls must vanish entirely, not become calls to an empty function.
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
-
-'' The pool. Fixed at 256 entries (FB_STR_TMPDESCRIPTORS) -- not a growing
-'' allocator, and its exhaustion behaviour is part of the contract.
-dim shared as FB_STR_TMPDESC tkort_tmpTable( 0 to FB_STR_TMPDESCRIPTORS - 1 )
-dim shared as FB_LIST        tkort_tmpList
-dim shared as integer        tkort_tmpReady
-dim shared as integer        tkort_tmpWarned     '' exhaustion reported once -- see hPoolAlloc
-
-'' SPILL BLOCKS (review RT-01, 2026-10-24). The table above is fbc's 256 descriptors, and
-'' fbc answers an EMPTY string once they are spent. Two things spend them: a temporary
-'' the compiler forgot to release, and a DLL's string results -- the host frees the data
-'' but releases the descriptor to ITS OWN runtime, which does not know it, so a tiko DLL
-'' returned "" from its 257th call on (sum 2196 = 1+...+256, measured; fbc the same).
-'' tiko diverges here on purpose: a spent table gets another block of 256 from the heap,
-'' with its own free list, and the result is right. A block is never given back. Whether
-'' a descriptor is ours stays a range check -- one per block.
-type TKORT_STR_SPILL
-	as FB_LIST            lst
-	as FB_STR_TMPDESC ptr tbl
-end type
-dim shared as TKORT_STR_SPILL ptr ptr tkort_tmpSpill
-dim shared as integer        tkort_tmpSpillN, tkort_tmpSpillCap
+'' THE POOL IS src/str/strsync.tiko's, and takes its own locks: fbc's 256 descriptors without
+'' threads, sharded with them. So the _NoLock names here are only names -- nothing in this file
+'' needs a lock from its caller, and the two forms of each entry point are the same code.
 
 '' ALLOCATE, NOT CALLOCATE.
 ''
@@ -133,113 +100,12 @@ private function hReallocSize( byval length as integer ) as integer
 	return ((length + 31) \ 32) * 36
 end function
 
-'' Lazily initialised: str_core.o exports no init entry point, so there is
-'' nowhere else for this to happen. Callers must hold the string lock.
-private sub hPoolEnsure( )
-	if( tkort_tmpReady = 0 ) then
-		fb_hListInit( @tkort_tmpList, @tkort_tmpTable(0), _
-		              sizeof( FB_STR_TMPDESC ), FB_STR_TMPDESCRIPTORS )
-		tkort_tmpReady = 1
-	end if
-end sub
-
-'' Is this descriptor one of ours? A temporary that did not come from the pool
-'' must never be pushed onto its free list. Range check over the table, which is
-'' contiguous by construction.
-private function hFromPool( byval s as FBSTRING ptr ) as integer
-	if( s = nullptr ) then return 0
-	'' The upper bound is the END of the table, not the address of the last
-	'' element: a descriptor lives at elem + offsetof(desc), so the last
-	'' element's descriptor is PAST @tkort_tmpTable(255) and a naive
-	'' `<= @table(last)` rejects it -- one entry in 256, which would have been
-	'' a lovely bug to find later.
-	dim as uint8 ptr lo = cptr( uint8 ptr, @tkort_tmpTable(0) )
-	dim as uint8 ptr hi = lo + (sizeof( FB_STR_TMPDESC ) * FB_STR_TMPDESCRIPTORS)
-	dim as uint8 ptr p  = cptr( uint8 ptr, s )
-	return (p >= lo) andalso (p < hi)
-end function
-
-'' The spill block holding s, or -1.
-private function hSpillOf( byval s as FBSTRING ptr ) as integer
-	dim as uint8 ptr p = cptr( uint8 ptr, s )
-	for k as integer = 0 to tkort_tmpSpillN - 1
-		dim as uint8 ptr lo = cptr( uint8 ptr, tkort_tmpSpill[k]->tbl )
-		dim as uint8 ptr hi = lo + (sizeof( FB_STR_TMPDESC ) * FB_STR_TMPDESCRIPTORS)
-		if( (p >= lo) andalso (p < hi) ) then return k
-	next
-	return -1
-end function
-
-'' Ours to release: the table's, or a spill block's.
-private function hOurs( byval s as FBSTRING ptr ) as integer
-	if( hFromPool( s ) ) then return -1
-	if( (s = nullptr) orelse (tkort_tmpSpillN = 0) ) then return 0
-	return (hSpillOf( s ) >= 0)
-end function
-
-private function hSpillAlloc( ) as FB_LISTELEM ptr
-	for k as integer = 0 to tkort_tmpSpillN - 1
-		dim as FB_LISTELEM ptr e = fb_hListAllocElem( @tkort_tmpSpill[k]->lst )
-		if( e <> nullptr ) then return e
-	next
-	if( tkort_tmpSpillN = tkort_tmpSpillCap ) then
-		dim as integer ncap = iif( tkort_tmpSpillCap = 0, 8, tkort_tmpSpillCap * 2 )
-		dim as any ptr np = reallocate( tkort_tmpSpill, ncap * sizeof( TKORT_STR_SPILL ptr ) )
-		if( np = nullptr ) then return nullptr
-		tkort_tmpSpill = np
-		tkort_tmpSpillCap = ncap
-	end if
-	dim as TKORT_STR_SPILL ptr b = callocate( 1, sizeof( TKORT_STR_SPILL ) )
-	if( b = nullptr ) then return nullptr
-	b->tbl = callocate( FB_STR_TMPDESCRIPTORS, sizeof( FB_STR_TMPDESC ) )
-	if( b->tbl = nullptr ) then
-		deallocate( b )
-		return nullptr
-	end if
-	fb_hListInit( @b->lst, b->tbl, sizeof( FB_STR_TMPDESC ), FB_STR_TMPDESCRIPTORS )
-	tkort_tmpSpill[tkort_tmpSpillN] = b
-	tkort_tmpSpillN += 1
-	'' Said once, on stderr: a leaking temporary is a compiler bug worth knowing about,
-	'' and a DLL's results are the expected cause. The run goes on, and is right.
-	if( tkort_tmpWarned = 0 ) then
-		tkort_tmpWarned = 1
-		fprintf( stderr, !"tiko-rt: the string temporary pool was exhausted and has grown\n" )
-	end if
-	return fb_hListAllocElem( @b->lst )
-end function
-
-private function hPoolAlloc( ) as FBSTRING ptr
-	hPoolEnsure( )
-	dim as FB_LISTELEM ptr e = fb_hListAllocElem( @tkort_tmpList )
-	if( e = nullptr ) then e = hSpillAlloc( )
-	if( e = nullptr ) then return nullptr              '' out of memory
-	dim as FB_STR_TMPDESC ptr t = cptr( FB_STR_TMPDESC ptr, e )
-	t->desc.data = nullptr
-	t->desc.len  = 0
-	t->desc.size = 0
-	return @t->desc
-end function
-
-private sub hPoolFree( byval s as FBSTRING ptr )
-	dim as uint8 ptr p = cptr( uint8 ptr, s ) - offsetof( FB_STR_TMPDESC, desc )
-	if( hFromPool( s ) ) then
-		fb_hListFreeElem( @tkort_tmpList, cptr( FB_LISTELEM ptr, p ) )
-		exit sub
-	end if
-	if( (s = nullptr) orelse (tkort_tmpSpillN = 0) ) then exit sub
-	dim as integer k = hSpillOf( s )
-	if( k >= 0 ) then fb_hListFreeElem( @tkort_tmpSpill[k]->lst, cptr( FB_LISTELEM ptr, p ) )
-end sub
-
 '' --------------------------------------------------------- the entry points
 
 extern "rtlib"
 
 function tkort_hStrAllocTempDesc alias "fb_hStrAllocTempDesc" ( ) as FBSTRING ptr
-	STRLOCK()
-	dim as FBSTRING ptr s = hPoolAlloc( )
-	STRUNLOCK()
-	return s
+	return tko_StrPoolAlloc( TKORT_POOL_NARROW )
 end function
 
 '' Returns 0 if this descriptor came from the pool and was released, -1 if it
@@ -259,15 +125,8 @@ end function
 function tkort_hStrDelTempDesc alias "fb_hStrDelTempDesc" _
 	( byval s as FBSTRING ptr ) as int32
 
-	'' The spill count read unlocked only ever grows from 0, so a stale 0 sends a
-	'' table-less descriptor the same way it always went.
-	if( (hFromPool( s ) = 0) andalso (tkort_tmpSpillN = 0) ) then return -1
-
-	STRLOCK()
-	dim as integer ours = hOurs( s )
-	if( ours ) then hPoolFree( s )
-	STRUNLOCK()
-	return iif( ours, 0, -1 )
+	if( TKORT_POOLMAYBE( TKORT_POOL_NARROW, s ) = 0 ) then return -1
+	return iif( tko_StrPoolRelease( TKORT_POOL_NARROW, s ), 0, -1 )
 
 end function
 
@@ -483,7 +342,7 @@ function tkort_hStrAllocTemp_NoLock alias "fb_hStrAllocTemp_NoLock" _
 	dim as integer owned = 0
 
 	if( s = nullptr ) then
-		s = hPoolAlloc( )
+		s = tko_StrPoolAlloc( TKORT_POOL_NARROW )
 		if( s = nullptr ) then return nullptr
 		owned = 1
 	end if
@@ -498,7 +357,7 @@ function tkort_hStrAllocTemp_NoLock alias "fb_hStrAllocTemp_NoLock" _
 	'' the size of an ordinary variable -- which is how a mistake in a temp
 	'' allocator shows up as a wrong growth law for `s = string(n,"a")`.
 	if( tkort_hStrRealloc( s, length, 0 ) = nullptr ) then
-		if( owned ) then hPoolFree( s )
+		if( owned ) then tko_StrPoolRelease( TKORT_POOL_NARROW, s )
 		return nullptr
 	end if
 
@@ -511,10 +370,7 @@ end function
 
 function tkort_hStrAllocTemp alias "fb_hStrAllocTemp" _
 	( byval s as FBSTRING ptr, byval length as integer ) as FBSTRING ptr
-	STRLOCK()
-	dim as FBSTRING ptr r = tkort_hStrAllocTemp_NoLock( s, length )
-	STRUNLOCK()
-	return r
+	return tkort_hStrAllocTemp_NoLock( s, length )
 end function
 
 '' Free the temporary's data, then release its descriptor if -- and only if --
@@ -567,16 +423,9 @@ function tkort_hStrDelTemp_NoLock alias "fb_hStrDelTemp_NoLock" _
 	'' Gating the whole function on the temp bit exhausted the 256-entry pool,
 	'' because literal-backed descriptors ARE ours and were never handed back.
 	'' Gating it on the pool leaked the data. Each question governs its own half.
-	dim as integer mine = hOurs( s )
-
-	if( (FB_ISTEMP( s ) = 0) andalso (mine = 0) ) then
-		'' Neither a temporary nor ours: a live string belonging to someone
-		'' else. fbc calls this on all three descriptors of `len(a + b)` -- the
-		'' two operands and the result -- and only the result is a temporary.
-		'' Touching the operands wipes live data.
-		return -1
-	end if
-
+	''
+	'' Neither a temporary nor ours is a live string belonging to someone else, and passes
+	'' through untouched: fbc calls this on all three descriptors of `len(a + b)`.
 	if( FB_ISTEMP( s ) ) then
 		if( s->data <> nullptr ) then deallocate( s->data )
 		s->data = nullptr
@@ -584,17 +433,13 @@ function tkort_hStrDelTemp_NoLock alias "fb_hStrDelTemp_NoLock" _
 		s->size = 0
 	end if
 
-	if( mine = 0 ) then return -1
-	hPoolFree( s )
-	return 0
+	if( TKORT_POOLMAYBE( TKORT_POOL_NARROW, s ) = 0 ) then return -1
+	return iif( tko_StrPoolRelease( TKORT_POOL_NARROW, s ), 0, -1 )
 
 end function
 
 function tkort_hStrDelTemp alias "fb_hStrDelTemp" ( byval s as FBSTRING ptr ) as int32
-	STRLOCK()
-	dim as int32 r = tkort_hStrDelTemp_NoLock( s )
-	STRUNLOCK()
-	return r
+	return tkort_hStrDelTemp_NoLock( s )
 end function
 
 '' Raw byte copies. The ONLY difference is the terminator (PROBE-14); neither

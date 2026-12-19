@@ -447,7 +447,7 @@ print got( 1 ); got( 2 ); got( 3 )
 - On Linux and Android, `aio.TcpListener.Bind( addr, backlog, dualStack, reusePort )` lets one listener per loop share a port, and the kernel spreads connections over them (`SO_REUSEPORT`).
 - `http.Server.Loops` does all of this for HTTP: [HTTP and TLS](Category-Http#async-asyncclient-and-server).
 
-Under `-mt` every string assignment takes one process-wide lock, so string-heavy work stops scaling at a few loops: std/http's server peaks at four on a 16-core machine (`bench/http10k/RESULTS.md`).
+Strings do not stand in the way: loops working on strings of their own do not wait for each other. std/http's server peaks at eight loops on a 16-core machine it shares with its client (`bench/http10k/RESULTS.md`).
 
 ## UI loops
 
@@ -602,7 +602,7 @@ To resume from **another thread**, call [`k.Hold( )`](Modern-Async-Resumer-Hold)
 
 ## Limits
 
-- One loop per thread, and one hosted (UI) loop per process. Strings take one process-wide lock under `-mt`, which caps how far [many loops](#many-loops) scale.
+- One loop per thread, and one hosted (UI) loop per process.
 - No Unix-domain sockets yet. Files are std/fs's calls on the pool (`aio.ReadAllText` and the rest), not overlapped I/O.
 - An async generator's `for each await` takes one name by value: no `byref`, no name list.
 - A task always runs on its loop's thread. Other threads reach it through `await spawn`, async channels, `Offload` and a held `Resumer`.

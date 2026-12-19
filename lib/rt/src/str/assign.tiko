@@ -4,18 +4,13 @@
 '' most worth having read rather than probed. Three of its behaviours are
 '' invisible from outside.
 ''
-'' 1. THE WHOLE BODY RUNS UNDER ONE LOCK, with three exit paths, each unlocking
-''    before it returns. Not a wrapper around a locked helper -- the lock spans
-''    the descriptor surgery below, which is what makes that surgery safe.
-''
-''    FB_STRLOCK IS RECURSIVE on both platforms: CRITICAL_SECTION on win32/win64,
-''    and a pthread_mutex with PTHREAD_MUTEX_RECURSIVE set explicitly in
-''    unix/hinit.c. That is why fbc can call fb_hStrDelTempDesc from inside the
-''    lock, and why tiko-rt's core.tiko -- whose fb_hStrDelTempDesc takes the lock
-''    where fbc's does not -- is a granularity difference rather than a deadlock.
-''    Checked before this file was written: a self-deadlock on Linux would be
-''    exactly the sort of bug that only appears under -mt, which this project
-''    cannot yet validate.
+'' 1. BOTH OPERANDS ARE HELD FOR THE WHOLE BODY (inc/strsync.ti), with three exit
+''    paths, each releasing before it returns. The hold spans the descriptor
+''    surgery below, which is what makes 'g = x' in one thread beside 't = g' in
+''    another safe. fbc takes its one string lock here; tiko locks the two
+''    variables, so assignments that have nothing to do with each other do not
+''    queue. At init the destination is not held: it is uninitialised, and nobody
+''    else can have it.
 ''
 '' 2. A TEMPORARY SOURCE IS STOLEN, NOT COPIED. If src is a var-len descriptor
 ''    carrying the temp bit, its data POINTER moves into dst, the source
@@ -43,6 +38,7 @@
 ''    (dst_size 0) assumes the caller's buffer is large enough, exactly as C does.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 
 extern "rtlib"
 	declare sub fb_hStrCopy alias "fb_hStrCopy" _
@@ -58,17 +54,7 @@ extern "rtlib"
 	declare function tkrt_DelTempDesc alias "fb_hStrDelTempDesc" _
 		( byval s as FBSTRING ptr ) as int32
 	declare sub tkrt_StrDelete alias "fb_StrDelete" ( byval s as FBSTRING ptr )
-	declare sub fb_StrLock alias "fb_StrLock" ( )
-	declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
 end extern
-
-#ifdef ENABLE_MT
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 
@@ -83,14 +69,14 @@ function tkort_StrAssignEx alias "fb_StrAssignEx" _
 	dim as zstring ptr src_ptr = any
 	dim as integer src_len = any
 
-	STRLOCK()
+	STRHOLD( dst, iif( is_init, 0, dst_size ), src, src_size )
 
 	'' A NULL destination still consumes the source.
 	if( dst = nullptr ) then
 		if( src_size = FB_STRSIZEVARLEN ) then
 			tkrt_DelTempNoLock( cptr( FBSTRING ptr, src ) )
 		end if
-		STRUNLOCK()
+		STRRELEASE()
 		return dst
 	end if
 
@@ -134,7 +120,7 @@ function tkort_StrAssignEx alias "fb_StrAssignEx" _
 				'' because dst owns it now. fb_hStrDelTemp here would free it.
 				tkrt_DelTempDesc( s )
 
-				STRUNLOCK()
+				STRRELEASE()
 				return dst
 			end if
 
@@ -194,7 +180,7 @@ function tkort_StrAssignEx alias "fb_StrAssignEx" _
 		tkrt_DelTempNoLock( cptr( FBSTRING ptr, src ) )
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 
 	return dst
 

@@ -27,10 +27,7 @@
 '' in the single one.
 ''
 '' A NULL src DELETES THE PATTERN AND RETURNS THE NULL DESCRIPTOR, and it does
-'' that with fb_hStrDelTemp -- the LOCKING form -- because it happens BEFORE the
-'' lock is taken. Every other delete in the file is the _NoLock form inside the
-'' critical section. Getting that backwards deadlocks the MT build and nothing in
-'' the ST build would show it.
+'' that before anything is held. Every other path holds both operands (inc/strsync.ti).
 ''
 '' fb_LEFTSELF DOES NOT REALLOCATE, and that is its whole reason to exist. It is
 '' `a = LEFT(a, n)` done by adjusting the length field and writing a NUL --
@@ -57,6 +54,7 @@
 '' not.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ctx.ti"
 #include once "inc/wstr.ti"
 #include once "inc/sysbind.ti"
@@ -70,8 +68,6 @@ extern "c"   '' NON-FBCALL: the string internals, declared plain in fb_string.h.
 		( byval dst as zstring ptr, byval src as zstring ptr, byval l as integer )
 	declare function tkrt_hStrDelTemp_NoLock alias "fb_hStrDelTemp_NoLock" _
 		( byval s as FBSTRING ptr ) as int32
-	declare sub fb_StrLock alias "fb_StrLock" ( )
-	declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
 end extern
 
 extern "rtlib"   '' FBCALL: these three ARE decorated, and the win32 archive
@@ -86,14 +82,6 @@ extern "rtlib"   '' FBCALL: these three ARE decorated, and the win32 archive
 	declare function tkrt_WstrLcase2 alias "fb_WstrLcase2" _
 		( byval s as wstring ptr, byval mode_ as int32 ) as wstring ptr
 end extern
-
-#ifdef ENABLE_MT
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 '' fb_hStrSetLength, which is `static __inline__` in fb_string.h and therefore
 '' HAS NO SYMBOL TO CALL -- the same class as fb_wstr_Len and
@@ -143,7 +131,7 @@ function tkort_TrimAny alias "fb_TrimAny" _
 		return TKORT_NULLSTR()
 	end if
 
-	STRLOCK()
+	STRHOLD( src, FB_STRSIZEVARLEN, pattern, FB_STRSIZEVARLEN )
 
 	l = 0
 	if( src->data <> nullptr ) then
@@ -186,7 +174,7 @@ function tkort_TrimAny alias "fb_TrimAny" _
 	tkrt_hStrDelTemp_NoLock( src )
 	tkrt_hStrDelTemp_NoLock( pattern )
 
-	STRUNLOCK()
+	STRRELEASE()
 
 	return dst
 end function
@@ -203,7 +191,7 @@ function tkort_LTrimAny alias "fb_LTrimAny" _
 		return TKORT_NULLSTR()
 	end if
 
-	STRLOCK()
+	STRHOLD( src, FB_STRSIZEVARLEN, pattern, FB_STRSIZEVARLEN )
 
 	l = 0
 	if( src->data <> nullptr ) then
@@ -234,7 +222,7 @@ function tkort_LTrimAny alias "fb_LTrimAny" _
 	tkrt_hStrDelTemp_NoLock( src )
 	tkrt_hStrDelTemp_NoLock( pattern )
 
-	STRUNLOCK()
+	STRRELEASE()
 
 	return dst
 end function
@@ -253,7 +241,7 @@ function tkort_RTrimAny alias "fb_RTrimAny" _
 		return TKORT_NULLSTR()
 	end if
 
-	STRLOCK()
+	STRHOLD( src, FB_STRSIZEVARLEN, pattern, FB_STRSIZEVARLEN )
 
 	l = 0
 	if( src->data <> nullptr ) then
@@ -286,7 +274,7 @@ function tkort_RTrimAny alias "fb_RTrimAny" _
 	tkrt_hStrDelTemp_NoLock( src )
 	tkrt_hStrDelTemp_NoLock( pattern )
 
-	STRUNLOCK()
+	STRRELEASE()
 
 	return dst
 end function
@@ -308,7 +296,7 @@ function tkort_TrimEx alias "fb_TrimEx" _
 		return TKORT_NULLSTR()
 	end if
 
-	STRLOCK()
+	STRHOLD( src, FB_STRSIZEVARLEN, pattern, FB_STRSIZEVARLEN )
 
 	if( src->data <> nullptr ) then
 		dim as integer len_pattern = TKORT_PATLEN( pattern )
@@ -371,7 +359,7 @@ function tkort_TrimEx alias "fb_TrimEx" _
 	tkrt_hStrDelTemp_NoLock( src )
 	tkrt_hStrDelTemp_NoLock( pattern )
 
-	STRUNLOCK()
+	STRRELEASE()
 
 	return dst
 end function
@@ -388,7 +376,7 @@ function tkort_LTrimEx alias "fb_LTrimEx" _
 		return TKORT_NULLSTR()
 	end if
 
-	STRLOCK()
+	STRHOLD( src, FB_STRSIZEVARLEN, pattern, FB_STRSIZEVARLEN )
 
 	if( src->data <> nullptr ) then
 		dim as integer len_pattern = TKORT_PATLEN( pattern )
@@ -425,7 +413,7 @@ function tkort_LTrimEx alias "fb_LTrimEx" _
 	tkrt_hStrDelTemp_NoLock( src )
 	tkrt_hStrDelTemp_NoLock( pattern )
 
-	STRUNLOCK()
+	STRRELEASE()
 
 	return dst
 end function
@@ -442,7 +430,7 @@ function tkort_RTrimEx alias "fb_RTrimEx" _
 		return TKORT_NULLSTR()
 	end if
 
-	STRLOCK()
+	STRHOLD( src, FB_STRSIZEVARLEN, pattern, FB_STRSIZEVARLEN )
 
 	if( src->data <> nullptr ) then
 		dim as integer len_pattern = TKORT_PATLEN( pattern )
@@ -481,7 +469,7 @@ function tkort_RTrimEx alias "fb_RTrimEx" _
 	tkrt_hStrDelTemp_NoLock( src )
 	tkrt_hStrDelTemp_NoLock( pattern )
 
-	STRUNLOCK()
+	STRRELEASE()
 
 	return dst
 end function
@@ -517,7 +505,7 @@ sub tkort_LEFTSELF alias "fb_LEFTSELF" ( byval src as FBSTRING ptr, byval chars 
 
 	if( src = nullptr ) then exit sub
 
-	STRLOCK()
+	STRHOLD( src, FB_STRSIZEVARLEN, nullptr, 0 )
 
 	dim as integer src_len = FB_STRSIZE( src )
 
@@ -537,7 +525,7 @@ sub tkort_LEFTSELF alias "fb_LEFTSELF" ( byval src as FBSTRING ptr, byval chars 
 	'' fbc's own comment warns about exactly this call shape.
 	tkrt_hStrDelTemp_NoLock( src )
 
-	STRUNLOCK()
+	STRRELEASE()
 end sub
 
 '' -------------------------------------------------- the legacy wide wrappers

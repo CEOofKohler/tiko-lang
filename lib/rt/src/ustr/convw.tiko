@@ -40,21 +40,10 @@
 ''       the value. A well-formed PAIR round-trips in both directions.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
 #include once "inc/sysbind.ti"
-
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "c"   '' NON-FBCALL: fb_ustring.h declares the codepoint reader plainly.
 	declare function tkrt_CodepointAt alias "fb_hUStrCodepointAt" _
@@ -194,7 +183,7 @@ function tkort_UStrAssignToW alias "fb_UStrAssignToW" _
 	( byval dst as wstring ptr, byval dst_chars as integer, _
 	  byval src as any ptr, byval src_size as integer ) as wstring ptr
 
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 
 	dim as FB_UCHAR ptr src_ptr = any
 	dim as integer src_len = any
@@ -214,7 +203,7 @@ function tkort_UStrAssignToW alias "fb_UStrAssignToW" _
 		tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, src ) )
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function
@@ -223,7 +212,6 @@ end function
 
 function tkort_WstrToUStr alias "fb_WstrToUStr" ( byval src as wstring ptr ) as FBUSTRING ptr
 
-	STRLOCK()
 
 	dim as integer src_chars = 0
 	if( src <> nullptr ) then src_chars = cast( integer, wcslen( src ) )
@@ -239,7 +227,6 @@ function tkort_WstrToUStr alias "fb_WstrToUStr" ( byval src as wstring ptr ) as 
 		dst = TKORT_UNULLSTR()
 	end if
 
-	STRUNLOCK()
 	return dst
 
 end function
@@ -253,7 +240,7 @@ end function
 function tkort_UStrToWstr alias "fb_UStrToWstr" _
 	( byval src as any ptr, byval src_size as integer ) as wstring ptr
 
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 
 	dim as FB_UCHAR ptr src_ptr = any
 	dim as integer src_len = any
@@ -268,7 +255,7 @@ function tkort_UStrToWstr alias "fb_UStrToWstr" _
 		tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, src ) )
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function
