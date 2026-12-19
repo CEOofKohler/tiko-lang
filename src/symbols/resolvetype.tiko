@@ -483,14 +483,26 @@ private function AddrOfProcVarType_ _
     return ProcPtrTypeOfName_( c, opnd, scope_ )
 end function
 
+'' Is type name 'id' written in another file of the module than 'use', the node being walked? Then
+'' it is looked up from its own file: ArgTargetType_ resolves a callee's parameter type at the CALL,
+'' and the caller's usings and imports gave no type, or another module's of that name (issue #16).
+private function InAnotherFile_( byref c as Ctx, byval id as uint32, byval use as uint32 ) as boolean
+    dim as uint32 n = cast( uint32, c.syms->nodeModFile.Count )
+    if (use >= n) orelse (id >= n) then return false     '' USEPOS_LATEST: aliasPos is read
+    dim as uint32 f = c.syms->nodeModFile[id]
+    return (f <> 0) andalso (f <> c.syms->nodeModFile[use])
+end function
+
 '' THE TYPE NAME'S OWN NODE is where an import alias in it is looked up from (M22): a file
 '' that never imported 'util' cannot write 'util.Pair' however the declaration is reached.
 function ResolveTypeRef _
     ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
-    dim as uint32 saved = c.syms->aliasPos
+    dim as uint32 saved = c.syms->aliasPos, savedUse = c.syms->usePos
     c.syms->aliasPos = cast( uint32, id )
+    if InAnotherFile_( c, cast( uint32, id ), savedUse ) then c.syms->usePos = cast( uint32, id )
     dim as Tko.TypeId t = ResolveTypeRefAt_( c, id, scope_ )
     c.syms->aliasPos = saved
+    c.syms->usePos = savedUse
     return t
 end function
 
