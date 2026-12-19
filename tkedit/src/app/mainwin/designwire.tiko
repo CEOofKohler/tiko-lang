@@ -632,8 +632,8 @@ private function PackageName_( byref s as const ustring ) as ustring
     return o
 end function
 
-private function GuiManifest_( byref pkg as const ustring ) as ustring
-    return strings.Replace( project.NewManifestText( pkg, pkg, "main.tiko" ), "# subsystem = 'console'", "subsystem = 'gui'     " )
+private function GuiManifest_( byref pkg as const ustring, byval strict as boolean = true ) as ustring
+    return strings.Replace( project.NewManifestText( pkg, pkg, "main.tiko", strict ), "# subsystem = 'console'", "subsystem = 'gui'     " )
 end function
 
 ' The main that shows one form, in the project's theme (appTheme: its fonts before Init, the rest after),
@@ -1338,7 +1338,8 @@ function Window.WriteThemeGenerated( byref path as const ustring, byref text as 
 end function
 
 ' A project around a form that has none: project.toml and a main beside the form's folder, because
-' that folder is a module. A project.toml or tiko.toml already there is opened as it stands.
+' that folder is a module. A project.toml or tiko.toml already there is opened as it stands. Not a
+' strict project: the form's code is already written.
 function Window.NewProjectForForm( byref formPath as const ustring ) as boolean
     dim as ustring formDir = fs.PathParent( formPath ), formName = fs.PathStem( formPath )
     if lcase( fs.PathFileName( formDir ) ) <> lcase( formName ) then
@@ -1355,7 +1356,7 @@ function Window.NewProjectForForm( byref formPath as const ustring ) as boolean
             return false
         end if
         dim as ustring pkg = PackageName_( fs.PathFileName( dir_ ) )
-        if (WriteNew_( manifest, GuiManifest_( pkg ) ) = false) orelse (WriteNew_( mainPath, FormMain_( pkg, formName ) ) = false) _
+        if (WriteNew_( manifest, GuiManifest_( pkg, false ) ) = false) orelse (WriteNew_( mainPath, FormMain_( pkg, formName ) ) = false) _
            orelse (CreateThemeFiles_( dir_ ) = false) orelse (CreateResourceFiles_( dir_ ) = false) then
             this.SetMessage( pkg & ": " & i18n.Tr( "message.cannot_create", "can't be created" ) )
             return false

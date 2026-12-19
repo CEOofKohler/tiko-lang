@@ -1,2 +1,0 @@
-'' inner.bi -- under the root's directory, so strict under -fstrict like the file that includes it.
-dim shared as int32 ival = 3.5

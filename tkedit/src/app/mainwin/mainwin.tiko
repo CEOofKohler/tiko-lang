@@ -4959,7 +4959,7 @@ function Window.NewProject( ) as boolean
     dim as ustring mf = project.ManifestIn( dir_ )
     if len( mf ) = 0 then
         mf = fs.PathJoin( dir_, project.MANIFEST_FILE )
-        dim as ustring text = project.NewManifestText( fs.PathFileName( dir_ ), fs.PathStem( d->Path ), fs.PathFileName( d->Path ) )
+        dim as ustring text = project.NewManifestText( fs.PathFileName( dir_ ), fs.PathStem( d->Path ), fs.PathFileName( d->Path ), false )
         if fs.WriteAtomic( mf, text ).IsOk( ) = false then
             this.SetMessage( strings.Format( i18n.Tr( "message.could_not_write", "could not write {}" ), mf ) )
             return false
@@ -5324,14 +5324,15 @@ function Window.FinishNewProject( byval ok as boolean ) as boolean
     if len( has_ ) then return this.OpenProject( has_ )
     discard fs.CreateDirAll( folder_ )
     dim as ustring mainPath = fs.PathJoin( folder_, main_ )
-    if fs.Exists( mainPath ) = false then
+    dim as boolean fresh = (fs.Exists( mainPath ) = false)     ' code already there isn't made strict
+    if fresh then
         discard fs.CreateDirAll( fs.PathParent( mainPath ) )
         if fs.WriteAtomic( mainPath, StarterText( iif( kind >= 2, NEWITEM_MODULE, NEWITEM_CONSOLE ) ) ).IsOk( ) = false then
             this.SetMessage( strings.Format( i18n.Tr( "message.could_not_write", "could not write {}" ), mainPath ) )
             return false
         end if
     end if
-    dim as ustring text = project.NewManifestText( name_, fs.PathStem( main_ ), main_ )
+    dim as ustring text = project.NewManifestText( name_, fs.PathStem( main_ ), main_, fresh )
     dim as projfile.OptionsResult pr = projfile.FromText( text )
     if pr.IsOk( ) then
         dim as ustring tbl = "target." & pr.Value( ).Target

@@ -375,7 +375,12 @@ The program says where to find `acme`:
 {{#include ../examples/ch15/app/main.out}}
 ```
 
-A `tiko.toml` is optional — the programs before this section had none — and you add one for four
+**`[lang]` `strict = true`** makes the package's own tiko files **strict**: a conversion that loses
+something must be written out, and array bounds, null pointers and signed overflow are checked in
+every build, the release one included. Chapter 18 has the rules. Each package decides for itself,
+which is why `acme` and `app` both say it. Put it in every new project; `tiko new` does.
+
+A `tiko.toml` is optional — the programs before this section had none — and you add one for five
 things:
 
 1. **A stable name.** Without one, a package is called `main`. With one, the name is written in
@@ -384,7 +389,8 @@ things:
    may not climb above it (`TKO0142`).
 3. **Dependencies that travel with the project.** `acme = { path = "../acme" }` is in the
    repository, not in anyone's environment, so a fresh checkout builds with a bare `tiko main.tiko`.
-4. **Settings for a library.** That is `[defines]`, and it needs a section of its own.
+4. **Strict rules for every file**, without a `#strict` line in each.
+5. **Settings for a library.** That is `[defines]`, and it needs a section of its own.
 
 The file is a small subset of TOML: tables, strings, integers, booleans, inline tables and arrays
 of strings. Anything it does not recognise is `TKO0144`, naming the file and line. `version`
@@ -933,8 +939,9 @@ module cache, so documenting an unchanged project compiles nothing.
   not cross between its files.
 - `#import … as x` renames; `using` makes public names bare, and a name two `using`s supply is
   `TKO0919`. `#import … public` re-exports; otherwise imports never leak (`TKO0745`).
-- **A package is a directory tree with a `tiko.toml`**: a name, a root, `path` dependencies, and
-  `[defines]` a program overrides through `[dependencies.NAME.defines]`.
+- **A package is a directory tree with a `tiko.toml`**: a name, a root, `[lang]` `strict = true`,
+  `path` dependencies, and `[defines]` a program overrides through
+  `[dependencies.NAME.defines]`.
 - **`tiko add owner/name`** takes a published package from the index. The build fetches it into a
   store shared by every project, checks its hash, and pins every version in `tiko.lock`, which is
   committed. tiko takes the highest of the minimums, never a newer version unasked; `tiko update`

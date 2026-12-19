@@ -59,7 +59,7 @@ snippet's output matters it is shown in `'' →` comments.
 | Runtime checks | **on by default** without `-O`: array bounds and null pointers in your `.tiko` files, the procedure named in the message. `-fno-checks` turns them off; `-exx` keeps them in an `-O2` build. `-g` adds debug info |
 | Overflow + call trace | `tiko -eoverflow -etrace app.tiko` (signed overflow is runtime error 20; a runtime error prints the calls behind it); on in `tiko build`'s `debug` profile |
 | Memory errors | `tiko -g -fsanitize=address app.tiko`, or `tiko build --profile asan`: use-after-free, double free, overflow |
-| Every file strict | `-fstrict`, or `strict = true` under `[lang]` in `tiko.toml`; `#strict off` keeps one file out |
+| Every `.tiko`/`.ti` file strict | `-fstrict`, or `strict = true` under `[lang]` in `tiko.toml`; `#strict off` keeps one file out |
 | Format sources | `tiko fmt app.tiko` (in place; `--check`, `--stdout`, `--indent N`, `--tabs`) |
 | Thread-safe runtime | `tiko -mt app.tiko`, or `#cmdline "-mt"` in the source |
 | Name the output | `-o name` (exact, so `-o name.exe` on Windows) |
@@ -84,7 +84,7 @@ units = { path = "../units" }     # a package of modules elsewhere on disk
 toml  = { pkg = "paulsquires/toml", version = "1.0" }   # from the index: tiko add paulsquires/toml
 
 [lang]
-strict = true                     # every file of this package is a #strict file
+strict = true                     # every .tiko/.ti file of this package is a #strict file
 
 [target.app]
 main = "main.tiko"                # an executable target
@@ -941,7 +941,8 @@ print half; " "; nonzero
 
 A number into an enum needs `cast( Level, n )` (`TKO1342`). Files without `#strict` compile
 as before, and the two mix in one program. `strict = true` under `[lang]` in `tiko.toml` (or
-`-fstrict`) makes every file of the package strict, and `#strict off` keeps one out. See [Strict Files](Category-Strict).
+`-fstrict`) makes every `.tiko` and `.ti` file of the package strict, and `#strict off` keeps one out; `.bas` and
+`.bi` files keep FreeBASIC's rules. Give a new project `strict = true`: `tiko new` does. See [Strict Files](Category-Strict).
 
 ## Memory and resources
 

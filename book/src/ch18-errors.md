@@ -494,6 +494,11 @@ is never refused. In a strict file:
 written for FreeBASIC stays one, and strict and FreeBASIC code mix in one program. fbc does not
 know the directive: in a file both compilers build, write it inside `#ifdef __TIKO_COMPILER__`.
 
+A project does not need the line in every file. `strict = true` in the `[lang]` table of its
+`tiko.toml` (Chapter 15) makes the whole package strict, and `#strict off` at the top of a file
+keeps that one out. Start every new project with it: strict rules cost least while there is no
+code to change.
+
 ## Assertions
 
 An **assertion** states something that must be true, and stops the program if it is not. tiko has

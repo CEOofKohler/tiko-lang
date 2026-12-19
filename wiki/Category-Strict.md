@@ -85,7 +85,7 @@ The choice is per procedure, by the file it is written in: a strict procedure ca
 
 ## A Strict Project
 
-`strict = true` in the `[lang]` table of `tiko.toml` makes **every file of the package** strict, as if each began with `#strict`:
+`strict = true` in the `[lang]` table of `tiko.toml` makes **every `.tiko` and `.ti` file of the package** strict, as if each began with `#strict`. A `.bas` or `.bi` file keeps FreeBASIC's rules, so FreeBASIC code and headers go into a strict project unchanged; one that should be strict says `#strict` itself. A project made by `tiko new`, or by tkEdit with no code in it yet, starts strict: delete the table, or write `strict = false`, for one that is not.
 
 ```toml
 [package]
@@ -108,7 +108,6 @@ print cents; Rounded( price )
 ```
 
 ```freebasic
-#strict off
 ' src/legacy.bi -- written for FreeBASIC: its conversions stay implicit
 function Rounded( byval d as float64 ) as int32
     return d
@@ -121,11 +120,11 @@ src/main.tiko(5,14): error TKO1340: in a strict file 'float64' does not convert 
 
 With `cint( price * 100 )` the program builds and prints ` 999 10`.
 
-**Which files.** A file belongs to the package when the nearest `tiko.toml` (or `project.toml`) at or above its directory is the package's own. That takes in the program's sources, the headers it includes from inside the package, and the package's own [modules](Packages-and-Modules-Tutorial). It leaves out the standard library, the headers that come with tiko, the package's dependencies and any package nested inside it: each package decides for itself, so a dependency is strict when its own `tiko.toml` says `[lang] strict = true`, whoever builds it, and a strict project does not make its dependencies strict.
+**Which files.** A file belongs to the package when the nearest `tiko.toml` (or `project.toml`) at or above its directory is the package's own. That takes in the program's sources, the `.ti` headers it includes from inside the package, and the package's own [modules](Packages-and-Modules-Tutorial). It leaves out the standard library, the headers that come with tiko, the package's dependencies and any package nested inside it: each package decides for itself, so a dependency is strict when its own `tiko.toml` says `[lang] strict = true`, whoever builds it, and a strict project does not make its dependencies strict.
 
-**`#strict off`** keeps one file out: a FreeBASIC file in a strict package, or a file on its way to strict. It answers for that file only; the headers it includes keep their package's rule.
+**`#strict off`** keeps one `.tiko` or `.ti` file out, such as one on its way to strict. It answers for that file only; the headers it includes keep their package's rule.
 
-**The compiler reads the setting itself**, so `tiko build`, `tiko run`, `tiko test` and a plain `tiko src/main.tiko` agree. [`-fstrict`](Compiler-Option-Fstrict) does the same on the command line, for a project with no `tiko.toml`: every file under the first source's directory is then strict. The setting is the same in every [profile](Category-Tiko-Build#profiles): what compiles in a debug build compiles in a release one.
+**The compiler reads the setting itself**, so `tiko build`, `tiko run`, `tiko test` and a plain `tiko src/main.tiko` agree. [`-fstrict`](Compiler-Option-Fstrict) does the same on the command line, for a project with no `tiko.toml`: every `.tiko` and `.ti` file under the first source's directory is then strict. The setting is the same in every [profile](Category-Tiko-Build#profiles): what compiles in a debug build compiles in a release one.
 
 ## Remarks
 

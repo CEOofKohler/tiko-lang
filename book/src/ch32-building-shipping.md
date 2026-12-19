@@ -297,6 +297,8 @@ of the output are typed again for each build, and the compiler starts from nothi
 {{#include ../examples/ch32/project/main.out}}
 ```
 
+**`[lang]` `strict = true`** makes the project's files strict, as in Chapters 15 and 18.
+
 **`[target.greeter]`** declares a **target**: something the project builds, here an executable
 called `greeter` whose main file is `main.tiko`. **`tiko build`**, run in the directory that
 holds `tiko.toml`, builds every target the file declares. It takes no file names, because the
