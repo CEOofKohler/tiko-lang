@@ -103,9 +103,10 @@ and run on Windows, Linux and macOS before it is published.
   `Channel`s, and wait on several at once with `select channel`.
 - **Reads C headers directly.** `#cinclude "sqlite3.h"` imports a C library's own header through
   libclang. You don't write a binding.
-- **Batteries included.** Containers, sorting, `Result`/`Optional`, filesystem, date and time,
-  math, exact money types, structured logging and a terminal UI toolkit all ship with the
-  compiler.
+- **Batteries included.** Containers, JSON, TOML, HTTP and TLS, async I/O, filesystem, processes,
+  date and time, math, exact money types, logging and a terminal UI toolkit are in the
+  [standard library](#standard-library). SQLite, PostgreSQL and MySQL clients, SDL3, raylib,
+  PCRE2, libcurl and more ship as [vendor packages](#vendor-packages).
 - **Written in itself.** The tiko compiler is a tiko program. Built by itself twice, it produces
   byte-identical binaries on Windows, Linux and macOS.
 
@@ -219,16 +220,55 @@ Every diagnostic has a stable `TKOnnnn` id, a location and a caret. Add
 
 ## Standard library
 
-| | |
-| --- | --- |
-| Collections | `Array`, `Map`, `Set`, `LinkedList`, `OrderedMap`, `OrderedSet` |
-| Algorithms | introsort, stable merge sort, 37 string algorithms (`Split`, `Join`, `Replace`, …) |
-| Values | `Result`, `Optional`, `SharedPtr`, `WeakPtr`, `ustring` (UTF-16 on every platform) |
-| System | filesystem (paths, directory walks, globbing, file watching, memory mapping), date and time with time zones and a monotonic clock |
-| Numbers | math, statistics, vectors and matrices, seeded random streams, exact `Currency` and `Decimal`, finance functions |
-| Apps | structured logging, a terminal UI toolkit, [tkControls](https://github.com/PaulSquires/tiko-lang/wiki/Category-tkControls) (cross platform GUI library) |
+30 modules, written in tiko and shipped with every toolchain. Import one with
+`#import "std/json"` and call it as `json.Parse( text )`.
 
-Reference pages for each are in the [Feature Index](https://github.com/PaulSquires/tiko-lang/wiki/Feature-Index).
+| | Modules | |
+| --- | --- | --- |
+| Collections | `std/containers` | `Array`, `Map`, `Set`, `LinkedList`, `OrderedMap`, `OrderedSet`, `PriorityQueue`, `Deque`, `BitSet`; introsort, stable merge sort, binary search, lazy iterators |
+| Text | `std/strings` | 37 string algorithms (`Split`, `Join`, `Replace`, …), CSV, and `Format` with C++ `std::format` specs checked at compile time |
+| Values | `std/outcome`, `std/memory`, `std/events` | `Result`, `Optional`; `SharedPtr`, `WeakPtr`, `UniquePtr`; lists of event handlers |
+| Data formats | [`std/json`](https://github.com/PaulSquires/tiko-lang/wiki/Category-JSON), [`std/config`](https://github.com/PaulSquires/tiko-lang/wiki/Category-Config) | JSON (RFC 8259): parse, query, change and write, JSON Pointer, and any `derive fields` type to JSON and back; TOML and INI, read and written |
+| Encoding | `std/codec`, `std/hash`, `std/uuids`, `std/archive` | base64, base32, hex, percent-encoding; CRC-32, xxHash64, MD5, SHA-1, SHA-2, HMAC; UUID v4 and v7; reading gzip and tar |
+| Files and system | `std/fs`, `std/os`, `std/process`, `std/hardware` | paths, directory walks, globbing, file watching, memory mapping; environment and Ctrl-C; child processes and pipes; the machine's CPU, disks and firmware |
+| Network | [`std/net`](https://github.com/PaulSquires/tiko-lang/wiki/Category-Net), [`std/http`](https://github.com/PaulSquires/tiko-lang/wiki/Category-Http), `std/tls` | TCP, UDP and Unix sockets, URLs; an HTTP client and a small HTTP/1.1 server; TLS client and server streams |
+| Concurrency | `std/tasks`, [`std/async`](https://github.com/PaulSquires/tiko-lang/wiki/Category-Async-Await), `std/aio` | channels, `WaitGroup`, cancellation; the `async`/`await` event loop, timeouts, task groups; async sockets and files |
+| Date and time | `std/chrono`, `std/tz`, `std/tzdata` | dates, times, durations, a monotonic clock; IANA time zones, and the zone database built into your program |
+| Numbers | `std/numeric`, `std/money` | math, statistics, complex numbers, vectors and matrices, seeded random streams; exact `Currency` and `Decimal`, finance functions |
+| Programs | `std/cli`, `std/logs`, `std/tui`, `std/testing` | command-line parsing with generated `--help`; structured logging; a terminal UI toolkit; unit tests, run by `tiko test` |
+
+Reference pages are in the [Feature Index](https://github.com/PaulSquires/tiko-lang/wiki/Feature-Index#standard-library).
+On Windows, the `sys/win` package adds modules for the Windows API: COM, GDI+, Direct2D, WebView2,
+rich edit and windows ([sys/win](https://github.com/PaulSquires/tiko-lang/wiki/Category-Sys-Win)).
+
+## Vendor packages
+
+Fourteen third-party C libraries, and tiko's own tkControls, ship with the toolchain ready to use.
+Import one with `#import "vendor/sqlite3"` and call the C API its own documentation describes.
+There is no binding to write, and nothing to add to the command line.
+
+| Package | What it is | Licence |
+| --- | --- | --- |
+| [`vendor/sqlite3`](https://github.com/PaulSquires/tiko-lang/wiki/SQLite-Tutorial) | SQLite, the embedded SQL database | Public domain |
+| [`vendor/libpq`](https://github.com/PaulSquires/tiko-lang/wiki/PostgreSQL-Tutorial) | PostgreSQL's client library, with OpenSSL inside | PostgreSQL; OpenSSL: Apache 2.0 |
+| [`vendor/mariadb`](https://github.com/PaulSquires/tiko-lang/wiki/MySQL-Tutorial) | MariaDB Connector/C, for MySQL and MariaDB servers, with OpenSSL inside except on Windows | LGPL 2.1, so dynamic linking only; OpenSSL: Apache 2.0 |
+| [`vendor/libcurl`](https://github.com/PaulSquires/tiko-lang/wiki/FTP-Tutorial) | libcurl: FTP, FTPS, SFTP, SCP and HTTP(S) transfers, with libssh2 and OpenSSL inside | curl; libssh2: BSD 3-Clause; OpenSSL: Apache 2.0 |
+| [`vendor/libssh2`](https://github.com/PaulSquires/tiko-lang/wiki/SSH-Tutorial) | SSH client: SFTP, SCP and remote commands, with OpenSSL inside | BSD 3-Clause; OpenSSL: Apache 2.0 |
+| [`vendor/cJSON`](https://github.com/PaulSquires/tiko-lang/wiki/Vendor-Packages) | cJSON, with JSON Pointer, Patch and Merge Patch. For new code, `std/json` needs no C library | MIT |
+| [`vendor/mxml`](https://github.com/PaulSquires/tiko-lang/wiki/MXML-Tutorial) | Mini-XML, a small XML library | Apache 2.0 with a GPLv2/LGPLv2 exception |
+| [`vendor/pcre2`](https://github.com/PaulSquires/tiko-lang/wiki/PCRE2-Tutorial) | PCRE2, Perl-compatible regular expressions, with the JIT | BSD 3-Clause with the PCRE2 exception |
+| [`vendor/compression`](https://github.com/PaulSquires/tiko-lang/wiki/Compression-Tutorial) | zlib, minizip, zstd, liblzma (xz), brotli, lz4 and bzip2 as one library, with a tiko layer, `vendor/compression/codecs` | zlib, Info-ZIP, BSD, 0BSD, MIT and bzip2 |
+| [`vendor/SDL3`](https://github.com/PaulSquires/tiko-lang/wiki/SDL3-Tutorial) | SDL 3 for windows, input, audio and rendering, with `image`, `ttf` (FreeType and HarfBuzz inside) and `mixer` | zlib; the binding: MIT; FreeType: FreeType License, which asks for a credit; HarfBuzz: Old MIT |
+| [`vendor/raylib6`](https://github.com/PaulSquires/tiko-lang/wiki/Raylib-Tutorial) | raylib, for games and graphics, with `raymath` and `rlgl`. Windows and Linux only | zlib |
+| [`vendor/miniaudio`](https://github.com/PaulSquires/tiko-lang/wiki/Miniaudio-Tutorial) | Audio playback, capture and decoding: WAV, FLAC, MP3, Ogg Vorbis | Public domain or a permissive licence, your choice |
+| [`vendor/pl_mpeg`](https://github.com/PaulSquires/tiko-lang/wiki/PL-MPEG-Tutorial) | MPEG-1 video and MP2 audio decoding | MIT |
+| [`vendor/zint`](https://github.com/PaulSquires/tiko-lang/wiki/Vendor-Packages) | libzint, barcodes and QR codes | BSD 3-Clause |
+| [`vendor/tkControls`](https://github.com/PaulSquires/tiko-lang/wiki/Category-tkControls) | Over 60 GUI controls in tiko on SDL3 ([below](#tkcontrols-gui-controls-that-look-the-same-on-every-system)) | MPL 2.0; the bundled fonts: OFL 1.1 and MIT; Scintilla, in the code editor: its own permissive licence |
+
+Most packages link either way: add `link static` or `link dynamic` to the `#import`. Versions and
+link modes are on [Vendor Packages](https://github.com/PaulSquires/tiko-lang/wiki/Vendor-Packages).
+Each library's terms are in its `LICENSE` file, in [pkg/vendor](pkg/vendor). Some ask you to
+include their notices with a program you distribute.
 
 ## Tooling
 
