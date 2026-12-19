@@ -158,8 +158,15 @@ function SourceManager.DirRules( byref dir_ as string ) as string
     return r
 end function
 
+private function TikoFile_( byref sm as SourceManager, byval f as SourceFile ptr ) as boolean
+    dim as string p = lcase( sm.names->Spelling( f->path ) )
+    return (right( p, 5 ) = ".tiko") orelse (right( p, 3 ) = ".ti")
+end function
+
+'' A PACKAGE'S STRICT RULE REACHES ITS .tiko AND .ti FILES. A .bas or .bi file keeps FreeBASIC's
+'' rules in a strict package, as it does for the default checks, unless it says '#strict' itself.
 private function StrictOf_( byref sm as SourceManager, byval f as SourceFile ptr ) as boolean
-    if f->strictState = 0 then f->strictState = iif( InRoots_( sm, f, sm.strictRoots, sm.strictBare ), 1, 2 )
+    if f->strictState = 0 then f->strictState = iif( TikoFile_( sm, f ) andalso InRoots_( sm, f, sm.strictRoots, sm.strictBare ), 1, 2 )
     return (f->strictState = 1) orelse (f->strictState = 3)
 end function
 
@@ -170,11 +177,6 @@ sub SourceManager.SetCheckRoot( byref dir_ as string, byval bare as boolean )
         f->checkState = 0
     next
 end sub
-
-private function TikoFile_( byref sm as SourceManager, byval f as SourceFile ptr ) as boolean
-    dim as string p = lcase( sm.names->Spelling( f->path ) )
-    return (right( p, 5 ) = ".tiko") orelse (right( p, 3 ) = ".ti")
-end function
 
 '' A TIKO FILE OF THE ROOT PACKAGE: .tiko or .ti. A .bas or .bi file keeps fbc's rule, no checks
 '' unless asked; so does anything outside the package (std, dependencies, nested packages).

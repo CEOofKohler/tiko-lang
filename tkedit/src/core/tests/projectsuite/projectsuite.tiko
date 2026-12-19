@@ -66,7 +66,7 @@ public sub Run( byref c as tally.Checker )
     scope   ' every table, empty ones too, so they are there to fill in
         dim as ustring mt = project.NewManifestText( "demo", "demo", "demo.tiko" )
         dim as boolean all_ = true
-        dim as ustring tables = "[package] [dependencies] [target.demo] [run]"
+        dim as ustring tables = "[package] [lang] [dependencies] [target.demo] [run]"
         dim as long st = 1
         while st <= len( tables )
             dim as long sp = instr( st, tables, " " )
@@ -75,6 +75,8 @@ public sub Run( byref c as tally.Checker )
             st = sp + 1
         wend
         c.Check( all_, "NewManifestText writes every table" )
+        c.Check( instr( mt, nl & "[lang]" & nl & "strict = true" & nl ) > 0, "a new project is strict" )
+        c.Check( instr( project.NewManifestText( "demo", "demo", "demo.tiko", false ), "[lang]" ) = 0, "one made around existing code is not" )
         ' the samples are TOML: every '# key = ' and '# [table]' line uncommented reads back, with the
         ' target's resources table
         dim as ustring un = ""

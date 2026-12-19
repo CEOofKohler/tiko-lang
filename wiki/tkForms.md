@@ -45,7 +45,7 @@ type Form extends FormBase
     btnOK as Button
     lblInfo as Label
     Clicks as long
-    declare sub Build( byval owner as TK_FORM ptr = nullptr )
+    declare sub Build( byval owner as TK_FORM ptr = nullptr ) override
     declare sub btnOK_Click( )
 end type
 

@@ -2,7 +2,7 @@
 
 # Compiler Option: -fstrict
 
-> **In tiko:** every file of the program's own package is a [strict file](Category-Strict), as if each began with `#strict`.
+> **In tiko:** every `.tiko` and `.ti` file of the program's own package is a [strict file](Category-Strict), as if each began with `#strict`.
 
 ## Syntax
 
@@ -12,10 +12,10 @@
 
 `-fstrict` is the command-line form of `strict = true` in a `tiko.toml`'s `[lang]` table (see [A Strict Project](Category-Strict#a-strict-project)). The package is found from the first source file:
 
-- **with a `tiko.toml`** (or `project.toml`) at or above its directory, every file whose nearest manifest is that one: the program's sources, the headers it includes from inside the package, and the package's own modules;
-- **without one**, every file under the first source's directory.
+- **with a `tiko.toml`** (or `project.toml`) at or above its directory, every `.tiko` and `.ti` file whose nearest manifest is that one: the program's sources, the headers it includes from inside the package, and the package's own modules;
+- **without one**, every `.tiko` and `.ti` file under the first source's directory.
 
-The standard library, the headers that come with tiko, dependencies and nested packages are never made strict by it. A file that says `#strict off` stays out.
+The standard library, the headers that come with tiko, dependencies and nested packages are never made strict by it. A file that says `#strict off` stays out. A `.bas` or `.bi` file keeps FreeBASIC's rules, and is strict only when it says `#strict` itself.
 
 ```freebasic
 ' calc.tiko, built with: tiko -fstrict calc.tiko

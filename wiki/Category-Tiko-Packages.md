@@ -280,6 +280,10 @@ repository = "https://github.com/YOUR-GITHUB-LOGIN/greet"
 keywords = []
 tiko = "0.2.1"
 
+# Every .tiko and .ti file here is a #strict file; .bas and .bi files keep FreeBASIC's rules.
+[lang]
+strict = true
+
 [dependencies]
 ```
 

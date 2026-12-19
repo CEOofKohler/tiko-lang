@@ -134,9 +134,11 @@ end function
 ' A new project's project.toml (PROJECTS.md §15): a package, its dependencies, and the one target
 ' whose main is mainFile (a name in the folder), with the Project Options dialog's keys as commented
 ' samples; [run] for the command line. tiko builds it as it is, and with the samples uncommented.
+' strict: [lang] strict = true, for a project starting empty; false around code already written.
 ' The target's name keeps letters, digits, - and _ (a bare TOML key); anything else becomes '_'.
 public function NewManifestText( byref pkg as const ustring, byref target as const ustring, _
-                                 byref mainFile as const ustring ) as ustring
+                                 byref mainFile as const ustring, _
+                                 byval strict as boolean = true ) as ustring
     dim as ustring nl = wchr( 10 )
     dim as ustring tn = ""
     for i as long = 1 to len( target )
@@ -153,6 +155,12 @@ public function NewManifestText( byref pkg as const ustring, byref target as con
     t &= "name = " & tomlget.Quoted( pkg ) & nl
     t &= "version = '0.1.0'" & nl
     t &= nl
+    if strict then
+        t &= "# every .tiko and .ti file here is a #strict file; .bas and .bi files keep FreeBASIC's rules:" & nl
+        t &= "[lang]" & nl
+        t &= "strict = true" & nl
+        t &= nl
+    end if
     t &= "[dependencies]" & nl
     t &= "# another package's folder; its modules are then #import-ed by its name:" & nl
     t &= "# ui = { path = '../ui' }" & nl
