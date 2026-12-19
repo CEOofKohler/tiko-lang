@@ -146,7 +146,7 @@ is a conversion into the object.
 
 `GridHandle` forwards `->` and `*` to the `Grid` it holds, which is the shape of every "smart"
 handle — a type that behaves like a pointer while doing something extra, such as counting references,
-which Chapter 21's `SharedPtr` does.
+which Chapter 22's `SharedPtr` does.
 
 The middle of the listing is a warning about `@`. Because `Grid` overloads `@` to return its cells,
 `@g` no longer means the address of `g` — and assigning it to a `Grid ptr` hands the handle the
@@ -181,7 +181,7 @@ Each comes in two forms, with and without the step value, matching whether the `
 clause. Nothing in the protocol assumes a direction or even a number — `next` decides when to stop —
 so a counter can walk dates, a range of keys or a countdown, as Exercise 2 does.
 
-For walking the *elements* of a container rather than counting, Chapter 20's `for each` and its
+For walking the *elements* of a container rather than counting, Chapter 21's `for each` and its
 iterator protocol are the better tool.
 
 ## Taking over allocation
@@ -230,7 +230,7 @@ added. A `derive` line has the compiler write them from the fields instead:
 Every field takes part, private ones too, and a field of your own type takes part through that
 type's own operators, derived or written by hand. The `order` above compares `minor` as a number,
 which is why version 1.4.2 sorts before 1.10.0 where a text comparison would put it after. Chapter
-25 builds a map key by hand; `derive equal, hash` is the same thing in one line.
+26 builds a map key by hand; `derive equal, hash` is the same thing in one line.
 
 ### Walking the fields
 

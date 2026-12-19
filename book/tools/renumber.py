@@ -31,7 +31,7 @@ from pathlib import Path
 BOOK = Path(__file__).resolve().parents[1]
 ROOT = BOOK.parent
 SCOPES = ["book", "by-example", "wiki", "build", "lib/rt/src/c"]
-TEXT_EXT = {".md", ".tiko", ".bas", ".bi", ".ti", ".out", ".meta", ".args", ".stdin", ".exit",
+TEXT_EXT = {".md", ".tiko", ".bas", ".bi", ".ti", ".out", ".meta", ".args", ".stdin", ".exit", ".steps",
             ".yaml", ".yml", ".toml", ".typ", ".py", ".sh", ".c", ".h", ".txt", ".tsv", ""}
 GENERATED = {"book/src/appendix-G-solutions.md"}       # gen_solutions.py writes it: regenerate
 

@@ -26,7 +26,7 @@ The features of the older dialects are refused by **both** compilers in `-lang f
 one error 146, "Only valid in -lang deprecated or fblite or qb", and tiko `TKO0409` (`TKO0944` for a
 line number):
 
-| Construct | Write instead (Chapter 33) |
+| Construct | Write instead (Chapter 34) |
 |---|---|
 | `gosub` / `return`, `on k gosub` | a `sub` |
 | line numbers, `10 print 1` | a label, `here:` |
@@ -49,7 +49,7 @@ warning TKO0797: 'threadcall' is not supported: 'hello' will not run, and the th
 
 The fbc build used for these measurements did not run the procedure either: it also
 returned a handle of 0, without a warning. Use `threadcreate` with a parameter block, or `spawn`
-(Chapter 23).
+(Chapter 24).
 
 ## assert
 
@@ -179,7 +179,7 @@ The usual mistakes, side by side:
   `__FB_X86__`: `linux-arm64` with `__FB_LINUX__` and `__FB_UNIX__`, `macos-arm64` with
   `__FB_DARWIN__` and `__FB_UNIX__`, and each defines its `TIKO_OS_` and `TIKO_ARCH_` names too.
   `-m32` is `TKO0104`.
-- **`#strict` is tiko's** (Chapter 18). fbc 1.10.1 reports it as error 17, a
+- **`#strict` is tiko's** (Chapter 19). fbc 1.10.1 reports it as error 17, a
   syntax error; a file both compilers build writes it inside `#ifdef __TIKO_COMPILER__`. The
   files a strict file includes keep FreeBASIC's rules.
 

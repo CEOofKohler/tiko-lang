@@ -14,11 +14,18 @@
 #   name.stdin  fed to the program
 # A file whose first directive is #module belongs to a module directory and is built
 # through the listing that imports it.
+#   name.steps  a listing of its own: a terminal session, one shell command a line, 'tiko' being
+#               the pinned one. Its project is the directory it is in, COPIED to out/work/ with
+#               a package store of its own, and examples/chNN/index, where there is one, as the
+#               package index -- so a step may edit tiko.toml, and nothing here or in the user's
+#               store changes. What is compared is each command after '$ ', then its output; the
+#               exit code is the last command's. The .tiko files beside it are its project's
+#               sources, not listings.
 #   name.meta   key: value lines --
 #                 targets: windows-x86_64          restrict to one target
 #                 expect: compile-error TKO0413
 #                 modules: a.bas b.bas         extra sources in the same directory
-#                 forward: ch16                records a use-before-define
+#                 forward: ch17                records a use-before-define
 #                 cwd: listing                 compile in the listing's own directory, as a
 #                                              reader would -- for a #cmdline -cinclude, which
 #                                              is relative to the working directory
@@ -135,9 +142,9 @@ if (( ! ON_MAC && ! ON_ARM )) && [[ " ${targets[*]} " == *" linux-arm64 "* ]]; t
   {
     printf 'set -u\nsrc="$1/harness-arm/%s"; h="$HOME/harness"\n' "$here"
     printf 'rm -rf "$h/%s" && mkdir -p "$h" && cp -r "$src" "$h/%s" && ln -sfn %s/toolchains "$h/toolchains" || exit 2\n' "$here" "$here" "$armroot"
-    # Chapter 31's libraries are made per host, never committed: fetch-libs.sh makes linux-arm64's
+    # Chapter 32's libraries are made per host, never committed: fetch-libs.sh makes linux-arm64's
     # in the VM's copy (over any x86-64 libsqlite3.so.0 the tree brought), downloads cached.
-    printf 'f="$h/%s/examples/ch31"; if [ -f "$f/fetch-libs.sh" ]; then mkdir -p "$HOME/.cache/tiko-book-dl" "$f/vendor"; rm -rf "$f/vendor/.downloads"; ln -s "$HOME/.cache/tiko-book-dl" "$f/vendor/.downloads"; bash "$f/fetch-libs.sh" > "$h/fetch-libs.log" 2>&1 || echo "fetch-libs failed: $h/fetch-libs.log"; fi\n' "$here"
+    printf 'f="$h/%s/examples/ch32"; if [ -f "$f/fetch-libs.sh" ]; then mkdir -p "$HOME/.cache/tiko-book-dl" "$f/vendor"; rm -rf "$f/vendor/.downloads"; ln -s "$HOME/.cache/tiko-book-dl" "$f/vendor/.downloads"; bash "$f/fetch-libs.sh" > "$h/fetch-libs.log" 2>&1 || echo "fetch-libs failed: $h/fetch-libs.log"; fi\n' "$here"
     printf 'cd "$h/%s" && xvfb-run -a -s "-screen 0 1920x1200x24" bash tools/check-listings.sh --target linux-arm64 %s; rc=$?\n' "$here" "${chapters[*]:-}"
     printf 'rm -rf "$src/out" && mkdir -p "$src/out" && (cd out && tar -cf - --exclude=./bin .) | tar -xf - -C "$src/out"\nexit $rc\n'
   } > out/arm-vm.sh
@@ -281,7 +288,7 @@ done
 exec 7>/dev/null   # where a 'stderr: drop' listing's stderr goes
 meta_get() { [[ -f "$1" ]] && sed -nE "s/^$2:[[:space:]]*//p" "$1" | head -1; }
 
-all=(); while IFS= read -r _l; do all+=("$_l"); done < <(find examples \( -name '*.tiko' -o -name '*.bas' \) | sed 's|\\|/|g' | sort)
+all=(); while IFS= read -r _l; do all+=("$_l"); done < <(find examples \( -name '*.tiko' -o -name '*.bas' -o -name '*.steps' \) | sed 's|\\|/|g' | sort)
 listings=()
 for f in "${all[@]}"; do
   # out/ is a build's, never a listing's: 'tiko test' writes out/test/tests.tiko there.
@@ -298,6 +305,8 @@ for f in "${all[@]}"; do
   first="$(grep -m1 -vE "^[[:space:]]*('.*)?$" "$f" | tr -d '
 ')"
   [[ "$first" == '#module'* ]] && continue
+  # The sources beside a .steps listing are its project's.
+  [[ "$f" != *.steps ]] && compgen -G "$(dirname "$f")/*.steps" > /dev/null && continue
   # A module named by another listing's meta is built with it, not on its own.
   base="$(basename "$f")"; dir="$(dirname "$f")"
   if grep -qs -- "$base" "$dir"/*.meta 2>/dev/null && ! [[ -f "${f%.*}.meta" ]]; then
@@ -381,9 +390,34 @@ for f in "${listings[@]}"; do
       continue
     fi
 
+    # A TERMINAL SESSION (.steps), in a copy of its project.
+    if [[ "$f" == *.steps ]]; then
+      work="${base#examples/}"; chap="${work%%/*}"; work="out/work/$t/${work//\//-}"
+      rm -rf "$work"; mkdir -p "$work/p"
+      cp -r "$dir/." "$work/p/"; rm -rf "$work/p/out"
+      [[ -d "examples/$chap/index" ]] && cp -r "examples/$chap/index" "$work/index"
+      cat > "$work/run.sh" <<'STEPS'
+tk="$1"; steps="$2"; rc=0
+exec 2>&1      # one pipe: through WSL, stdout and stderr are two, and arrive in either order
+cd "$(dirname "$0")/p" || exit 2
+export TIKO_PKGSTORE=../store
+[ -d ../index ] && export TIKO_INDEX=file:../index
+tiko() { "$tk" "$@"; }
+while IFS= read -r line <&3 || [ -n "$line" ]; do
+  printf '$ %s\n' "$line"
+  eval "$line" < /dev/null; rc=$?
+done 3< <(tr -d '\r' < "$steps")
+exit $rc
+STEPS
+      if (( is_local )); then
+        got="$(bash "$work/run.sh" "$ltiko" "$name.steps" 2>&1)"; rc=$?
+      else
+        got="$(wsl -d "$WSL_DISTRO" -- $lin_env bash "$book_wsl/$work/run.sh" "$lin_tiko" "$name.steps" 2>&1)"; rc=$?
+      fi
+      got="$(printf '%s' "$got" | tr -d '\r' | sed -E 's/ \([0-9]+\.[0-9]+ s\)$//')"
     # A SUBCOMMAND's run (verb:): 'tiko test' or 'tiko doc' in the listing's directory, its
     # console output and exit code being what is compared, and a file it wrote shown after.
-    if [[ -n "$verb" ]]; then
+    elif [[ -n "$verb" ]]; then
       vargs=""; [[ -f "$base.args" ]] && vargs="$(head -1 "$base.args")"
       [[ -n "$show" ]] && rm -f "$dir/$show"
       if (( is_local )); then

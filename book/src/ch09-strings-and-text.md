@@ -34,7 +34,7 @@ rather than bytes, and `len` on it is a single read rather than a walk.
 `string` is the byte type. It is right for file contents, network payloads and anything you do not
 intend to interpret — and wrong for anything a person will read, unless you also know its encoding.
 
-`zstring` and `wstring` exist for talking to C, which Chapter 30 covers. They are the shapes a C
+`zstring` and `wstring` exist for talking to C, which Chapter 31 covers. They are the shapes a C
 library expects: a pointer to bytes ending in a NUL, or the platform's wide character.
 
 ```admonish danger title="Pitfall"
@@ -168,7 +168,7 @@ decimals, `strings.Format`, later in this chapter, says it in one place.
 
 That is fine for input you produced and dangerous for input you did not. When a program has to know
 whether the text *was* a number, `val` alone cannot tell it. `strings.IsNumeric( )` answers that
-question, and Chapter 18's `Outcome` type carries the answer and the failure together, which is the
+question, and Chapter 19's `Outcome` type carries the answer and the failure together, which is the
 shape to reach for once parsing can go wrong in more than one way.
 ```
 
@@ -263,9 +263,9 @@ have. The ones above are the everyday set; the module also carries `Extract`, `R
 `InsertAt`, `DeleteAt`, `Shrink`, `VerifySet`, the `*Chars` family that works on sets of characters
 rather than substrings, and `Unescape`/`Unwrap` to undo their opposites. Searching for a shape
 rather than for fixed text, such as any date or any amount, takes a regular expression, which is
-`vendor/pcre2` (Chapter 29).
+`vendor/pcre2` (Chapter 30).
 
-`Split` hands back an `Array( of ustring )` — the container Chapter 25 covers. Here it is only
+`Split` hands back an `Array( of ustring )` — the container Chapter 26 covers. Here it is only
 asked for `.Count( )` and `[ i ]`, which is all you need to walk it.
 
 `Join( Split( s, d ), d )` gives back `s`, for every `s` and every non-empty `d`. That round-trip
@@ -522,7 +522,7 @@ program.**
 The compiler can read a literal. It cannot read a variable, so a format string that arrives in one
 — built by concatenation, loaded from a file — is not checked until `Format` meets it. `Format`
 then treats it as the bug it would have been in a literal: it writes the reason and the offset to
-the error output and stops the program with runtime error 1, which Chapter 18 explains.
+the error output and stops the program with runtime error 1, which Chapter 19 explains.
 
 That is right for a format string the program wrote. It is wrong for one that came from outside,
 where a mistake is somebody else's and the program should carry on.
@@ -541,7 +541,7 @@ bug in the program. `strings.TryFormat` returns the text or the reason, and neve
 {{#include ../examples/ch09/tryformat.out}}
 ```
 
-The answer is a `Result` — Chapter 18's type for a value or the reason there isn't one. `IsOk( )`
+The answer is a `Result` — Chapter 19's type for a value or the reason there isn't one. `IsOk( )`
 says which, `Value( )` is the text, and `Failure( )` carries a `message`, an `offset` into the
 format string counted from 0, and a `code` to test against. `TryFormat` takes a plain `ustring`, so
 even a literal passed to it is left for run time.
@@ -613,7 +613,7 @@ wrong, and gets it wrong on exactly the rows a test file does not contain.
 `strings.SplitCsv( text )` parses a whole table and returns rows, each with a `.fields` array.
 `strings.SplitCsvRow( line )` parses a single record and returns the fields directly. Both handle
 quoting, embedded delimiters and embedded newlines. Going the other way, `strings.JoinCsvRow`
-quotes each field that needs it, and `strings.CsvWriter` writes rows to a file (Chapter 26).
+quotes each field that needs it, and `strings.CsvWriter` writes rows to a file (Chapter 27).
 
 ## A string as bytes
 
@@ -627,7 +627,7 @@ quotes each field that needs it, and `strings.CsvWriter` writes rows to a file (
 
 The `mk*` family packs a number into its raw bytes and `cv*` reads it back: `mkl`/`cvl` for 32-bit,
 `mkshort`/`cvshort` for 16, `mkd`/`cvd` and `mks`/`cvs` for floating point, `mki`/`cvi` for the
-pointer-sized `integer`. This is how a record gets written to a binary file, which Chapter 26 comes
+pointer-sized `integer`. This is how a record gets written to a binary file, which Chapter 27 comes
 back to.
 
 `lset` and `rset` align text within a fixed-length string. `strptr` and `sadd` give the address of
@@ -746,7 +746,7 @@ form`. Give the type an `operator cast( ) as ustring` — Chapter 13 — and it 
   alike.
 - `str` has no padding; `print` reserves a column for the sign. `hex`/`oct`/`bin` take a width.
 - **`val( )` cannot fail** — it returns 0 for text that is not a number. Use `IsNumeric`, or
-  Chapter 18's `Outcome`, when it matters.
+  Chapter 19's `Outcome`, when it matters.
 - **`len` on a `ustring` counts code units.** Outside the BMP one character is two units, so
   arithmetic positions can cut a character in half.
 - **Converting between `string` and `ustring` is UTF-8 in both directions, on every

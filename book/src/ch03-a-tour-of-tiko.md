@@ -41,7 +41,7 @@ asked whether it has any:
 - `loaded.Value( )` — the text, once you know it worked.
 
 A program that forgets to check does not silently read nonsense; it fails to compile in the shape
-you would have wanted. Chapter 18 is about designing with `Result`.
+you would have wanted. Chapter 19 is about designing with `Result`.
 
 ```admonish note
 `var` declares a variable and takes its type from the value, the way `dim as ustring text = …`
@@ -89,7 +89,7 @@ two spaces met. Real text is untidy; the program says so rather than pretending.
 
 `containers.Map( of ustring, int32 )` is a hash map from text to a number. The `( of … )` is
 tiko's generics syntax: this is not a map of "anything", it is a map whose keys are `ustring` and
-whose values are `int32`, checked as thoroughly as if you had written the type by hand. Chapter 17
+whose values are `int32`, checked as thoroughly as if you had written the type by hand. Chapter 18
 is about writing your own.
 
 `counts[ LCase( w ) ] += 1` does the whole count. Indexing a map with a key that is not there
@@ -108,7 +108,7 @@ A map has no order, so the last step copies the counts into an array and sorts i
 
 `containers.SortBy` takes the array and a **lambda** — a function written where it is used, with
 no name. This one answers a single question: does `a` come before `b`? Sorting by descending count
-is `a.count > b.count`, and changing the ranking means changing that one line. Chapter 20 is about
+is `a.count > b.count`, and changing the ranking means changing that one line. Chapter 21 is about
 lambdas, including the ones that capture variables from around them.
 
 The `_` at the end of the `SortBy` line continues the statement onto the next line. tiko has no
