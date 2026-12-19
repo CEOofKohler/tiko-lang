@@ -9,7 +9,7 @@ buffer shared between two parts of a program. A **pointer** is the address of a 
 comes the responsibility the compiler was carrying for you: knowing that the address is valid, and
 giving the memory back.
 
-Chapter 22 shows the tools that carry most of that responsibility again — destructors, `defer`,
+Chapter 23 shows the tools that carry most of that responsibility again — destructors, `defer`,
 shared pointers. Learn the raw form first, because every one of those tools is built on it.
 
 ## An address, and what lives at it
@@ -271,7 +271,7 @@ to give. Assigning `""` releases the characters a string had, so this applies to
 emptied, not only one that started empty.
 
 A C function handed that pointer as "a string" will usually crash on it. Check for an empty string
-at the boundary and pass a pointer to a real empty literal instead — Chapter 30 shows the pattern.
+at the boundary and pass a pointer to a real empty literal instead — Chapter 31 shows the pattern.
 ```
 
 ## Reading and writing raw memory
@@ -333,7 +333,7 @@ needs that in mind.
 - **A linked list scatters its nodes** across memory, so walking it misses the cache where an array
   would not. Use one when you need constant-time insertion in the middle, not by default.
 - **Memory you allocate is memory you must free.** Every exit path, including errors. `defer`
-  covers the paths out of one procedure; Chapter 22 covers memory that outlives it.
+  covers the paths out of one procedure; Chapter 23 covers memory that outlives it.
 
 ## Summary
 

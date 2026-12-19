@@ -11,14 +11,18 @@ A module, `money/money.tiko`, in a project whose `tiko.toml` names the package
 {{#include ../../examples/modules/documented/money/money.tiko}}
 ```
 
-`tiko doc` in the project's directory, and the page it writes,
-`out/doc/shop.money.md`:
+`tiko doc` in the project's directory:
 
 **Output**
 
-````text
-{{#include ../../examples/modules/documented/main.out}}
-````
+```text
+doc: 1 module -> out/doc/index.html
+```
+
+It writes the module's page twice: `out/doc/shop.money.html` for a browser, and
+`out/doc/shop.money.md` in Markdown. The first:
+
+![The page for money: its import line, its overview, the type Amount with its one field, and the functions Cents and Format.](../img/modules-tiko-doc.png)
 
 - **The `''` lines directly above a public name document it.** A blank line
   ends the block.

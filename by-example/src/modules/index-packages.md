@@ -1,7 +1,7 @@
 # Packages from the Index
 
 A package someone else published comes from the index at
-[index.tiko-lang.net](https://index.tiko-lang.net/). `tiko add` writes the
+[packages.tiko-lang.net](https://packages.tiko-lang.net/). `tiko add` writes the
 dependency into `tiko.toml`:
 
 ```text
@@ -62,5 +62,5 @@ Other commands:
 | `tiko publish --yank 1.0.0 --open-pr` | yank a broken version |
 
 `tiko build --offline --locked` builds without the network and without
-changing `tiko.lock`. [The book](https://tiko-lang.net/book/ch15-modules-packages.html) covers
+changing `tiko.lock`. [The book](https://tiko-lang.net/book/ch16-package-manager.html) covers
 publishing in full.

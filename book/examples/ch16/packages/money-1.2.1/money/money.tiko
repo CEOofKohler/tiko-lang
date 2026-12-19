@@ -1,0 +1,31 @@
+#module "money"
+'' Amounts of money, kept in whole cents.
+
+public type Amount
+    as int64 cents
+end type
+
+'' An amount of 'n' cents.
+public function Cents( byval n as int64 ) as Amount
+    dim a as Amount
+    a.cents = n
+    return a
+end function
+
+'' The amount with two decimals: 12.50.
+public function Format( byref a as Amount ) as ustring
+    dim as int64 c = abs( a.cents )
+    dim as ustring sign = ""
+    if a.cents < 0 then sign = "-"
+    return sign & str( c \ 100 ) & "." & right( "0" & str( c mod 100 ), 2 )
+end function
+
+'' The sum of two amounts.
+public function Add( byref a as Amount, byref b as Amount ) as Amount
+    return Cents( a.cents + b.cents )
+end function
+
+'' The amount with its sign changed.
+public function Negate( byref a as Amount ) as Amount
+    return Cents( -a.cents )
+end function

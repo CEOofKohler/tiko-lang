@@ -1,0 +1,30 @@
+'' unixsock.tiko -- two programs' worth of talk, through a path.
+#import "std/net"
+#import "std/fs"
+
+'' A socket file needs a local directory: the system's temp folder.
+dim as ustring path = fs.TempDir( ).Value( ) & "/book-ch27.sock"
+
+dim server as net.UnixListener
+dim r as net.NetResultBool = server.Bind( path, 8, true )
+if r.IsOk( ) = false then
+    print r.Failure( ).Message( )
+    end 1
+end if
+print "socket file exists: "; fs.Exists( path )
+
+'' As with TCP, the system completes the connection before Accept.
+dim client as net.UnixStream
+discard client.Connect( path, 2000 )
+dim conn as net.UnixStream
+discard server.Accept( conn, 2000 )
+
+discard client.WriteUtf8( "ping" )
+dim as string buf = space( 4 )
+discard conn.ReadExact( cptr( ubyte ptr, strptr( buf ) ), 4 )
+print "server got: "; buf
+print "client's own path: '"; conn.PeerPath( ).ValueOr( "?" ); "'"
+
+discard client.Close( ) : discard conn.Close( )
+discard server.Close( )               '' removes the socket file
+print "socket file exists: "; fs.Exists( path )

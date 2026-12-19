@@ -178,7 +178,7 @@ tiko hello.tiko -target windows-x86_64 -o hello
 ```
 
 Targets are not interchangeable at link time: an object file or static library built for one will
-not link into a program for the other. Chapter 32 covers what each target links and
+not link into a program for the other. Chapter 33 covers what each target links and
 how to ship the result.
 
 ## Reading a diagnostic
@@ -244,7 +244,7 @@ introduces. The null-pointer check is partial: it catches `*p`, but not yet `p->
 which Chapter 11 covers.
 
 There are three levels, and they stack: `-e` enables error checking, `-ex` adds to it, and `-exx`
-adds array bounds and null-pointer checks on top. Chapter 18 comes back to them alongside the
+adds array bounds and null-pointer checks on top. Chapter 19 comes back to them alongside the
 error-handling model.
 
 ## An editor

@@ -225,7 +225,7 @@ in a procedure or a block
 ## Labels and goto
 
 tiko has `goto` and line labels. They exist for two reasons: compatibility with older code, and
-`on error goto`, which Chapter 18 covers.
+`on error goto`, which Chapter 19 covers.
 
 Nothing in this book uses `goto` for control flow. Every loop construct above, plus `exit` and
 `continue`, covers what it was for — and a `goto` that jumps across a `defer` is refused

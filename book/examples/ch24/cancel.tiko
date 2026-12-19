@@ -1,37 +1,33 @@
-#import "std/async"
-#import "std/outcome"
+#import "std/tasks"
+#cmdline "-mt"
 
-type Guard
-    as ustring name
-    declare constructor( byval n as ustring )
-    declare destructor( )
-end type
+'' Works until its context says stop, then reports how it ended.
+sub Poll( byval ctx as tasks.Context, _
+          byval done_ as tasks.SendChan( of ustring ) )
+    do
+        select channel
+            case receive from ctx.Done( ) : exit do
+            case timeout 5                : '' one round of work
+        end select
+    loop
+    done_.Send( "stopped: " & ctx.Err( ) )
+end sub
 
-constructor Guard( byval n as ustring )
-    name = n
-    print "  "; name; " acquired"
-end constructor
+dim finished as tasks.Channel( of ustring ) = _
+    tasks.Channel( of ustring )( 1 )
+dim as ustring why
 
-destructor Guard( )
-    print "  "; name; " released"
-end destructor
+'' Cancelled by hand.
+dim byHand as tasks.CancelContext = tasks.WithCancel( tasks.Context( ) )
+spawn Poll( byHand, finished )
+sleep 50, 1
+byHand.Cancel( )
+finished.Receive( why )
+print why
 
-async function Slow( ) as int32
-    dim as Guard g = Guard( "connection" )
-    defer print "  defer runs"
-    await async.Delay( 10000 )         '' cancelled here
-    print "never printed"
-    return 1
-end function
-
-async function Main( ) as int32
-    dim as async.Task( of int32 ) t = async.Start( Slow( ) )
-    await async.Delay( 50 )            '' Slow is waiting by now
-    print "cancelling"
-    t.Cancel( )
-    dim as outcome.Optional( of int32 ) o = await async.Outcome( t )
-    print "has a value: "; o.HasValue( )
-    return 0
-end function
-
-discard async.Run( Main( ) )
+'' Cancelled by its own deadline.
+dim byClock as tasks.CancelContext = _
+    tasks.WithTimeout( tasks.Context( ), 50 )
+spawn Poll( byClock, finished )
+finished.Receive( why )
+print why

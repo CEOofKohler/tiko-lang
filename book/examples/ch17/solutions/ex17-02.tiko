@@ -1,14 +1,14 @@
-'' ex17-02.tiko -- Swap( of T ), and why inference needs both arguments to agree.
-sub Swap_( of T )( byref a as T, byref b as T )
-    dim as T t = a
-    a = b
-    b = t
-end sub
+'' ex17-02.tiko -- one macro, a numbered counter per name.
+#macro DEFINE_COUNTER( name )
+    function Next##name( ) as int32
+        static as int32 n = 0
+        n += 1
+        return n
+    end function
+#endmacro
 
-dim as int32 x = 1, y = 2
-Swap_( x, y )
-print x & " " & y
+DEFINE_COUNTER( Order )
+DEFINE_COUNTER( Invoice )
 
-dim as ustring s = "left", t = "right"
-Swap_( s, t )
-print s & " " & t
+print "orders and invoices:"
+print NextOrder( ); NextOrder( ); NextInvoice( ); NextOrder( )

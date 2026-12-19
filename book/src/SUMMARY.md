@@ -23,44 +23,45 @@
 - [13. Operator Overloading](ch13-operator-overloading.md)
 - [14. Inheritance and Polymorphism](ch14-inheritance.md)
 - [15. Modules and Packages](ch15-modules-packages.md)
-- [16. Namespaces, Headers and the Preprocessor](ch16-namespaces-preprocessor.md)
-- [17. Generics](ch17-generics.md)
-- [18. Errors: Optional, Result and Runtime Checks](ch18-errors.md)
-- [19. Testing, Debugging and Tooling](ch19-testing-debugging.md)
+- [16. The Package Manager](ch16-package-manager.md)
+- [17. Namespaces, Headers and the Preprocessor](ch17-namespaces-preprocessor.md)
+- [18. Generics](ch18-generics.md)
+- [19. Errors: Optional, Result and Runtime Checks](ch19-errors.md)
+- [20. Testing, Debugging and Tooling](ch20-testing-debugging.md)
 
 # Advanced Language
 
-- [20. Tuples, Iterators and For Each](ch20-tuples-iterators.md)
-- [21. Lambdas and Closures](ch21-lambdas-closures.md)
-- [22. Resource Management](ch22-resource-management.md)
-- [23. Concurrency](ch23-concurrency.md)
-- [24. Async and Await](ch24-async-await.md)
+- [21. Tuples, Iterators and For Each](ch21-tuples-iterators.md)
+- [22. Lambdas and Closures](ch22-lambdas-closures.md)
+- [23. Resource Management](ch23-resource-management.md)
+- [24. Concurrency](ch24-concurrency.md)
+- [25. Async and Await](ch25-async-await.md)
 
 # The Standard Library
 
-- [25. Containers and Sorting](ch25-containers.md)
-- [26. Files, Processes and the Environment](ch26-files-processes.md)
-- [27. Dates and Times](ch27-dates-times.md)
-- [28. Numbers](ch28-numbers.md)
-- [29. Logging, Terminal UIs, Databases, Regular Expressions, Sound and Video](ch29-logging-tui-sqlite.md)
+- [26. Containers and Sorting](ch26-containers.md)
+- [27. Files, Processes and the Environment](ch27-files-processes.md)
+- [28. Dates and Times](ch28-dates-times.md)
+- [29. Numbers](ch29-numbers.md)
+- [30. Logging, Terminal UIs, Databases, Regular Expressions, Sound and Video](ch30-logging-tui-sqlite.md)
 
 # Systems Programming
 
-- [30. Interfacing with C](ch30-interfacing-c.md)
-- [31. Using C Libraries](ch31-c-libraries.md)
-- [32. Building and Shipping](ch32-building-shipping.md)
+- [31. Interfacing with C](ch31-interfacing-c.md)
+- [32. Using C Libraries](ch32-c-libraries.md)
+- [33. Building and Shipping](ch33-building-shipping.md)
 
 # Legacy
 
-- [33. Classic BASIC and Compatibility](ch33-classic-basic.md)
+- [34. Classic BASIC and Compatibility](ch34-classic-basic.md)
 
 # Projects
 
-- [34. Capstone: a CLI Search Tool](ch34-tsearch.md)
-- [35. Capstone: a Concurrent Pipeline](ch35-thash.md)
-- [36. Capstone: a TUI Ledger](ch36-tledger.md)
-- [37. Capstone: a Cross-Platform Notepad](ch37-tpad-tk.md)
-- [38. Capstone: an Android App](ch38-android-app.md)
+- [35. Capstone: a CLI Search Tool](ch35-tsearch.md)
+- [36. Capstone: a Concurrent Pipeline](ch36-thash.md)
+- [37. Capstone: a TUI Ledger](ch37-tledger.md)
+- [38. Capstone: a Cross-Platform Notepad](ch38-tpad-tk.md)
+- [39. Capstone: an Android App](ch39-android-app.md)
 
 # Appendices
 

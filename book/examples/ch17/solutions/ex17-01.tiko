@@ -1,36 +1,16 @@
-'' ex17-01.tiko -- a generic Queue, first in first out.
-type Queue( of T )
-    public:
-        declare sub Enqueue( byval item as T )
-        declare function Dequeue( ) as T
-        declare property Count( ) as int32
-    private:
-        as T items( any )
-        as int32 head_, count_
-end type
+'' ex17-01.tiko -- CUBE, and an argument with a side effect.
+#define CUBE( x ) ( ( x ) * ( x ) * ( x ) )
 
-sub Queue( of T ).Enqueue( byval item as T )
-    if this.head_ + this.count_ > ubound( this.items ) then
-        redim preserve this.items( ( this.head_ + this.count_ ) * 2 + 3 )
-    end if
-    this.items( this.head_ + this.count_ ) = item
-    this.count_ += 1
-end sub
-
-function Queue( of T ).Dequeue( ) as T
-    dim as T item = this.items( this.head_ )
-    this.head_ += 1
-    this.count_ -= 1
-    return item
+function NextTwo( ) as int32
+    static as int32 calls = 0
+    calls += 1
+    print "NextTwo called:"; calls
+    return 2
 end function
 
-property Queue( of T ).Count( ) as int32
-    return this.count_
-end property
+print "CUBE( 1 + 1 ) ="; CUBE( 1 + 1 )
+print "100 \ CUBE( 2 ) ="; 100 \ CUBE( 2 )
 
-dim q as Queue( of ustring )
-q.Enqueue( "one" )
-q.Enqueue( "two" )
-print q.Dequeue( )
-print q.Dequeue( )
-print "count: " & q.Count
+'' The argument is pasted in three times, so it runs three times.
+var c = CUBE( NextTwo( ) )
+print "CUBE( NextTwo( ) ) ="; c

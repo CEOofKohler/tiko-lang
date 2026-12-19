@@ -518,7 +518,7 @@ from there. A constraint moves the error to the call that caused it.
 
 **A constraint does not change how the body runs.** `Largest` is still compiled once for each type
 it is used with, and inside it `a( i ).CompareTo( … )` is an ordinary call to `Money.CompareTo`: no
-interface value and no table. Chapter 17 covers generics in full.
+interface value and no table. Chapter 18 covers generics in full.
 
 ### Choosing between them
 

@@ -37,18 +37,18 @@ TOKEN_TEXT = {
 # The words FBC-Modern added without reserving them. Each was compiled as a variable, a
 # procedure, a field, a local and a namespace member, and every one of those compiles.
 CONTEXTUAL = [
-    ("channel", "`select channel` (Chapter 23)"),
+    ("channel", "`select channel` (Chapter 24)"),
     ("defer", "`defer` statement, when a name, a keyword other than `as`, or the end of the statement follows (Chapter 6)"),
-    ("each", "`for each` (Chapter 20)"),
+    ("each", "`for each` (Chapter 21)"),
     ("from", "`case receive v from ch` in `select channel`"),
     ("in", "`for each x in …`"),
     ("match", "`match x` followed by `case` arms or `pattern => value` arms, closed by `end match` (Chapter 6)"),
-    ("of", "type arguments: `Array( of int32 )` (Chapter 17)"),
+    ("of", "type arguments: `Array( of int32 )` (Chapter 18)"),
     ("override", "after a method's declaration: `declare sub M( ) override` (Chapter 14)"),
     ("partial", "`partial type` and `partial class`, one type in several blocks (Chapter 15)"),
     ("receive", "`case receive` in `select channel`"),
     ("send", "`case send v to ch` in `select channel`"),
-    ("spawn", "`spawn Proc( args )` (Chapter 23)"),
+    ("spawn", "`spawn Proc( args )` (Chapter 24)"),
     ("timeout", "`case timeout ms` in `select channel`"),
 ]
 

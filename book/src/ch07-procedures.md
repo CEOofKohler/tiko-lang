@@ -122,7 +122,7 @@ characters and it removes the question.
 
 `byref` is not a wart to be avoided — it is how you pass something large without copying it, and
 how a procedure reports more than one answer. Exercise 1 builds a `MinMax` that returns two values
-that way, which is the tool to reach for until Chapter 20 introduces tuples.
+that way, which is the tool to reach for until Chapter 21 introduces tuples.
 
 ### const, for a reference you promise not to write through
 
@@ -212,7 +212,7 @@ will clear it.
 
 `static` initialisers run once, on the first call. A `static` is the smallest thing that gives a
 procedure memory, and the smallest thing that stops it being safe to call from two threads at once
-— Chapter 23 returns to that.
+— Chapter 24 returns to that.
 
 ## Returning a place instead of a value
 
@@ -358,7 +358,7 @@ Declaring the procedure without `cdecl` is refused: `TKO0781: '...' needs a 'cde
 this one is 'stdcall'`.
 
 C's variadics exist so that C libraries can be called; `printf` is the reason the machinery is
-there. In tiko code, use a typed variadic. Chapter 30 covers `cva_list` in full, alongside the rest
+there. In tiko code, use a typed variadic. Chapter 31 covers `cva_list` in full, alongside the rest
 of C interoperation.
 
 ## Procedures as values
@@ -379,7 +379,7 @@ Two spellings get the address: `@Twice` and `procptr( Twice )`. They are the sam
 `procptr` is the one to use for an overloaded name, where the signature picks which one you meant.
 
 A procedure pointer is the plainest form of the idea that the caller decides *what* to do and the
-procedure decides *when*. Chapter 21 extends it to lambdas, which add the ability to capture
+procedure decides *when*. Chapter 22 extends it to lambdas, which add the ability to capture
 variables from around them — the one thing a procedure pointer cannot do, because a pointer is a
 single address with no room for anything else.
 

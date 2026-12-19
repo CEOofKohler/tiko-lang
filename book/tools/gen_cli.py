@@ -122,7 +122,7 @@ def main() -> int:
             "## Subcommands {#app-cli-subcommands}",
             "",
             "A subcommand is the first word on the command line. It builds a project from its "
-            "`tiko.toml`, as Chapter 32 shows; every other command line is the compiler driver "
+            "`tiko.toml`, as Chapter 33 shows; every other command line is the compiler driver "
             "described by the rest of this appendix.",
             "",
             "| Command | What it does |",

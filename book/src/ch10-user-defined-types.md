@@ -290,7 +290,7 @@ reads less well, because the reader has to remember which variable the dots refe
 
 `type Dimensions as Settings` makes a second name for an existing type. It is the same type, not a
 new one — a `Dimensions` and a `Settings` can be assigned to each other freely. Aliases are for
-giving a type a name that fits the context, or a shorter one, and Chapter 17 relies on them to name
+giving a type a name that fits the context, or a shorter one, and Chapter 18 relies on them to name
 instantiated generics.
 
 ## Types that refer to each other
@@ -328,7 +328,7 @@ opaque.tiko(5,8): error TKO0810: 'handleimpl' is an incomplete type: nothing dec
 ```
 
 That refusal is the feature. A library can hand out `Handle ptr` values while keeping the contents
-of `HandleImpl` to itself, and callers cannot depend on what they cannot see. Chapter 30 meets the
+of `HandleImpl` to itself, and callers cannot depend on what they cannot see. Chapter 31 meets the
 same pattern from C's side.
 
 ## Arrays of records
