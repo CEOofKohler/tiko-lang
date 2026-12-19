@@ -28,6 +28,7 @@
 '' ------------------------------------------------------------------------
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 
 extern "rtlib"
 	declare function fb_hStrRealloc alias "fb_hStrRealloc" _
@@ -37,17 +38,7 @@ extern "rtlib"
 	declare function tkrt_ConcatAssign alias "fb_StrConcatAssign" _
 		( byval dst as any ptr, byval dst_size as integer, _
 		  byval src as any ptr, byval src_size as integer, byval fillrem as int32 ) as any ptr
-	declare sub fb_StrLock alias "fb_StrLock" ( )
-	declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
 end extern
-
-#ifdef ENABLE_MT
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 
@@ -70,7 +61,7 @@ function tkort_StrConcatByref alias "fb_StrConcatByref" _
 	if( aliased <> 0 ) then
 		dim as FBSTRING ptr s = cptr( FBSTRING ptr, dst )
 
-		STRLOCK()
+		STRHOLD( dst, dst_size, src, src_size )
 
 		if( fb_hStrRealloc( s, dst_len + dst_len, 1 ) <> nullptr ) then
 			'' Re-read: the block may have moved.
@@ -98,7 +89,7 @@ function tkort_StrConcatByref alias "fb_StrConcatByref" _
 			tkrt_DelTempNoLock( cptr( FBSTRING ptr, src ) )
 		end if
 
-		STRUNLOCK()
+		STRRELEASE()
 
 		return dst
 	end if

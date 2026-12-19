@@ -23,20 +23,9 @@
 '' substring test (Ex) -- selected by a mode of 1 = left, 2 = right, 3 = both.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
-
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 	declare function tkrt_UAllocTempNoLock alias "fb_hUStrAllocTemp_NoLock" _
@@ -172,61 +161,61 @@ extern "rtlib"
 
 function tkort_UStrTrim alias "fb_UStrTrim" _
 	( byval src as any ptr, byval src_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 	dim as FBUSTRING ptr dst = hTrim( src, src_size, nullptr, 0, 3 )
 	hRelTemp( src, src_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 
 function tkort_UStrLTrim alias "fb_UStrLTrim" _
 	( byval src as any ptr, byval src_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 	dim as FBUSTRING ptr dst = hTrim( src, src_size, nullptr, 0, 1 )
 	hRelTemp( src, src_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 
 function tkort_UStrRTrim alias "fb_UStrRTrim" _
 	( byval src as any ptr, byval src_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 	dim as FBUSTRING ptr dst = hTrim( src, src_size, nullptr, 0, 2 )
 	hRelTemp( src, src_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 
 function tkort_UStrTrimEx alias "fb_UStrTrimEx" _
 	( byval src as any ptr, byval src_size as integer, _
 	  byval pat as any ptr, byval pat_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, pat, pat_size )
 	dim as FBUSTRING ptr dst = hTrimEx( src, src_size, pat, pat_size, 3 )
 	hRelTemp( src, src_size )
 	hRelTemp( pat, pat_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 
 function tkort_UStrLTrimEx alias "fb_UStrLTrimEx" _
 	( byval src as any ptr, byval src_size as integer, _
 	  byval pat as any ptr, byval pat_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, pat, pat_size )
 	dim as FBUSTRING ptr dst = hTrimEx( src, src_size, pat, pat_size, 1 )
 	hRelTemp( src, src_size )
 	hRelTemp( pat, pat_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 
 function tkort_UStrRTrimEx alias "fb_UStrRTrimEx" _
 	( byval src as any ptr, byval src_size as integer, _
 	  byval pat as any ptr, byval pat_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, pat, pat_size )
 	dim as FBUSTRING ptr dst = hTrimEx( src, src_size, pat, pat_size, 2 )
 	hRelTemp( src, src_size )
 	hRelTemp( pat, pat_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 
@@ -235,42 +224,42 @@ end function
 function tkort_UStrTrimAny alias "fb_UStrTrimAny" _
 	( byval src as any ptr, byval src_size as integer, _
 	  byval st as any ptr, byval set_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, st, set_size )
 	dim as FB_UCHAR ptr set_ptr = any
 	dim as integer set_len = any
 	FB_USTRSETUP( st, set_size, set_ptr, set_len )
 	dim as FBUSTRING ptr dst = hTrim( src, src_size, set_ptr, set_len, 3 )
 	hRelTemp( src, src_size )
 	hRelTemp( st, set_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 
 function tkort_UStrLTrimAny alias "fb_UStrLTrimAny" _
 	( byval src as any ptr, byval src_size as integer, _
 	  byval st as any ptr, byval set_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, st, set_size )
 	dim as FB_UCHAR ptr set_ptr = any
 	dim as integer set_len = any
 	FB_USTRSETUP( st, set_size, set_ptr, set_len )
 	dim as FBUSTRING ptr dst = hTrim( src, src_size, set_ptr, set_len, 1 )
 	hRelTemp( src, src_size )
 	hRelTemp( st, set_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 
 function tkort_UStrRTrimAny alias "fb_UStrRTrimAny" _
 	( byval src as any ptr, byval src_size as integer, _
 	  byval st as any ptr, byval set_size as integer ) as FBUSTRING ptr
-	STRLOCK()
+	STRHOLD( src, src_size, st, set_size )
 	dim as FB_UCHAR ptr set_ptr = any
 	dim as integer set_len = any
 	FB_USTRSETUP( st, set_size, set_ptr, set_len )
 	dim as FBUSTRING ptr dst = hTrim( src, src_size, set_ptr, set_len, 2 )
 	hRelTemp( src, src_size )
 	hRelTemp( st, set_size )
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 end function
 

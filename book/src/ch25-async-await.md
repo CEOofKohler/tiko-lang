@@ -420,8 +420,8 @@ something cannot be awaited.
   sockets cost their frames and buffers and nothing else — no stacks, no threads.
 - **Every parameter and capture is copied** into the frame. For a large record, pass what the task
   needs, or a handle to it.
-- **Under `-mt`, every string assignment takes a process-wide lock.** One loop does not notice;
-  string-heavy work on many loops stops scaling after a few.
+- **Under `-mt`, assigning a string locks that string for the moment it takes.** Tasks on many loops
+  that all assign one shared string wait for each other; tasks with strings of their own do not.
 
 ## Summary
 

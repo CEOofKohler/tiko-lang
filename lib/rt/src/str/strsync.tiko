@@ -1,0 +1,351 @@
+'' strsync.tiko -- the temporary-descriptor pools and the string stripes. inc/strsync.ti says
+'' what they are for; this is tiko's own and no fbc member.
+''
+'' WHY. fbc has one string lock and takes it for every temporary descriptor, for the whole body of
+'' every assignment, and to look at each operand of LEN and '='. Under '-mt' on a 16-core machine
+'' eight threads running 'len( s )' over strings of their own took seven times as long as one
+'' thread doing all of it, and the HTTP server peaked at four loops (bench/http10k).
+
+#include once "inc/descriptors.ti"
+#include once "inc/list.ti"
+#include once "inc/strsync.ti"
+#include once "inc/sysbind.ti"
+#include once "inc/threaded.ti"
+
+#ifdef ENABLE_MT
+
+#if defined( __FB_WIN32__ ) or defined( __FB_WIN64__ )
+	extern "c"   '' NON-FBCALL: kernel32.
+		declare sub w_Sleep stdcall alias "Sleep" ( byval ms as uint32 )
+		declare function w_GetModuleHandleA stdcall alias "GetModuleHandleA" ( byval n as const zstring ptr ) as any ptr
+		declare function w_GetProcAddress stdcall alias "GetProcAddress" ( byval m as any ptr, byval n as const zstring ptr ) as any ptr
+	end extern
+
+	'' ExitProcess ends every other thread wherever it stands, then runs the DLLs' detach code
+	'' -- global destructors among it -- so a lock can be left held by a thread that is gone.
+	private function hDying( ) as int32
+		dim as function stdcall( ) as uint8 f = w_GetProcAddress( w_GetModuleHandleA( "ntdll.dll" ), "RtlDllShutdownInProgress" )
+		if( f = nullptr ) then return 0
+		return (f( ) <> 0)
+	end function
+	#define TKORT_DYING()  hDying( )
+	#define TKORT_YIELD()  w_Sleep( 0 )
+	#define TKORT_NAP()    w_Sleep( 1 )
+#else
+	extern "c"   '' NON-FBCALL: libc.
+		declare function u_sched_yield alias "sched_yield" ( ) as int32
+		declare function u_usleep alias "usleep" ( byval us as uint32 ) as int32
+	end extern
+	#define TKORT_DYING()  0
+	#define TKORT_YIELD()  u_sched_yield( )
+	#define TKORT_NAP()    u_usleep( 1000 )
+#endif
+
+'' ONE WORD, ONE CACHE LINE EACH, zero when free -- so .bss initialises them and there is no
+'' "before the first lock" to get wrong. An OS mutex would need creating on Windows, and costs
+'' twice as much when nobody else wants it, which is nearly always.
+''
+'' A WAITER SPINS, THEN YIELDS, THEN SLEEPS. Sleep( 0 ) and sched_yield give way to threads that
+'' are ready at this priority only, so a low-priority holder that was preempted could wait
+'' forever behind spinners; the 1 ms nap is what lets it run.
+type TKORT_SPIN
+	as int32 word_
+	as int32 fill( 0 to 14 )
+end type
+#assert sizeof( TKORT_SPIN ) = 64
+
+private function hTryLock( byval w as int32 ptr ) as int32
+	dim as int32 was = 0
+	return __tko_atomic_cas( w, @was, 1, 0, 1, 0 )
+end function
+
+private sub hLock( byval w as int32 ptr )
+	dim as int32 n = 0
+	while( hTryLock( w ) = 0 )
+		'' Wait on a plain read: a failed swap takes the line from the holder each time.
+		while( __tko_atomic_load( w, 0 ) <> 0 )
+			n += 1
+			if( n > 256 ) then
+				TKORT_NAP()
+				if( TKORT_DYING() ) then
+					__tko_atomic_store( w, 1, 0 )
+					exit sub
+				end if
+			elseif( n > 64 ) then
+				TKORT_YIELD()
+			end if
+		wend
+	wend
+end sub
+
+private sub hUnlock( byval w as int32 ptr )
+	__tko_atomic_store( w, 0, 2 )
+end sub
+
+#endif
+
+'' ---------------------------------------------------------------- the pools
+
+'' THE SHARD A THREAD STARTS AT comes from where its stack is: distinct threads have distinct
+'' stacks, and it costs an address and a multiply where thread-local storage costs a call and
+'' needs cleaning up when a thread ends. Two threads that meet on one shard do not queue -- a busy
+'' shard is passed over for the next.
+''
+'' A descriptor goes back to the shard it came from, whichever thread releases it.
+'' The shift in tko_StrPoolAlloc is 64 - log2( TKORT_POOL_SHARDS ).
+type TKORT_SHARD
+	as int32   word_
+	as int32   ready        '' the free list has been threaded
+	as int32   used         '' how many are out; read without the lock as a hint
+	as int32   fill0
+	as FB_LIST lst
+	as uint8   fill( 0 to 128 - 16 - sizeof( FB_LIST ) - 1 )
+end type
+#assert sizeof( TKORT_SHARD ) = 128
+
+extern "c"   '' NON-FBCALL: tiko's own (inc/strsync.ti).
+	dim shared tko_StrPoolTbl( 0 to TKORT_POOL_SIZE * 2 - 1 ) as FB_STR_TMPDESC
+	dim shared tko_StrPoolSpills( 0 to 1 ) as int32
+end extern
+dim shared as TKORT_SHARD    tkort_poolShard( 0 to TKORT_POOL_SHARDS * 2 - 1 )
+
+'' SPILL BLOCKS (review RT-01, 2026-10-24). The table is all fbc has, and fbc answers an EMPTY
+'' string once its 256 descriptors are spent. Two things spend them: a temporary the compiler
+'' forgot to release, and a DLL's string results -- the host frees the data but releases the
+'' descriptor to ITS OWN runtime, which does not know it, so a tiko DLL returned "" from its 257th
+'' call on (measured; fbc the same). tiko diverges here on purpose: a spent table gets another
+'' block of 256 from the heap, with its own free list, and the result is right. A block is never
+'' given back. Whether a descriptor is ours stays a range check -- one per block. One lock for all
+'' of it: a program that gets here has a leak, not a need for speed.
+type TKORT_SPILLBLOCK
+	as FB_LIST            lst
+	as FB_STR_TMPDESC ptr tbl
+end type
+dim shared as TKORT_SPILLBLOCK ptr ptr tkort_spill( 0 to 1 )
+dim shared as int32          tkort_spillCap( 0 to 1 )
+dim shared as integer        tkort_spillSaid( 0 to 1 )      '' reported once each
+
+#ifdef ENABLE_MT
+	dim shared as TKORT_SPIN tkort_spillSpin
+	#define SPILLLOCK()   hLock( @tkort_spillSpin.word_ )
+	#define SPILLUNLOCK() hUnlock( @tkort_spillSpin.word_ )
+	#define SPILLCOUNT( w ) __tko_atomic_load( @tko_StrPoolSpills( w ), 1 )
+#else
+	#define SPILLLOCK()
+	#define SPILLUNLOCK()
+	#define SPILLCOUNT( w ) tko_StrPoolSpills( w )
+#endif
+
+private function hSpillAlloc( byval which as int32 ) as FB_LISTELEM ptr
+	for k as integer = 0 to tko_StrPoolSpills( which ) - 1
+		dim as FB_LISTELEM ptr e = fb_hListAllocElem( @tkort_spill( which )[k]->lst )
+		if( e <> nullptr ) then return e
+	next
+	if( tko_StrPoolSpills( which ) = tkort_spillCap( which ) ) then
+		dim as int32 ncap = iif( tkort_spillCap( which ) = 0, 8, tkort_spillCap( which ) * 2 )
+		dim as any ptr np = reallocate( tkort_spill( which ), ncap * sizeof( TKORT_SPILLBLOCK ptr ) )
+		if( np = nullptr ) then return nullptr
+		tkort_spill( which ) = np
+		tkort_spillCap( which ) = ncap
+	end if
+	dim as TKORT_SPILLBLOCK ptr b = callocate( 1, sizeof( TKORT_SPILLBLOCK ) )
+	if( b = nullptr ) then return nullptr
+	b->tbl = callocate( FB_STR_TMPDESCRIPTORS, sizeof( FB_STR_TMPDESC ) )
+	if( b->tbl = nullptr ) then
+		deallocate( b )
+		return nullptr
+	end if
+	fb_hListInit( @b->lst, b->tbl, sizeof( FB_STR_TMPDESC ), FB_STR_TMPDESCRIPTORS )
+	tkort_spill( which )[tko_StrPoolSpills( which )] = b
+	#ifdef ENABLE_MT
+		__tko_atomic_store( @tko_StrPoolSpills( which ), tko_StrPoolSpills( which ) + 1, 2 )
+	#else
+		tko_StrPoolSpills( which ) += 1
+	#endif
+	'' Said once, on stderr: a leaking temporary is a compiler bug worth knowing about,
+	'' and a DLL's results are the expected cause. The run goes on, and is right.
+	if( tkort_spillSaid( which ) = 0 ) then
+		tkort_spillSaid( which ) = 1
+		if( which = TKORT_POOL_WIDE ) then
+			fprintf( stderr, !"tiko-rt: the ustring temporary pool was exhausted and has grown\n" )
+		else
+			fprintf( stderr, !"tiko-rt: the string temporary pool was exhausted and has grown\n" )
+		end if
+	end if
+	return fb_hListAllocElem( @b->lst )
+end function
+
+'' The spill block holding element e, or -1. Under the lock.
+private function hSpillOf( byval which as int32, byval e as FB_STR_TMPDESC ptr ) as integer
+	for k as integer = 0 to tko_StrPoolSpills( which ) - 1
+		dim as FB_STR_TMPDESC ptr lo = tkort_spill( which )[k]->tbl
+		if( (e >= lo) andalso (e < lo + FB_STR_TMPDESCRIPTORS) ) then return k
+	next
+	return -1
+end function
+
+'' One descriptor from shard n of a pool, or NULL when it has none. The shard is locked.
+private function hShardTake( byval n as int32 ) as FB_LISTELEM ptr
+	dim as TKORT_SHARD ptr sh = @tkort_poolShard( n )
+	if( sh->ready = 0 ) then
+		fb_hListInit( @sh->lst, @tko_StrPoolTbl( n * TKORT_POOL_PER ), _
+		              sizeof( FB_STR_TMPDESC ), TKORT_POOL_PER )
+		sh->ready = 1
+	end if
+	return fb_hListAllocElem( @sh->lst )
+end function
+
+'' The element a descriptor sits in. Whether it IS one is the callers' range check.
+#define ELEMOF( s ) cptr( FB_STR_TMPDESC ptr, cptr( uint8 ptr, s ) - offsetof( FB_STR_TMPDESC, desc ) )
+
+private sub hClear( byval e as FB_STR_TMPDESC ptr )
+	e->desc.data = nullptr
+	e->desc.len  = 0
+	e->desc.size = 0
+end sub
+
+extern "c"   '' NON-FBCALL: tiko's own (inc/strsync.ti).
+
+function tko_StrPoolAlloc alias "tko_StrPoolAlloc" ( byval which as int32 ) as any ptr
+
+	dim as FB_LISTELEM ptr e = nullptr
+	dim as int32 first = which * TKORT_POOL_SHARDS
+
+	#ifdef ENABLE_MT
+		if( TKORT_MAYBE_THREADED( ) ) then
+			dim as int32 here = any
+			dim as int32 home = cast( int32, ((cast( uinteger, @here ) shr 16) * 11400714819323198485ull) shr 58 )
+			'' Round once passing busy shards over, then once more waiting for them: a pool
+			'' is spent only when every shard says so.
+			for pass as int32 = 0 to 1
+				dim as int32 busy = 0
+				for k as int32 = 0 to TKORT_POOL_SHARDS - 1
+					dim as int32 n = first + ((home + k) and (TKORT_POOL_SHARDS - 1))
+					dim as TKORT_SHARD ptr sh = @tkort_poolShard( n )
+					if( __tko_atomic_load( @sh->used, 0 ) >= TKORT_POOL_PER ) then continue for
+					if( pass = 0 ) then
+						if( hTryLock( @sh->word_ ) = 0 ) then
+							busy = 1
+							continue for
+						end if
+					else
+						hLock( @sh->word_ )
+					end if
+					e = hShardTake( n )
+					if( e <> nullptr ) then __tko_atomic_store( @sh->used, sh->used + 1, 0 )
+					hUnlock( @sh->word_ )
+					if( e <> nullptr ) then exit for, for
+				next
+				if( busy = 0 ) then exit for
+			next
+		else
+			for k as int32 = first to first + TKORT_POOL_SHARDS - 1
+				e = hShardTake( k )
+				if( e <> nullptr ) then
+					tkort_poolShard( k ).used += 1
+					exit for
+				end if
+			next
+		end if
+	#else
+		e = hShardTake( first )
+	#endif
+
+	if( e = nullptr ) then
+		SPILLLOCK()
+		e = hSpillAlloc( which )
+		SPILLUNLOCK()
+		if( e = nullptr ) then return nullptr              '' out of memory
+	end if
+
+	hClear( cptr( FB_STR_TMPDESC ptr, e ) )
+	return @cptr( FB_STR_TMPDESC ptr, e )->desc
+
+end function
+
+function tko_StrPoolRelease alias "tko_StrPoolRelease" ( byval which as int32, byval s as any ptr ) as int32
+
+	if( s = nullptr ) then return 0
+	dim as FB_STR_TMPDESC ptr e = ELEMOF( s )
+	dim as FB_STR_TMPDESC ptr lo = @tko_StrPoolTbl( which * TKORT_POOL_SIZE )
+
+	if( (e >= lo) andalso (e < lo + TKORT_POOL_SIZE) ) then
+		if( which = TKORT_POOL_WIDE ) then hClear( e )
+		dim as TKORT_SHARD ptr sh = @tkort_poolShard( which * TKORT_POOL_SHARDS + _
+			(cast( integer, cptr( uint8 ptr, e ) - cptr( uint8 ptr, lo ) ) \ (sizeof( FB_STR_TMPDESC ) * TKORT_POOL_PER)) )
+		#ifdef ENABLE_MT
+			dim as int32 locked = TKORT_MAYBE_THREADED( )
+			if( locked ) then hLock( @sh->word_ )
+			fb_hListFreeElem( @sh->lst, cptr( FB_LISTELEM ptr, e ) )
+			__tko_atomic_store( @sh->used, sh->used - 1, 0 )
+			if( locked ) then hUnlock( @sh->word_ )
+		#else
+			fb_hListFreeElem( @sh->lst, cptr( FB_LISTELEM ptr, e ) )
+		#endif
+		return -1
+	end if
+
+	'' The count only grows from 0, and the thread holding a spill descriptor has seen it grow.
+	if( SPILLCOUNT( which ) = 0 ) then return 0
+	SPILLLOCK()
+	dim as integer k = hSpillOf( which, e )
+	if( k >= 0 ) then
+		if( which = TKORT_POOL_WIDE ) then hClear( e )
+		fb_hListFreeElem( @tkort_spill( which )[k]->lst, cptr( FB_LISTELEM ptr, e ) )
+	end if
+	SPILLUNLOCK()
+	return (k >= 0)
+
+end function
+
+end extern
+
+'' -------------------------------------------------------------- the stripes
+
+#ifdef ENABLE_MT
+
+const TKORT_STRIPES = 256       '' hStripeOf's shift is 64 - log2 of it
+dim shared as TKORT_SPIN tkort_stripe( 0 to TKORT_STRIPES - 1 )
+
+'' The operand's stripe, counted from 1; 0 when there is nothing to lock: no operand, a literal,
+'' or a TEMPORARY, which belongs to the statement that made it.
+private function hStripeOf( byval s as any ptr, byval s_size as integer ) as int32
+	'' Negative is the var-len sentinel or a fixed length; a literal and a zstring are not.
+	if( (s = nullptr) orelse (s_size >= 0) ) then return 0
+	if( s_size = FB_STRSIZEVARLEN ) then
+		if( FB_ISTEMP( s ) ) then return 0
+	end if
+	'' The high bits matter: the same local in two threads differs only there.
+	return cast( int32, ((cast( uinteger, s ) shr 3) * 11400714819323198485ull) shr 56 ) + 1
+end function
+
+extern "c"   '' NON-FBCALL: tiko's own (inc/strsync.ti).
+
+'' LOWEST STRIPE FIRST, whichever operand it is: 'a = b' in one thread beside 'b = a' in another
+'' would otherwise each take one and wait for the other.
+function tko_StrHold alias "tko_StrHold" _
+	( byval a as any ptr, byval a_size as integer, _
+	  byval b as any ptr, byval b_size as integer ) as int32
+
+	if( TKORT_MAYBE_THREADED( ) = 0 ) then return 0
+	dim as int32 lo = hStripeOf( a, a_size )
+	dim as int32 hi = hStripeOf( b, b_size )
+	if( lo = hi ) then hi = 0
+	if( lo > hi ) then swap lo, hi
+	'' lo is 0 when only one is wanted.
+	if( lo <> 0 ) then hLock( @tkort_stripe( lo - 1 ).word_ )
+	if( hi <> 0 ) then hLock( @tkort_stripe( hi - 1 ).word_ )
+	return lo or (hi shl 16)
+
+end function
+
+sub tko_StrRelease alias "tko_StrRelease" ( byval hold as int32 )
+	dim as int32 lo = hold and &hFFFF
+	dim as int32 hi = hold shr 16
+	if( hi <> 0 ) then hUnlock( @tkort_stripe( hi - 1 ).word_ )
+	if( lo <> 0 ) then hUnlock( @tkort_stripe( lo - 1 ).word_ )
+end sub
+
+end extern
+
+#endif

@@ -14,18 +14,6 @@
 #include once "inc/descriptors.ti"
 #include once "inc/ustr.ti"
 
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
-
 extern "rtlib"
 	declare function tkrt_DelTemp alias "fb_hStrDelTemp" ( byval s as FBSTRING ptr ) as int32
 	declare function tkrt_UDelTempNoLock alias "fb_hUStrDelTemp_NoLock" _
@@ -96,9 +84,7 @@ function tkort_HashUStr alias "tko_HashUStr" _
 	FB_USTRSETUP( s, s_size, p, l )
 	dim as uint64 h = tkort_HashBytes( cptr( const ubyte ptr, p ), cast( uinteger, l ) * 2 )
 	if( s_size = FB_USTRSIZEVARLEN ) then
-		STRLOCK()
 		tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, s ) )
-		STRUNLOCK()
 	end if
 	return h
 end function

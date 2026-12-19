@@ -28,13 +28,16 @@ for it explicitly.
 | Code | What happens |
 | --- | --- |
 | `return r` where `r` is a local variable | `r` is moved into the caller's result; its destructor does not run |
+| `return s` where `s` is a local `string` or `ustring` | the caller gets `s`'s own buffer, when the function returns that same type |
 | `return f( )`, `return a + b` | the temporary result is moved into the caller's result |
 | `Take( f( ) )` with a `byval` parameter | the temporary **is** the argument: no copy |
 | `b = f( )` | `b`'s old value is destroyed and the temporary moved in, when the type has no `operator let` of its own anywhere in it |
 
 Everything else copies, as it always did: returning a `shared` variable, a `byref`
 parameter, a field or an array element, and assigning from a variable. An assignment
-over a type with a hand-written `operator let` still runs that `let`.
+over a type with a hand-written `operator let` still runs that `let`. So does returning a
+string while a [`defer`](Category-Defer) is still to run in the function, since the deferred
+statement may read it.
 
 ## move( x )
 

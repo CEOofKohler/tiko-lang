@@ -1,0 +1,95 @@
+'' The string runtime with threads on it: every thread checks what it made, so a descriptor handed
+'' to two of them, or a buffer freed under one, shows up as a wrong answer or a crash.
+#cmdline "-mt"
+#include "fbthread.bi"
+
+const THREADS = 8, ROUNDS = 40000
+dim shared as int32 bad( 0 to THREADS - 1 )
+dim shared as string  g, gx, gy
+dim shared as ustring gu, ga( 0 to 255 )
+dim shared as string ptr box( 0 to 255 )
+
+'' A value every writer of g makes: one character repeated, so a torn read shows.
+function Whole( byref s as string ) as boolean
+    dim as int32 n = len( s )
+    if n = 0 then return true
+    if (n < 10) orelse (n > 73) then return false
+    for i as int32 = 1 to n - 1
+        if s[i] <> s[0] then return false
+    next
+    return true
+end function
+
+function Make( byval id as int32, byval i as int32 ) as string
+    dim as string r = "t" & id & ":" & i
+    return r
+end function
+
+'' Temporaries taken from the runtime and kept: eight threads holding this many at once want more
+'' than the pool has, so it grows (and says so on stderr).
+const HOLD = 600
+extern "rtlib"
+    declare function TakeTemp alias "fb_hStrAllocTemp" ( byval s as any ptr, byval n as integer ) as string ptr
+    declare function GiveTemp alias "fb_hStrDelTemp" ( byval s as string ptr ) as long
+end extern
+dim shared as int32 arrived
+sub Drain( byval id as int32 )
+    dim as string ptr h( 0 to HOLD - 1 )
+    for i as int32 = 0 to HOLD - 1
+        h( i ) = TakeTemp( 0, 1 )
+        (*h( i ))[0] = 65 + id
+    next
+    '' All eight hold theirs before any gives one back
+    __tko_atomic_fetchadd( @arrived, 1, 4 )
+    while __tko_atomic_load( @arrived, 4 ) < THREADS
+        sleep 1, 1
+    wend
+    for i as int32 = 0 to HOLD - 1
+        if (*h( i ))[0] <> 65 + id then bad( id ) += 1
+        if GiveTemp( h( i ) ) <> 0 then bad( id ) += 1
+    next
+end sub
+
+sub Worker( byval p as any ptr )
+    dim as int32 id = cast( integer, p )
+    Drain( id )
+    for i as int32 = 1 to ROUNDS
+        '' its own strings, narrow and wide
+        dim as string a = Make( id, i )
+        dim as string b = mid( a, 2 ) & "|" & ucase( a )
+        if b <> (id & ":" & i & "|T" & id & ":" & i) then bad( id ) += 1
+        dim as ustring u = a & "!"
+        if trim( left( u, len( a ) ) ) <> a then bad( id ) += 1
+        '' one string all of them assign and read
+        g = string( 10 + (i and 63), 97 + id )
+        dim as string t = g
+        if Whole( t ) = false then bad( id ) += 1
+        gu = u
+        dim as ustring v = gu
+        if right( v, 1 ) <> "!" then bad( id ) += 1
+        '' two strings, in both orders: the stripes must not deadlock
+        if id and 1 then gx = gy else gy = gx
+        '' a block made by one thread and freed by another
+        dim as string ptr q = new string( a )
+        mutexlock( 0 + cast( any ptr, box( 0 ) ) )
+        swap q, box( 1 + (i and 127) )
+        mutexunlock( cast( any ptr, box( 0 ) ) )
+        if q then
+            if left( *q, 1 ) <> "t" then bad( id ) += 1
+            delete q
+        end if
+    next
+end sub
+
+box( 0 ) = cast( string ptr, mutexcreate( ) )
+gx = "x" : gy = "y" : gu = "!"
+dim as any ptr h( 0 to THREADS - 1 )
+for k as int32 = 0 to THREADS - 1
+    h( k ) = threadcreate( @Worker, cast( any ptr, cast( integer, k ) ) )
+next
+dim as int32 total
+for k as int32 = 0 to THREADS - 1
+    threadwait( h( k ) )
+    total += bad( k )
+next
+print "wrong: "; total

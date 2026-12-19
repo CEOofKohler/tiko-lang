@@ -13,20 +13,9 @@
 '' character is part of that meaning.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
-
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 	declare function tkrt_UAllocTempDesc alias "fb_hUStrAllocTempDesc" ( ) as FBUSTRING ptr
@@ -57,7 +46,7 @@ extern "rtlib"
 function tkort_UStrAsc alias "fb_UStrAsc" _
 	( byval src as any ptr, byval src_size as integer, byval pos_ as integer ) as int32
 
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 
 	dim as FB_UCHAR ptr src_ptr = any
 	dim as integer src_len = any
@@ -68,7 +57,7 @@ function tkort_UStrAsc alias "fb_UStrAsc" _
 
 	hRelTemp( src, src_size )
 
-	STRUNLOCK()
+	STRRELEASE()
 	return res
 
 end function
@@ -79,7 +68,7 @@ private sub hSet _
 	( byval dst as any ptr, byval dst_size as integer, _
 	  byval src as any ptr, byval src_size as integer, byval is_rset as int32 )
 
-	STRLOCK()
+	STRHOLD( dst, dst_size, src, src_size )
 
 	dim as FB_UCHAR ptr dst_ptr = any, src_ptr = any
 	dim as integer dst_len = any, src_len = any
@@ -107,7 +96,7 @@ private sub hSet _
 
 	hRelTemp( src, src_size )
 
-	STRUNLOCK()
+	STRRELEASE()
 
 end sub
 
@@ -137,7 +126,7 @@ sub tkort_UStrSwap alias "fb_UStrSwap" _
 	( byval str1 as any ptr, byval size1 as integer, _
 	  byval str2 as any ptr, byval size2 as integer )
 
-	STRLOCK()
+	STRHOLD( str1, size1, str2, size2 )
 
 	dim as integer both_var = 0
 	if( (size1 = FB_USTRSIZEVARLEN) andalso (size2 = FB_USTRSIZEVARLEN) ) then both_var = -1
@@ -168,7 +157,7 @@ sub tkort_UStrSwap alias "fb_UStrSwap" _
 		next
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 
 end sub
 

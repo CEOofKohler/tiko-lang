@@ -209,7 +209,7 @@ A reply it cannot send is replaced by 500: no status, or a header containing a l
 
 It does no routing, chunked replies, compression or HTTP/2.
 
-**With `Loops` above 1**, `Serve`'s loop is loop 0 and the server starts the others on threads of their own. On Linux and Android each loop has its own listener on the port (`SO_REUSEPORT`) and the kernel spreads the connections. Elsewhere loop 0 accepts them all and hands them round, before their first read, with `async.Post`. A connection stays on one loop for its life. **Handlers run on several threads at once**, so data they share needs a mutex, an atomic or a channel. Measured in `bench/http10k`: 10 000 connections, peaking at four loops on a 16-core machine, where strings' process-wide lock under `-mt` stops the scaling.
+**With `Loops` above 1**, `Serve`'s loop is loop 0 and the server starts the others on threads of their own. On Linux and Android each loop has its own listener on the port (`SO_REUSEPORT`) and the kernel spreads the connections. Elsewhere loop 0 accepts them all and hands them round, before their first read, with `async.Post`. A connection stays on one loop for its life. **Handlers run on several threads at once**, so data they share needs a mutex, an atomic or a channel. Measured in `bench/http10k`: 10 000 connections, peaking at eight loops on a 16-core machine that also runs the client.
 
 [`aio.TlsStream`](Modern-Aio-TlsStream) is TLS over an [`aio.TcpStream`](Modern-Aio-TcpStream), for protocols of your own.
 

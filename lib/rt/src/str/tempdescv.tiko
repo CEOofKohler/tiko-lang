@@ -17,26 +17,14 @@
 
 extern "rtlib"
 	declare function fb_hStrAllocTempDesc alias "fb_hStrAllocTempDesc" ( ) as FBSTRING ptr
-	declare sub fb_StrLock alias "fb_StrLock" ( )
-	declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
 end extern
-
-#ifdef ENABLE_MT
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 
 function tkort_StrAllocTempDescV alias "fb_StrAllocTempDescV" _
 	( byval s as FBSTRING ptr ) as FBSTRING ptr
 
-	STRLOCK()
 	dim as FBSTRING ptr dsc = fb_hStrAllocTempDesc( )
-	STRUNLOCK()
 
 	if( dsc = nullptr ) then return TKORT_NULLSTR( )
 

@@ -18,31 +18,22 @@
 
 #include once "inc/descriptors.ti"
 #include once "inc/ctx.ti"
+#include once "inc/strsync.ti"
 
 extern "rtlib"
 	declare function fb_hStrAllocTempDesc alias "fb_hStrAllocTempDesc" ( ) as FBSTRING ptr
-	declare sub fb_StrLock alias "fb_StrLock" ( )
-	declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
 end extern
-
-#ifdef ENABLE_MT
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 
 function tkort_StrAllocTempResult alias "fb_StrAllocTempResult" _
 	( byval src as FBSTRING ptr ) as FBSTRING ptr
 
-	STRLOCK()
+	STRHOLD( src, FB_STRSIZEVARLEN, nullptr, 0 )
 
 	dim as FBSTRING ptr dsc = fb_hStrAllocTempDesc( )
 	if( dsc = nullptr ) then
-		STRUNLOCK()
+		STRRELEASE()
 		return TKORT_NULLSTR( )
 	end if
 
@@ -56,7 +47,7 @@ function tkort_StrAllocTempResult alias "fb_StrAllocTempResult" _
 	src->len = 0
 	src->size = 0
 
-	STRUNLOCK()
+	STRRELEASE()
 
 	return dsc
 

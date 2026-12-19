@@ -29,20 +29,9 @@
 '' three targets that would fail differently if anyone did.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
-
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "c"   '' NON-FBCALL: fb_unicode.h declares the two codecs without FBCALL.
 	declare function tkrt_Utf8ToUtf16 alias "fb_hUtf8ToUtf16" _
@@ -122,7 +111,7 @@ function tkort_UStrAssignFromA alias "fb_UStrAssignFromA" _
 	  byval src as any ptr, byval src_size as integer, _
 	  byval fill_rem as int32, byval is_init as int32 ) as any ptr
 
-	STRLOCK()
+	STRHOLD( dst, iif( is_init, 0, dst_size ), src, src_size )
 
 	'' A NULL destination still has to CONSUME the source. `u = a + b` with a
 	'' discarded result would otherwise leak the concatenation's temporary.
@@ -130,7 +119,7 @@ function tkort_UStrAssignFromA alias "fb_UStrAssignFromA" _
 		if( src_size = FB_STRSIZEVARLEN ) then
 			tkrt_DelTempNoLock( cptr( FBSTRING ptr, src ) )
 		end if
-		STRUNLOCK()
+		STRRELEASE()
 		return dst
 	end if
 
@@ -153,9 +142,8 @@ function tkort_UStrAssignFromA alias "fb_UStrAssignFromA" _
 
 		if( tmp <> nullptr ) then
 			tkrt_Utf8ToUtf16( cptr( uint8 ptr, src_ptr ), src_len, tmp, units )
-			STRUNLOCK()
+			STRRELEASE()
 			tkrt_UStrAssignEx( dst, dst_size, tmp, units or FB_STRISFIXED, fill_rem, is_init )
-			STRLOCK()
 			deallocate( tmp )
 		end if
 	end if
@@ -164,7 +152,7 @@ function tkort_UStrAssignFromA alias "fb_UStrAssignFromA" _
 		tkrt_DelTempNoLock( cptr( FBSTRING ptr, src ) )
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function
@@ -176,13 +164,13 @@ function tkort_UStrAssignToA alias "fb_UStrAssignToA" _
 	  byval src as any ptr, byval src_size as integer, _
 	  byval fill_rem as int32, byval is_init as int32 ) as any ptr
 
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 
 	if( dst = nullptr ) then
 		if( src_size = FB_USTRSIZEVARLEN ) then
 			tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, src ) )
 		end if
-		STRUNLOCK()
+		STRRELEASE()
 		return dst
 	end if
 
@@ -198,9 +186,8 @@ function tkort_UStrAssignToA alias "fb_UStrAssignToA" _
 	'' in fb_StrAssignEx and there is no second implementation of them.
 	if( tmp <> nullptr ) then
 		tkrt_Utf16ToUtf8( src_ptr, src_len, tmp, nbytes )
-		STRUNLOCK()
+		STRRELEASE()
 		tkrt_StrAssignEx( dst, dst_size, tmp, nbytes or FB_STRISFIXED, fill_rem, is_init )
-		STRLOCK()
 		deallocate( tmp )
 	end if
 
@@ -208,7 +195,7 @@ function tkort_UStrAssignToA alias "fb_UStrAssignToA" _
 		tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, src ) )
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function
@@ -225,7 +212,7 @@ end function
 function tkort_StrToUStr alias "fb_StrToUStr" _
 	( byval src as any ptr, byval src_size as integer ) as FBUSTRING ptr
 
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 
 	dim as zstring ptr src_ptr = any
 	dim as integer src_len = any
@@ -249,7 +236,7 @@ function tkort_StrToUStr alias "fb_StrToUStr" _
 		tkrt_DelTempNoLock( cptr( FBSTRING ptr, src ) )
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function
@@ -257,7 +244,7 @@ end function
 function tkort_UStrToStr alias "fb_UStrToStr" _
 	( byval src as any ptr, byval src_size as integer ) as FBSTRING ptr
 
-	STRLOCK()
+	STRHOLD( src, src_size, nullptr, 0 )
 
 	dim as FB_UCHAR ptr src_ptr = any
 	dim as integer src_len = any
@@ -278,7 +265,7 @@ function tkort_UStrToStr alias "fb_UStrToStr" _
 		tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, src ) )
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function
@@ -294,7 +281,7 @@ function tkort_UStrConcatAU alias "fb_UStrConcatAU" _
 	  byval str1 as any ptr, byval str1_size as integer, _
 	  byval str2 as any ptr, byval str2_size as integer ) as FBUSTRING ptr
 
-	STRLOCK()
+	STRHOLD( str1, str1_size, str2, str2_size )
 
 	dim as zstring ptr a_ptr = any
 	dim as FB_UCHAR ptr u_ptr = any
@@ -325,7 +312,7 @@ function tkort_UStrConcatAU alias "fb_UStrConcatAU" _
 		tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, str2 ) )
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function
@@ -335,7 +322,7 @@ function tkort_UStrConcatUA alias "fb_UStrConcatUA" _
 	  byval str1 as any ptr, byval str1_size as integer, _
 	  byval str2 as any ptr, byval str2_size as integer ) as FBUSTRING ptr
 
-	STRLOCK()
+	STRHOLD( str1, str1_size, str2, str2_size )
 
 	dim as FB_UCHAR ptr u_ptr = any
 	dim as zstring ptr a_ptr = any
@@ -362,7 +349,7 @@ function tkort_UStrConcatUA alias "fb_UStrConcatUA" _
 		tkrt_DelTempNoLock( cptr( FBSTRING ptr, str2 ) )
 	end if
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function

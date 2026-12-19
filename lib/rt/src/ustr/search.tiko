@@ -11,20 +11,9 @@
 '' cannot be reused for text and this one can be written without a decode.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
-
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 	declare function tkrt_UAllocTempDesc alias "fb_hUStrAllocTempDesc" ( ) as FBUSTRING ptr
@@ -64,7 +53,7 @@ function tkort_UStrInstr alias "fb_UStrInstr" _
 	  byval src as any ptr, byval src_size as integer, _
 	  byval pat as any ptr, byval pat_size as integer ) as integer
 
-	STRLOCK()
+	STRHOLD( src, src_size, pat, pat_size )
 
 	dim as FB_UCHAR ptr src_ptr = any, pat_ptr = any
 	dim as integer src_len = any, pat_len = any
@@ -89,7 +78,7 @@ function tkort_UStrInstr alias "fb_UStrInstr" _
 	hRelTemp( src, src_size )
 	hRelTemp( pat, pat_size )
 
-	STRUNLOCK()
+	STRRELEASE()
 	return res
 
 end function
@@ -100,7 +89,7 @@ function tkort_UStrInstrAny alias "fb_UStrInstrAny" _
 	  byval src as any ptr, byval src_size as integer, _
 	  byval st as any ptr, byval set_size as integer ) as integer
 
-	STRLOCK()
+	STRHOLD( src, src_size, st, set_size )
 
 	dim as FB_UCHAR ptr src_ptr = any, set_ptr = any
 	dim as integer src_len = any, set_len = any
@@ -129,7 +118,7 @@ function tkort_UStrInstrAny alias "fb_UStrInstrAny" _
 	hRelTemp( src, src_size )
 	hRelTemp( st, set_size )
 
-	STRUNLOCK()
+	STRRELEASE()
 	return res
 
 end function
@@ -141,7 +130,7 @@ function tkort_UStrInstrRev alias "fb_UStrInstrRev" _
 	( byval src as any ptr, byval src_size as integer, _
 	  byval pat as any ptr, byval pat_size as integer, byval start_ as integer ) as integer
 
-	STRLOCK()
+	STRHOLD( src, src_size, pat, pat_size )
 
 	dim as FB_UCHAR ptr src_ptr = any, pat_ptr = any
 	dim as integer src_len = any, pat_len = any
@@ -180,7 +169,7 @@ function tkort_UStrInstrRev alias "fb_UStrInstrRev" _
 	hRelTemp( src, src_size )
 	hRelTemp( pat, pat_size )
 
-	STRUNLOCK()
+	STRRELEASE()
 	return res
 
 end function
@@ -192,7 +181,7 @@ function tkort_UStrInstrRevAny alias "fb_UStrInstrRevAny" _
 	( byval src as any ptr, byval src_size as integer, _
 	  byval st as any ptr, byval set_size as integer, byval start_ as integer ) as integer
 
-	STRLOCK()
+	STRHOLD( src, src_size, st, set_size )
 
 	dim as FB_UCHAR ptr src_ptr = any, set_ptr = any
 	dim as integer src_len = any, set_len = any
@@ -224,7 +213,7 @@ function tkort_UStrInstrRevAny alias "fb_UStrInstrRevAny" _
 	hRelTemp( src, src_size )
 	hRelTemp( st, set_size )
 
-	STRUNLOCK()
+	STRRELEASE()
 	return res
 
 end function

@@ -1,0 +1,22 @@
+'' RUN: 'return r' of a string or ustring the procedure dims hands r's own buffer to the caller
+'' ("same") instead of copying it (RFC 0018 V2, for a string). A static, a shared, a byref parameter,
+'' a local a defer still reads and a narrow local returned as a ustring are not moved, and keep their
+'' text.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/return-string-local.tiko -o tests/codegen/retstr.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/retstr.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: narrow: same  40
+'' EXPECT-RUN-OUT: wide:   same wide text
+'' EXPECT-RUN-OUT: nested: same in 2 other
+'' EXPECT-RUN-OUT: empty:  []
+'' EXPECT-RUN-OUT: twice:  abab
+'' EXPECT-RUN-OUT: static: copied ss sss
+'' EXPECT-RUN-OUT: shared: shared shared
+'' EXPECT-RUN-OUT: byref:  shared shared
+'' EXPECT-RUN-OUT: result: defer:  kept
+'' EXPECT-RUN-OUT: conv:   narrow
+'' EXPECT-RUN-OUT: const:   4
+'' EXPECT-RUN-OUT: total:   98000

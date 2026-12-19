@@ -18,20 +18,9 @@
 '' `a = b + c + d` copies the whole accumulating string at every step.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strsync.ti"
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
-
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
 
 extern "rtlib"
 	declare function tkrt_UAllocTempDesc alias "fb_hUStrAllocTempDesc" ( ) as FBUSTRING ptr
@@ -64,12 +53,12 @@ function tkort_UStrAssignEx alias "fb_UStrAssignEx" _
 	  byval src as any ptr, byval src_size as integer, _
 	  byval fill_rem as int32, byval is_init as int32 ) as any ptr
 
-	STRLOCK()
+	STRHOLD( dst, iif( is_init, 0, dst_size ), src, src_size )
 
 	'' A NULL destination still CONSUMES the source.
 	if( dst = nullptr ) then
 		hRelTemp( src, src_size )
-		STRUNLOCK()
+		STRRELEASE()
 		return dst
 	end if
 
@@ -119,7 +108,7 @@ function tkort_UStrAssignEx alias "fb_UStrAssignEx" _
 				'' would free the buffer that was just handed over.
 				tkrt_UDelTempDesc( cptr( FBUSTRING ptr, src ) )
 
-				STRUNLOCK()
+				STRRELEASE()
 				return dst
 			end if
 
@@ -180,7 +169,7 @@ function tkort_UStrAssignEx alias "fb_UStrAssignEx" _
 
 	hRelTemp( src, src_size )
 
-	STRUNLOCK()
+	STRRELEASE()
 	return dst
 
 end function

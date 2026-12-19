@@ -10,18 +10,6 @@
 #include once "inc/ustr.ti"
 #include once "inc/ctx.ti"
 
-#ifdef ENABLE_MT
-	extern "rtlib"
-		declare sub fb_StrLock alias "fb_StrLock" ( )
-		declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
-	end extern
-	#define STRLOCK()   fb_StrLock()
-	#define STRUNLOCK() fb_StrUnlock()
-#else
-	#define STRLOCK()
-	#define STRUNLOCK()
-#endif
-
 extern "rtlib"
 	declare function tkrt_UAllocTempDesc alias "fb_hUStrAllocTempDesc" ( ) as FBUSTRING ptr
 	declare function tkrt_UDelTempDesc alias "fb_hUStrDelTempDesc" ( byval s as FBUSTRING ptr ) as int32
@@ -59,9 +47,7 @@ function tkort_UStrLen alias "fb_UStrLen" _
 	'' argument forms cannot be decoded separately.
 
 	if( s_size = FB_USTRSIZEVARLEN ) then
-		STRLOCK()
 		tkrt_UDelTempNoLock( cptr( FBUSTRING ptr, s ) )
-		STRUNLOCK()
 	end if
 
 	return len_

@@ -1,0 +1,83 @@
+#ifndef __TKORT_STRSYNC_BI__
+#define __TKORT_STRSYNC_BI__
+
+'' strsync.ti -- what string code synchronises on under '-mt' (src/str/strsync.tiko).
+''
+'' TWO THINGS NEEDED THE ONE STRING LOCK fbc HAS, and each now has its own:
+''
+''   THE TEMPORARY DESCRIPTORS. Two pools, narrow and wide, each cut into shards with a lock of
+''   their own. Whether a descriptor is a pool's is a range check over a static table, so
+''   releasing an operand that is an ordinary variable -- which every LEN and every '=' does --
+''   takes no lock at all.
+''
+''   A VARIABLE ANOTHER THREAD MAY ASSIGN AT THE SAME MOMENT. 'g = x' and 't = g' over one shared
+''   string are safe with respect to each other in fbc, because both hold the lock for their whole
+''   body. STRHOLD keeps that promise per variable: it locks the stripes its operands' addresses
+''   hash to, so strings that have nothing to do with each other do not wait for each other.
+''
+'' A HELD REGION CALLS NOTHING THAT HOLDS. The stripes are not recursive. The pool's locks are
+'' leaves and may be taken inside one.
+''
+'' fb_StrLock is still there, for the few cold places that guard something else with it and for
+'' a program that declares it (inc/fbc-int/system.bi). It no longer stops string operations.
+
+#include once "inc/descriptors.ti"
+
+'' THE POOL'S SHAPE. fbc's 256 descriptors without threads; with them, 64 shards of 32.
+#ifdef ENABLE_MT
+	const TKORT_POOL_SHARDS = 64
+	const TKORT_POOL_PER    = 32
+#else
+	const TKORT_POOL_SHARDS = 1
+	const TKORT_POOL_PER    = FB_STR_TMPDESCRIPTORS
+#endif
+const TKORT_POOL_SIZE = TKORT_POOL_SHARDS * TKORT_POOL_PER
+
+const TKORT_POOL_NARROW = 0
+const TKORT_POOL_WIDE   = 1
+
+'' ONE ELEMENT TYPE FOR BOTH: the two descriptors differ only in what `data` points at.
+#assert sizeof( FB_STR_TMPDESC ) = sizeof( FB_USTR_TMPDESC )
+#assert offsetof( FB_STR_TMPDESC, desc ) = offsetof( FB_USTR_TMPDESC, desc )
+
+extern "c"   '' NON-FBCALL: internal to tiko-rt; fbc has no such entries.
+	'' A cleared descriptor, or NULL when out of memory.
+	declare function tko_StrPoolAlloc alias "tko_StrPoolAlloc" ( byval which as int32 ) as any ptr
+	'' -1 when s was this pool's and is released, 0 when it was not and nothing was done. The
+	'' descriptor is another thread's from that moment: the caller must not touch it again.
+	declare function tko_StrPoolRelease alias "tko_StrPoolRelease" _
+		( byval which as int32, byval s as any ptr ) as int32
+
+	'' The tables, narrow then wide, and how many spill blocks each has: here only so that
+	'' TKORT_POOLMAYBE can look without a call.
+	extern tko_StrPoolTbl( 0 to TKORT_POOL_SIZE * 2 - 1 ) as FB_STR_TMPDESC
+	extern tko_StrPoolSpills( 0 to 1 ) as int32
+
+	#ifdef ENABLE_MT
+		'' Lock the variables among two operands; the answer goes to tko_StrRelease.
+		declare function tko_StrHold alias "tko_StrHold" _
+			( byval a as any ptr, byval a_size as integer, _
+			  byval b as any ptr, byval b_size as integer ) as int32
+		declare sub tko_StrRelease alias "tko_StrRelease" ( byval hold as int32 )
+	#endif
+end extern
+
+'' Might s be pool `which`'s? False settles it, and that is the answer for every ordinary
+'' variable -- two of them per '=' -- so it is worth not calling tko_StrPoolRelease to hear it.
+#define TKORT_POOLMAYBE( which, s ) _
+	( ((cast( uinteger, (s) ) - cast( uinteger, @tko_StrPoolTbl( (which) * TKORT_POOL_SIZE ) )) _
+	   < (TKORT_POOL_SIZE * sizeof( FB_STR_TMPDESC ))) orelse (tko_StrPoolSpills( which ) <> 0) )
+
+'' STRHOLD once per procedure, at its top level. Var-len and fixed-length strings are locked;
+'' a literal, a zstring and a temporary are not, so a size of 0 says "leave this one out" -- an
+'' initialising assignment must, its destination being uninitialised. STRRELEASE may be reached
+'' twice.
+#ifdef ENABLE_MT
+	#define STRHOLD( a, a_size, b, b_size ) dim as int32 strhold_ = tko_StrHold( a, a_size, b, b_size )
+	#define STRRELEASE( ) tko_StrRelease( strhold_ ) : strhold_ = 0
+#else
+	#define STRHOLD( a, a_size, b, b_size )
+	#define STRRELEASE( )
+#endif
+
+#endif '' __TKORT_STRSYNC_BI__
