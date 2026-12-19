@@ -476,4 +476,18 @@ sub EmitNullCheck_ _
     FailPath_( c, contB, RTL_NULL_PTR_CHK, na )
 end sub
 
+'' THE OBJECT OF 'p->M( )' AND 'p->Prop', 'pv' the value of 'lhs', checked for null as 'p->x' is.
+'' Unchecked, the call went ahead with a null THIS: a crash inside the method, or under -O2 a
+'' virtual call dropped outright, in a strict file too. tikoChecks' 16 says where
+'' (lowerframe.tiko); 'this' is left alone, checked already where the method was called.
+function CheckedSelf_ _
+    ( byref c as Ctx, byval lhs as Tko.NodeId, byref pv as MirValue ) as MirValue
+    if (c.tikoChecks and 16) = 0 then return pv
+    if c.ast->Kind( lhs ) = Tko.N_IDENT then
+        if c.names->Spelling( c.names->Fold( c.ast->IdentOf( lhs )->name ) ) = "this" then return pv
+    end if
+    EmitNullCheck_( c, lhs, pv )
+    return pv
+end function
+
 end namespace

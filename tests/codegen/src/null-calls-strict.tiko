@@ -1,0 +1,75 @@
+'' null-calls-strict.tiko -- a null reached through a CALL, in a strict file at -O2: each is runtime
+'' error 7, as 'p->x' is. 'p->M( )', a virtual call, a property and a null procedure pointer went
+'' ahead unchecked: a crash, or a call the optimiser dropped.
+#strict
+type Node extends object
+    as int32 v
+    declare sub Plain( )
+    declare virtual sub Vis( )
+    declare property Size( ) as int32
+    declare property Size( byval n as int32 )
+    declare property Item( byval i as int32 ) as int32
+    declare static sub Shared_( )
+    declare sub Inner( )
+end type
+sub Node.Plain( )
+end sub
+sub Node.Vis( )
+    print "wrong"
+end sub
+property Node.Size( ) as int32
+    return 1
+end property
+property Node.Size( byval n as int32 )
+end property
+property Node.Item( byval i as int32 ) as int32
+    return i
+end property
+sub Node.Shared_( )
+    print "static needs no object"
+end sub
+sub Node.Inner( )
+    this.Plain( ) : Plain( )
+    print "this"; v
+end sub
+
+sub ByRefPtr( byref p as Node ptr )
+    on local error goto failed
+    p->Plain( )
+    print "ran on"
+    exit sub
+failed:
+    dim as int32 e = err        '' before PRINT resets it
+    print "byref pointer error"; e
+end sub
+
+sub Try_( byval k as int32, byval p as Node ptr, byval f as sub( ), byval g as function( ) as int32 )
+    on local error goto failed
+    dim as int32 x
+    select case k
+    case 1 : p->Plain( )
+    case 2 : p->Vis( )
+    case 3 : x = p->Size
+    case 4 : p->Size = 3
+    case 5 : x = p->Item( 2 )
+    case 6 : f( )
+    case 7 : x = g( )
+    case 8 : p->Shared_( )
+    case 9 : delete p
+    end select
+    print k; " ran on"
+    exit sub
+failed:
+    dim as int32 e = err
+    print k; " error"; e
+end sub
+
+for i as int32 = 1 to 9
+    Try_( i, nullptr, nullptr, nullptr )
+next
+dim as Node ptr none
+ByRefPtr( none )
+dim as Node n
+n.v = 4
+dim as Node ptr p = @n
+p->Inner( ) : p->Plain( )

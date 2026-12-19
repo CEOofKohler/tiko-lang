@@ -505,7 +505,7 @@ function ReceiverOf _
         c.ast->BinaryOf( target )
     dim as Tko.TypeId bt = c.info->TypeOf_( mb->lhs )
     if bt <> Tko.TYPE_NONE then
-        if c.types->Kind( bt ) = Tko.TK_POINTER then return LowerExpr( c, mb->lhs )
+        if c.types->Kind( bt ) = Tko.TK_POINTER then return CheckedSelf_( c, mb->lhs, LowerExpr( c, mb->lhs ) )
     end if
 
     '' 'p->M( )' OVER A UDT: the receiver is what that UDT's 'operator ->' hands back,
@@ -573,7 +573,7 @@ function ReceiverOf _
                         StoreThrough( c, atmp, av )
                         return atmp
                     end if
-                    return av
+                    return CheckedSelf_( c, mb->lhs, av )
                 end if
             end if
             return v

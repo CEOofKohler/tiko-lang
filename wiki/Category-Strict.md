@@ -64,7 +64,7 @@ In a strict file `-Wno-TKO1151` and `-Wno-TKO1311` do not silence them.
 
 ### Runtime checks in every build
 
-The procedures written in a strict file are compiled as if with [`-earray`](Compiler-Option-Earray), [`-enullptr`](Compiler-Option-Enullptr), [`-elocation`](Compiler-Option-Elocation), [`-eoverflow`](Compiler-Option-Eoverflow) and [`-fcleanup-on-error`](Compiler-Option-Fcleanup-On-Error), whatever the command line says: an array index out of bounds is runtime error 6, a null pointer dereference error 7, signed overflow error 20, the message names the procedure, and the destructors and `defer`s of the procedures an error leaves run before its handler or the abort.
+The procedures written in a strict file are compiled as if with [`-earray`](Compiler-Option-Earray), [`-enullptr`](Compiler-Option-Enullptr), [`-elocation`](Compiler-Option-Elocation), [`-eoverflow`](Compiler-Option-Eoverflow) and [`-fcleanup-on-error`](Compiler-Option-Fcleanup-On-Error), whatever the command line says: an array index out of bounds is runtime error 6, a null pointer dereference -- calling a method or property through a null pointer and calling a null procedure pointer included -- error 7, signed overflow error 20, the message names the procedure, and the destructors and `defer`s of the procedures an error leaves run before its handler or the abort.
 
 ```freebasic
 #strict

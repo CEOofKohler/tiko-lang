@@ -1,0 +1,52 @@
+'' delegate-byref-run.tiko -- A CALL THROUGH A REFERENCE TO A DELEGATE. The signature was looked up
+'' on the reference's type, which has none, and the call was left out of the build (TKO0994).
+#import "std/containers"
+
+type Act as delegate sub( byval n as int32 )
+type Calc as delegate function( byval n as int32 ) as int32
+type Say as delegate function( ) as ustring
+
+sub Show( byval n as int32 )
+    print "show"; n
+end sub
+function Twice( byval n as int32 ) as int32
+    return n * 2
+end function
+function Hello( ) as ustring
+    return "hello"
+end function
+
+sub ByRefSub( byref a as Act )
+    a( 1 )
+end sub
+sub ByRefConst( byref a as const Act )
+    a( 2 )
+end sub
+sub ByRefFn( byref f as Calc )
+    print f( 4 ); f( f( 4 ) )
+end sub
+sub ByRefText( byref s as Say )
+    dim as ustring t = s( )
+    print t; " "; s( )
+end sub
+
+dim shared as Act kept
+function Grab( ) byref as Act
+    return kept
+end function
+
+dim as Act a = @Show
+dim as Calc f = @Twice
+dim as Say s = @Hello
+ByRefSub( a ) : ByRefConst( a ) : ByRefFn( f ) : ByRefText( s )
+
+dim byref as Act r = a
+r( 3 )
+kept = @Show
+Grab( )( 5 )
+dim as Act many( 0 to 1 )
+many( 0 ) = @Show
+many( 1 ) = sub( byval n as int32 ) : print "lambda"; n : end sub
+for each byref e in many
+    e( 6 )
+next

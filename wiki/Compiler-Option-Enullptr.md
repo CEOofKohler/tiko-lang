@@ -18,6 +18,8 @@ The `-enullptr` compiler option enables null-pointer error checking in run-time 
 
  **In tiko:** an unoptimised compile of a `.tiko` or `.ti` file of the program's own package checks null pointers already, without `-enullptr`; [`-fno-checks`](Compiler-Option-Fno-Checks) turns that off. [`__FB_ERR__`](Fb-Err) does not count it.
 
+ In a `.tiko` or `.ti` file, and in any [strict file](Category-Strict), the check also covers the object of `p->Method( )`, `p->Property` and a virtual call: a null `p` is run-time error 7 at the call. fbc does not check it, so a `.bas` or `.bi` file keeps that rule and the call goes ahead with a null `this`. A static member needs no object and is not checked.
+
 Version
 
 
