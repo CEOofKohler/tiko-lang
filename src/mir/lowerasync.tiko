@@ -43,8 +43,10 @@ namespace Tko.Mir
 
 const HDR_STATE   = 8
 const HDR_REFS    = 12
+const HDR_FLAGS   = 40
 const HDR_RESULT  = 48
 const TS_DONE     = 4
+const TF_TAKEN    = 16   '' std/async/task.tiko's: an 'await' moved the result out
 const GS_YIELDED  = 3    '' std/containers/generator.tiko's GEN_YIELDED
 const TS_YIELDED  = 6    '' std/async/task.tiko's: an async generator's element is ready
 
@@ -56,13 +58,27 @@ private function PromAddr_( byref c as Ctx ) as MirValue
     return a
 end function
 
-private function PromField_( byref c as Ctx, byval off as int32 ) as MirValue
+private function HdrField_( byref c as Ctx, byref hdr as MirValue, byval off as int32 ) as MirValue
     dim as MirInst fa
     fa.op = cast( uint16, M_FIELD_ADDR )
     fa.ty = cast( uint8, MT_PTR )
-    fa.a = PromAddr_( c )
+    fa.a = hdr
     fa.imm = off
     return Emit( c, fa )
+end function
+
+private function PromField_( byref c as Ctx, byval off as int32 ) as MirValue
+    return HdrField_( c, PromAddr_( c ), off )
+end function
+
+'' A header's flags word 'op' TF_TAKEN.
+private function TakenFlag_( byref c as Ctx, byref hdr as MirValue, byval op as MirOp ) as MirValue
+    dim as MirInst q
+    q.op = cast( uint16, op )
+    q.ty = cast( uint8, MT_I32 )
+    q.a = LowerExprLoad( c, HdrField_( c, hdr, HDR_FLAGS ), MT_I32 )
+    q.b = ConstInt( c, TF_TAKEN, MT_I32 )
+    return Emit( c, q )
 end function
 
 private function Coro_( byref c as Ctx, byval op as MirOp, byval ty as MirType, byref a as MirValue, _
@@ -93,12 +109,14 @@ private sub Suspend_( byref c as Ctx, byval final as boolean, byval resumeB as i
     c.f->blocks[b].switchVals.Push( 1 ) : c.f->blocks[b].indirectTargets.Push( cast( uint32, destroyB ) )
 end sub
 
-'' THE RESULT'S DESTRUCTION on a destroy edge. A T with a destructor lives in the header from
-'' the entry on (constructed there, as any hidden-pointer result is), so every edge destroys
-'' it; a string is the result slot's until completion, and the header's after it.
+'' THE RESULT'S DESTRUCTION on a destroy edge. A T with a destructor is constructed in the header
+'' at entry when the body sets it by 'function =', and every edge destroys it; a body that
+'' 'return's one builds it there as it completes, and only the final edge does (coroResLate). A
+'' string is the result slot's until completion, and the header's after it.
 private sub DropResult_( byref c as Ctx, byval final as boolean )
     dim as Tko.TypeId t = c.coroResT
     if t = Tko.TYPE_NONE then return
+    if (final = false) andalso c.coroResLate then return
     if c.sretParam >= 0 then
         dim as MirValue ra = PromField_( c, HDR_RESULT )
         if c.types->IsDynArray( t ) then
@@ -136,9 +154,11 @@ sub CoroBegin_ _
 
     sv.on_ = c.coroOn : sv.prom = c.coroProm : sv.hdl = c.coroHdl
     sv.exit_ = c.coroExit : sv.resT = c.coroResT : sv.elemT = c.coroElemT : sv.stream = c.coroStream
+    sv.resLate = c.coroResLate
     c.coroOn = false
     c.coroElemT = Tko.TYPE_NONE
     c.coroStream = false
+    c.coroResLate = false
     dim as boolean gen = ((StmtOf( c, id )->extra and Tko.PF_GENERATOR) <> 0)
     if ((StmtOf( c, id )->extra and Tko.PF_ASYNC) = 0) andalso (gen = false) then return
     if rt = Tko.TYPE_NONE then return
@@ -154,6 +174,10 @@ sub CoroBegin_ _
     c.coroOn = true
     c.coroResT = iif( gen, Tko.TYPE_NONE, t )
     if gen then c.coroElemT = t
+    if (gen = false) andalso (t <> Tko.TYPE_NONE) andalso (c.types->Kind( c.types->Unqualify( t ) ) = Tko.TK_UDT) then
+        dim as boolean built = (StructorWithArity( c, StructorOf( c, t, "__ctor" ), 0 ) <> Tko.SYMBOL_NONE) orelse (StructorOf( c, t, "__ctor" ) <> Tko.SYMBOL_NONE) orelse TypeNeedsInit_( c, t )
+        c.coroResLate = built andalso BodyReturnsValue_( c, StmtOf( c, id )->b )
+    end if
     c.coroStream = gen andalso ((StmtOf( c, id )->extra and Tko.PF_ASYNC) <> 0)
     c.f->isCoro = true
     c.coroProm = NewTempLocal( c, MT_AGG, HDR_RESULT + tsz )
@@ -293,6 +317,13 @@ sub CoroEnd_( byref c as Ctx, byref sv as CoroSave_ )
         c.curBlock = deadB
         Terminate( c, MTERM_UNREACHABLE, -1, -1, NoVal( ) )
         c.curBlock = finalB
+        '' A RESULT AN 'await' MOVED OUT (TakeTaskResult_) is the awaiter's, and not destroyed here.
+        '' A string needs no flag: the move left its descriptor empty.
+        if (c.sretParam >= 0) andalso (c.types->IsDynArray( c.coroResT ) = false) andalso TypeNeedsDtor_( c, c.coroResT ) then
+            dim as int32 dropB = NewBlock( c, "coro.drop" )
+            Terminate( c, MTERM_CONDBR, c.coroExit, dropB, TakenFlag_( c, PromAddr_( c ), M_AND ) )
+            c.curBlock = dropB
+        end if
         DropResult_( c, true )
         Terminate( c, MTERM_BR, c.coroExit, -1, NoVal( ) )
 
@@ -304,6 +335,7 @@ sub CoroEnd_( byref c as Ctx, byref sv as CoroSave_ )
     end if
     c.coroOn = sv.on_ : c.coroProm = sv.prom : c.coroHdl = sv.hdl
     c.coroExit = sv.exit_ : c.coroResT = sv.resT : c.coroElemT = sv.elemT : c.coroStream = sv.stream
+    c.coroResLate = sv.resLate
 end sub
 
 '' A MEMBER'S MIR RESULT TYPE from its symbol: MemberCallRetTy_ asks the module, which has not
@@ -315,6 +347,58 @@ private function AwaitRetTy_( byref c as Ctx, byval sym as Tko.SymbolId ) as Mir
     if (s = nullptr) orelse (s->type_ = Tko.TYPE_NONE) then return MT_VOID
     if IsStringType( c, s->type_ ) then return MT_PTR
     return LowerType( s->type_, *c.types )
+end function
+
+'' Is 'e' A CALL OF AN ASYNC PROCEDURE, written where it is awaited? The Task is then the one
+'' handle there is or can be -- the ramp made it and no name ever holds it -- so when the 'await'
+'' ends nobody can read the result again.
+private function IsFreshTask_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
+    e = Unparen_( c, e )
+    if e = Tko.NODE_NONE then return false
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( e ) )
+    if (s = nullptr) andalso (c.ast->Kind( e ) = Tko.N_CALL) then s = c.syms->SymbolAt( c.info->RefOf( c.ast->ListOf( e )->target ) )
+    if s = nullptr then return false
+    if s->kind <> cast( uint8, Tko.SYM_PROC ) then return false
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return false
+    return ((StmtOf( c, pn )->extra and (Tko.PF_ASYNC or Tko.PF_GENERATOR)) = Tko.PF_ASYNC)
+end function
+
+'' THE RESULT OF 'await F( )' IS MOVED, not copied by Result( ) and then destroyed with the task
+'' (RFC 0018 V2, for a task): a string's buffer leaves as the temporary descriptor Result( ) would
+'' have returned, and an object's bytes go to a statement temporary, the header marked TF_TAKEN so
+'' that the frame's final destroy leaves them alone. 'wa' is the awaiter, TaskAwaiter( of T ),
+'' whose one field is the header; the task is DONE, or this one would not have been resumed.
+'' False, with nothing emitted, for what Result( ) must still give: a scalar, a 'nomove' type, an
+'' array, a type with no destructor.
+private function TakeTaskResult_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byref wa as MirValue, byval resSym as Tko.SymbolId, _
+      byref outv as MirValue ) as boolean
+    if IsFreshTask_( c, e ) = false then return false
+    dim as Tko.TypeId t = c.syms->SymbolAt( resSym )->type_
+    if t = Tko.TYPE_NONE then return false
+    t = c.types->Unqualify( t )
+    if (c.types->Kind( t ) = Tko.TK_BUILTIN) andalso ((c.types->BuiltinOf( t ) = Tko.TY_STRING) orelse (c.types->BuiltinOf( t ) = Tko.TY_USTRING)) then
+        dim as MirValue sa = HdrField_( c, LowerExprLoad( c, wa, MT_PTR ), HDR_RESULT )
+        dim as containers.Array( of uint32 ) args
+        args.Push( cast( uint32, sa.kind ) ) : args.Push( cast( uint32, sa.id ) )
+        outv = EmitRtl( c, iif( c.types->BuiltinOf( t ) = Tko.TY_USTRING, RTL_USTR_TEMP_RESULT, RTL_STR_TEMP_RESULT ), args )
+        return true
+    end if
+    if c.types->Kind( t ) <> Tko.TK_UDT then return false
+    if (TypeNeedsDtor_( c, t ) = false) orelse (UsesSretReturn( c, t ) = false) orelse (MayRelocate_( c, t ) = false) then return false
+    dim as int32 slot = NewTempLocal( c, MT_AGG, SizeOfType( c, t ) )
+    if slot < 0 then return false
+    dim as MirValue dst
+    dst.kind = cast( uint8, MV_LOCAL ) : dst.ty = cast( uint8, MT_PTR ) : dst.id = slot
+    dim as MirValue hdr = LowerExprLoad( c, wa, MT_PTR )
+    RelocateUdt_( c, t, dst, HdrField_( c, hdr, HDR_RESULT ) )
+    dim as MirValue fl = TakenFlag_( c, hdr, M_OR )
+    StoreThrough( c, HdrField_( c, hdr, HDR_FLAGS ), fl )
+    c.udtTemps.Push( cast( uint32, slot ) )
+    c.udtTempTypes.Push( cast( uint32, t ) )
+    outv = LowerExprLoad( c, dst, MT_AGG, SizeOfType( c, t ) )
+    return true
 end function
 
 '' 'await e': e.GetAwaiter( ); unless IsReady( ), Suspend( k ) -- true parks this task, and its
@@ -380,6 +464,8 @@ function LowerAwait_( byref c as Ctx, byval id as Tko.NodeId, byval resMark as i
 
     c.curBlock = readyB
     if resMark <> 0 then *resMark = c.udtTemps.Count
+    dim as MirValue taken
+    if TakeTaskResult_( c, e, wa, resSym, taken ) then return taken
     return EmitMemberCall( c, resSym, wa, AwaitRetTy_( c, resSym ) )
 end function
 

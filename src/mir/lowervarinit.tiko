@@ -414,7 +414,10 @@ sub LowerVarItem_ _
                     '' type stays trivial, its result comes back by value, and fbc copies it into
                     '' the variable: 'dim as T g = gives( )' is 205, two copies, not 105.
                     dim as boolean movedRes = false
-                    if (c.ast->Kind( ip->b ) = Tko.N_CALL) andalso _
+                    '' ...AND AN 'await' IS ONE: its result is a temporary of this statement's (AwaitTemp_).
+                    dim as boolean freshInit = (c.ast->Kind( ip->b ) = Tko.N_CALL)
+                    if c.ast->Kind( ip->b ) = Tko.N_AWAIT then freshInit = MayRelocate_( c, dvt )
+                    if freshInit andalso _
                        ((ucp = Tko.SYMBOL_NONE) orelse (ucp = CopyCtorOf_( c, dvt ))) andalso _
                        (ivt = vst) andalso _
                        (ssa.kind = cast( uint8, MV_LOCAL )) then

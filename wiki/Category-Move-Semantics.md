@@ -30,6 +30,7 @@ for it explicitly.
 | `return r` where `r` is a local variable | `r` is moved into the caller's result; its destructor does not run |
 | `return s` where `s` is a local `string` or `ustring` | the caller gets `s`'s own buffer, when the function returns that same type |
 | `return f( )`, `return a + b` | the temporary result is moved into the caller's result |
+| `await F( )`, a call of an [async function](Category-Async-Await) | the result is moved out of the task; `await t`, of a task a variable holds, copies it, as `t` can be read again |
 | `Take( f( ) )` with a `byval` parameter | the temporary **is** the argument: no copy |
 | `b = f( )` | `b`'s old value is destroyed and the temporary moved in, when the type has no `operator let` of its own anywhere in it |
 

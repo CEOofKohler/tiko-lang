@@ -1,0 +1,16 @@
+'' 'await F( )' over an async function moves its string out of the task: the header's descriptor is
+'' handed over by fb_StrAllocTempResult, with no Result( ) call, whose copy it would be. A task a
+'' parameter or a variable holds can be read again, so 'await t' still calls Result( ).
+'' TEST: cli
+'' ARGS: --dump-ir tests/mir/src/async-result-move.tiko
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: verify: ok
+'' EXPECT-OUT: 0 statements not lowered
+'' EXPECT-OUT-SEQ: func ptr FRESH(ptr $0) {
+'' EXPECT-OUT-SEQ: await.ready4:
+'' EXPECT-OUT-SEQ: call.rtl ptr fb_StrAllocTempResult(
+'' EXPECT-OUT-SEQ: call.rtl ptr fb_StrInit(@a,
+'' EXPECT-OUT-SEQ: func ptr HELD(ptr $0, ptr $1) {
+'' EXPECT-OUT-SEQ: await.ready4:
+'' EXPECT-OUT-SEQ: RESULTEv(
+'' EXPECT-OUT-SEQ: call.rtl ptr fb_StrInit(@a,

@@ -1,0 +1,205 @@
+'' resultmove.tiko -- an async function's result is moved to whoever awaits the call: a string's
+'' buffer and an object's bytes are handed over, with no copy. A task that a variable holds can be
+'' awaited or read again, so its result is copied and stays.
+''
+'' 'same' is the buffer the body built; 'live' counts constructions less destructions, so a result
+'' destroyed twice or never shows at the end.
+
+#import "std/async"
+#import "std/containers"
+#import "std/outcome" as outcome_
+using containers
+using outcome_
+
+dim shared as any ptr gBuf
+dim shared as int32 gLive, gCopies, gPass, gFail
+
+sub Check( byref what as const string, byval ok as boolean )
+    if ok then gPass += 1 : return
+    gFail += 1 : print "FAIL  "; what
+end sub
+
+type Obj
+    as string s
+    as int32 n
+    declare constructor( byval n as int32 )          '' and no default one: nothing may build a blank
+    declare constructor( byref o as const Obj )
+    declare operator let( byref o as const Obj )
+    declare destructor( )
+end type
+constructor Obj( byval n as int32 )
+    this.n = n : this.s = string( 100, "o" ) : gLive += 1
+end constructor
+constructor Obj( byref o as const Obj )
+    this.n = o.n : this.s = o.s : gLive += 1 : gCopies += 1
+end constructor
+operator Obj.let( byref o as const Obj )
+    this.n = o.n : this.s = o.s : gCopies += 1
+end operator
+destructor Obj( )
+    if this.n = 0 then Check( "destroyed an object that was never built", false )
+    gLive -= 1
+end destructor
+
+type Pinned nomove
+    as int32 n
+    as any ptr self_
+    declare constructor( )
+    declare constructor( byref o as const Pinned )
+    declare destructor( )
+end type
+constructor Pinned( ) : this.self_ = @this : gLive += 1 : end constructor
+constructor Pinned( byref o as const Pinned ) : this.n = o.n : this.self_ = @this : gLive += 1 : gCopies += 1 : end constructor
+destructor Pinned( )
+    if this.self_ <> @this then Check( "a nomove object was moved", false )
+    gLive -= 1
+end destructor
+
+async function Text( byval n as int32 ) as string
+    dim as string r = string( n, "x" )
+    gBuf = strptr( r )
+    return r
+end function
+
+async function TextLater( byval n as int32 ) as string
+    dim as string r = string( n, "y" )
+    gBuf = strptr( r )
+    await async.Yield( )
+    return r
+end function
+
+async function Wide( byval n as int32 ) as ustring
+    dim as ustring r = string( n, "w" )
+    gBuf = strptr( r )
+    await async.Yield( )
+    return r
+end function
+
+function Early2( byval n as int32 ) as string
+    return "call " & n
+end function
+
+async function Early( byval which as int32 ) as string
+    if which = 0 then return ""
+    if which = 1 then return "literal"
+    function = "set"
+    await async.Yield( )
+    if which = 2 then exit function
+    return Early2( which )
+end function
+
+async function Make( byval n as int32 ) as Obj
+    dim as Obj r = Obj( n )
+    await async.Yield( )
+    return r
+end function
+
+async function List( byval n as int32 ) as Array( of string )
+    dim as Array( of string ) a
+    for i as int32 = 1 to n
+        a.Push( "item " & i )
+    next
+    gBuf = @a[0]
+    await async.Yield( )
+    return a
+end function
+
+async function Pin( ) as Pinned
+    dim as Pinned p
+    p.n = 7
+    return p
+end function
+
+async function Gen( of T )( byval v as T ) as T
+    await async.Yield( )
+    return v
+end function
+
+async function Through( byval n as int32 ) as string
+    return await TextLater( n )
+end function
+
+async function Forever( ) as Obj
+    dim as Obj r = Obj( 9 )
+    await async.Delay( 100000 )
+    return r
+end function
+
+type Maker
+    as int32 k
+    declare async function Text( ) as string
+end type
+async function Maker.Text( ) as string
+    dim as string r = string( this.k, "m" )
+    gBuf = strptr( r )
+    await async.Yield( )
+    return r
+end function
+
+function TakeLen( byval s as string ) as int32
+    return iif( strptr( s ) = gBuf, len( s ), -1 )
+end function
+
+async function Strings( ) as int32
+    dim as string a = await Text( 1000 )
+    Check( "string: same buffer", (strptr( a ) = gBuf) andalso (len( a ) = 1000) )
+    dim as string b = await TextLater( 1000 )
+    Check( "string, after a suspension", (strptr( b ) = gBuf) andalso (b = string( 1000, "y" )) )
+    b = await TextLater( 500 )
+    Check( "string assigned over another", (strptr( b ) = gBuf) andalso (len( b ) = 500) )
+    dim as ustring u = await Wide( 1000 )
+    Check( "ustring", (strptr( u ) = gBuf) andalso (len( u ) = 1000) )
+    dim as string c = await Through( 1000 )
+    Check( "through two tasks", (strptr( c ) = gBuf) andalso (len( c ) = 1000) )
+    dim as Maker m
+    m.k = 300
+    dim as string d = await m.Text( )
+    Check( "a method's", (strptr( d ) = gBuf) andalso (len( d ) = 300) )
+    Check( "to a byval parameter", TakeLen( await TextLater( 800 ) ) = 800 )
+    Check( "two in one expression", (await Early( 2 )) & "/" & (await Early( 3 )) & "/" & (await Early( 1 )) & "/" & (await Early( 0 )) = "set/call 3/literal/" )
+    Check( "narrow to ustring", len( await Gen( "abc" ) & "d" ) = 4 )
+
+    dim as async.Task( of string ) t = TextLater( 400 )
+    dim as string e = await t
+    dim as string f = await t
+    Check( "a task in a variable, awaited twice", (len( e ) = 400) andalso (e = f) andalso (e = t.Result( )) )
+    dim as string g = await async.Start( TextLater( 200 ) )
+    Check( "a started task", len( g ) = 200 )
+    return 0
+end function
+
+async function Objects( ) as int32
+    gCopies = 0
+    dim as Obj a = await Make( 4 )
+    Check( "object: no copy", (gCopies = 0) andalso (a.n = 4) andalso (len( a.s ) = 100) andalso (gLive = 1) )
+    Check( "a field of one", (await Make( 5 )).n = 5 )
+    Check( "its temporary is destroyed", gLive = 1 )
+    a = await Make( 6 )
+    Check( "assigned", (a.n = 6) andalso (len( a.s ) = 100) andalso (gLive = 1) )
+    dim as Array( of string ) l = await List( 50 )
+    Check( "an Array: same elements", (@l[0] = gBuf) andalso (l.Count( ) = 50) andalso (l[49] = "item 50") )
+    Check( "a generic function's", ((await Gen( of int32 )( 3 )) = 3) andalso (len( (await Gen( of Obj )( a )).s ) = 100) )
+
+    gCopies = 0
+    dim as async.Task( of Obj ) t = Make( 8 )
+    dim as Obj b = await t
+    Check( "a task in a variable copies once", (gCopies = 1) andalso (b.n = 8) )
+    dim as Obj c = t.Result( )
+    Check( "and keeps its result", (c.n = 8) andalso (len( c.s ) = 100) )
+
+    dim as Pinned p = await Pin( )
+    Check( "a nomove type is copied", (p.n = 7) andalso (p.self_ = @p) )
+    dim as Optional( of Obj ) o = await async.WithTimeout( 5, Forever( ) )
+    Check( "a cancelled one gives None", o.HasValue( ) = false )
+    return 0
+end function
+
+async function Main_( ) as int32
+    await Strings( )
+    await Objects( )
+    return 0
+end function
+
+dim as int32 rc = async.Run( Main_( ) )
+Check( "every object destroyed once: " & gLive, gLive = 0 )
+print "resultmove:  " & gPass & " passed, " & gFail & " failed"
