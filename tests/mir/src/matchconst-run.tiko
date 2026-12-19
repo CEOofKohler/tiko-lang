@@ -1,0 +1,80 @@
+'' matchconst-run.tiko -- 'match' over a CONST sum. It was TKO0935, "'__tko_pos1_round' is not a
+'' const method": the accessor a sum generates for a pattern's field was called on match's own copy
+'' of the subject, const because the subject is. Each way a subject can be const, both forms.
+#import "std/outcome"
+
+enum Inner
+    Num( n as int32 )
+    Word( s as ustring )
+end enum
+
+enum Shape
+    Round( r as float64 )
+    Box( w as int32, inside as Inner )
+    Empty
+    declare const function Name( ) as ustring
+end enum
+
+const function Shape.Name( ) as ustring
+    match this
+        case Round( n ) : return "round " & str( n )
+        case Box( w, any ) : return "box " & str( w )
+        case Empty : return "empty"
+    end match
+end function
+
+sub Take( byref m as const Shape )
+    match m
+        case Round( n ) : print "round"; n
+        case Box( w, Num( n ) ) : print "box"; w; n
+        case Box( w, Word( s ) ) if w > 5 : print "big box "; s
+        case Box( any, Word( s ) ) : print "box "; s
+        case Empty : print "empty"
+    end match
+end sub
+
+function Size( byref m as const Shape ) as int32
+    return match m
+        Round( n ) => cint( n )
+        Box( w, any ) => w
+        Empty => 0
+    end match
+end function
+
+'' The names alias match's copy, so a write never reaches the const subject.
+sub Change( byref m as const Shape )
+    match m
+        case Box( w, Word( s ) )
+            w += 1
+            s &= "!"
+            print w; " "; s
+        case else
+    end match
+end sub
+
+sub Maybe( byref o as const outcome.Optional( of ustring ) )
+    match o
+        case Some( v ) : print "some "; v
+        case None : print "none"
+    end match
+end sub
+
+dim as Shape a = Round( 2.5 ), b = Box( 3, Num( 7 ) ), c = Box( 4, Word( "hi" ) ), d = Box( 9, Word( "ho" ) ), e = Empty( )
+Take( a ) : Take( b ) : Take( c ) : Take( d ) : Take( e )
+print Size( a ); Size( b ); Size( e )
+print a.Name( ); ", "; b.Name( ); ", "; e.Name( )
+Change( c ) : Take( c )
+
+dim as const Shape k = Box( 8, Word( "const" ) )
+match k
+    case Box( w, Word( s ) ) : print w; " "; s
+    case else : print "wrong"
+end match
+dim as const Shape ptr pk = @k
+match pk[0]
+    case Box( w, any ) : print "pointer"; w
+    case else : print "wrong"
+end match
+
+dim as ustring t = "text"
+Maybe( outcome.Some( t ) )

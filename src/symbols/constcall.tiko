@@ -11,6 +11,10 @@
 '' 'const property' are fine, as is any call on a non-const object. tiko compiled them all
 '' and changed the const object: 0, 1, 2 on successive calls. A write INSIDE a const
 '' method was already refused (TKO0664); this is the other half of the rule.
+''
+'' A sum type's '__tko_pos<k>_<variant>' is exempt. Only 'match' calls it (parser/match.tiko), and
+'' always on its own COPY of the subject, '__tko_m<n>', which is const where the subject is: what a
+'' pattern's name writes to is the copy, as it is when the pattern reads a plain type's fields.
 
 '' The member procedure a reference binds to, when it needs a non-const THIS.
 private function NonConstMethod_ ( byref c as Ctx, byval sid as SymbolId ) as boolean
@@ -26,6 +30,7 @@ private function NonConstMethod_ ( byref c as Ctx, byval sid as SymbolId ) as bo
         return false
     end select
     if (pp->extra and (PF_CONST or PF_STATIC)) <> 0 then return false
+    if left( c.names->Spelling( c.names->Fold( s->name ) ), 9 ) = "__tko_pos" then return false
     '' A MEMBER: declared in a type's scope.
     dim as SymScope ptr ps = c.syms->ScopeAt( s->parent )
     if ps = nullptr then return false

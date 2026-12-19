@@ -1,0 +1,23 @@
+'' 'match' OVER A CONST SUM: a byref as const parameter, a const local, through a const pointer, a
+'' const method's 'this', a generic sum, a nested one; statement and value forms. It was TKO0935 on
+'' the generated '__tko_pos<k>_<variant>' accessor. A name written to changes match's copy, never the
+'' const subject ('hi!' then 'hi'). Each expected line checked by hand.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/matchconst-run.tiko -o tests/mir/matchconstrun.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/matchconstrun.exe
+'' RUN: tests/mir/matchconstrun.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: round 2.5
+'' EXPECT-RUN-OUT: box 3 7
+'' EXPECT-RUN-OUT: box hi
+'' EXPECT-RUN-OUT: big box ho
+'' EXPECT-RUN-OUT: empty
+'' EXPECT-RUN-OUT:  2 3 0
+'' EXPECT-RUN-OUT: round 2.5, box 3, empty
+'' EXPECT-RUN-OUT:  5 hi!
+'' EXPECT-RUN-OUT: box hi
+'' EXPECT-RUN-OUT:  8 const
+'' EXPECT-RUN-OUT: pointer 8
+'' EXPECT-RUN-OUT: some text
