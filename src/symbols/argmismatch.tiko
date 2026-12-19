@@ -442,6 +442,69 @@ private function UdtStrPtrChosen_ _
     return false
 end function
 
+declare function IsLvalueShape_( byref c as Ctx, byval e as Tko.NodeId ) as boolean   '' overload.tiko
+
+'' A CONST LVALUE FOR AN INSTANCE'S NON-CONST BYREF PARAMETER -- fbc's 181 (TKO0699), as over an
+'' ordinary procedure. 'Gen( of T )( c )' finds no candidate, and the post-Check rule
+'' (assigncheck.tiko) then has only the template to ask, whose parameter has no type: a UDT argument
+'' was an internal error (TKO0994), and a number 'no overload of gen<6>'. Asked only when the call
+'' names a TEMPLATE: a method's names its instance, which that rule judges. An instance is a chain of
+'' two, the placeholder InstantiateProcAt_ declares and the procedure its re-parse collects. Only where
+'' the types are otherwise the same. True when it reported.
+private function ReportConstToInstance_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval callee as Tko.SymbolId, _
+      byval argFirst as int32, byval argCount as int32, byref argT as containers.Array( of uint32 ) ) as boolean
+
+    if c.ast->Kind( id ) <> Tko.N_CALL then return false
+    dim as Tko.Symbol ptr hs = c.syms->SymbolAt( callee )
+    if hs = nullptr then return false
+    if (hs->flags and Tko.SYMF_GENERIC_INST) = 0 then return false
+    dim as Tko.NodeId head = c.ast->ListOf( id )->target
+    if head = Tko.NODE_NONE then return false
+    dim as Tko.Symbol ptr ts = c.syms->SymbolAt( c.info->RefOf( head ) )
+    if ts <> nullptr then
+        dim as Tko.NodeId tn = cast( Tko.NodeId, ts->payload )
+        if (tn <> Tko.NODE_NONE) andalso (c.ast->Kind( tn ) = Tko.N_PROC) then
+            if (StmtOf( c, tn )->extra and Tko.PF_GENERIC_PROC) = 0 then return false
+        end if
+    end if
+    dim as Tko.SymbolId cur = callee
+    while cur <> Tko.SYMBOL_NONE
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( cur )
+        if s = nullptr then return false
+        if s->kind <> cast( uint8, Tko.SYM_PROC ) then return false
+        cur = s->nextOverload
+        dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+        if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then continue while
+        dim as Tko.StmtPayload ptr pp = StmtOf( c, pn )
+        dim as int32 ai = 0
+        for i as int32 = 0 to pp->count - 1
+            dim as Tko.NodeId prm = c.ast->ChildAt( pp->first, i )
+            if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
+            if (ai >= argCount) orelse (ai >= argT.Count) then exit for
+            dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( argFirst + ai ) )
+            dim as Tko.TypeId at = cast( Tko.TypeId, argT[ai] )
+            ai += 1
+            if (c.ast->Flags( prm ) and (Tko.NF_BYREF or Tko.NF_ARRAY)) <> Tko.NF_BYREF then continue for
+            dim as Tko.NodeId pte = StmtOf( c, prm )->a
+            if (at = Tko.TYPE_NONE) orelse (pte = Tko.NODE_NONE) orelse (IsLvalueShape_( c, a ) = false) then continue for
+            dim as Tko.TypeId pt = c.info->TypeOf_( pte )
+            if (pt = Tko.TYPE_NONE) orelse c.types->IsConst( pt ) then continue for
+            if c.types->Unqualify( pt ) <> c.types->Unqualify( at ) then continue for
+            dim as boolean constArg = c.types->IsConst( at )
+            if constArg = false then constArg = Tko.MemberConst.OfConst( *c.ast, *c.syms, *c.types, *c.info, a )
+            if constArg = false then continue for
+            '' ONCE: the inference pre-pass and WalkAll both retry an untyped call.
+            for k as int32 = 0 to c.diags->pending.Count - 1
+                if (c.diags->pending[k].id = Tko.TKO0699) andalso (c.diags->pending[k].range.first = c.ast->Loc( a )) then return true
+            next
+            c.diags->Report( Tko.TKO0699, Tko.PointRange( c.ast->Loc( a ) ) )
+            return true
+        next
+    wend
+    return false
+end function
+
 private sub ReportArgMismatch_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval callee as Tko.SymbolId, _
       byval argFirst as int32, byval argCount as int32, byref argT as containers.Array( of uint32 ) )

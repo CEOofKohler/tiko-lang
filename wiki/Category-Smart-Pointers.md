@@ -115,7 +115,7 @@ Reset( )
 
 ```freebasic
 MakeShared( of T )( ) as SharedPtr( of T )
-MakeSharedFrom( of T )( byref v as T ) as SharedPtr( of T )
+MakeSharedFrom( of T )( byref v as const T ) as SharedPtr( of T )
 SpCast( of D, B )( byref s as SharedPtr( of D ) ) as SharedPtr( of B )
 ```
 
