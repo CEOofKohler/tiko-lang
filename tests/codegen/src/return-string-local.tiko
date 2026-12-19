@@ -1,0 +1,91 @@
+'' 'return r' of a string this procedure dims: its buffer leaves, no copy. Printed: whether the
+'' caller holds the very buffer r had, and that what may not be moved is still whole afterwards.
+dim shared as any ptr g
+dim shared as string gs
+
+function Same( byval p as any ptr ) as string
+    return iif( p = g, "same", "copied" )
+end function
+
+function Narrow( ) as string
+    dim as string r = string( 40, "n" )
+    g = strptr( r )
+    return r
+end function
+function Wide( ) as ustring
+    dim as ustring r = "wide text"
+    g = strptr( r )
+    return r
+end function
+'' Out of two scopes, past another local, over an earlier 'function ='
+function Nested( byval k as int32 ) as string
+    dim as string other = "other"
+    function = "early"
+    if k then
+        for i as int32 = 1 to 3
+            dim as string r = "in " & i
+            g = strptr( r )
+            if i = 2 then return r
+        next
+    end if
+    return other
+end function
+function Empty_( ) as string
+    dim as string r
+    return r
+end function
+'' The same statement reads r twice over: the value returned is r & r, a temporary
+function Twice( ) as string
+    dim as string r = "ab"
+    return r & r
+end function
+
+'' NOT MOVED: a static and a shared keep their text, a byref parameter is the caller's, a
+'' deferred statement still reads r, and a narrow local converts for a ustring result.
+function Stat( ) as string
+    static as string r
+    r &= "s"
+    g = strptr( r )
+    return r
+end function
+function Shar( ) as string
+    return gs
+end function
+function ByRefArg( byref r as string ) as string
+    return r
+end function
+function Deferred( ) as string
+    dim as string r = "kept"
+    defer print "defer:  "; r
+    return r
+end function
+function Conv( ) as ustring
+    dim as string r = "narrow"
+    return r
+end function
+
+dim as string s = Narrow( )
+print "narrow: "; Same( strptr( s ) ); " "; len( s )
+dim as ustring u = Wide( )
+print "wide:   "; Same( strptr( u ) ); " "; u
+s = Nested( 1 )
+print "nested: "; Same( strptr( s ) ); " "; s; " "; Nested( 0 )
+print "empty:  ["; Empty_( ); "]"
+print "twice:  "; Twice( )
+Stat( )
+s = Stat( )
+print "static: "; Same( strptr( s ) ); " "; s; " "; Stat( )
+gs = "shared"
+s = Shar( ) : print "shared: "; s; " "; gs
+dim as string t = ByRefArg( gs ) : print "byref:  "; t; " "; gs
+print "result: "; Deferred( )
+print "conv:   "; Conv( )
+'' In a constant expression
+const K = len( Twice( ) )
+print "const:  "; K
+'' Enough calls to spend the pool twice over if a descriptor were lost
+dim as int64 n
+for i as int32 = 1 to 2000
+    n += len( Narrow( ) ) + len( Wide( ) )
+next
+print "total:  "; n

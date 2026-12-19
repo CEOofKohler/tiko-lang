@@ -23,6 +23,9 @@
 
 namespace Tko.Mir
 
+declare function StrSwapKind_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byref n as int64 ) as int32
+
 '' Is node 'id' the builtin 'move( x )' -- a call, one argument, its head the unbound name
 '' 'move'? A program's own procedure called Move binds its symbol and is not this; Check
 '' typed the call, or it would not have got this far. Whatever x's type: IsMoveCall_ is
@@ -182,6 +185,39 @@ function LowerStrMove_( byref c as Ctx, byval id as Tko.NodeId, byref outv as Mi
     args.Push( cast( uint32, src.kind ) ) : args.Push( cast( uint32, src.id ) )
     dim as RtlId r = iif( IsUStringType( c, c.info->TypeOf_( id ) ), RTL_USTR_TEMP_RESULT, RTL_STR_TEMP_RESULT )
     outv = EmitRtl( c, r, args )
+    return (outv.kind <> cast( uint8, MV_NONE ))
+end function
+
+'' 'return r' WHERE r IS A VAR-LENGTH STRING LOCAL OF THIS PROCEDURE, of the result's own width:
+'' its buffer is handed to the caller instead of being copied and then freed. 'outv' is the
+'' temporary that leaves -- fb_StrAllocTempResult( &R ), what 'return move( r )' builds, minus the
+'' trip through the result slot. r is left empty, so its own fb_StrDelete frees nothing.
+''
+'' THE PROOF IS THE CLEANUP ENTRY, as for an object (MoveLocalIntoResult_): a slot registered to
+'' be released by fb_StrDelete is a 'dim' of this procedure still in scope. A static, a shared, a
+'' parameter and a captured variable have none and are copied. NOT WHEN A DEFER IS PENDING: the
+'' deferred statement runs after the return and may still read r.
+function LowerReturnStrLocal_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
+    if IsVariableName_( c, id ) = false then return false
+    dim as Tko.TypeId t = c.info->TypeOf_( id )
+    dim as int64 n
+    if StrSwapKind_( c, t, n ) <> 0 then return false
+    if IsUStringType( c, t ) <> IsUStringType( c, c.resultType ) then return false
+    dim as MirValue src = LowerAddr( c, id )
+    if src.kind <> cast( uint8, MV_LOCAL ) then return false
+    dim as boolean found = false
+    for i as int32 = 0 to c.cleanupNode.Count - 1
+        if c.cleanupSlot[i] < 0 then
+            if c.cleanupNode[i] <> Tko.NODE_NONE then return false
+        elseif c.cleanupSlot[i] = src.id then
+            if c.cleanupNode[i] <> 0 then return false
+            found = true
+        end if
+    next
+    if found = false then return false
+    dim as containers.Array( of uint32 ) args
+    args.Push( cast( uint32, src.kind ) ) : args.Push( cast( uint32, src.id ) )
+    outv = EmitRtl( c, iif( IsUStringType( c, t ), RTL_USTR_TEMP_RESULT, RTL_STR_TEMP_RESULT ), args )
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
 

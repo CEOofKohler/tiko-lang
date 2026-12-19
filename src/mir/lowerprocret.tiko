@@ -22,7 +22,10 @@ function LowerStringReturn( byref c as Ctx, byval valueE as Tko.NodeId ) as bool
     '' object, which lowers cleanly and verifies.
     if IsStringType( c, c.resultType ) = false then return false
 
-    if valueE <> Tko.NODE_NONE then
+    '' A LOCAL STRING IS MOVED OUT, not copied into the result and then freed (RFC 0018 V2 for a
+    '' string): 'moved' is the temporary that leaves.
+    dim as MirValue moved
+    if (valueE <> Tko.NODE_NONE) andalso (LowerReturnStrLocal_( c, valueE, moved ) = false) then
         '' A WIDE VALUE IS A CONVERSION, as 'function = w' already has it -- in the DECLARATION
         '' form, because a RETURN initialises the result. Measured, 'return *p' out of a string
         '' function is 'fb_WstrAssignToA_Init( &fb$result, -1ll, P, 0ll )'. DWSTRING's own OEM
@@ -43,7 +46,13 @@ function LowerStringReturn( byref c as Ctx, byval valueE as Tko.NodeId ) as bool
     rsa.id = c.resultSlot
     dim as containers.Array( of uint32 ) rr
     rr.Push( cast( uint32, rsa.kind ) ) : rr.Push( cast( uint32, rsa.id ) )
-    Terminate( c, MTERM_RET, -1, -1, EmitRtl( c, ResultTempRtl_( c ), rr ) )
+    if moved.kind <> cast( uint8, MV_NONE ) then
+        '' The slot may hold an earlier 'function = ...', which this return replaces.
+        EmitRtl( c, iif( IsUStringType( c, c.resultType ), RTL_USTR_DELETE, RTL_STR_DELETE ), rr )
+    else
+        moved = EmitRtl( c, ResultTempRtl_( c ), rr )
+    end if
+    Terminate( c, MTERM_RET, -1, -1, moved )
     c.curBlock = -1
     return true
 end function
