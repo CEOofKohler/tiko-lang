@@ -282,8 +282,14 @@ def pin(cpu):
         return
     if WINDOWS:
         import ctypes
-        k = ctypes.windll.kernel32
-        k.SetProcessAffinityMask(k.GetCurrentProcess(), 1 << cpu)
+        from ctypes import wintypes
+        # The handle is pointer-sized: without these types ctypes passes it as a
+        # 32-bit int, and the call fails with ERROR_INVALID_HANDLE.
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        k.SetProcessAffinityMask.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
+        if not k.SetProcessAffinityMask(k.GetCurrentProcess(), 1 << cpu):
+            raise ctypes.WinError(ctypes.get_last_error())
     else:
         os.sched_setaffinity(0, {cpu})
 
