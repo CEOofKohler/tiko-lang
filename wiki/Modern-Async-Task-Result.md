@@ -13,7 +13,7 @@ dim as T v = t.Result( )
 ## Notes
 
 - For a task already finished: after `await`, a [JoinAll](Modern-Async-TaskGroup-JoinAll), or once [IsDone](Modern-Async-Task-IsDone) is true. It does not wait.
-- Gives a copy, and may be called any number of times.
+- Gives a copy, and may be called any number of times. `await F( )` on a call moves the result instead: nothing else can read that task.
 - A task not done, or cancelled, is runtime error 1. Inside a task, `await t` is the way to wait for the value.
 
 ## Examples

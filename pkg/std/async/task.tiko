@@ -29,7 +29,9 @@
 ''     40  flags    TF_*, the loop's own
 ''     44  armed    1 while a Resumer is held for another thread or for I/O (Resumer.Hold),
 ''                  swapped to 0, atomically, by the one Resume or Unhold that ends it
-''     48  the result, a T, written by 'return' and destroyed by the frame's final destroy
+''     48  the result, a T, written by 'return' and destroyed by the frame's final destroy -- unless
+''         'await F( )' moved it out: the compiler then sets bit 16 of the flags, and the final
+''         destroy leaves the result alone
 ''
 '' RESUME AND DESTROY GO THROUGH __tko_coro_resume and __tko_coro_destroy, which the compiler
 '' defines in every module that calls them: LLVM's resume and destroy functions are 'fastcc',

@@ -1,0 +1,19 @@
+'' async-result-move.test: 'await F( )' takes the string out of the task; 'await t' copies it.
+#import "std/async"
+
+async function Body( ) as string
+    dim as string r = "x"
+    return r
+end function
+
+async function Fresh( ) as int32
+    dim as string a = await Body( )
+    return len( a )
+end function
+
+async function Held( byval t as async.Task( of string ) ) as int32
+    dim as string a = await t
+    return len( a )
+end function
+
+print async.Run( Fresh( ) ) + async.Run( Held( Body( ) ) )
