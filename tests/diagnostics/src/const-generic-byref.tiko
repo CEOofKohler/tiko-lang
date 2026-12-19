@@ -1,0 +1,30 @@
+'' const-generic-byref.test: a const value for a generic function's non-const byref parameter.
+type P
+    as string s
+end type
+type W
+    as P inner
+end type
+
+function Gen( of T )( byref v as T ) as int32
+    return sizeof( T )
+end function
+function Two( of T )( byval a as int32, byref v as T ) as int32
+    return a
+end function
+function Takes( of T )( byref v as const T ) as int32
+    return sizeof( T )
+end function
+
+sub Use_( byref d as const P, byref n as const int32, byref w as const W )
+    dim as int32 r = Gen( of P )( d )
+    r = Gen( d )
+    r = Two( of P )( 1, d )
+    r = Gen( of P )( w.inner )
+    r = Gen( of int32 )( n )
+    discard Gen( of P )( d )
+    '' ...and these are fine: a const parameter, a copy, a temporary
+    r = Takes( of P )( d ) + Takes( n )
+    dim as P c = d
+    r = Gen( of P )( c ) + Gen( of P )( P( ) )
+end sub

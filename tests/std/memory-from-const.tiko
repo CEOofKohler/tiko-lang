@@ -1,0 +1,35 @@
+'' memory-from-const.test: MakeSharedFrom and MakeUniqueFrom copy a const value.
+#import "std/memory"
+
+type FileDef
+    as string path
+    as int32 size
+end type
+
+'' Copy constructor over a non-const reference: still usable.
+type Counted
+    as int32 n
+    declare constructor( )
+    declare constructor( byref o as Counted )
+end type
+constructor Counted( )
+end constructor
+constructor Counted( byref o as Counted )
+    this.n = o.n + 100
+end constructor
+
+sub Keep( byref d as const FileDef, byref k as const int32, byref s as const string )
+    dim as memory.SharedPtr( of FileDef ) sp = memory.MakeSharedFrom( of FileDef )( d )
+    dim as memory.SharedPtr( of FileDef ) sq
+    sq = memory.MakeSharedFrom( d )
+    dim as memory.UniquePtr( of FileDef ) u = memory.MakeUniqueFrom( of FileDef )( d )
+    sp->size += 1
+    print sp->path; sp->size; sq->size; u.Get( )->size; d.size
+    print *memory.MakeSharedFrom( k ).Get( ); " "; *memory.MakeSharedFrom( s ).Get( )
+end sub
+
+dim as FileDef f
+f.path = "a.txt" : f.size = 3
+Keep( f, 7, "text" )
+dim as Counted c : c.n = 1
+print memory.MakeSharedFrom( of Counted )( c )->n
