@@ -171,12 +171,16 @@ sub SourceManager.SetCheckRoot( byref dir_ as string, byval bare as boolean )
     next
 end sub
 
+private function TikoFile_( byref sm as SourceManager, byval f as SourceFile ptr ) as boolean
+    dim as string p = lcase( sm.names->Spelling( f->path ) )
+    return (right( p, 5 ) = ".tiko") orelse (right( p, 3 ) = ".ti")
+end function
+
 '' A TIKO FILE OF THE ROOT PACKAGE: .tiko or .ti. A .bas or .bi file keeps fbc's rule, no checks
 '' unless asked; so does anything outside the package (std, dependencies, nested packages).
 private function CheckedOf_( byref sm as SourceManager, byval f as SourceFile ptr ) as boolean
     if f->checkState = 0 then
-        dim as string p = lcase( sm.names->Spelling( f->path ) )
-        dim as boolean tk = (right( p, 5 ) = ".tiko") orelse (right( p, 3 ) = ".ti")
+        dim as boolean tk = TikoFile_( sm, f )
         dim as StrVec roots
         dim as string bare
         if sm.checkBare then bare = sm.checkRoot else roots.Push( sm.checkRoot )
@@ -205,6 +209,17 @@ function SourceManager.IsCheckedLoc( byval loc as SourceLoc ) as boolean
     if f->originFile <> FILE_NONE then f = this.FileAt( f->originFile )
     if f = nullptr then return false
     return CheckedOf_( this, f )
+end function
+
+function SourceManager.IsTikoLoc( byval loc as SourceLoc ) as boolean
+    if loc = LOC_NONE then return false
+    dim as FileId fid = FILE_NONE
+    this.LocOffset( loc, fid )
+    dim as SourceFile ptr f = this.FileAt( fid )
+    if f = nullptr then return false
+    if f->originFile <> FILE_NONE then f = this.FileAt( f->originFile )
+    if f = nullptr then return false
+    return TikoFile_( this, f )
 end function
 
 function SourceManager.PathOf( byval id as FileId ) as string

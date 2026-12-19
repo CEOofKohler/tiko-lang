@@ -212,6 +212,12 @@ sub BeginProcFrame_ _
         elseif c.srcMgr->IsCheckedLoc( c.ast->Loc( loc ) ) then
             c.errFlags or= (8 or 16 or 256)
         end if
+        '' NULL CHECKS REACH 'p->M( )' in tiko's own code only. fbc makes none there under -exx
+        '' (measured), and FreeBASIC code may call a method that never touches its object.
+        c.tikoChecks and= not 16
+        if (c.errFlags and 16) <> 0 then
+            if c.srcMgr->IsTikoLoc( c.ast->Loc( loc ) ) orelse c.srcMgr->IsStrictLoc( c.ast->Loc( loc ) ) then c.tikoChecks or= 16
+        end if
     end if
 
     if c.coroOn then c.tikoChecks and= not 6 : c.errFlags and= not 256   '' 0022: no frame record survives a suspension

@@ -274,7 +274,12 @@ function LowerDelegateCall_ _
 
     dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( calleeNode ) )
     if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
-    if c.types->IsDelegate( t ) = false then return Emit( c, ic )
+    if c.types->IsDelegate( t ) = false then
+        '' A NULL PROCEDURE POINTER, under -enullptr: fbc checks the pointer before the call --
+        '' 'vr = fb_NullPtrChk( TMP, line, file )' -- and here the call went through it.
+        if (c.errFlags and 16) <> 0 then EmitNullCheck_( c, calleeNode, ic.a )
+        return Emit( c, ic )
+    end if
     dim as Tko.TypeId sigT = c.types->Inner( c.types->DelegateSig( t ) )
     dim as Tko.TypeId rt = c.types->Inner( sigT )
     dim as MirValue addr = ic.a
