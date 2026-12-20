@@ -1,0 +1,26 @@
+'' Three gaps in forward-declared and overloaded GENERIC procedures, each a compile error before:
+'' - 'declare operator +( of T )' then its body was TKO0820 at every use. The body joins the
+''   declaration, whose bodiless node stays the payload, and InstantiateGlobalOpsFor_
+''   (symbols/generic.tiko) instantiated that node or nothing.
+'' - A default written only in the DECLARE, free or a method's, was lost (TKO0632, TKO0776): the
+''   instance is the re-parsed body. GraftProcDeclDefaults_ (symbols/genericdefaults.tiko) parses
+''   the declaration's default onto it, and the declaration's wins where both write one, as fbc
+''   1.10.1 has it for an ordinary procedure (it prints 34 for 'F( 1 ); F( 1, 4 )', and the
+''   declaration's 3 over a body's 5, with warning 36).
+'' - 'byref v as T' beside 'v( any ) as T' was TKO0600 (ProcShape_, collectproc.tiko, never read
+''   NF_ARRAY), and their calls TKO1385: a whole array is costed as its element. SetArgArray_
+''   (genericset.tiko) keeps a whole array off a plain parameter and anything else off an array
+''   one, as fbc keeps 'a( ) as long' and 'byref a as long' apart (it prints "one array").
+'' Refused redeclarations: tests/diagnostics/generic-redeclared.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/generic-forward-gaps-run.bas -o tests/mir/generic-forward-gaps-run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/generic-forward-gaps-run.exe
+'' RUN: tests/mir/generic-forward-gaps-run.exe
+'' EXPECT-RUN-OUT: 3 0.75 30
+'' EXPECT-RUN-OUT: 36 34 33
+'' EXPECT-RUN-OUT: one array3 array5 one one
+'' EXPECT-RUN-OUT: array2 one
+'' EXPECT-RUN-OUT: gen genptr ordarray
+'' EXPECT-RUN-OUT: if va
