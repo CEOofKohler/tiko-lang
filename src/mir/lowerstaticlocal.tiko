@@ -248,7 +248,10 @@ function LowerStaticLocalInit_ _
     '' ...AND SO DOES ONE THAT ONLY ITS IMPLICIT CONSTRUCTOR WOULD BUILD -- a 'string * N' field's
     '' space fill -- given a tuple: 'static as T y = ( 6, "xy" )'. The run-once construction below
     '' ignored the tuple, and y read as zeros and blanks with nothing declined (fbc-examples ice23).
-    if isUdt andalso (ctors = Tko.SYMBOL_NONE) andalso (wantsD = false) andalso (init_ <> Tko.NODE_NONE) then
+    '' ...AN EMPTY ONE, 'type<T>( )', is that construction and has no image.
+    dim as boolean emptyLit = false
+    if init_ <> Tko.NODE_NONE then emptyLit = (c.ast->Kind( init_ ) = Tko.N_TUPLE) andalso (InitArgCount_( c, init_ ) = 0)
+    if isUdt andalso (ctors = Tko.SYMBOL_NONE) andalso (wantsD = false) andalso (init_ <> Tko.NODE_NONE) andalso (emptyLit = false) then
         select case c.ast->Kind( init_ )
         case Tko.N_TUPLE, Tko.N_INITIALIZER, Tko.N_PAREN
             InitSharedGlobal( c, sid, init_ )

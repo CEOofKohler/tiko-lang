@@ -29,6 +29,24 @@ sub ConstructBase_ ( byref c as Ctx, byval bt as Tko.TypeId, byref ba as MirValu
     end if
 end sub
 
+'' 'T( )' AND 'type<T>( )' WHERE fbc WRITES THE CONSTRUCTOR -- for a '= value', a string, a
+'' constructed member, a vtable -- build the object in place, as a declared one does. Only a local
+'' was built: 'dim shared x as T = T( )' and 'x = type( )' were TKO0994. A literal of a type
+'' derived from T is its own temporary, sliced: LowerUdtParenInit_ has it.
+function ImplicitCtorInit_ _
+    ( byref c as Ctx, byval slot as int32, byval t as Tko.TypeId, byval init_ as Tko.NodeId, _
+      byval selfv as MirValue ptr ) as boolean
+    if InitArgCount_( c, init_ ) <> 0 then return false
+    dim as Tko.TypeId it = c.info->TypeOf_( init_ )
+    if (it <> Tko.TYPE_NONE) andalso (c.types->Unqualify( it ) <> c.types->Unqualify( t )) then return false
+    if TypeNeedsInit_( c, t ) = false then return false
+    dim as MirValue dst
+    dst.kind = cast( uint8, MV_LOCAL ) : dst.ty = cast( uint8, MT_PTR ) : dst.id = slot
+    if selfv <> nullptr then dst = *selfv
+    CallImplicitCtor_( c, t, dst )
+    return true
+end function
+
 '' 'base( ... )' WHERE THE BASE DECLARES NO CONSTRUCTOR IS A FIELD-WISE INITIALISER,
 '' not a call -- there is nothing to call.
 ''

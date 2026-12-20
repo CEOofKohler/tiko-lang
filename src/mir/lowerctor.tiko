@@ -685,6 +685,9 @@ private function ImplicitCopyCall_ _
     return true
 end function
 
+declare function ImplicitCtorInit_ _                   '' lowerbaseinit.tiko
+    ( byref c as Ctx, byval slot as int32, byval t as Tko.TypeId, byval init_ as Tko.NodeId, _
+      byval selfv as MirValue ptr ) as boolean
 
 function LowerCtorInit _
     ( byref c as Ctx, byval slot as int32, byval t as Tko.TypeId, _
@@ -747,7 +750,7 @@ function LowerCtorInit _
     end if
 
     dim as Tko.SymbolId ctors = StructorOf( c, t, "__ctor" )
-    if ctors = Tko.SYMBOL_NONE then return false
+    if ctors = Tko.SYMBOL_NONE then return ImplicitCtorInit_( c, slot, t, init_, selfv )
 
     '' A BYREF UDT PARAMETER WHOSE ARGUMENT NEEDS CONVERTING is EmitTypeCtorInto_'s, and it
     '' is decided BEFORE anything is lowered. This path lowers every argument as a plain

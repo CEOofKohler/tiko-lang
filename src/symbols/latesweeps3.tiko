@@ -1149,9 +1149,8 @@ private sub CheckAggregateInitFields_( byref c as Ctx )
             c.ast->StmtOf( item )
         if ip->b = NODE_NONE then continue for
         select case c.ast->Kind( ip->b )
-        case N_TUPLE, N_PAREN, N_INITIALIZER
-        case else
-            continue for
+        case N_TUPLE, N_PAREN, N_INITIALIZER : if EmptyTypeLit_( c, ip->b ) then continue for   '' 'type<T>( )' fills nothing
+        case else : continue for
         end select
         '' A CONSTRUCTOR MAKES THE PARENTHESES A CALL, not an aggregate, and then no field
         '' is filled by a list at all: 'dim d as BBDerived = ( 5678 )' over a type with a

@@ -104,6 +104,30 @@ private function ResultSelfLet_( byref c as Ctx, byval valueE as Tko.NodeId ) as
     return true
 end function
 
+'' A BUILT TEMPORARY INTO ITS TARGET: ASSIGNED, not stored. A type that owns something
+'' has an 'operator let', declared or fbc-written, and a raw copy would skip it -- two
+'' objects then free one string, 0xC0000374. The same-type one: the temporary is a 'dt'.
+private function AssignTemp_ _
+    ( byref c as Ctx, byval dt as Tko.TypeId, byval sz as int32, _
+      byval daddr as MirValue, byval tv as MirValue ) as boolean
+
+    dim as Tko.SymbolId lt = SameTypeLet_( c, dt )
+    if lt <> Tko.SYMBOL_NONE then
+        dim as containers.Array( of uint32 ) largs
+        largs.Push( cast( uint32, tv.kind ) ) : largs.Push( cast( uint32, tv.id ) )
+        EmitStructorCall( c, lt, -1, @daddr, @largs )
+        return true
+    end if
+    if NeedsLetBody_( c, dt ) then
+        CallImplicitLet_( c, dt, daddr, tv )
+        return true
+    end if
+    dim as MirValue whole = LowerExprLoad( c, tv, MT_AGG, sz )
+    if whole.kind = cast( uint8, MV_NONE ) then return false
+    StoreThrough( c, daddr, whole )
+    return true
+end function
+
 '' 'u = ( a, b )' -- A BARE TUPLE LIST ASSIGNED TO A TUPLE VARIABLE.
 ''
 '' THE DESTINATION DECIDES THE TYPE, and the literal's own inferred type is not just
@@ -158,23 +182,7 @@ private function LowerTupleListAssign_ _
         c.udtTempTypes.Push( cast( uint32, dt ) )
     end if
 
-    '' ASSIGNED, not stored: a tuple whose half owns something has an 'operator let'
-    '' and a raw copy would skip it. The same-type one -- the temp is a dt.
-    dim as Tko.SymbolId lt = SameTypeLet_( c, dt )
-    if lt <> Tko.SYMBOL_NONE then
-        dim as containers.Array( of uint32 ) largs
-        largs.Push( cast( uint32, tv.kind ) ) : largs.Push( cast( uint32, tv.id ) )
-        EmitStructorCall( c, lt, -1, @daddr, @largs )
-        return true
-    end if
-    if NeedsLetBody_( c, dt ) then
-        CallImplicitLet_( c, dt, daddr, tv )
-        return true
-    end if
-    dim as MirValue whole = LowerExprLoad( c, tv, MT_AGG, sz )
-    if whole.kind = cast( uint8, MV_NONE ) then return false
-    StoreThrough( c, daddr, whole )
-    return true
+    return AssignTemp_( c, dt, sz, daddr, tv )
 end function
 
 '' 'x = type( )' -- a BARE type literal assigned to an existing variable.
@@ -229,10 +237,7 @@ private function LowerBareTypeLiteralAssign_ _
     taddr.kind = cast( uint8, MV_LOCAL )
     taddr.ty = cast( uint8, MT_PTR )
     taddr.id = tslot
-    dim as MirValue tv = LowerExprLoad( c, taddr, MT_AGG )
-    if tv.kind = cast( uint8, MV_NONE ) then return false
-    StoreThrough( c, daddr, tv )
-    return true
+    return AssignTemp_( c, dt, sz, daddr, taddr )
 end function
 
 '' A SPAWN FRAME'S ARGUMENT IS PASSED, NOT ASSIGNED. The parser desugars 'spawn f( a )'
