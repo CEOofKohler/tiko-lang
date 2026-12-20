@@ -121,6 +121,33 @@ private function SetConstraintsHold_ _
     return true
 end function
 
+'' IS THIS ARGUMENT A WHOLE ARRAY? 1 for 'arr( )' or 'arr' naming an array, 0 for anything that
+'' is certainly not one, -1 when this pass cannot tell ('h.arr( )'). InferArgType_ answers an
+'' array with its ELEMENT, so 'S( arr( ) )' over 'byref a as T' and 'a( any ) as T' tied (TKO1385),
+'' and 'S( x )' fitted the array form as well as the other.
+private function SetArgArray_( byref c as Ctx, byval an as Tko.NodeId, byval scope_ as Tko.ScopeId ) as int32
+    if an = Tko.NODE_NONE then return -1
+    dim as Tko.NodeId nm = an
+    if c.ast->Kind( an ) = Tko.N_CALL then
+        if ListOf( c, an )->count <> 0 then return 0
+        nm = ListOf( c, an )->target
+        if (nm = Tko.NODE_NONE) orelse (c.ast->Kind( nm ) <> Tko.N_IDENT) then return -1
+    elseif c.ast->Kind( an ) <> Tko.N_IDENT then
+        return iif( c.ast->Kind( an ) = Tko.N_MEMBER, -1, 0 )
+    end if
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( InferName_( c, scope_, IdentNameOf( c, nm ) ) )
+    if s = nullptr then return -1
+    if (s->kind <> cast( uint8, Tko.SYM_VARIABLE )) andalso (s->kind <> cast( uint8, Tko.SYM_PARAMETER )) andalso _
+       (s->kind <> cast( uint8, Tko.SYM_FIELD )) then return -1     '' 'f( )' may return an array
+    dim as Tko.TypeId t = c.types->Unqualify( s->type_ )
+    if t = Tko.TYPE_NONE then return -1
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> Tko.TK_ARRAY then return 0
+    '' A fixed-length string is an array of its character in this type model, and is not one.
+    if c.types->IsDynArray( t ) then return 1
+    return iif( Tko.Check.FixedStringElem( t, *c.types ) = Tko.TYPE_NONE, 1, 0 )
+end function
+
 '' What the call costs through one member of the set, or -1 when it cannot take the call.
 '' 'spec' counts the parameters written as more than a bare type parameter.
 private function SetCandidateCost_ _
@@ -173,6 +200,13 @@ private function SetCandidateCost_ _
         '' RE-FETCHED: resolving a parameter's type may instantiate a generic, which moves payloads.
         dim as Tko.NodeId prm = c.ast->ChildAt( StmtOf( c, gn )->first, k )
         dim as Tko.NodeId ref_ = StmtOf( c, prm )->a
+        dim as int32 argArr = SetArgArray_( c, c.ast->ChildAt( ListOf( c, callId )->first, k ), scope_ )
+        if argArr >= 0 then
+            if (argArr = 1) <> ((c.ast->Flags( prm ) and Tko.NF_ARRAY) <> 0) then
+                total = -1
+                exit for
+            end if
+        end if
         if isGen then
             if BareTypeParam_( c, ref_, StmtOf( c, gn )->c ) = false then spec += 1
         end if

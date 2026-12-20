@@ -843,6 +843,7 @@ end function
 '' nodes with its parameters bound. Separated from the discovery above for the reason
 '' every re-parse in this file is -- parsing grows the arena, and a payload pointer held
 '' anywhere up the stack dangles the moment it does.
+declare sub GraftProcDeclDefaults_( byref c as Ctx, byval gn as Tko.NodeId, byval fresh as Tko.NodeId, byval p0 as Tko.ParserState ptr )
 sub InstantiatePendingProcs_( byref c as Ctx )
     if c.parser = nullptr then return
     dim as Tko.ParserState ptr p0 = cast( Tko.ParserState ptr, c.parser )
@@ -915,6 +916,7 @@ sub InstantiatePendingProcs_( byref c as Ctx )
             fp->extra and= not Tko.PF_GENERIC_PROC
             fp->c = Tko.NODE_NONE
             GenericMethodInherit_( c, gn, fresh )   '' 'static' and the like -- genericmethod.tiko
+            GraftProcDeclDefaults_( c, gn, fresh, p0 )   '' the declaration's defaults -- genericdefaults.tiko
 
             '' A LAMBDA WRITTEN INSIDE A GENERIC BODY is hoisted by the RE-PARSE, into
             '' the re-parse's own ParserState -- which is a local here, so the
@@ -1183,6 +1185,7 @@ private sub InstantiateGlobalOpsFor_ _
         if (dp->extra and Tko.PF_GENERIC_PROC) = 0 then continue for
         if dp->op <> cast( uint16, Tko.KW_OPERATOR ) then continue for
         if dp->ownerName <> 0 then continue for
+        if dp->b = Tko.NODE_NONE then continue for       '' a DECLARE: its body is instantiated
 
         '' The same arity of type parameters, or the arguments do not fit.
         if dp->c = Tko.NODE_NONE then continue for
@@ -1219,6 +1222,9 @@ private sub InstantiateGlobalOpsFor_ _
             end if
             osid = os->nextOverload
         wend
+        '' ...OR THE DECLARATION'S, which a body JOINS and which stays the payload: 'declare
+        '' operator +( of T )' then its body was TKO0820 at every use.
+        if found = Tko.SYMBOL_NONE then found = c.info->RefOf( dn )
         if found = Tko.SYMBOL_NONE then continue for
 
         dim as containers.Array( of uint32 ) argTypes

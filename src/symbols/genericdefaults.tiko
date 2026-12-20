@@ -194,6 +194,57 @@ private sub GraftDeclDefaults_ _
     next
 end sub
 
+'' ...AND A GENERIC PROCEDURE'S OWN DECLARATION, free or a method's: 'declare function F( of T )(
+'' byval a as T, byval n as int32 = 3 )' over a body that writes 'byval n as int32'. The instance
+'' is the re-parsed DEFINITION, so 'F( 1ll )' found no default and was TKO0632. Where the
+'' declaration writes one it wins, as the declaration's does for an ordinary procedure, whose
+'' symbol IS the declaration -- fbc 1.10.1 too, with its warning 36 when the body writes another.
+sub GraftProcDeclDefaults_ _
+    ( byref c as Ctx, byval gn as Tko.NodeId, byval fresh as Tko.NodeId, byval p0 as Tko.ParserState ptr )
+
+    dim as Tko.Symbol ptr ms = c.syms->SymbolAt( c.info->RefOf( gn ) )
+    if ms = nullptr then return
+    dim as Tko.NodeId dn = cast( Tko.NodeId, ms->payload )
+    if (dn = Tko.NODE_NONE) orelse (dn = gn) orelse (dn = fresh) then return
+    if c.ast->Kind( dn ) <> Tko.N_PROC then return
+    dim as containers.Array( of uint32 ) dpar, fpar
+    ProcParams_( c, dn, dpar )
+    ProcParams_( c, fresh, fpar )
+    if dpar.Count <> fpar.Count then return
+    dim as int32 t0 = 0, t1 = 0
+    dim as boolean haveToks = false
+    for k as int32 = 0 to fpar.Count - 1
+        if StmtOf( c, cast( Tko.NodeId, dpar[k] ) )->b = Tko.NODE_NONE then continue for
+        if haveToks = false then
+            if c.ast->TokensOf( dn, t0, t1 ) = false then t0 = 0 : t1 = p0->toks->Count
+            haveToks = true
+        end if
+        dim as int32 pt = TokenAt_( *p0->toks, t0, t1, c.ast->Loc( cast( Tko.NodeId, dpar[k] ) ) )
+        if pt < 0 then continue for
+        dim as int32 et = DefaultTok_( *p0->toks, pt, t1 )
+        if et < 0 then continue for
+
+        dim as Tko.ParserState q
+        q.toks = p0->toks
+        q.stream = nullptr
+        q.litPool = p0->litPool
+        q.ast = c.ast
+        q.src = c.srcMgr
+        q.names = c.names
+        q.diags = c.diags
+        q.pos = et
+        q.silent = true
+        q.lambdaSeq = p0->lambdaSeq
+        q.procNames = p0->procNames
+        q.memberProcNames = p0->memberProcNames
+        dim as Tko.NodeId dv = Tko.Parse.Expression( q )
+        p0->lambdaSeq = q.lambdaSeq
+        if dv = Tko.NODE_NONE then continue for
+        '' Re-fetched: the parse grew the arenas the payload lives in.
+        StmtOf( c, cast( Tko.NodeId, fpar[k] ) )->b = dv
+    next
+end sub
+
 '' ---------------------------------------------------------------- picking a definition
 
 '' THE 'virtual' AND 'abstract' MODIFIERS OF A GENERIC'S MEMBER, which live on the

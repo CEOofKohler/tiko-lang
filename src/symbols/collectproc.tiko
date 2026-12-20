@@ -316,7 +316,9 @@ private function ProcShape_( byref w as Walker, byval sp as Tko.StmtPayload ptr 
     for k as int32 = 0 to sp->count - 1
         dim as Tko.NodeId prm = w.ast->ChildAt( sp->first, k )
         if w.ast->Kind( prm ) <> Tko.N_PARAM then continue for
-        out_ &= "/" & TypeShape_( w, StmtOf( w, prm )->a, gl, 0 )
+        '' 'a( any ) as T' beside 'byref a as T' is a second member, as fbc keeps 'a( ) as long'
+        '' beside 'byref a as long' apart: it was TKO0600.
+        out_ &= iif( (w.ast->Flags( prm ) and Tko.NF_ARRAY) <> 0, "/[", "/" ) & TypeShape_( w, StmtOf( w, prm )->a, gl, 0 )
     next
     return out_
 end function
@@ -463,7 +465,11 @@ private function GenericRedefined_ _
     ( byref w as Walker, byval scope_ as Tko.ScopeId, byval nm as Tko.InternId, _
       byval sp as Tko.StmtPayload ptr ) as Tko.SymbolId
 
-    if sp->b = Tko.NODE_NONE then return Tko.SYMBOL_NONE
+    '' A DECLARE COLLIDES WITH EITHER, a body only with another body -- ProcRedeclared_'s rule for
+    '' an ordinary procedure, and fbc's error 4 for a second DECLARE of one, before or after its
+    '' body (measured, fbc 1.10.1). A generic declared twice alike was a set of two, and every
+    '' call TKO1385.
+    dim as boolean isDecl = (sp->b = Tko.NODE_NONE)
     '' A SUB OR FUNCTION: generic OPERATORS of one spelling are a set -- fb/comptr.bi declares
     '' two '+' over different generics (tests/mir/generic-op-distinct).
     if (sp->op <> cast( uint16, Tko.KW_SUB )) andalso (sp->op <> cast( uint16, Tko.KW_FUNCTION )) then return Tko.SYMBOL_NONE
@@ -488,7 +494,7 @@ private function GenericRedefined_ _
             dim as Tko.StmtPayload ptr dp = StmtOf( w, pn )
             '' A DECLARE a body has joined has one too, and keeps its own node.
             dim as boolean hasBody = (dp->b <> Tko.NODE_NONE) orelse ((s->flags and Tko.SYMF_DEFINED) <> 0)
-            if ((dp->extra and Tko.PF_GENERIC_PROC) <> 0) andalso hasBody then
+            if ((dp->extra and Tko.PF_GENERIC_PROC) <> 0) andalso (hasBody orelse isDecl) then
                 '' Recomputed per earlier body: a set is small, and Collect runs once.
                 if ProcShape_( w, dp ) = ProcShape_( w, sp ) then return cur
             end if
