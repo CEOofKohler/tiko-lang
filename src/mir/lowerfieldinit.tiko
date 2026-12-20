@@ -159,7 +159,18 @@ private function CtorArgsOnAddr_ _
     dim as containers.Array( of uint32 ) strTemps
     dim as containers.Array( of uint32 ) strTempTypes
     dim as containers.Array( of uint32 ) argOwn   '' 1: a string's own descriptor, not a copy
-    for i as int32 = 0 to args.Count - 1
+    '' With a call among them the arguments go RIGHT TO LEFT, as a call's do; a number waits, its
+    '' own calls made, for the loop below, which reads it after every call.
+    dim as boolean r2l = false
+    dim as int32 pinMark = c.pinNode.Count
+    if args.Count > 1 then
+        for i as int32 = 0 to args.Count - 1
+            if HasCall_( c, cast( Tko.NodeId, args[i] ) ) then r2l = true
+        next
+    end if
+    for i as int32 = 0 to args.Count - 1 : argT.Push( 0 ) : argKind.Push( 0 ) : argId.Push( 0 ) : argOwn.Push( 0 ) : next
+    for n as int32 = 0 to args.Count - 1
+        dim as int32 i = iif( r2l, args.Count - 1 - n, n )
         dim as Tko.NodeId a = cast( Tko.NodeId, args[i] )
         '' A STRING ARGUMENT IS A DESCRIPTOR, not the literal's bytes. 'A( "456" )' over
         '' 'constructor A( byref as string )' passed the literal's global straight
@@ -198,12 +209,13 @@ private function CtorArgsOnAddr_ _
         '' (CtorByvalUdtCastArg_, below): lowered here too, it ran twice.
         dim as boolean late = (gotArg = false) andalso (c.ast->Kind( a ) = Tko.N_CALL) andalso _
                               (c.types->Kind( c.types->Unqualify( at ) ) = Tko.TK_UDT)
+        if r2l andalso (gotArg = false) andalso HoistNumber_( c, a ) then late = true
         if (gotArg = false) andalso (late = false) then av = LowerExpr( c, a )
         if (av.kind = cast( uint8, MV_NONE )) andalso (late = false) then return false
-        argT.Push( cast( uint32, at ) )
-        argKind.Push( cast( uint32, av.kind ) )
-        argId.Push( cast( uint32, av.id ) )
-        argOwn.Push( iif( own, 1u, 0u ) )
+        argT[i] = cast( uint32, at )
+        argKind[i] = cast( uint32, av.kind )
+        argId[i] = cast( uint32, av.id )
+        argOwn[i] = iif( own, 1u, 0u )
     next
 
     dim as Tko.SymbolId pick = PickCtor( c, ctors, argT )
@@ -324,6 +336,7 @@ private function CtorArgsOnAddr_ _
         cargs.Push( cast( uint32, cv.kind ) ) : cargs.Push( cast( uint32, cv.id ) )
         ai += 1
     next
+    UnpinTo_( c, pinMark )
     if ai <> cast( int32, argT.Count ) then return false
 
     EmitStructorCall( c, pick, -1, @addr, @cargs )

@@ -15,10 +15,6 @@ declare function MemberNamed_ _
 
 
 '' Local to this file.
-declare function LowerCaseTest _
-    ( byref c as Ctx, byref slotAddr as MirValue, byval mt as MirType, _
-      byval isUns as boolean, byval val as Tko.NodeId, _
-      byval subjT as Tko.TypeId = Tko.TYPE_NONE ) as MirValue
 declare function LabelSlot( byref c as Ctx, byval nm as Tko.InternId ) as int32
 '' lowerswitch.tiko: 'select case as const' as one switch, or false for the chain.
 declare function LowerSelectSwitch _
@@ -35,7 +31,8 @@ declare function LabelBlockOf( byref c as Ctx, byval slot as int32 ) as int32
 '' working lowering rather than a prerequisite for one.
 ''
 '' The SUBJECT IS EVALUATED ONCE, into a slot. Re-evaluating it per case would call a
-'' function once per branch tested -- observable whenever it has side effects.
+'' function once per branch tested -- observable whenever it has side effects. A plain
+'' variable is read again where a CASE value has a call: lowersubject.tiko.
 
 '' A decline part-way THROUGH a statement, attributed to the kind of statement it was
 '' inside. The statement-dispatch counter says which statements were never started; this
@@ -374,12 +371,21 @@ end sub
 
 declare function StrSwapKind_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byref n as int64 ) as int32
-declare function LowerStrCaseTest_ _
-    ( byref c as Ctx, byref slotAddr as MirValue, byval wide as boolean, _
-      byval val as Tko.NodeId ) as MirValue
-declare function StrCaseCompare_ _
-    ( byref c as Ctx, byref slotAddr as MirValue, byval wide as boolean, _
-      byval val as Tko.NodeId, byval op as Tko.TokenKind ) as MirValue
+
+'' A SELECT's subject, as each CASE compares it.
+type CaseSubject_
+    as int32      strMode      '' -1 a number, 0 a narrow or UTF-16 string, 1 a wide one
+    as MirValue   addr         '' the number's storage, or the slot holding the string's pointer
+    as MirType    mt
+    as boolean    isUns
+    as Tko.TypeId ty
+    as Tko.NodeId fixed_       '' a fixed-length string variable read in place, else NODE_NONE
+end type
+declare function CaseCompare_ _
+    ( byref c as Ctx, byref subj as CaseSubject_, byval val as Tko.NodeId, _
+      byval op as Tko.TokenKind, byval isRel as boolean = false ) as MirValue
+declare function LowerCaseTest _
+    ( byref c as Ctx, byref subj as CaseSubject_, byval val as Tko.NodeId ) as MirValue
 
 sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
@@ -394,6 +400,12 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
     '' compared it narrow, so no case matched. fbc: fb_UStrCompare per case value.
     dim as boolean subjChainU = IsUStrChain_( c, sp->a ) orelse UdtCastIsUStr_( c, sp->a )   '' ...or a uslice / ustring-casting UDT
     if subjChainU then subjT = c.types->Builtin( Tko.TY_USTRING )
+    '' A CALL IN A CASE VALUE may change the subject, and fbc's answer is lowersubject.tiko's:
+    '' a plain variable shows the change, anything else is a copy that does not.
+    dim as boolean watch = CasesCall_( c, sp )
+    dim as Tko.NodeId subjE = sp->a, again = Tko.NODE_NONE
+    if watch then again = SubjectVar_( c, sp->a )
+    if again <> Tko.NODE_NONE then subjE = again
     dim as MirType mt = LowerType( subjT, *c.types )
 
     '' THE SUBJECT'S TEMPORARIES DIE ONCE IT IS STORED, before the first CASE is tested.
@@ -443,17 +455,23 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
         subjT = c.types->Builtin( iif( mt = MT_I8, Tko.TY_UBYTE, iif( c.types->target.wcharBytes = 4, Tko.TY_ULONG, Tko.TY_USHORT ) ) )
     end if
     dim as MirValue slotAddr
+    dim as Tko.NodeId fixedE = Tko.NODE_NONE
     dim as int32 swmark = c.wstrTemps.Count
-    if strMode >= 0 then
+    if (strMode = 0) andalso (again <> Tko.NODE_NONE) andalso (IsStringType( c, c.info->TypeOf_( again ) ) = false) then
+        fixedE = again   '' 'zstring * N', 'string * N': no descriptor to keep, the variable is each CASE's operand
+    elseif strMode >= 0 then
         dim as MirValue sv
         dim as boolean got = false
         if strMode = 1 then
-            got = WideOperand_( c, sp->a, sv )
+            got = WideOperand_( c, subjE, sv )
+            if got andalso watch andalso (again = Tko.NODE_NONE) andalso (c.wstrTemps.Count = swmark) then
+                got = CopyWideSubject_( c, sv )
+            end if
         elseif subjProbed then
             sv = subjProbe
             got = true
         else
-            got = StrDescriptorOf_( c, sp->a, sv )
+            got = StrDescriptorOf_( c, subjE, sv )
         end if
         if got = false then
             SkipHere( c )
@@ -496,7 +514,7 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
         '' temporaries then shared one descriptor: instr( f( ), "." ) compared f( ) with itself.
         dim as boolean subjSlice = (Slices.SliceUnitOfType( *c.types, *c.names, subjT ) <> Slices.SU_NONE)
         if askOwn andalso (not subjChainU) andalso (not subjSlice) then
-            copySubj = (StrArgOwnDescriptor_( c, sp->a, subjT ) = false)
+            copySubj = (StrArgOwnDescriptor_( c, subjE, subjT ) = false) orelse (watch andalso (again = Tko.NODE_NONE))
         end if
         if copySubj then
             dim as int32 dslot = NewTempLocal( c, MT_AGG, c.types->target.stringBytes )
@@ -539,6 +557,12 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
         '' A WIDE or USTRING subject, or a descriptor compared in place, still points into
         '' what it came from, so only a copied subject lets its temporaries go here.
         if copySubj then ReleaseUdtTemps_( c, smark )
+    elseif (again <> Tko.NODE_NONE) andalso (mt <> MT_VOID) then
+        slotAddr = LowerAddr( c, again )
+        if slotAddr.kind = cast( uint8, MV_NONE ) then
+            SkipHere( c )
+            return
+        end if
     else
         if mt = MT_VOID then
             SkipHere( c )
@@ -609,6 +633,14 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
         switched = LowerSelectSwitch( c, sp, slotAddr, mt, isUns, subjT, joinB )
     end if
 
+    dim as CaseSubject_ subject
+    subject.strMode = strMode
+    subject.addr = slotAddr
+    subject.mt = mt
+    subject.isUns = isUns
+    subject.ty = subjT
+    subject.fixed_ = fixedE
+
     for i as int32 = 0 to iif( switched, -1, lp->count - 1 )
         dim as Tko.NodeId cs = c.ast->ChildAt( lp->first, i )
         if c.ast->Kind( cs ) <> Tko.N_CASE then continue for
@@ -627,14 +659,29 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
             '' temporary -- and 'case takeR( mkH( 1 ) ) to takeR( mkH( 2 ) )' destroys the
             '' second one on the edge that never built it, printing a garbage value. The
             '' match edge is measured and matched; the other edge is a deliberate divergence.
-            dim as int32 vmark = c.udtTemps.Count
+            '' ...AND ITS STRING ONES: left to sel.join, 'select case w : case F( 1 ), F( 2 )' deleted
+            '' the descriptor and the wide buffer of a value never reached, which nothing had written.
+            dim as int32 vmark = c.udtTemps.Count, tmark = c.strTemps.Count, wmark = c.wstrTemps.Count
             dim as MirValue cond
-            if strMode >= 0 then
-                cond = LowerStrCaseTest_( c, slotAddr, (strMode = 1), val )
-            else
-                cond = LowerCaseTest( c, slotAddr, mt, isUns, val, subjT )
+            '' 'case F( 9 ) to G( 10 )': G runs only where the subject is not below F's result.
+            dim as Tko.NodeId hiV = Tko.NODE_NONE
+            if c.ast->Kind( val ) = Tko.N_CASE_RANGE then
+                dim as Tko.StmtPayload ptr rp = StmtOf( c, val )
+                if (cast( Tko.TokenKind, rp->op ) = 0) andalso CaseCalls_( c, rp->b ) then hiV = rp->b
             end if
-            ReleaseUdtTemps_( c, vmark )
+            if hiV <> Tko.NODE_NONE then
+                cond = CaseCompare_( c, subject, StmtOf( c, val )->a, Tko.TK_GE )
+                ReleaseUdtTemps_( c, vmark ) : ReleaseStrTemps_( c, tmark ) : ReleaseWstrTemps_( c, wmark )
+                if cond.kind <> cast( uint8, MV_NONE ) then
+                    dim as int32 hiB = NewBlock( c, "sel.hi" )
+                    Terminate( c, MTERM_CONDBR, hiB, moreB, cond )
+                    c.curBlock = hiB
+                    cond = CaseCompare_( c, subject, hiV, Tko.TK_LE )
+                end if
+            else
+                cond = LowerCaseTest( c, subject, val )
+            end if
+            ReleaseUdtTemps_( c, vmark ) : ReleaseStrTemps_( c, tmark ) : ReleaseWstrTemps_( c, wmark )
             if cond.kind = cast( uint8, MV_NONE ) then
                 SkipHere( c )
                 Terminate( c, MTERM_BR, moreB, -1, NoVal( ) )
@@ -669,59 +716,42 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
     if wideScope then CloseScope( c )
 end sub
 
-'' One CASE value against a STRING subject: fb_StrCompare or fb_WstrCompare, then the
-'' case's operator against ZERO -- the same shape an ordinary string comparison takes.
-''
-'' 'slotAddr' holds the subject's DESCRIPTOR POINTER (narrow) or its uint16* (wide),
-'' evaluated once before the first case.
-private function LowerStrCaseTest_ _
-    ( byref c as Ctx, byref slotAddr as MirValue, byval wide as boolean, _
-      byval val as Tko.NodeId ) as MirValue
-
+'' A runtime comparison's answer against zero.
+private function StrCaseResult_( byref c as Ctx, byref cmp as MirValue, byval op as Tko.TokenKind ) as MirValue
     dim as MirValue none_
-    if val = Tko.NODE_NONE then return none_
+    if cmp.kind = cast( uint8, MV_NONE ) then return none_
 
-    dim as Tko.TokenKind op = Tko.TK_EQ
-    dim as Tko.NodeId lhsV = val
-    dim as Tko.NodeId hiV = Tko.NODE_NONE
-    if c.ast->Kind( val ) = Tko.N_CASE_RANGE then
-        dim as Tko.StmtPayload ptr rp = StmtOf( c, val )
-        lhsV = rp->a
-        if cast( Tko.TokenKind, rp->op ) <> 0 then
-            '' 'case is > "d"'.
-            op = cast( Tko.TokenKind, rp->op )
-        else
-            '' 'case "a" to "c"' -- inclusive at both ends, so two comparisons.
-            op = Tko.TK_GE
-            hiV = rp->b
-        end if
-    end if
-
-    dim as MirValue c1 = StrCaseCompare_( c, slotAddr, wide, lhsV, op )
-    if c1.kind = cast( uint8, MV_NONE ) then return none_
-    if hiV = Tko.NODE_NONE then return c1
-    dim as MirValue c2 = StrCaseCompare_( c, slotAddr, wide, hiV, Tko.TK_LE )
-    if c2.kind = cast( uint8, MV_NONE ) then return none_
-    dim as MirInst i3
-    i3.op = cast( uint16, M_AND )
-    i3.ty = cast( uint8, MT_I8 )
-    i3.a = c1
-    i3.b = c2
-    return Emit( c, i3 )
+    dim as MirInst ins
+    ins.op = cast( uint16, BinOpFor( op, MT_I32, false ) )
+    ins.ty = cast( uint8, MT_I8 )
+    ins.a = cmp
+    ins.b = ConstInt( c, 0, MT_I32 )
+    if ins.op = cast( uint16, M_NONE ) then return none_
+    return Emit( c, ins )
 end function
 
-'' One comparison of the stored subject against one case value.
+'' One comparison of the subject against one case value.
+''
+'' A STRING subject: fb_StrCompare or fb_WstrCompare, then the case's operator against ZERO --
+'' the same shape an ordinary string comparison takes. 'subj.addr' holds its DESCRIPTOR POINTER
+'' (narrow) or its uint16* (wide), taken once before the first case.
 private function StrCaseCompare_ _
-    ( byref c as Ctx, byref slotAddr as MirValue, byval wide as boolean, _
-      byval val as Tko.NodeId, byval op as Tko.TokenKind ) as MirValue
+    ( byref c as Ctx, byref subj as CaseSubject_, byval val as Tko.NodeId, _
+      byval op as Tko.TokenKind ) as MirValue
 
     dim as MirValue none_
-    dim as MirValue subjPtr = LowerExprLoad( c, slotAddr, MT_PTR )
-    if subjPtr.kind = cast( uint8, MV_NONE ) then return none_
-
     dim as containers.Array( of uint32 ) args
     dim as MirValue cmp
-    if wide then
+    if subj.fixed_ <> Tko.NODE_NONE then
+        if EmitStrTerm( c, args, subj.fixed_, false ) = false then return none_
+        if EmitStrTerm( c, args, val, false ) = false then return none_
+        cmp = EmitRtl( c, RTL_STR_COMPARE, args )
+        return StrCaseResult_( c, cmp, op )
+    end if
+    dim as MirValue subjPtr = LowerExprLoad( c, subj.addr, MT_PTR )
+    if subjPtr.kind = cast( uint8, MV_NONE ) then return none_
+
+    if subj.strMode = 1 then
         dim as MirValue rv
         if WideOperand_( c, val, rv ) = false then
             if NarrowToWideTemp_( c, val, rv ) = false then return none_
@@ -739,9 +769,9 @@ private function StrCaseCompare_ _
         '' subject NODE here, only its address, and the case value is usually a narrow
         '' literal that says nothing about which comparison is wanted.
         dim as boolean isU = false
-        if slotAddr.kind = cast( uint8, MV_LOCAL ) then
-            if (slotAddr.id >= 0) andalso (slotAddr.id < c.f->locals.Count) then
-                isU = IsUStringType( c, c.f->locals[slotAddr.id].frontendType )
+        if subj.addr.kind = cast( uint8, MV_LOCAL ) then
+            if (subj.addr.id >= 0) andalso (subj.addr.id < c.f->locals.Count) then
+                isU = IsUStringType( c, c.f->locals[subj.addr.id].frontendType )
             end if
         end if
         '' A REAL STRING AS THE CASE VALUE IS CONVERTED, not reinterpreted -- the same
@@ -754,15 +784,7 @@ private function StrCaseCompare_ _
             cmp = EmitRtl( c, RTL_STR_COMPARE, args )
         end if
     end if
-    if cmp.kind = cast( uint8, MV_NONE ) then return none_
-
-    dim as MirInst ins
-    ins.op = cast( uint16, BinOpFor( op, MT_I32, false ) )
-    ins.ty = cast( uint8, MT_I8 )
-    ins.a = cmp
-    ins.b = ConstInt( c, 0, MT_I32 )
-    if ins.op = cast( uint16, M_NONE ) then return none_
-    return Emit( c, ins )
+    return StrCaseResult_( c, cmp, op )
 end function
 
 private function MirTypeBits_( byval t as MirType ) as int32
@@ -848,79 +870,12 @@ private function CasePromote_ _
     return true
 end function
 
+'' One comparison of the subject against one case value, 'subject op val'.
+private function CaseCompare_ _
+    ( byref c as Ctx, byref subj as CaseSubject_, byval val as Tko.NodeId, _
+      byval op as Tko.TokenKind, byval isRel as boolean = false ) as MirValue
 
-
-
-
-'' One CASE value against the subject: an equality, a range, or a relational test.
-private function LowerCaseTest _
-    ( byref c as Ctx, byref slotAddr as MirValue, byval mt as MirType, _
-      byval isUns as boolean, byval val as Tko.NodeId, _
-      byval subjT as Tko.TypeId = Tko.TYPE_NONE ) as MirValue
-
-    dim as MirValue none_
-    if val = Tko.NODE_NONE then return none_
-
-    if c.ast->Kind( val ) = Tko.N_CASE_RANGE then
-        dim as Tko.StmtPayload ptr rp = StmtOf( c, val )
-        dim as Tko.TokenKind op = cast( Tko.TokenKind, rp->op )
-        if op <> 0 then
-            '' 'case is > 10' -- a relational test against one operand, in the type the
-            '' two promote to.
-            dim as MirType rmt = mt
-            dim as boolean runs = isUns
-            CasePromote_( c, subjT, c.info->TypeOf_( rp->a ), rmt, runs, rp->a )
-            dim as MirValue cur = _
-                CoerceTy( c, LowerExprLoad( c, slotAddr, mt ), rmt, subjT )
-            dim as MirValue rhs = CoerceTy( c, LowerExpr( c, rp->a ), rmt, _
-                                            c.info->TypeOf_( rp->a ), subjT )
-            if rhs.kind = cast( uint8, MV_NONE ) then return none_
-            dim as MirInst ins
-            ins.op = cast( uint16, BinOpFor( op, rmt, runs ) )
-            ins.ty = cast( uint8, MT_I8 )
-            ins.a = cur
-            ins.b = rhs
-            if ins.op = cast( uint16, M_NONE ) then return none_
-            return Emit( c, ins )
-        end if
-
-        '' 'case 4 to 6' -- inclusive at both ends, each end promoted with the subject
-        '' on its own: the two ends need not be the same type.
-        dim as MirType lmt = mt
-        dim as boolean luns = isUns
-        CasePromote_( c, subjT, c.info->TypeOf_( rp->a ), lmt, luns, rp->a )
-        dim as MirValue lo = CoerceTy( c, LowerExpr( c, rp->a ), lmt, _
-                                       c.info->TypeOf_( rp->a ), subjT )
-        dim as MirValue c1 = none_
-        if lo.kind <> cast( uint8, MV_NONE ) then
-            dim as MirInst i1
-            i1.op = cast( uint16, BinOpFor( Tko.TK_GE, lmt, luns ) )
-            i1.ty = cast( uint8, MT_I8 )
-            i1.a = CoerceTy( c, LowerExprLoad( c, slotAddr, mt ), lmt, subjT )
-            i1.b = lo
-            c1 = Emit( c, i1 )
-        end if
-        dim as MirType hmt = mt
-        dim as boolean huns = isUns
-        CasePromote_( c, subjT, c.info->TypeOf_( rp->b ), hmt, huns, rp->b )
-        dim as MirValue hi = CoerceTy( c, LowerExpr( c, rp->b ), hmt, _
-                                       c.info->TypeOf_( rp->b ), subjT )
-        if (c1.kind = cast( uint8, MV_NONE )) orelse (hi.kind = cast( uint8, MV_NONE )) then
-            return none_
-        end if
-        dim as MirInst i2
-        i2.op = cast( uint16, BinOpFor( Tko.TK_LE, hmt, huns ) )
-        i2.ty = cast( uint8, MT_I8 )
-        i2.a = CoerceTy( c, LowerExprLoad( c, slotAddr, mt ), hmt, subjT )
-        i2.b = hi
-        dim as MirValue c2 = Emit( c, i2 )
-        dim as MirInst i3
-        i3.op = cast( uint16, M_AND )
-        i3.ty = cast( uint8, MT_I8 )
-        i3.a = c1
-        i3.b = c2
-        return Emit( c, i3 )
-    end if
+    if subj.strMode >= 0 then return StrCaseCompare_( c, subj, val, op )
 
     '' TO THE SUBJECT'S TYPE, not merely to its width. A BOOLEAN subject holds 0 or
     '' 1 and the corpus writes 'case TRUE' with TRUE defined as -1, so the plain
@@ -929,22 +884,49 @@ private function LowerCaseTest _
     '' boolean does, which is what fbc compares.
     '' EQUALITY PROMOTES TOO, for the WIDTH rather than the sign: 'ulong 4294967295 =
     '' long -1' is false to fbc and true if the two meet as 32 bits.
-    dim as MirType emt = mt
-    dim as boolean euns = isUns
-    CasePromote_( c, subjT, c.info->TypeOf_( val ), emt, euns, val )
-    dim as MirValue rhs2 = CoerceTy( c, LowerExpr( c, val ), emt, _
-                                     c.info->TypeOf_( val ), subjT )
-    if rhs2.kind = cast( uint8, MV_NONE ) then return none_
-    dim as MirInst ins2
-    ins2.op = cast( uint16, BinOpFor( Tko.TK_EQ, emt, euns ) )
-    ins2.ty = cast( uint8, MT_I8 )
-    ins2.a = CoerceTy( c, LowerExprLoad( c, slotAddr, mt ), emt, subjT )
-    ins2.b = rhs2
+    dim as MirValue none_
+    dim as MirType pmt = subj.mt
+    dim as boolean puns = subj.isUns
+    CasePromote_( c, subj.ty, c.info->TypeOf_( val ), pmt, puns, val )
 
-    return Emit( c, ins2 )
+    '' THE VALUE BEFORE THE SUBJECT'S LOAD, which its call may have changed. 'case is' loads
+    '' first where there is no call: nothing can tell, and its code is what it was.
+    dim as MirInst ins
+    dim as boolean loadFirst = isRel andalso (CaseCalls_( c, val ) = false)
+    if loadFirst then ins.a = CoerceTy( c, LowerExprLoad( c, subj.addr, subj.mt ), pmt, subj.ty )
+    ins.b = CoerceTy( c, LowerExpr( c, val ), pmt, c.info->TypeOf_( val ), subj.ty )
+    if ins.b.kind = cast( uint8, MV_NONE ) then return none_
+    ins.op = cast( uint16, BinOpFor( op, pmt, puns ) )
+    ins.ty = cast( uint8, MT_I8 )
+    if loadFirst = false then ins.a = CoerceTy( c, LowerExprLoad( c, subj.addr, subj.mt ), pmt, subj.ty )
+    if ins.op = cast( uint16, M_NONE ) then return none_
+    return Emit( c, ins )
 end function
 
+'' One CASE value against the subject: an equality, a range, or a relational test.
+private function LowerCaseTest _
+    ( byref c as Ctx, byref subj as CaseSubject_, byval val as Tko.NodeId ) as MirValue
 
+    dim as MirValue none_
+    if val = Tko.NODE_NONE then return none_
+    if c.ast->Kind( val ) <> Tko.N_CASE_RANGE then return CaseCompare_( c, subj, val, Tko.TK_EQ )
+
+    '' 'case is > 10' -- a relational test against one operand, in the type the two promote to.
+    dim as Tko.StmtPayload ptr rp = StmtOf( c, val )
+    dim as Tko.TokenKind op = cast( Tko.TokenKind, rp->op )
+    if op <> 0 then return CaseCompare_( c, subj, rp->a, op, true )
+
+    '' 'case 4 to 6' -- inclusive at both ends, each end promoted with the subject
+    '' on its own: the two ends need not be the same type.
+    dim as MirInst both
+    both.op = cast( uint16, M_AND )
+    both.ty = cast( uint8, MT_I8 )
+    both.a = CaseCompare_( c, subj, rp->a, Tko.TK_GE )
+    if both.a.kind = cast( uint8, MV_NONE ) then return none_
+    both.b = CaseCompare_( c, subj, rp->b, Tko.TK_LE )
+    if both.b.kind = cast( uint8, MV_NONE ) then return none_
+    return Emit( c, both )
+end function
 
 '' 'on n goto l1, l2, l3' -- the COMPUTED GOTO, which was not lowered at all.
 ''

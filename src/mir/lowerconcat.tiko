@@ -364,12 +364,23 @@ function LowerConcatAssignStmt _
             FlattenConcat( c, value, selfc )
             return LowerConcatViaTemp( c, dst, selfc )
         end if
-        dim as containers.Array( of uint32 ) args
-        PushStrArg( args, dst )
-        if EmitStrTerm( c, args, value, isU ) = false then return false
-        args.Push( cast( uint32, MV_CONST_INT ) )
-        args.Push( 0 )
-        EmitRtl( c, iif( isU, RTL_USTR_CONCAT_ASSIGN, RTL_STR_CONCAT_ASSIGN ), args )
+        '' Each term is its own append where a call in one shows it: lowerlate.tiko, "strings".
+        dim as containers.Array( of uint32 ) parts
+        if HasCall_( c, value ) then FlattenConcat( c, value, parts )
+        if ChainWaits_( c, parts ) = false then
+            parts.Clear( )
+        elseif ChainBuild_( c, target, parts, true ) <> CB_PLACE then
+            parts.Clear( )
+        end if
+        if parts.Count = 0 then parts.Push( cast( uint32, value ) )
+        for i as int32 = 0 to parts.Count - 1
+            dim as containers.Array( of uint32 ) args
+            PushStrArg( args, dst )
+            if EmitStrTerm( c, args, cast( Tko.NodeId, parts[i] ), isU ) = false then return false
+            args.Push( cast( uint32, MV_CONST_INT ) )
+            args.Push( 0 )
+            EmitRtl( c, iif( isU, RTL_USTR_CONCAT_ASSIGN, RTL_STR_CONCAT_ASSIGN ), args )
+        next
         return true
     end if
 
@@ -390,15 +401,37 @@ function LowerConcatAssignStmt _
     dim as int64 fxn
     dim as int32 fxk = StrSwapKind_( c, tt, fxn )
     if (fxk <> 1) andalso (fxk <> 3) then return false
-    if StrTermFlavour_( c, value ) = STF_UTF16 then return false
-    if StrTermFlavour_( c, value ) = STF_WIDE then return false
+    '' A WIDE OR USTRING VALUE IS MADE NARROW, as 'str( v )' makes it, and appended like any other.
+    '' It was declined, so 'z &= w' was TKO0994; and a ustring chain, whose flavour is NEUTRAL, went
+    '' in as its UTF-16 units: 'z &= u & s' appended one character. fbc widens the TARGET instead
+    '' and converts all of it back -- 'vr = fb_WstrConcatAW( Z, 8, W )', 'fb_WstrAssignToA( Z, 8,
+    '' vr, 0 )' -- which gives the same text, but here the way in decodes UTF-8 and the way back
+    '' does not, so the bytes already in the target would change. The value first, as fbc has it.
+    dim as MirValue nconv
+    dim as boolean isConv = false
+    if NarrowConvOf_( c, value, nconv, isConv ) = false then
+        if isConv then return false
+        dim as int32 fvf = StrTermFlavour_( c, value )
+        if (fvf = STF_UTF16) orelse (fvf = STF_WIDE) then return false
+    end if
     dim as MirValue fdst = LowerAddr( c, target )
     if fdst.kind = cast( uint8, MV_NONE ) then return false
     if fxk = 3 then
-        dim as containers.Array( of uint32 ) fa
+        dim as containers.Array( of uint32 ) fa, parts
         fa.Push( cast( uint32, fdst.kind ) ) : fa.Push( cast( uint32, fdst.id ) )
         PushStrLen_( c, fa, fxn )
-        if EmitStrTerm( c, fa, value, false ) = false then return false
+        if isConv then
+            PushStrArg( fa, nconv )
+        else
+            if HasCall_( c, value ) then FlattenConcat( c, value, parts )
+            if ChainWaits_( c, parts ) andalso (ChainBuild_( c, target, parts, true ) = CB_PLACE) then
+                dim as MirValue built
+                if ChainInOrder_( c, parts, false, built ) = false then return false
+                PushStrArg( fa, built )
+            elseif EmitStrTerm( c, fa, value, false ) = false then
+                return false
+            end if
+        end if
         fa.Push( cast( uint32, MV_CONST_INT ) ) : fa.Push( cast( uint32, -1 ) )
         EmitRtl( c, RTL_STR_CONCAT_ASSIGN, fa )
         return true
@@ -414,7 +447,11 @@ function LowerConcatAssignStmt _
     ca.Push( cast( uint32, ftmp.kind ) ) : ca.Push( cast( uint32, ftmp.id ) )
     ca.Push( cast( uint32, fdst.kind ) ) : ca.Push( cast( uint32, fdst.id ) )
     PushStrLen_( c, ca, fxn )
-    if EmitStrTerm( c, ca, value, false ) = false then return false
+    if isConv then
+        PushStrArg( ca, nconv )
+    elseif EmitStrTerm( c, ca, value, false ) = false then
+        return false
+    end if
     dim as MirValue acc = EmitRtl( c, RTL_STR_CONCAT, ca )
     if acc.kind = cast( uint8, MV_NONE ) then return false
     dim as containers.Array( of uint32 ) aa
@@ -603,6 +640,157 @@ function TermReadsLValue_ _
         next
     end select
     return false
+end function
+
+function ChainInOrder_ _
+    ( byref c as Ctx, byref terms as containers.Array( of uint32 ), byval isU as boolean, _
+      byref outv as MirValue ) as boolean
+
+    dim as int32 slot = NewTempLocal( c, MT_AGG, c.types->target.stringBytes )
+    if slot < 0 then return false
+    dim as MirValue tmp
+    tmp.kind = cast( uint8, MV_LOCAL )
+    tmp.ty = cast( uint8, MT_PTR )
+    tmp.id = slot
+    ZeroStrDescriptor( c, tmp )
+    for i as int32 = 0 to terms.Count - 1
+        dim as containers.Array( of uint32 ) args
+        PushStrArg( args, tmp )
+        if EmitStrTerm( c, args, cast( Tko.NodeId, terms[i] ), isU ) = false then return false
+        args.Push( cast( uint32, MV_CONST_INT ) )
+        args.Push( 0 )
+        EmitRtl( c, iif( isU, RTL_USTR_CONCAT_ASSIGN, RTL_STR_CONCAT_ASSIGN ), args )
+    next
+    outv = tmp
+    return true
+end function
+
+'' AN ALL-NARROW CHAIN INTO A USTRING DESTINATION. Measured: fbc folds the narrow part
+'' with fb_StrConcat into a temporary and transcodes ONCE at the end --
+''
+''     u = q + q     fb_StrConcat( &TMP, q, -1, q, -1 )
+''                   fb_UStrAssignFromA( &U, -1, vr, -1, 0, 0 )
+''
+'' rather than transcoding each term. The trailing flag is -1 at a declaration.
+function LowerNarrowChainToU_ _
+    ( byref c as Ctx, byref dst as MirValue, _
+      byref terms as containers.Array( of uint32 ), byval isInit as boolean ) as boolean
+
+    if terms.Count < 2 then return false
+    dim as int32 slot = NewTempLocal( c, MT_AGG, c.types->target.stringBytes )
+    dim as MirValue tmp
+    tmp.kind = cast( uint8, MV_LOCAL )
+    tmp.ty = cast( uint8, MT_PTR )
+    tmp.id = slot
+    '' See the sibling above: fb_StrConcat reallocates its destination, so the
+    '' descriptor has to be cleared before the first term reaches it.
+    ZeroStrTempAtEntry_( c, tmp )
+
+    dim as containers.Array( of uint32 ) args
+    args.Push( cast( uint32, tmp.kind ) ) : args.Push( cast( uint32, tmp.id ) )
+    dim as int32 pinMark = c.pinNode.Count
+    HoistTerms_( c, terms, HOW_NARROW )
+    if EmitStrTerm( c, args, cast( Tko.NodeId, terms[0] ), false ) = false then return false
+    if EmitStrTerm( c, args, cast( Tko.NodeId, terms[1] ), false ) = false then return false
+    dim as MirValue acc = EmitRtl( c, RTL_STR_CONCAT, args )
+    if acc.kind = cast( uint8, MV_NONE ) then return false
+
+    for i as int32 = 2 to terms.Count - 1
+        dim as containers.Array( of uint32 ) more
+        PushStrArg( more, tmp )
+        if EmitStrTerm( c, more, cast( Tko.NodeId, terms[i] ), false ) = false then return false
+        more.Push( cast( uint32, MV_CONST_INT ) ) : more.Push( 0 )
+        EmitRtl( c, RTL_STR_CONCAT_ASSIGN, more )
+    next
+    UnpinTo_( c, pinMark )
+
+    dim as int64 flag = 0
+    if isInit then flag = -1
+    dim as containers.Array( of uint32 ) fin
+    PushStrArg( fin, dst )
+    PushStrArg( fin, acc )
+    fin.Push( cast( uint32, MV_CONST_INT ) ) : fin.Push( 0 )
+    fin.Push( cast( uint32, MV_CONST_INT ) )
+    fin.Push( cast( uint32, cast( uint64, flag ) ) )
+    return (EmitRtl( c, RTL_USTR_FROM_A, fin ).kind <> cast( uint8, MV_NONE ))
+end function
+
+'' IS THIS CHAIN A USTRING CHAIN? Any term being one makes the whole concatenation
+'' UTF-16 -- 'a & "y"' over a ustring is fb_UStrConcat with a UTF-16 literal -- and a
+'' literal on its own says nothing, so the terms are asked one at a time.
+function ConcatTermsAreU_ _
+    ( byref c as Ctx, byref terms as containers.Array( of uint32 ) ) as boolean
+
+    for i as int32 = 0 to terms.Count - 1
+        dim as Tko.NodeId tid = cast( Tko.NodeId, terms[i] )
+        if IsUStringType( c, c.info->TypeOf_( tid ) ) then return true
+        if UdtCastIsUStr_( c, tid ) then return true  '' a UDT whose cast is a ustring (T39)
+    next
+    return false
+end function
+
+'' 'target = chain' WHERE A CALL SHOWS THE ORDER (lowerlate.tiko, "strings"). True when it is done;
+'' otherwise the caller builds it, in a temporary when needsTemp says so.
+function WaitingChain_ _
+    ( byref c as Ctx, byref dst as MirValue, byval target as Tko.NodeId, _
+      byref terms as containers.Array( of uint32 ), byval isU as boolean, byref needsTemp as boolean ) as boolean
+
+    if target = Tko.NODE_NONE then return false
+    if ChainBuild_( c, target, terms, false ) = CB_PLACE then
+        if needsTemp = false then return false
+        '' The target may move, so it is assigned at the end -- but the terms are read in turn.
+        dim as MirValue built
+        if ChainInOrder_( c, terms, isU, built ) = false then return false
+        dim as containers.Array( of uint32 ) fin
+        PushStrArg( fin, dst )
+        PushStrArg( fin, built )
+        fin.Push( cast( uint32, MV_CONST_INT ) )
+        fin.Push( 0 )
+        EmitRtl( c, iif( isU, RTL_USTR_ASSIGN, RTL_STR_ASSIGN ), fin )
+        return true
+    end if
+    if (needsTemp = false) andalso SameLValue( c, target, cast( Tko.NodeId, terms[0] ) ) then
+        '' 'l = l & s & G( )' is still appended to l, once the calls are made.
+        HoistTerms_( c, terms, iif( isU, HOW_UTF16, HOW_NARROW ) )
+        return false
+    end if
+    if isU = ConcatTermsAreU_( c, terms ) then needsTemp = true
+    return false
+end function
+
+'' Is this a chain for a SLOT -- a temporary, or RETURN's result -- that a call makes wait? Those
+'' are handed a finished chain; only 'function = ' builds one in place.
+function SlotChain_ _
+    ( byref c as Ctx, byref dst as MirValue, byval value as Tko.NodeId, _
+      byref terms as containers.Array( of uint32 ) ) as boolean
+    if ValueWaits_( c, value ) = false then return false
+    FlattenConcat( c, value, terms )
+    dim as boolean isU = IsUStringDest_( c, dst )
+    if isU <> ConcatTermsAreU_( c, terms ) then return false
+    return (StrChainNeedsConvert( c, isU, terms ) = false)
+end function
+
+'' 'f = chain' over a 'string * N', which fbc builds in place as it does a string.
+function FixedChainAssign_ _
+    ( byref c as Ctx, byref dst as MirValue, byval n as int64, _
+      byval target as Tko.NodeId, byval value as Tko.NodeId ) as boolean
+    if ValueWaits_( c, value ) = false then return false
+    dim as containers.Array( of uint32 ) terms
+    FlattenConcat( c, value, terms )
+    if ChainBuild_( c, target, terms, false ) <> CB_PLACE then return false
+    if StrChainNeedsConvert( c, false, terms ) then return false
+    for i as int32 = 0 to terms.Count - 1
+        if TermIsWide_( c, cast( Tko.NodeId, terms[i] ) ) then return false
+    next
+    dim as MirValue built
+    if ChainInOrder_( c, terms, false, built ) = false then return false
+    dim as containers.Array( of uint32 ) args
+    args.Push( cast( uint32, dst.kind ) ) : args.Push( cast( uint32, dst.id ) )
+    PushStrLen_( c, args, n )
+    PushStrArg( args, built )
+    args.Push( cast( uint32, MV_CONST_INT ) ) : args.Push( cast( uint32, -1 ) )
+    EmitRtl( c, RTL_STR_ASSIGN, args )
+    return true
 end function
 
 '' THE WIDE HALF, into a fixed wstring: 'x = ww & mid( x, 5 )'. Measured, fbc takes

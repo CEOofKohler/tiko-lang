@@ -79,11 +79,13 @@ declare function IsBaseOf_ _
           byval ty as MirType ) as MirValue
     declare function DynArrayDataPtr _
         ( byref c as Ctx, byref desc as MirValue ) as MirValue
+    '' lowerbaseinit.tiko: a base's default construction.
+    declare sub ConstructBase_( byref c as Ctx, byval bt as Tko.TypeId, byref ba as MirValue )
     '' lowerctor.tiko: a type with no constructor filled from an argument list, field by
     '' field -- 'base( 1, 2 )', and 'new T( 1, 2 )' (T32).
     declare function LowerBaseFieldInit_ _
         ( byref c as Ctx, byval selfAddr as MirValue, byval bt as Tko.TypeId, _
-          byval first_ as int32, byval count as int32 ) as boolean
+          byval init as Tko.NodeId, byval first_ as int32, byval count as int32 ) as boolean
     '' lowerinit.tiko -- the two CHARACTER predicates. Declared here rather than in
     '' lower.tiko alone because lowerwstr.tiko is its OWN compilation unit and could
     '' not see them: the wide concatenation test needs the same 'a character plus a
@@ -111,6 +113,9 @@ declare function IsBaseOf_ _
     declare function LowerUdtParenInit_ _
         ( byref c as Ctx, byval slot as int32, byval t as Tko.TypeId, _
           byval init as Tko.NodeId, byval selfv as MirValue ptr = nullptr ) as boolean
+    declare function LowerFieldList_ _
+        ( byref c as Ctx, byref self_ as MirValue, byval t as Tko.TypeId, _
+          byval init as Tko.NodeId, byval from_ as int32 ) as boolean
     declare function IsUnionType_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
     declare function EmitTypeCtorInto_ _
         ( byref c as Ctx, byval t as Tko.TypeId, byval slot as int32, _

@@ -18,6 +18,14 @@ declare function AlignUdt_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byval leaf0 as int32, byval lst as Tko.NodeId, _
       byref ci as int32, byref vNode as containers.Array( of uint32 ), byref vStart as containers.Array( of uint32 ), _
       byval depth as int32 ) as boolean
+declare function AlignArray_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval pe as int32, byval base_ as int32, byval lst as Tko.NodeId, _
+      byref vNode as containers.Array( of uint32 ), byref vStart as containers.Array( of uint32 ) ) as boolean
+
+'' lowerleaf.tiko
+declare function UdtFieldAt_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval off as int32, _
+      byval want as Tko.TypeId, byval depth as int32 ) as boolean
 
 private function IsBracketed_( byref c as Ctx, byval v as Tko.NodeId ) as boolean
     select case c.ast->Kind( v )
@@ -49,7 +57,15 @@ private function AlignUdtSlot_ _
     end if
     dim as Tko.TypeId vt = c.info->TypeOf_( v )
     if vt <> Tko.TYPE_NONE then
-        if c.types->Kind( c.types->Unqualify( vt ) ) = Tko.TK_UDT then
+        vt = c.types->Unqualify( vt )
+        if c.types->Kind( vt ) = Tko.TK_REFERENCE then vt = c.types->Unqualify( c.types->Inner( vt ) )
+        '' ...UNLESS IT IS ONLY THE SLOT'S FIRST PART, its base's object or its first field's:
+        '' '( nn, 3 )' over 'type EN extends N : c as long' is nn and then c.
+        dim as boolean leads = false
+        if (vt <> ut) andalso (c.types->Kind( vt ) = Tko.TK_UDT) andalso (IsBaseOf_( c, ut, vt ) = false) then
+            leads = (StructorOf( c, ut, "let" ) = Tko.SYMBOL_NONE) andalso UdtFieldAt_( c, ut, 0, vt, 0 )
+        end if
+        if (leads = false) andalso (c.types->Kind( vt ) = Tko.TK_UDT) then
             vNode.Push( cast( uint32, v ) ) : vStart.Push( cast( uint32, start ) )
             ci += 1
             return true
@@ -73,6 +89,19 @@ private function AlignElem_ _
     vNode.Push( cast( uint32, v ) ) : vStart.Push( cast( uint32, start ) )
     ci += 1
     return true
+end function
+
+'' The leaves of ONE ELEMENT of a fixed array field; 0 for anything else, a string included.
+private function ArrayLeaves_ ( byref c as Ctx, byval ft as Tko.TypeId ) as int32
+    if (c.types->Kind( ft ) <> Tko.TK_ARRAY) orelse c.types->IsDynArray( ft ) then return 0
+    dim as int64 n
+    dim as int32 sk = StrSwapKind_( c, ft, n )
+    if (sk >= 1) andalso (sk <= 4) then return 0
+    dim as Tko.TypeId et = c.types->Unqualify( c.types->Inner( ft ) )
+    if (c.types->Kind( et ) <> Tko.TK_UDT) orelse IsStringType( c, et ) then return 1
+    dim as containers.Array( of uint32 ) po, pty, pft
+    if FlattenUdtFields_( c, et, 0, po, pty, 0, pft ) = false then return 0
+    return po.Count
 end function
 
 function AlignUdt_ _
@@ -144,6 +173,10 @@ function AlignUdt_ _
             while (b < lo.Count) andalso (cast( int32, lo[b] ) < fld->offset + fsz)
                 b += 1
             wend
+            '' AN ARRAY'S LEAVES ARE COUNTED: in 'union : f( 0 to 1 ) as long : i as long' i's leaf
+            '' is inside f's bytes too, and '( { 1, 6 }, 5 )' stored the 5 over the 1.
+            dim as int32 ape = ArrayLeaves_( c, ft )
+            if (ape > 0) andalso (a + ape * c.types->ElemCount( ft ) < b) then b = a + ape * c.types->ElemCount( ft )
         end if
         if b > li then li = b
         if skipF then continue for
@@ -161,7 +194,11 @@ function AlignUdt_ _
             if (ne <= 0) orelse (((b - a) mod ne) <> 0) then return false
             dim as int32 pe = (b - a) \ ne
             dim as Tko.NodeId v = ListAt_( c, lst, ci )
-            if c.ast->Kind( v ) = Tko.N_INITIALIZER then
+            if (c.ast->Kind( v ) = Tko.N_INITIALIZER) andalso (c.types->types[cast( int32, ft )].dims > 1) then
+                '' A BRACE LIST A ROW: '{ { 1 }, { 2 } }' over 'g( 0 to 1, 0 to 1 )' is 1 0 2 0, not 1 2.
+                ci += 1
+                if AlignArray_( c, ft, pe, leaf0 + a, v, vNode, vStart ) = false then return false
+            elseif c.ast->Kind( v ) = Tko.N_INITIALIZER then
                 ci += 1
                 dim as int32 c2 = 0
                 for j as int32 = 0 to ne - 1
@@ -212,10 +249,35 @@ private function AlignDim_ _
     return (ci >= n)
 end function
 
+'' THE BRACE LIST OF A FIXED ARRAY of any rank, 'pe' leaves an element, from leaf 'base_'.
+function AlignArray_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval pe as int32, byval base_ as int32, byval lst as Tko.NodeId, _
+      byref vNode as containers.Array( of uint32 ), byref vStart as containers.Array( of uint32 ) ) as boolean
+
+    dim as int32 rank = c.types->types[cast( int32, t )].dims
+    if (rank < 1) orelse (rank > 8) then return false
+    '' THE STRIDE OF EACH DIMENSION, in leaves.
+    dim as int32 ext( 0 to 7 ), strd( 0 to 7 )
+    for d as int32 = 0 to rank - 1
+        dim as boolean k1 = false, k2 = false
+        dim as int64 lo = c.types->ArrayBound( t, d, false, k1 )
+        dim as int64 hi = c.types->ArrayBound( t, d, true, k2 )
+        if (k1 = false) orelse (k2 = false) orelse (hi < lo) then return false
+        ext( d ) = cast( int32, hi - lo + 1 )
+    next
+    strd( rank - 1 ) = pe
+    for d as int32 = rank - 2 to 0 step -1
+        strd( d ) = strd( d + 1 ) * ext( d + 1 )
+    next
+    return AlignDim_( c, c.types->Unqualify( c.types->Inner( t ) ), 0, rank, @ext( 0 ), @strd( 0 ), base_, lst, vNode, vStart )
+end function
+
 '' The whole initialiser: true when every value found its field and none was left over.
+'' from_ >= 0: 'init' is a 'new' or a 'base( )', and its children from there on are the list.
 function AlignInitValues_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byval init as Tko.NodeId, _
-      byref vNode as containers.Array( of uint32 ), byref vStart as containers.Array( of uint32 ) ) as boolean
+      byref vNode as containers.Array( of uint32 ), byref vStart as containers.Array( of uint32 ), _
+      byval from_ as int32 = -1 ) as boolean
 
     if t = Tko.TYPE_NONE then return false
     t = c.types->Unqualify( t )
@@ -227,8 +289,6 @@ function AlignInitValues_ _
     if c.types->Kind( t ) = Tko.TK_ARRAY then
         if c.types->IsDynArray( t ) then return false
         if c.ast->Kind( init ) <> Tko.N_INITIALIZER then return false
-        dim as int32 rank = c.types->types[cast( int32, t )].dims
-        if (rank < 1) orelse (rank > 8) then return false
         dim as Tko.TypeId aet = c.types->Unqualify( c.types->Inner( t ) )
         dim as int32 pe = 1
         if (c.types->Kind( aet ) = Tko.TK_UDT) andalso (IsStringType( c, aet ) = false) then
@@ -238,29 +298,16 @@ function AlignInitValues_ _
         elseif LowerType( aet, *c.types ) = MT_AGG then
             return false   '' fixed strings and the like: FixStrArrayImage_ answers those
         end if
-        '' THE STRIDE OF EACH DIMENSION, in leaves.
-        dim as int32 ext( 0 to 7 ), strd( 0 to 7 )
-        for d as int32 = 0 to rank - 1
-            dim as boolean k1 = false, k2 = false
-            dim as int64 lo = c.types->ArrayBound( t, d, false, k1 )
-            dim as int64 hi = c.types->ArrayBound( t, d, true, k2 )
-            if (k1 = false) orelse (k2 = false) orelse (hi < lo) then return false
-            ext( d ) = cast( int32, hi - lo + 1 )
-        next
-        strd( rank - 1 ) = pe
-        for d as int32 = rank - 2 to 0 step -1
-            strd( d ) = strd( d + 1 ) * ext( d + 1 )
-        next
-        if AlignDim_( c, aet, 0, rank, @ext( 0 ), @strd( 0 ), 0, init, vNode, vStart ) = false then return false
+        if AlignArray_( c, t, pe, 0, init, vNode, vStart ) = false then return false
         return (vNode.Count > 0)
     end if
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
     select case c.ast->Kind( init )
     case Tko.N_TUPLE, Tko.N_PAREN
     case else
-        return false
+        if from_ < 0 then return false
     end select
-    dim as int32 ci = 0
+    dim as int32 ci = iif( from_ > 0, from_, 0 )
     if AlignUdt_( c, t, 0, init, ci, vNode, vStart, 0 ) = false then return false
     if ci < ListCount_( c, init ) then return false
     return (vNode.Count > 0)

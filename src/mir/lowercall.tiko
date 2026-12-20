@@ -207,10 +207,10 @@ function LowerCallParts _
     ( byref c as Ctx, byval calleeNode as Tko.NodeId, byval callee as Tko.SymbolId, _
       byval argFirst as int32, byval argCount as int32, _
       byval mt as MirType, byval wantRef as boolean = false ) as MirValue
-    dim as boolean saved = c.stmt.pathUtf8
+    dim as boolean saved = c.stmt.pathUtf8 : dim as int32 mark = c.pinNode.Count
     c.stmt.pathUtf8 = PathEntryCallee_( c, callee ) : ArmArgs_( c, argFirst, argCount )
     dim as MirValue r = LowerCallPartsBody_( c, calleeNode, callee, argFirst, argCount, mt, wantRef )
-    c.stmt.pathUtf8 = saved
+    c.stmt.pathUtf8 = saved : UnpinTo_( c, mark )
     return r
 end function
 
@@ -472,6 +472,7 @@ private function LowerCallPartsBody_ _
     dim as int32 argMark = c.udtTemps.Count
     for i as int32 = 0 to slots - 1 : slotKind.Push( cast( uint32, MV_NONE ) ) : slotId.Push( 0 ) : segFrom.Push( 0 ) : next
     dim as boolean l2r = CallIsPascal_( c, callee, viaPointer, calleeSigT )
+    dim as containers.Array( of LateArg ) later
     if l2r then self_ = ReceiverOf( c, calleeNode, callee )
     for i as int32 = iif( l2r, 0, slots - 1 ) to iif( l2r, slots - 1, 0 ) step iif( l2r, 1, -1 )
         segFrom[i] = cast( uint32, c.udtTemps.Count )
@@ -517,6 +518,11 @@ private function LowerCallPartsBody_ _
         end if
         dim as boolean wantsRef = declRef andalso (forcedByval = false)
 
+        '' A NUMBER IS READ AFTER THE CALLS STILL TO BE MADE for this one -- lowerlate.tiko.
+        if (forcedByval = false) andalso (l2r = false) andalso (ArrParamAt_( c, callee, calleeSigT, viaPointer, i + pbase ) = false) then
+            if DeferArg_( c, calleeNode, argNode, ArgParamType_( c, callee, calleeSigT, i + pbase ), wantsRef, argFirst, 0, iif( i < argCount, i, argCount ) - 1, i, later ) then continue for
+        end if
+
         '' 'f( byval 0 )' AGAINST A BYREF PARAMETER IS THE POINTER ITSELF, and the
         '' string paths below must not see it. A 'byref as zstring' parameter sent
         '' the argument down the descriptor path, which has no answer for the
@@ -543,12 +549,7 @@ private function LowerCallPartsBody_ _
         dim as MirValue adv
         '' ...and through a POINTER the signature says so: an array parameter is a reference
         '' to a dynamic array there (ProcTypeParamType_), and the callee symbol is a variable.
-        dim as boolean arrParam = ParamIsArray( c, callee, i + pbase )
-        if viaPointer andalso (calleeSigT <> Tko.TYPE_NONE) then
-            dim as Tko.TypeId spt = c.types->Unqualify( c.types->ProcParam( calleeSigT, i + pbase ) )
-            if c.types->Kind( spt ) = Tko.TK_REFERENCE then spt = c.types->Unqualify( c.types->Inner( spt ) )
-            arrParam = c.types->IsDynArray( spt )
-        end if
+        dim as boolean arrParam = ArrParamAt_( c, callee, calleeSigT, viaPointer, i + pbase )
         if ArrayDescArg_( c, argNode, arrParam, adv ) then
             slotKind[i] = cast( uint32, adv.kind )
             slotId[i] = cast( uint32, adv.id )
@@ -956,42 +957,13 @@ private function LowerCallPartsBody_ _
                 c.stmt.blameNode = cast( uint32, argNode )
                 return CallFailed_( c, v, __LINE__ )
             end if
-            '' TO THE PARAMETER'S TYPE, not the argument's. 'randomize 42' passes an
-            '' INTEGER literal to a 'byval as double', and handing the callee the
-            '' narrow value puts half a quantity in a wide slot -- the same rule the
-            '' type-constructor path already applies to its own arguments.
-            ''
-            '' An AGGREGATE is passed whole and has nothing to convert.
             dim as Tko.TypeId pt = ArgParamType_( c, callee, calleeSigT, i + pbase )
             if forcedByval andalso ParamIsByref( c, callee, i + pbase ) then
                 '' The parameter is a REFERENCE and the value is standing in for one,
                 '' so the width is the pointer's, not the parameter's declared type.
-                if a.kind <> cast( uint8, MV_NONE ) then a = Coerce( c, a, MT_PTR, false )
-            elseif (pt <> Tko.TYPE_NONE) andalso (a.kind <> cast( uint8, MV_NONE )) then
-                dim as MirType pmt = LowerType( pt, *c.types )
-                if (pmt <> MT_VOID) andalso (pmt <> MT_AGG) then
-                    '' ARGUMENT'S TYPE IS THE SOURCE, PARAMETER'S THE DESTINATION.
-                    '' 'pt' went in the srcTid slot, so CoerceTy never saw a BOOLEAN
-                    '' destination and narrowing to a boolean TRUNCATED: 'foo( 256 )'
-                    '' over a 'byval as boolean' passed FALSE, 256 and 0xFF being 0.
-                    EmitNarrowCheck_( c, argNode, a, c.info->TypeOf_( argNode ), pt ) : a = CoerceTy( c, a, pmt, c.info->TypeOf_( argNode ), pt )   '' -eoverflow
-                end if
-            elseif (pt = Tko.TYPE_NONE) andalso (a.kind <> cast( uint8, MV_NONE )) then
-                '' DEFAULT ARGUMENT PROMOTION. An argument past the named parameters
-                '' has no declared type to be coerced to, and went out at its own
-                '' width: a UBYTE wrote EIGHT BITS of an eight-byte slot and left the
-                '' rest stale, so the callee's 'cva_arg( ap, short )' read a byte of
-                '' value and a byte of rubbish -- 0, 127, 255 came back as 2304, 127,
-                '' 10751. C promotes every narrower integer to int and every SINGLE
-                '' to DOUBLE before it reaches the tail, and fbc emits exactly that.
-                dim as MirType amt = cast( MirType, a.ty )
-                dim as Tko.TypeId ant = c.info->TypeOf_( argNode )
-                select case amt
-                case MT_I8, MT_I16
-                    a = Coerce( c, a, MT_I32, IsUnsignedType( c, ant ) )
-                case MT_F32  : a = Coerce( c, a, MT_F64, false )
-                case MT_I128 : a = VarargI128_( c, a )   '' Windows: by address (lowercva.tiko)
-                end select
+                a = Coerce( c, a, MT_PTR, false )
+            else
+                ConvertArg_( c, argNode, pt, a )
             end if
         end if
         slotKind[i] = cast( uint32, a.kind )
@@ -1000,6 +972,7 @@ private function LowerCallPartsBody_ _
 
     dim as int32 recvMark = c.udtTemps.Count
     if l2r = false then self_ = ReceiverOf( c, calleeNode, callee )
+    if LateArgs_( c, later, slotKind, slotId ) = false then return CallFailed_( c, v, __LINE__ )
     CallTempsInSourceOrder_( c, headMark, argMark, recvMark, segFrom )
     if self_.kind <> cast( uint8, MV_NONE ) then
         argv.Push( cast( uint32, self_.kind ) )

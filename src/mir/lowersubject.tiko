@@ -1,0 +1,157 @@
+'' lowersubject.tiko -- WHICH SELECT CASE SUBJECTS ARE READ AGAIN at each CASE.
+''
+'' 'select case k : case G( 9 ) : case 5', where G makes k 5, enters 'case 5' in fbc. The
+'' subject was copied once here, and entered 'case 1'. Measured over every number type, string
+'' kind and lvalue shape (fbc 1.10.1, plain, -exx and -O 2):
+''
+''   READ AGAIN  a plain variable -- local, shared, static, common, a namespace's, a static
+''               member, a FOR counter, a byval parameter -- of a number, boolean, enum,
+''               pointer, string, 'zstring * N', 'wstring * N' or 'string * N' type; in
+''               parentheses; as '*@x'; through a conversion to the type it already has
+''               ('clng( x )' over a LONG, 'str( s )', 'wstr( w )').
+''   COPIED      everything else: a field, an array element, '*p', 'p[ i ]', a byref variable
+''               or parameter, a byval STRING parameter, 'x + 0', 'type<long>( x )', a call.
+''
+'' A CASE value is worked out before the subject is compared with it, so the value's own call
+'' already shows. None of it can be seen unless a CASE value has a call, and a SELECT without
+'' one is lowered as it was: CasesCall_ is asked first.
+''
+'' LEFT COPIED, where fbc reads again: what its constant folding turns into the variable --
+'' 'iif( 1, x, x )', '*cast( ubyte ptr, @x )', '( @x )[ 0 ]'. The last two are copied by fbc
+'' itself under -exx, so a program cannot rely on either.
+
+#import "std/containers"
+#include once "mir/lowerall.ti"
+
+namespace Tko.Mir
+
+declare function WideConcatStep_ _
+    ( byref c as Ctx, byref args as containers.Array( of uint32 ), byval r as RtlId, _
+      byref acc as MirValue ) as boolean
+declare function StrSwapKind_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byref n as int64 ) as int32
+
+'' May working this CASE value out run code the program wrote?
+function CaseCalls_( byref c as Ctx, byval val as Tko.NodeId ) as boolean
+    if val = Tko.NODE_NONE then return false
+    if c.ast->Kind( val ) = Tko.N_CASE_RANGE then
+        dim as Tko.StmtPayload ptr rp = StmtOf( c, val )
+        return CaseCalls_( c, rp->a ) orelse CaseCalls_( c, rp->b )
+    end if
+    return IsUdtValue_( c, val ) orelse HasCall_( c, val )
+end function
+
+'' ...and any value of this SELECT?
+function CasesCall_( byref c as Ctx, byval sp as Tko.StmtPayload ptr ) as boolean
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( sp->b )
+    for i as int32 = 0 to lp->count - 1
+        dim as Tko.NodeId cs = c.ast->ChildAt( lp->first, i )
+        if c.ast->Kind( cs ) <> Tko.N_CASE then continue for
+        dim as Tko.StmtPayload ptr cp = StmtOf( c, cs )
+        for v as int32 = 0 to cp->count - 1
+            if CaseCalls_( c, c.ast->ChildAt( cp->first, v ) ) then return true
+        next
+    next
+    return false
+end function
+
+'' Does this name a variable whose storage is its own?
+private function IsOwnVariable_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    dim as Tko.SymbolId sid = c.info->RefOf( n )
+    if sid = Tko.SYMBOL_NONE then return false
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s = nullptr) orelse ((s->flags and Tko.SYMF_BYREF) <> 0) then return false
+    if s->type_ = Tko.TYPE_NONE then return false
+    dim as Tko.TypeId t = c.types->Unqualify( s->type_ )
+    select case c.types->Kind( t )
+    case Tko.TK_REFERENCE, Tko.TK_UDT
+        return false
+    end select
+    select case s->kind
+    case cast( uint8, Tko.SYM_VARIABLE )
+        return true
+    case cast( uint8, Tko.SYM_PARAMETER )
+        return (IsStringType( c, t ) = false)        '' a byval string is the caller's copy, by address
+    end select
+    return false
+end function
+
+'' The intrinsic this call names, with an argument at least, or "".
+private function CallNamed_( byref c as Ctx, byval n as Tko.NodeId ) as string
+    dim as Tko.ListPayload ptr cp = c.ast->ListOf( n )
+    if (cp->count < 1) orelse (cp->target = Tko.NODE_NONE) then return ""
+    if c.ast->Kind( cp->target ) <> Tko.N_IDENT then return ""
+    if CallsUserProcNamedLikeBuiltin( c, n ) then return ""
+    return LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( cp->target )->name )
+end function
+
+'' The operand a conversion hands back unchanged, or NODE_NONE.
+private function SameTypeOperand_( byref c as Ctx, byval n as Tko.NodeId ) as Tko.NodeId
+    dim as string nm = CallNamed_( c, n )
+    if nm = "" then return Tko.NODE_NONE
+    dim as Tko.ListPayload ptr cp = c.ast->ListOf( n )
+    dim as Tko.NodeId op = c.ast->ChildAt( cp->first, cp->count - 1 )
+    dim as Tko.TypeId ot = c.info->TypeOf_( op )
+    if ot = Tko.TYPE_NONE then return Tko.NODE_NONE
+    dim as boolean wideOp = TermIsWide_( c, op )
+    if IsStrCall_( c, n ) then
+        dim as int64 sn
+        if wideOp orelse IsUStringType( c, ot ) then return Tko.NODE_NONE
+        if IsStringType( c, ot ) orelse (StrSwapKind_( c, ot, sn ) >= 0) then return op
+        return Tko.NODE_NONE
+    end if
+    if wideOp then
+        if cp->count <> 1 then return Tko.NODE_NONE
+        return iif( nm = "wstr", op, Tko.NODE_NONE )
+    end if
+    if IsConvIntrinsic( c, n ) = false then return Tko.NODE_NONE
+    return iif( c.info->TypeOf_( n ) = ot, op, Tko.NODE_NONE )
+end function
+
+'' Parentheses off, and only those: Unparen_ also looks through 'type<long>( x )', a copy in fbc.
+private function InParens_( byref c as Ctx, byval n as Tko.NodeId ) as Tko.NodeId
+    while n <> Tko.NODE_NONE
+        if c.ast->Kind( n ) <> Tko.N_PAREN then exit while
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+        if lp->count <> 1 then exit while
+        n = c.ast->ChildAt( lp->first, 0 )
+    wend
+    return n
+end function
+
+'' THE PLAIN VARIABLE THIS SUBJECT IS, or NODE_NONE for one that is copied.
+function SubjectVar_( byref c as Ctx, byval e as Tko.NodeId ) as Tko.NodeId
+    e = InParens_( c, e )
+    if e = Tko.NODE_NONE then return Tko.NODE_NONE
+    select case c.ast->Kind( e )
+    case Tko.N_IDENT, Tko.N_MEMBER
+        return iif( IsOwnVariable_( c, e ), e, Tko.NODE_NONE )
+    case Tko.N_DEREF
+        if c.info->RefOf( e ) <> Tko.SYMBOL_NONE then return Tko.NODE_NONE       '' 'operator *'
+        dim as Tko.NodeId a = InParens_( c, c.ast->UnaryOf( e )->operand )
+        if a = Tko.NODE_NONE then return Tko.NODE_NONE
+        if c.ast->Kind( a ) = Tko.N_CALL then                                    '' '*varptr( x )', '*cast( long ptr, @x )'
+            if CallNamed_( c, a ) = "varptr" then return SubjectVar_( c, c.ast->ChildAt( c.ast->ListOf( a )->first, 0 ) )
+            a = InParens_( c, SameTypeOperand_( c, a ) )
+            if a = Tko.NODE_NONE then return Tko.NODE_NONE
+        end if
+        if c.ast->Kind( a ) <> Tko.N_ADDROF then return Tko.NODE_NONE
+        return SubjectVar_( c, c.ast->UnaryOf( a )->operand )
+    case Tko.N_CALL
+        dim as Tko.NodeId op = SameTypeOperand_( c, e )
+        if op <> Tko.NODE_NONE then return SubjectVar_( c, op )
+    end select
+    return Tko.NODE_NONE
+end function
+
+'' A WIDE SUBJECT IN A BUFFER OF ITS OWN, with the statement's other wide temporaries:
+'' 'tt.w' and '*pw' are compared in place otherwise, and show what a CASE value's call did.
+function CopyWideSubject_( byref c as Ctx, byref v as MirValue ) as boolean
+    dim as containers.Array( of uint32 ) args
+    args.Push( cast( uint32, v.kind ) ) : args.Push( cast( uint32, v.id ) )
+    args.Push( cast( uint32, MV_GLOBAL ) )
+    args.Push( cast( uint32, c.m->AddWideStringLiteral( "", *c.names ) ) )
+    return WideConcatStep_( c, args, RTL_WSTR_CONCAT, v )
+end function
+
+end namespace

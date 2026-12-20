@@ -44,7 +44,7 @@ namespace Tko.Mir
 declare function StrSwapKind_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byref n as int64 ) as int32
 
-private function IsObjectT_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
+function IsObjectT_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
     if t = Tko.TYPE_NONE then return false
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
     return (c.types->NameOf( t ) = c.names->GetString( "object" ))
@@ -443,29 +443,7 @@ sub EmitCtorPrologue_ _
         '' taken through field.addr all the same, because fbc's cast says so and a
         '' later change to that offset would otherwise be silent.
         dim as MirValue ba = FieldAddr_( c, thisPtr, t, c.vts->baseName )
-        if ba.kind <> cast( uint8, MV_NONE ) then
-            dim as Tko.SymbolId bc = StructorWithArity( c, StructorOf( c, bt, "__ctor" ), 0 )
-            if bc <> Tko.SYMBOL_NONE then
-                dim as containers.Array( of uint32 ) none_
-                EmitStructorCall( c, bc, -1, @ba, @none_ )
-            elseif TypeNeedsInit_( c, bt ) then
-                CallImplicitCtor_( c, bt, ba )
-            else
-                '' A BASE WITH NO CONSTRUCTOR AT ALL IS ZEROED. Measured: fbc emits
-                '' 'memset( (P*)THIS, 0, sizeof(P) )' as the first statement of the
-                '' derived constructor, and tiko-lang emitted NOTHING -- it did not
-                '' decline either, it silently left the base subobject holding whatever
-                '' the allocation held.
-                dim as int32 bsz2 = SizeOfType( c, bt )
-                if bsz2 > 0 then
-                    dim as containers.Array( of uint32 ) bz
-                    bz.Push( cast( uint32, ba.kind ) ) : bz.Push( cast( uint32, ba.id ) )
-                    bz.Push( cast( uint32, MV_CONST_INT ) ) : bz.Push( 0 )
-                    bz.Push( cast( uint32, MV_CONST_INT ) ) : bz.Push( cast( uint32, bsz2 ) )
-                    EmitRtl( c, RTL_MEMSET, bz )
-                end if
-            end if
-        end if
+        if ba.kind <> cast( uint8, MV_NONE ) then ConstructBase_( c, bt, ba )   '' lowerbaseinit.tiko
     end if
 
     dim as containers.Array( of uint32 ) flds
