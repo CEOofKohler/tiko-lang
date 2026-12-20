@@ -63,16 +63,33 @@ Rust's `regex` crate 1.13.1, and Go's `regexp`.
 ### Where tiko stands
 
 tiko and C go through the same clang, so the gap between them is what the language and its
-library cost. On nine of the ten programs tiko is within 8% of C on both targets, and faster on
-some. The exception:
+library cost, plus where each program's loops happen to land in memory. On nine of the ten programs
+tiko is within 8% of C on both targets, and faster on some. The exception:
 
-- **reverse-complement on Linux, 1.13x** (1.02x on Windows). It runs for under half a second and
-  the ratio moves between runs: fifteen of each, taken in turn, gave 1.08x by the fastest and
-  1.00x by the median.
-  - The program reads and writes through spans. Written with plain arrays it is slower (1.08x on
-    Windows and 1.22x on Linux in the same fifteen runs): the compiler reloads an array's data
-    pointer from its descriptor after every byte stored, since that store might have changed it.
-    A span keeps its pointer in a register.
+- **reverse-complement on Linux, 1.13x** (1.02x on Windows). This one is code layout, not the
+  language. Two loops of about 30 and 100 bytes of machine code take nearly all the computing time,
+  and on this CPU each runs about 30% slower at an unlucky address. C's two landed well, tiko's
+  did not. Moving them, best of 25 runs:
+
+  | | seconds | x C |
+  |---|---|---|
+  | C | 0.328 | 1.00 |
+  | C, both loops at unlucky addresses | 0.375 | 1.14 |
+  | tiko | 0.373 | 1.14 |
+  | tiko, each byte read once, both loops at lucky addresses | 0.350 | 1.07 |
+  | ... and the operands of one store swapped | 0.329 | 1.00 |
+
+  - The loop that reverses is fast only when it starts on a 64-byte boundary, in C and tiko alike.
+  - The loop that drops newlines loses the same time to any of three things: crossing a 64-byte
+    boundary, reading the byte twice (as the tiko source does), or a store whose pointer is in
+    `%rbp`, which takes one more byte to encode.
+  - Only the first and third rows are programs as compiled; the others are hand-edited assembly.
+    The program is left as it is: any small change moves the loops again. Not examined on Windows,
+    nor on another CPU.
+  - The program reads and writes through spans. Written with plain arrays it took longer (1.08x C on
+    Windows, 1.22x on Linux, best of 15): the compiler reloads an array's data pointer from its
+    descriptor after every byte stored, since that store might have changed it. How much of that
+    difference is the reload and how much is layout was not separated.
   - Its buffers are declared `= any`, so they are not cleared first.
 
 An earlier version of this page blamed reverse-complement on zero-filled arrays and a
