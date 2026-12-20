@@ -1,0 +1,53 @@
+'' RUN: 'w &= <chain>' over a wstring: a fixed one, a pointer, a byref, a field, an element, and a chain
+'' that reads the target. A chain with a wide term was TKO0994; '*p &= w' appended nothing. fbc
+'' 1.10.1's output, byte for byte.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/wstring-append-chain.bas -o tests/codegen/wstringappendchain.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/wstringappendchain.exe
+'' RUN: tests/codegen/wstringappendchain.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: wide wide 5 [-abcd]
+'' EXPECT-RUN-OUT: plus 5 [-abcd]
+'' EXPECT-RUN-OUT: three 7 [-abcdab]
+'' EXPECT-RUN-OUT: parens 9 [-abcdsvcd]
+'' EXPECT-RUN-OUT: wide literal 6 [-ablit]
+'' EXPECT-RUN-OUT: literal wide 6 [-litab]
+'' EXPECT-RUN-OUT: string wide 5 [-svab]
+'' EXPECT-RUN-OUT: wide string 5 [-absv]
+'' EXPECT-RUN-OUT: zstring wide 5 [-zvab]
+'' EXPECT-RUN-OUT: narrow 5 [-svsv]
+'' EXPECT-RUN-OUT: five 9 [-asvabcsv]
+'' EXPECT-RUN-OUT: numbers 12 [-42ab1.5true]
+'' EXPECT-RUN-OUT: functions 7 [-abBdAB]
+'' EXPECT-RUN-OUT: iif 5 [-abcd]
+'' EXPECT-RUN-OUT: self first 4 [--cd]
+'' EXPECT-RUN-OUT: self twice 7 [-cd-sv-]
+'' EXPECT-RUN-OUT: self alone 2 [--]
+'' EXPECT-RUN-OUT: cut 19 [0123456789ab0123456]
+'' EXPECT-RUN-OUT: full 19 [0123456789012345678]
+'' EXPECT-RUN-OUT: assign parens 6 [abcdsv]
+'' EXPECT-RUN-OUT: fixed 4 [-fff]
+'' EXPECT-RUN-OUT: fixed wide 6 [-fffab]
+'' EXPECT-RUN-OUT: wide fixed 6 [-abfff]
+'' EXPECT-RUN-OUT: fixed assign 3 [fff]
+'' EXPECT-RUN-OUT: fixed chain assign 5 [fffab]
+'' EXPECT-RUN-OUT: N G calls 7 [-g!nnab]
+'' EXPECT-RUN-OUT: target changed 6 [newabr]
+'' EXPECT-RUN-OUT: term changed 5 [-newr]
+'' EXPECT-RUN-OUT: ptr chain 5 [pabcd]
+'' EXPECT-RUN-OUT: ptr mixed 6 [pabsvl]
+'' EXPECT-RUN-OUT: ptr self 5 [ppabp]
+'' EXPECT-RUN-OUT: ptr wide 3 [pab]
+'' EXPECT-RUN-OUT: ptr number 3 [p42]
+'' EXPECT-RUN-OUT: ptr itself 2 [pp]
+'' EXPECT-RUN-OUT: ptr trim 3 [pab]
+'' EXPECT-RUN-OUT: ptr empty 1 [p]
+'' EXPECT-RUN-OUT: ptr index 5 [pabcd]
+'' EXPECT-RUN-OUT: byref 7 [-abq-ab]
+'' EXPECT-RUN-OUT: field 6 [-absv-]
+'' EXPECT-RUN-OUT: field ptr 5 [pabcd]
+'' EXPECT-RUN-OUT: I element 5 [eabcd]
+'' EXPECT-RUN-OUT: element self 11 [eabcdsveabc]
+'' EXPECT-RUN-OUT: cast 5 [-ccab]

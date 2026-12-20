@@ -141,6 +141,20 @@ function tkort_WstrToStr alias "fb_WstrToStr" ( byval src as wstring ptr ) as FB
 
 end function
 
+'' The bytes of a STRING * N with a terminator after them, or null for any other source. The field
+'' is N bytes and the next one starts right after it; fb_wstr_ConvFromA reads to a NUL, so
+'' 'w = v.f' took the fields behind f as well. The caller frees it.
+private function hFixedText _
+	( byval src as zstring ptr, byval size as integer, byval n as integer ) as zstring ptr
+	if( (src = nullptr) orelse (size = FB_STRSIZEVARLEN) ) then return nullptr
+	if( (size and FB_STRISFIXED) = 0 ) then return nullptr
+	dim as uint8 ptr t = cptr( uint8 ptr, malloc( n + 1 ) )
+	if( t = nullptr ) then return nullptr
+	memcpy( t, src, n )
+	t[n] = 0
+	return cptr( zstring ptr, t )
+end function
+
 '' STRING -> WSTRING, into a caller-provided buffer.
 function tkort_WstrAssignFromA alias "fb_WstrAssignFromA" _
 	( byval dst as wstring ptr, byval dst_chars as integer, _
@@ -159,7 +173,9 @@ function tkort_WstrAssignFromA alias "fb_WstrAssignFromA" _
 			dst_chars -= 1                 '' less the terminator
 		end if
 
-		tkrt_ConvFromA( dst, dst_chars, src_ptr )
+		dim as zstring ptr fixed_ = hFixedText( src_ptr, src_size, src_chars )
+		tkrt_ConvFromA( dst, dst_chars, iif( fixed_ <> nullptr, fixed_, src_ptr ) )
+		free( fixed_ )
 	end if
 
 	'' The source is consumed even when the destination is NULL.
@@ -352,7 +368,9 @@ function tkort_WstrConcatWA alias "fb_WstrConcatWA" _
 		dst = FB_WSTR_ALLOCTEMP( str1_len + str2_len )
 		if( dst <> nullptr ) then
 			FB_WSTR_MOVE( dst, str1, str1_len )
-			tkrt_ConvFromA( @dst[str1_len], str2_len, str2_ptr )
+			dim as zstring ptr fixed_ = hFixedText( str2_ptr, str2_size, str2_len )
+			tkrt_ConvFromA( @dst[str1_len], str2_len, iif( fixed_ <> nullptr, fixed_, str2_ptr ) )
+			free( fixed_ )
 		end if
 	end if
 
@@ -379,7 +397,9 @@ function tkort_WstrConcatAW alias "fb_WstrConcatAW" _
 		if( dst <> nullptr ) then
 			'' The RETURN VALUE, not str1_len: the conversion decides where the
 			'' wide half starts.
-			str1_len = tkrt_ConvFromA( dst, str1_len, str1_ptr )
+			dim as zstring ptr fixed_ = hFixedText( str1_ptr, str1_size, str1_len )
+			str1_len = tkrt_ConvFromA( dst, str1_len, iif( fixed_ <> nullptr, fixed_, str1_ptr ) )
+			free( fixed_ )
 			if( str2_len > 0 ) then
 				'' + 1 carries the terminator across rather than writing one.
 				FB_WSTR_MOVE( @dst[str1_len], str2, str2_len + 1 )

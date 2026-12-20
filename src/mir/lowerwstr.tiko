@@ -243,13 +243,15 @@ function LowerWideAssignTo_ _
         end if
     end if
 
-    '' A ZSTRING * N source passes its own element count rather than -1.
+    '' A ZSTRING * N source passes its own element count rather than -1, a STRING * N its tagged one:
+    '' it has no terminator, and 'w = v.f' through a descriptor read the fields behind f.
     dim as int64 zn
-    if StrSwapKind_( c, st, zn ) = 1 then
+    dim as int32 zk = StrSwapKind_( c, st, zn )
+    if (zk = 1) orelse (zk = 3) then
         dim as MirValue src = LowerAddr( c, value )
         if src.kind = cast( uint8, MV_NONE ) then return false
         args.Push( cast( uint32, src.kind ) ) : args.Push( cast( uint32, src.id ) )
-        args.Push( cast( uint32, MV_CONST_INT ) ) : args.Push( cast( uint32, zn ) )
+        PushStrLen_( c, args, zn )
         EmitRtl( c, RTL_WSTR_ASSIGN_FROMA, args )
         return true
     end if
@@ -275,8 +277,6 @@ end function
 ''
 ''     w &= w2      fb_WstrConcatAssign( W, 64ll, W2 )
 ''     w &= "lit"   fb_WstrConcatWA( W, (void*)"lit", 4ll ) then assign the temp
-''
-'' Only the WIDE source is lowered here; a narrow one needs the temporary's lifetime.
 function LowerWideConcatAssign _
     ( byref c as Ctx, byval target as Tko.NodeId, byval n as int32, _
       byval value as Tko.NodeId ) as boolean
@@ -284,6 +284,26 @@ function LowerWideConcatAssign _
     dim as MirValue dst = LowerAddr( c, target )
     if dst.kind = cast( uint8, MV_NONE ) then return false
     return LowerWideConcatAssignTo( c, dst, n, value )
+end function
+
+'' The append of a wide value already made. WITH NO DECLARED CAPACITY -- '*p', a byref wstring --
+'' fb_WstrConcatAssign appends nothing, so '*p &= w' is what fbc emits for every target:
+'' 'TMP = fb_WstrConcat( P, W ); fb_WstrAssign( P, 0ll, TMP )'.
+private function WideAppend_ _
+    ( byref c as Ctx, byref dst as MirValue, byval n as int32, byref src as MirValue ) as boolean
+    dim as MirValue v = src
+    if n <= 0 then
+        dim as containers.Array( of uint32 ) two
+        two.Push( cast( uint32, dst.kind ) ) : two.Push( cast( uint32, dst.id ) )
+        two.Push( cast( uint32, src.kind ) ) : two.Push( cast( uint32, src.id ) )
+        if WideConcatStep_( c, two, RTL_WSTR_CONCAT, v ) = false then return false
+    end if
+    dim as containers.Array( of uint32 ) args
+    args.Push( cast( uint32, dst.kind ) ) : args.Push( cast( uint32, dst.id ) )
+    args.Push( cast( uint32, MV_CONST_INT ) ) : args.Push( cast( uint32, n ) )
+    args.Push( cast( uint32, v.kind ) ) : args.Push( cast( uint32, v.id ) )
+    EmitRtl( c, iif( n > 0, RTL_WSTR_CONCAT_ASSIGN, RTL_WSTR_ASSIGN ), args )
+    return true
 end function
 
 '' As above, addressed by destination.
@@ -312,6 +332,8 @@ function LowerWideConcatAssignTo _
 
     dim as boolean srcIsWide = IsWideString_( c, c.info->TypeOf_( value ) )
     if srcIsWide = false then srcIsWide = TermIsWide_( c, value ) orelse Utf8WideLit_( c, value )   '' a UTF-8 literal: lowerwstrof.tiko
+    '' A CHAIN WITH A WIDE TERM IS WIDE, though Check types every '&' STRING: 'w &= w2 & s'.
+    if srcIsWide = false then srcIsWide = ConcatHasWideTerm_( c, Unparen_( c, value ) )
     if srcIsWide = false then
         '' A NARROW STRING SOURCE goes through the MIXED entry point and back:
         ''
@@ -325,7 +347,8 @@ function LowerWideConcatAssignTo _
         dim as boolean narrowSrc = IsStringType( c, svt ) andalso _
                                    (IsUStringType( c, svt ) = false)
         if narrowSrc = false then
-            narrowSrc = (StrSwapKind_( c, svt, zln ) = 1)
+            dim as int32 svk = StrSwapKind_( c, svt, zln )
+            narrowSrc = (svk = 1) orelse (svk = 3)      '' 'zstring * N', 'string * N'
         end if
         if narrowSrc = false then
             narrowSrc = (c.ast->Kind( Unparen_( c, value ) ) = Tko.N_STRING_LIT)
@@ -348,12 +371,7 @@ function LowerWideConcatAssignTo _
 
         dim as MirValue nv
         if NumberToWideTemp_( c, value, nv ) = false then return false
-        dim as containers.Array( of uint32 ) nargs
-        nargs.Push( cast( uint32, dst.kind ) ) : nargs.Push( cast( uint32, dst.id ) )
-        nargs.Push( cast( uint32, MV_CONST_INT ) ) : nargs.Push( cast( uint32, n ) )
-        nargs.Push( cast( uint32, nv.kind ) ) : nargs.Push( cast( uint32, nv.id ) )
-        EmitRtl( c, RTL_WSTR_CONCAT_ASSIGN, nargs )
-        return true
+        return WideAppend_( c, dst, n, nv )
     end if
     '' THROUGH WideOperand_, not LowerAddr: a wide RVALUE -- 'w &= wstr( "2" )',
     '' 'w &= trim( w2 )' -- has no address, and asking for one declined every
@@ -363,12 +381,7 @@ function LowerWideConcatAssignTo _
     dim as MirValue src
     if WideOperand_( c, value, src ) = false then return false
     if src.kind = cast( uint8, MV_NONE ) then return false
-    dim as containers.Array( of uint32 ) args
-    args.Push( cast( uint32, dst.kind ) ) : args.Push( cast( uint32, dst.id ) )
-    args.Push( cast( uint32, MV_CONST_INT ) ) : args.Push( cast( uint32, n ) )
-    args.Push( cast( uint32, src.kind ) ) : args.Push( cast( uint32, src.id ) )
-    EmitRtl( c, RTL_WSTR_CONCAT_ASSIGN, args )
-    return true
+    return WideAppend_( c, dst, n, src )
 end function
 
 '' Assignment FROM a wide string into a narrow one: 's = w' and 'z = w'.
