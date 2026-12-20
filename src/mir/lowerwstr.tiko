@@ -286,6 +286,33 @@ function LowerWideConcatAssign _
     return LowerWideConcatAssignTo( c, dst, n, value )
 end function
 
+'' A WIDE VALUE APPENDED TO A WIDE DESTINATION. One with no declared size -- '*wp', a 'byref as
+'' wstring' parameter -- is not fb_WstrConcatAssign's: given length 0 it appends nothing, and
+'' '*wp &= w' left the text as it was with no diagnostic. Measured, fbc builds it and assigns:
+''
+''     TMP = fb_WstrConcat( WP, W );  fb_WstrAssign( WP, 0ll, TMP );  fb_WstrDelete( TMP );
+private function AppendWideValue_ _
+    ( byref c as Ctx, byref dst as MirValue, byval n as int32, byref src as MirValue ) as boolean
+
+    dim as containers.Array( of uint32 ) args
+    args.Push( cast( uint32, dst.kind ) ) : args.Push( cast( uint32, dst.id ) )
+    if n > 0 then
+        args.Push( cast( uint32, MV_CONST_INT ) ) : args.Push( cast( uint32, n ) )
+        args.Push( cast( uint32, src.kind ) ) : args.Push( cast( uint32, src.id ) )
+        EmitRtl( c, RTL_WSTR_CONCAT_ASSIGN, args )
+        return true
+    end if
+    args.Push( cast( uint32, src.kind ) ) : args.Push( cast( uint32, src.id ) )
+    dim as MirValue joined
+    if WideConcatStep_( c, args, RTL_WSTR_CONCAT, joined ) = false then return false
+    dim as containers.Array( of uint32 ) aargs
+    aargs.Push( cast( uint32, dst.kind ) ) : aargs.Push( cast( uint32, dst.id ) )
+    aargs.Push( cast( uint32, MV_CONST_INT ) ) : aargs.Push( cast( uint32, n ) )
+    aargs.Push( cast( uint32, joined.kind ) ) : aargs.Push( cast( uint32, joined.id ) )
+    EmitRtl( c, RTL_WSTR_ASSIGN, aargs )
+    return true
+end function
+
 '' As above, addressed by destination.
 function LowerWideConcatAssignTo _
     ( byref c as Ctx, byref dst as MirValue, byval n as int32, _
@@ -312,6 +339,7 @@ function LowerWideConcatAssignTo _
 
     dim as boolean srcIsWide = IsWideString_( c, c.info->TypeOf_( value ) )
     if srcIsWide = false then srcIsWide = TermIsWide_( c, value ) orelse Utf8WideLit_( c, value )   '' a UTF-8 literal: lowerwstrof.tiko
+    if srcIsWide = false then srcIsWide = IsWideChain_( c, value )   '' 'l &= w & x': Check types the chain STRING, and it was TKO0994
     if srcIsWide = false then
         '' A NARROW STRING SOURCE goes through the MIXED entry point and back:
         ''
@@ -348,12 +376,7 @@ function LowerWideConcatAssignTo _
 
         dim as MirValue nv
         if NumberToWideTemp_( c, value, nv ) = false then return false
-        dim as containers.Array( of uint32 ) nargs
-        nargs.Push( cast( uint32, dst.kind ) ) : nargs.Push( cast( uint32, dst.id ) )
-        nargs.Push( cast( uint32, MV_CONST_INT ) ) : nargs.Push( cast( uint32, n ) )
-        nargs.Push( cast( uint32, nv.kind ) ) : nargs.Push( cast( uint32, nv.id ) )
-        EmitRtl( c, RTL_WSTR_CONCAT_ASSIGN, nargs )
-        return true
+        return AppendWideValue_( c, dst, n, nv )
     end if
     '' THROUGH WideOperand_, not LowerAddr: a wide RVALUE -- 'w &= wstr( "2" )',
     '' 'w &= trim( w2 )' -- has no address, and asking for one declined every
@@ -363,12 +386,7 @@ function LowerWideConcatAssignTo _
     dim as MirValue src
     if WideOperand_( c, value, src ) = false then return false
     if src.kind = cast( uint8, MV_NONE ) then return false
-    dim as containers.Array( of uint32 ) args
-    args.Push( cast( uint32, dst.kind ) ) : args.Push( cast( uint32, dst.id ) )
-    args.Push( cast( uint32, MV_CONST_INT ) ) : args.Push( cast( uint32, n ) )
-    args.Push( cast( uint32, src.kind ) ) : args.Push( cast( uint32, src.id ) )
-    EmitRtl( c, RTL_WSTR_CONCAT_ASSIGN, args )
-    return true
+    return AppendWideValue_( c, dst, n, src )
 end function
 
 '' Assignment FROM a wide string into a narrow one: 's = w' and 'z = w'.

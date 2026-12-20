@@ -390,15 +390,30 @@ function LowerConcatAssignStmt _
     dim as int64 fxn
     dim as int32 fxk = StrSwapKind_( c, tt, fxn )
     if (fxk <> 1) andalso (fxk <> 3) then return false
-    if StrTermFlavour_( c, value ) = STF_UTF16 then return false
-    if StrTermFlavour_( c, value ) = STF_WIDE then return false
+    '' A WIDE OR USTRING VALUE IS MADE NARROW, as 'str( v )' makes it, and appended like any other.
+    '' It was declined, so 'z &= w' was TKO0994; and a ustring chain, whose flavour is NEUTRAL, went
+    '' in as its UTF-16 units: 'z &= u & s' appended one character. fbc widens the TARGET instead
+    '' and converts all of it back -- 'vr = fb_WstrConcatAW( Z, 8, W )', 'fb_WstrAssignToA( Z, 8,
+    '' vr, 0 )' -- which gives the same text, but here the way in decodes UTF-8 and the way back
+    '' does not, so the bytes already in the target would change. The value first, as fbc has it.
+    dim as MirValue nconv
+    dim as boolean isConv = false
+    if NarrowConvOf_( c, value, nconv, isConv ) = false then
+        if isConv then return false
+        dim as int32 fvf = StrTermFlavour_( c, value )
+        if (fvf = STF_UTF16) orelse (fvf = STF_WIDE) then return false
+    end if
     dim as MirValue fdst = LowerAddr( c, target )
     if fdst.kind = cast( uint8, MV_NONE ) then return false
     if fxk = 3 then
         dim as containers.Array( of uint32 ) fa
         fa.Push( cast( uint32, fdst.kind ) ) : fa.Push( cast( uint32, fdst.id ) )
         PushStrLen_( c, fa, fxn )
-        if EmitStrTerm( c, fa, value, false ) = false then return false
+        if isConv then
+            PushStrArg( fa, nconv )
+        elseif EmitStrTerm( c, fa, value, false ) = false then
+            return false
+        end if
         fa.Push( cast( uint32, MV_CONST_INT ) ) : fa.Push( cast( uint32, -1 ) )
         EmitRtl( c, RTL_STR_CONCAT_ASSIGN, fa )
         return true
@@ -414,7 +429,11 @@ function LowerConcatAssignStmt _
     ca.Push( cast( uint32, ftmp.kind ) ) : ca.Push( cast( uint32, ftmp.id ) )
     ca.Push( cast( uint32, fdst.kind ) ) : ca.Push( cast( uint32, fdst.id ) )
     PushStrLen_( c, ca, fxn )
-    if EmitStrTerm( c, ca, value, false ) = false then return false
+    if isConv then
+        PushStrArg( ca, nconv )
+    elseif EmitStrTerm( c, ca, value, false ) = false then
+        return false
+    end if
     dim as MirValue acc = EmitRtl( c, RTL_STR_CONCAT, ca )
     if acc.kind = cast( uint8, MV_NONE ) then return false
     dim as containers.Array( of uint32 ) aa
