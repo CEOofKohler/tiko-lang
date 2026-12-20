@@ -26,7 +26,7 @@ function EmitStrTerm _
     ( byref c as Ctx, byref args as containers.Array( of uint32 ), _
       byval term as Tko.NodeId, byval isU as boolean = false ) as boolean
 
-    term = Unparen_( c, term ) : if AwaitStrTerm_( c, args, term ) then return true   '' a string's 'await': lowerasync.tiko
+    term = Unparen_( c, term ) : if PinnedTerm_( c, args, term ) orelse AwaitStrTerm_( c, args, term ) then return true   '' a string's 'await': lowerasync.tiko
 
     '' A STRING-TO-STRING 'cast' IS THE IDENTITY -- see StrIdentityConvOperand_.
     dim as Tko.NodeId sic = StrIdentityConvOperand_( c, term )
@@ -497,7 +497,8 @@ function WideTermAsUStr_ _
     '' 'fb_WstrConcatWA( W, "z", 2 )' and then fb_WstrToUStr over its result.
     '' WideOperand_ answers for a single term only, so every wide concatenation
     '' reaching a ustring -- as an argument or as a comparison operand -- declined.
-    if ConcatHasWideTerm_( c, term ) then
+    if PinnedWide_( c, Unparen_( c, term ), wp ) then
+    elseif ConcatHasWideTerm_( c, term ) then
         if WideConcatToTemp_( c, term, wp ) = false then return false
     elseif WideOperand_( c, term, wp ) = false then
         return false
@@ -774,7 +775,8 @@ function LowerUStrChain _
 
     dim as MirValue acc
     dim as boolean haveAcc = false
-
+    dim as int32 pinMark = c.pinNode.Count
+    HoistTerms_( c, terms, HOW_CHAIN )
     for i as int32 = 1 to terms.Count - 1
         dim as Tko.NodeId tn = cast( Tko.NodeId, terms[i] )
         dim as int32 tf = StrTermFlavour_( c, tn )
@@ -824,6 +826,7 @@ function LowerUStrChain _
         haveAcc = true
         accU = accU orelse termU
     next
+    UnpinTo_( c, pinMark )
 
     '' NO DESTINATION (dst MV_NONE) hands back the fold's own temporary: see ConcatTermsToTempDesc_.
     if dst.kind = cast( uint8, MV_NONE ) then dst = acc : return accU
@@ -849,53 +852,6 @@ function LowerUStrChain _
         return (EmitRtl( c, RTL_USTR_FROM_A, fin ).kind <> cast( uint8, MV_NONE ))
     end if
     return false
-end function
-
-'' AN ALL-NARROW CHAIN INTO A USTRING DESTINATION. Measured: fbc folds the narrow part
-'' with fb_StrConcat into a temporary and transcodes ONCE at the end --
-''
-''     u = q + q     fb_StrConcat( &TMP, q, -1, q, -1 )
-''                   fb_UStrAssignFromA( &U, -1, vr, -1, 0, 0 )
-''
-'' rather than transcoding each term. The trailing flag is -1 at a declaration.
-function LowerNarrowChainToU_ _
-    ( byref c as Ctx, byref dst as MirValue, _
-      byref terms as containers.Array( of uint32 ), byval isInit as boolean ) as boolean
-
-    if terms.Count < 2 then return false
-    dim as int32 slot = NewTempLocal( c, MT_AGG, c.types->target.stringBytes )
-    dim as MirValue tmp
-    tmp.kind = cast( uint8, MV_LOCAL )
-    tmp.ty = cast( uint8, MT_PTR )
-    tmp.id = slot
-    '' See the sibling above: fb_StrConcat reallocates its destination, so the
-    '' descriptor has to be cleared before the first term reaches it.
-    ZeroStrTempAtEntry_( c, tmp )
-
-    dim as containers.Array( of uint32 ) args
-    args.Push( cast( uint32, tmp.kind ) ) : args.Push( cast( uint32, tmp.id ) )
-    if EmitStrTerm( c, args, cast( Tko.NodeId, terms[0] ), false ) = false then return false
-    if EmitStrTerm( c, args, cast( Tko.NodeId, terms[1] ), false ) = false then return false
-    dim as MirValue acc = EmitRtl( c, RTL_STR_CONCAT, args )
-    if acc.kind = cast( uint8, MV_NONE ) then return false
-
-    for i as int32 = 2 to terms.Count - 1
-        dim as containers.Array( of uint32 ) more
-        PushStrArg( more, tmp )
-        if EmitStrTerm( c, more, cast( Tko.NodeId, terms[i] ), false ) = false then return false
-        more.Push( cast( uint32, MV_CONST_INT ) ) : more.Push( 0 )
-        EmitRtl( c, RTL_STR_CONCAT_ASSIGN, more )
-    next
-
-    dim as int64 flag = 0
-    if isInit then flag = -1
-    dim as containers.Array( of uint32 ) fin
-    PushStrArg( fin, dst )
-    PushStrArg( fin, acc )
-    fin.Push( cast( uint32, MV_CONST_INT ) ) : fin.Push( 0 )
-    fin.Push( cast( uint32, MV_CONST_INT ) )
-    fin.Push( cast( uint32, cast( uint64, flag ) ) )
-    return (EmitRtl( c, RTL_USTR_FROM_A, fin ).kind <> cast( uint8, MV_NONE ))
 end function
 
 '' IS THIS A USTRING CHAIN -- a concatenation with a ustring term? Check types every '&'

@@ -145,7 +145,7 @@ function LowerWideAssignTo_ _
         for k as int32 = 0 to len( wnr ) - 1 : wnu.Push( cast( uint32, wnr[k] ) ) : next
         args.Push( cast( uint32, MV_GLOBAL ) ) : args.Push( cast( uint32, c.m->AddWideStringUnits( wnr, wnu, *c.names ) ) ) : EmitRtl( c, RTL_WSTR_ASSIGN, args ) : return true
     end if
-    if (c.ast->Kind( value ) = Tko.N_BINARY) andalso (uchain = false) andalso (n > 0) then
+    if (c.ast->Kind( value ) = Tko.N_BINARY) andalso (uchain = false) andalso (n > 0) andalso (ValueWaits_( c, value ) = false) then
         dim as Tko.BinaryPayload ptr vb = _
             c.ast->BinaryOf( value )
         dim as Tko.TokenKind vop = cast( Tko.TokenKind, vb->op )
@@ -886,6 +886,8 @@ function WideConcatToTemp_ _
     next
     if wi < 0 then return false
 
+    dim as int32 pinMark = c.pinNode.Count
+    HoistTerms_( c, terms, HOW_MIXED )
     dim as MirValue acc
     dim as int32 start_ = 1
     if wi > 0 then
@@ -927,6 +929,7 @@ function WideConcatToTemp_ _
         if WideConcatStep_( c, args, which, acc ) = false then return false
     next
 
+    UnpinTo_( c, pinMark )
     outv = acc
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
@@ -1140,6 +1143,7 @@ function WideOperand_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
 
     id = Unparen_( c, id )
+    if PinnedWide_( c, id, outv ) then return true
     if id <> Tko.NODE_NONE then ArmOperands_( c, id )
 
     '' 'winput( n [, [#]f] )' HANDS BACK A WIDE POINTER, which is exactly what a wide
@@ -1313,6 +1317,7 @@ function LowerWideRvalueB_ _
         end if
         dim as containers.Array( of uint32 ) wca
         wca.Push( cast( uint32, MV_CONST_INT ) ) : wca.Push( cast( uint32, cp->count ) )
+        HoistArgs_( c, cp->first, cp->count )
         for i as int32 = 0 to cp->count - 1
             dim as Tko.NodeId ai = c.ast->ChildAt( cp->first, i )
             dim as MirValue av = LowerNumArg_( c, ai, MT_I64 )

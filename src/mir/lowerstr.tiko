@@ -72,6 +72,8 @@ private function LowerConcatViaTemp _
     dim as containers.Array( of uint32 ) args
     args.Push( cast( uint32, tmp.kind ) )
     args.Push( cast( uint32, tmp.id ) )
+    dim as int32 pinMark = c.pinNode.Count
+    HoistTerms_( c, terms, iif( isU, HOW_UTF16, HOW_NARROW ) )
     if EmitStrTerm( c, args, cast( Tko.NodeId, terms[0] ), isU ) = false then return false
     if EmitStrTerm( c, args, cast( Tko.NodeId, terms[1] ), isU ) = false then return false
     dim as MirValue acc = EmitRtl( c, iif( isU, RTL_USTR_CONCAT, RTL_STR_CONCAT ), args )
@@ -85,6 +87,7 @@ private function LowerConcatViaTemp _
         more.Push( 0 )
         EmitRtl( c, iif( isU, RTL_USTR_CONCAT_ASSIGN, RTL_STR_CONCAT_ASSIGN ), more )
     next
+    UnpinTo_( c, pinMark )
 
     dim as containers.Array( of uint32 ) fin
     PushStrArg( fin, dst )
@@ -111,20 +114,6 @@ function ConcatToTempDesc_ _
     dim as containers.Array( of uint32 ) terms
     FlattenConcat( c, e, terms )
     return ConcatTermsToTempDesc_( c, terms, outv )
-end function
-
-'' IS THIS CHAIN A USTRING CHAIN? Any term being one makes the whole concatenation
-'' UTF-16 -- 'a & "y"' over a ustring is fb_UStrConcat with a UTF-16 literal -- and a
-'' literal on its own says nothing, so the terms are asked one at a time.
-function ConcatTermsAreU_ _
-    ( byref c as Ctx, byref terms as containers.Array( of uint32 ) ) as boolean
-
-    for i as int32 = 0 to terms.Count - 1
-        dim as Tko.NodeId tid = cast( Tko.NodeId, terms[i] )
-        if IsUStringType( c, c.info->TypeOf_( tid ) ) then return true
-        if UdtCastIsUStr_( c, tid ) then return true  '' a UDT whose cast is a ustring (T39)
-    next
-    return false
 end function
 
 '' The same, over a term list that has already been flattened -- which is how the WIDE
@@ -169,6 +158,8 @@ function ConcatTermsToTempDesc_ _
 
     dim as containers.Array( of uint32 ) args
     args.Push( cast( uint32, tmp.kind ) ) : args.Push( cast( uint32, tmp.id ) )
+    dim as int32 pinMark = c.pinNode.Count
+    HoistTerms_( c, terms, iif( isU, HOW_UTF16, HOW_NARROW ) )
     if EmitStrTerm( c, args, cast( Tko.NodeId, terms[0] ), isU ) = false then return false
     if EmitStrTerm( c, args, cast( Tko.NodeId, terms[1] ), isU ) = false then return false
     EmitRtl( c, iif( isU, RTL_USTR_CONCAT, RTL_STR_CONCAT ), args )
@@ -181,6 +172,7 @@ function ConcatTermsToTempDesc_ _
         more.Push( 0 )
         EmitRtl( c, iif( isU, RTL_USTR_CONCAT_ASSIGN, RTL_STR_CONCAT_ASSIGN ), more )
     next
+    UnpinTo_( c, pinMark )
 
     outv = tmp
     return true
@@ -680,6 +672,7 @@ function LowerStringInit_ _
             if dIsU then return LowerNarrowChainToU_( c, dst, cterms, true )
             return false
         end if
+        if (dIsU = ConcatTermsAreU_( c, cterms )) andalso ChainWaits_( c, cterms ) then return LowerConcatViaTemp( c, dst, cterms )
         return LowerStringAssignToSlot( c, slot, value )
     end if
 
@@ -1374,12 +1367,16 @@ end sub
 '' A string assignment whose destination is a SLOT rather than an expression: the
 '' result descriptor of a string-returning function, which no source node names.
 function LowerStringAssignToSlot _
-    ( byref c as Ctx, byval slot as int32, byval value as Tko.NodeId ) as boolean
+    ( byref c as Ctx, byval slot as int32, byval value as Tko.NodeId, byval inPlace as boolean = false ) as boolean
     if slot < 0 then return false
     dim as MirValue dst
     dst.kind = cast( uint8, MV_LOCAL )
     dst.ty = cast( uint8, MT_PTR )
     dst.id = slot
+    if inPlace = false then
+        dim as containers.Array( of uint32 ) terms
+        if SlotChain_( c, dst, value, terms ) then return LowerConcatViaTemp( c, dst, terms )
+    end if
     return LowerStringAssignTo( c, dst, Tko.NODE_NONE, value )
 end function
 
@@ -1459,6 +1456,8 @@ function LowerStringAssignTo_ _
         next
     end if
     if (terms.Count > 1) andalso IsLate_( c, target ) then needsTemp = true
+    dim as int32 pinMark = c.pinNode.Count
+    if ChainWaits_( c, terms ) andalso WaitingChain_( c, dst, target, terms, isU0, needsTemp ) then return true
     if needsTemp then return LowerConcatViaTemp( c, dst, terms )
 
     '' THE FLAVOUR COMES FROM THE DESTINATION, and the SOURCE literals follow it: a
@@ -1487,6 +1486,7 @@ function LowerStringAssignTo_ _
             EmitRtl( c, iif( isU, RTL_USTR_CONCAT_ASSIGN, RTL_STR_CONCAT_ASSIGN ), args )
         end if
     next
+    UnpinTo_( c, pinMark )
     return true
 end function
 
