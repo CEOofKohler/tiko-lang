@@ -213,9 +213,11 @@ private function AlignDim_ _
 end function
 
 '' The whole initialiser: true when every value found its field and none was left over.
+'' from_ >= 0: 'init' is a 'new' or a 'base( )', and its children from there on are the list.
 function AlignInitValues_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byval init as Tko.NodeId, _
-      byref vNode as containers.Array( of uint32 ), byref vStart as containers.Array( of uint32 ) ) as boolean
+      byref vNode as containers.Array( of uint32 ), byref vStart as containers.Array( of uint32 ), _
+      byval from_ as int32 = -1 ) as boolean
 
     if t = Tko.TYPE_NONE then return false
     t = c.types->Unqualify( t )
@@ -258,9 +260,9 @@ function AlignInitValues_ _
     select case c.ast->Kind( init )
     case Tko.N_TUPLE, Tko.N_PAREN
     case else
-        return false
+        if from_ < 0 then return false
     end select
-    dim as int32 ci = 0
+    dim as int32 ci = iif( from_ > 0, from_, 0 )
     if AlignUdt_( c, t, 0, init, ci, vNode, vStart, 0 ) = false then return false
     if ci < ListCount_( c, init ) then return false
     return (vNode.Count > 0)
