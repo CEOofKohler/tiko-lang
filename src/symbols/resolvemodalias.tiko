@@ -103,11 +103,17 @@ function RedimReachesOuter_ _
       byval nm as Tko.InternId, byval et as Tko.TypeId ) as boolean
     dim as Tko.SymbolId lsid = c.syms->LookupLocal( here, nm )
     dim as Tko.Symbol ptr ls = c.syms->SymbolAt( lsid )
-    if (ls = nullptr) orelse ((ls->flags and Tko.SYMF_REDIM) = 0) then return false
-    if ls->type_ <> Tko.TYPE_NONE then return false                 '' already settled
     dim as Tko.SymScope ptr hs = c.syms->ScopeAt( here )
     if (hs = nullptr) orelse (hs->parent = Tko.SCOPE_NONE) then return false
+    if ls <> nullptr then
+        if (ls->flags and Tko.SYMF_REDIM) = 0 then return false
+        if ls->type_ <> Tko.TYPE_NONE then return false             '' already settled
+    end if
     dim as Tko.SymbolId osid = c.syms->LookupTyped( hs->parent, nm, false )
+    '' A FIELD OF A BASE COMES BEFORE ANYTHING OUTSIDE THE TYPE: resolveinh.tiko.
+    dim as boolean isLocal = false
+    if RedimReachesBase_( c, here, item, nm, et, lsid, VisibleAbove_( c, osid, item, hs->parent, nm ), isLocal ) then return true
+    if isLocal orelse (ls = nullptr) then return false
     dim as Tko.Symbol ptr os = c.syms->SymbolAt( osid )
     if (os = nullptr) orelse (osid = lsid) then return false
     if (os->kind <> cast( uint8, Tko.SYM_VARIABLE )) orelse (os->type_ = Tko.TYPE_NONE) then return false

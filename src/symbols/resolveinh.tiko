@@ -69,3 +69,79 @@ function InheritedMember_ _
     next
     return false
 end function
+
+'' WHETHER A REDIM'S NAME IS LOOKED FOR IN THE BASES. SEEN is what the ordinary walk finds above
+'' the line: a local, a parameter and the type's own member all win, and a SHARED name outside
+'' the type loses to an inherited one, as in any other use of the name. A module variable that
+'' is not shared stops the search: fbc 1.10.1 refuses 'redim d( 0 to 2 )' there (its 147).
+private function RedimAsksBases_ _
+    ( byref c as Ctx, byval seen as Tko.SymbolId, byval here as Tko.ScopeId ) as boolean
+    if seen = Tko.SYMBOL_NONE then return true
+    if SymbolIsOuterName_( c, seen ) = false then return false
+    return (ModuleLocalHidden_( c, seen, here ) = false)
+end function
+
+'' THE ARRAY A BARE 'redim a( ... )' NAMES, as seen above the line -- a field of a base included:
+''
+''     type TB : d( any ) as long : end type
+''     type TD extends TB : declare sub R( ) : end type
+''     sub TD.R( ) : redim d( 0 to 2 ) : end sub
+''
+'' is the base's d to fbc 1.10.1, while tiko left the name unbound and asked for its type
+'' (TKO0751). LookupTyped, as for any value: 'type E' does not hide the field e.
+private function BareRedimTarget_ _
+    ( byref c as Ctx, byval item as Tko.NodeId, byval here as Tko.ScopeId, _
+      byval nm as Tko.InternId ) as Tko.SymbolId
+    dim as Tko.SymbolId seen = VisibleAbove_( c, c.syms->LookupTyped( here, nm, false ), item, here, nm )
+    if RedimAsksBases_( c, seen, here ) then
+        dim as Tko.SymbolId inh = Tko.SYMBOL_NONE
+        if InheritedMember_( c, here, nm, inh ) then
+            '' A METHOD of the base, or a FIELD named in a static method, which has no object: fbc's
+            '' 147, with a shared array of that name or without.
+            select case cast( Tko.SymbolKind, c.syms->SymbolAt( inh )->kind )
+            case Tko.SYM_VARIABLE : return inh
+            case Tko.SYM_FIELD : return iif( IsStaticProc_( c, c.currentProc ), Tko.SYMBOL_NONE, inh )
+            end select
+            return Tko.SYMBOL_NONE
+        end if
+    end if
+    return VisibleToUse_( c, seen, here )
+end function
+
+'' 'redim d( ... ) as T' OVER AN INHERITED FIELD. Collect cannot reach a base -- no type is
+'' resolved yet -- so it declared a provisional local, or left the item to a SHARED array of the
+'' same type. fbc 1.10.1 resizes the field -- or a base's static array -- when its element type
+'' is T and declares a local when it is not, the shared array or no. True when the item is now
+'' bound to the member; LSID is the provisional local, or SYMBOL_NONE.
+private function RedimReachesBase_ _
+    ( byref c as Ctx, byval here as Tko.ScopeId, byval item as Tko.NodeId, _
+      byval nm as Tko.InternId, byval et as Tko.TypeId, byval lsid as Tko.SymbolId, _
+      byval seen as Tko.SymbolId, byref isLocal as boolean ) as boolean
+    isLocal = false
+    if RedimAsksBases_( c, seen, here ) = false then return false
+    dim as Tko.SymbolId inh = Tko.SYMBOL_NONE
+    if InheritedMember_( c, here, nm, inh ) = false then return false
+    dim as Tko.Symbol ptr fs = c.syms->SymbolAt( inh )
+    dim as boolean isField = (fs->kind = cast( uint8, Tko.SYM_FIELD ))
+    if (isField = false) andalso (fs->kind <> cast( uint8, Tko.SYM_VARIABLE )) then return false
+    if fs->type_ = Tko.TYPE_NONE then return false
+    '' A FIXED ARRAY AND A SCALAR of that type are bound too: fbc's 54, which the REDIM sweep says.
+    dim as Tko.TypeId ft = c.types->Unqualify( fs->type_ )
+    if (ft <> c.types->Unqualify( et )) andalso (c.types->Kind( ft ) = Tko.TK_ARRAY) then ft = c.types->Unqualify( c.types->Inner( ft ) )
+    '' ...AND A FIELD IN A STATIC METHOD, which has no object, is a local whatever its type.
+    if (ft = c.types->Unqualify( et )) andalso ((isField = false) orelse (IsStaticProc_( c, c.currentProc ) = false)) then
+        c.info->SetRef( item, inh )
+        if lsid <> Tko.SYMBOL_NONE then c.syms->UndefSym( here, nm, 1 )
+        return true
+    end if
+    isLocal = true
+    if lsid <> Tko.SYMBOL_NONE then return false
+    '' Collect gave the item to the shared array, which fbc never sees past the field.
+    dim as boolean dup = false
+    dim as Tko.SymbolId nsid = c.syms->DeclareSym( here, nm, Tko.SYM_VARIABLE, c.ast->Loc( item ), dup )
+    dim as Tko.Symbol ptr ns = c.syms->SymbolAt( nsid )
+    if dup orelse (ns = nullptr) then return false
+    ns->flags or= Tko.SYMF_REDIM
+    ns->payload = cast( int32, item )
+    return false
+end function
