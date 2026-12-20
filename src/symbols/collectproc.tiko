@@ -289,7 +289,8 @@ private function TypeShape_ _
     return out_ & "]"
 end function
 
-private function ProcShape_( byref w as Walker, byval sp as Tko.StmtPayload ptr ) as string
+'' The TYPE-PARAMETER half of the shape: how many, and what each is constrained to.
+private function HeadShape_( byref w as Walker, byval sp as Tko.StmtPayload ptr ) as string
     dim as Tko.NodeId gl = sp->c
     dim as string out_ = "g"
     if (gl <> Tko.NODE_NONE) andalso (w.ast->Kind( gl ) = Tko.N_BLOCK) then
@@ -304,16 +305,41 @@ private function ProcShape_( byref w as Walker, byval sp as Tko.StmtPayload ptr 
                 out_ &= TypeShape_( w, w.ast->ChildAt( w.ast->ListOf( cl )->first, j ), gl, 0 )
             next
         next
-    else
-        gl = Tko.NODE_NONE
     end if
-    out_ &= "p" & str( sp->count )
+    return out_
+end function
+
+private function ProcShape_( byref w as Walker, byval sp as Tko.StmtPayload ptr ) as string
+    dim as Tko.NodeId gl = sp->c
+    if (gl <> Tko.NODE_NONE) andalso (w.ast->Kind( gl ) <> Tko.N_BLOCK) then gl = Tko.NODE_NONE
+    dim as string out_ = HeadShape_( w, sp ) & "p" & str( sp->count )
     for k as int32 = 0 to sp->count - 1
         dim as Tko.NodeId prm = w.ast->ChildAt( sp->first, k )
         if w.ast->Kind( prm ) <> Tko.N_PARAM then continue for
         out_ &= "/" & TypeShape_( w, StmtOf( w, prm )->a, gl, 0 )
     next
     return out_
+end function
+
+'' HOW WELL A GENERIC METHOD'S DEFINITION FITS ONE DECLARATION of its name, 0 for not at all.
+'' SameSignature_ alone compares the types as written, so 'S( of T as Integral )( byval a as T )'
+'' and 'S( of T as Floating )( byval a as T )' both fitted either body, and '( of U )( byval a
+'' as U )' over a declaration's T fitted none; each fell back to the head of the chain.
+''   4  one shape, and the result and parameters written alike
+''   3  one shape: only the type parameters' names or the result differ
+''   2  written alike, with the same type parameters: an alias, which a shape cannot see through
+''   1  written alike only: the definition leaves out a constraint, or the declaration is no
+''      template at all -- a member of a generic TYPE, whose definition alone names the type's
+''      parameters ('property Box( of T ).V( )', and every auto-property of one)
+private function GenericDefFit_ _
+    ( byref w as Walker, byval dp as Tko.StmtPayload ptr, byval sp as Tko.StmtPayload ptr, _
+      byval scope_ as Tko.ScopeId ) as int32
+
+    dim as boolean written = SameSignature_( w, dp, sp, scope_ )
+    if (dp->extra and Tko.PF_GENERIC_PROC) = 0 then return iif( written, 1, 0 )
+    if ProcShape_( w, dp ) = ProcShape_( w, sp ) then return iif( written, 4, 3 )
+    if written = false then return 0
+    return iif( HeadShape_( w, dp ) = HeadShape_( w, sp ), 2, 1 )
 end function
 
 private function GenericRedefined_ _
