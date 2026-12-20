@@ -1,0 +1,21 @@
+'' RUN: under -exx the check on a dynamic array follows its index, fbc 1.10.1's order (read
+'' from its '-gen gcc -exx -r'). The "not dimensioned" check ran first, so 'a( Grow( 3 ) )',
+'' where Grow REDIMs a, stopped with error 18. The output is fbc 1.10.1's, byte for byte.
+'' TEST: cli
+'' ARGS: -exx -target windows-x86_64 tests/codegen/src/boundchk-dyn-order.bas -o tests/codegen/boundchkdynorder.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/boundchkdynorder.exe
+'' RUN: tests/codegen/boundchkdynorder.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: read 30 5000000
+'' EXPECT-RUN-OUT: write 7
+'' EXPECT-RUN-OUT: op 18000001
+'' EXPECT-RUN-OUT: byref 28000001
+'' EXPECT-RUN-OUT: addr 38000002
+'' EXPECT-RUN-OUT: string s3 s300000
+'' EXPECT-RUN-OUT: field 6 800000
+'' EXPECT-RUN-OUT: ptr 5
+'' EXPECT-RUN-OUT: rank2 4 0 900901
+'' EXPECT-RUN-OUT: rank3 2 10211
+'' EXPECT-RUN-OUT: param 5 400001

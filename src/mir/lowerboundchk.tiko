@@ -96,6 +96,17 @@ private sub PushWhere_ _
     PushArg_( a, LowerTextAddr( c, ArrayNameOf_( c, target ) ) )
 end sub
 
+'' fb_ArrayDimensionChk's arguments (EmitDimensionCheck_, RangeCheck_).
+private sub PushDimension_ _
+    ( byref c as Ctx, byref a as containers.Array( of uint32 ), byval id as Tko.NodeId, _
+      byval target as Tko.NodeId, byref desc as MirValue, byval count as int32 )
+    dim as MirType zt = MT_I64
+    if c.types->target.pointerBits = 32 then zt = MT_I32
+    PushArg_( a, ConstInt( c, count, zt ) )
+    PushArg_( a, desc )
+    PushWhere_( c, a, id, target )
+end sub
+
 '' lo <= iv <= hi, signed, as two branches into failB: block 'mid' tests the upper bound.
 '' NOT '(iv - lo) >u (hi - lo)', the one-compare form: an erased or empty array has
 '' hi < lo, and that form would let every index through it.
@@ -194,17 +205,37 @@ end sub
 '' runtime's message is the fixed-array one: "'A' accessed with invalid index = 9,
 '' must be between 1 and 3". An array never REDIM-ed is NOT caught here -- its bounds
 '' are zero-filled, so index 0 passes 0..0 and the null data pointer is what fails; that
-'' is EmitDimensionCheck_'s job, which runs first.
-sub EmitBoundsCheckRange_ _
+'' is EmitDimensionCheck_'s job (EmitDynIndexCheck_ has the order).
+''
+'' 'rank' IS NOT 0 WHEN THAT JOB IS STILL TO COME: the failure path then asks
+'' fb_ArrayDimensionChk first, so an undimensioned array is error 18 and not an index outside
+'' "between 0 and 0". It answers null for an array that is as it should be.
+private sub RangeCheck_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval target as Tko.NodeId, _
-      byref iv as MirValue, byref lov as MirValue, byref hiv as MirValue )
+      byref iv as MirValue, byref lov as MirValue, byref hiv as MirValue, _
+      byref desc as MirValue, byval rank as int32 )
 
     '' Inline, as the constant check is: the signed pair, the call only when it fails.
     dim as int32 midB = NewBlock( c, "bndhi" )
     dim as int32 failB = NewBlock( c, "bndfail" )
+    dim as int32 jumpB = -1, idxB = -1
+    if rank <> 0 then
+        jumpB = NewBlock( c, "errjmp" )
+        idxB = NewBlock( c, "bndidx" )
+    end if
     dim as int32 contB = NewBlock( c, "errok" )
     RangeTest_( c, iv, lov, hiv, midB, failB, contB )
     c.curBlock = failB
+    if rank <> 0 then
+        dim as containers.Array( of uint32 ) da
+        PushDimension_( c, da, id, target, desc, rank )
+        dim as MirValue r = EmitRtl( c, RTL_ARRAY_DIMENSION_CHK, da )
+        Terminate( c, MTERM_CONDBR, jumpB, idxB, r )
+        c.curBlock = jumpB
+        c.errIndirectBlocks.Push( cast( uint32, jumpB ) )
+        Terminate( c, MTERM_INDIRECTBR, -1, -1, r )
+        c.curBlock = idxB
+    end if
 
     dim as containers.Array( of uint32 ) ba
     PushArg_( ba, iv )
@@ -214,9 +245,15 @@ sub EmitBoundsCheckRange_ _
     FailPath_( c, contB, RTL_ARRAY_BOUND_CHK_EX, ba )
 end sub
 
+sub EmitBoundsCheckRange_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval target as Tko.NodeId, _
+      byref iv as MirValue, byref lov as MirValue, byref hiv as MirValue )
+    RangeCheck_( c, id, target, iv, lov, hiv, NoVal( ), 0 )
+end sub
+
 '' -exx: IS THE ARRAY DIMENSIONED, AND WITH THIS MANY SUBSCRIPTS? Once per access to a
-'' DYNAMIC array, before the bounds (T21). fbc emits it ahead of every
-'' fb_ArrayBoundChkEx on a dynamic array -- measured from its '-gen llvm -r':
+'' DYNAMIC array (T21; EmitDynIndexCheck_ says when). fbc 1.20 emits it, 1.10.1 has no such
+'' check -- measured from 1.20's '-gen llvm -r':
 ''
 ''     fb_ArrayDimensionChk( subscripts, @descriptor, line, filename, varname )
 ''
@@ -226,9 +263,11 @@ end sub
 '' and the access reads through a null data pointer: tiko crashed, measured, where fbc
 '' reported. The runtime (lib/rt/src/array/boundchk.tiko) also reports a subscript count
 '' that differs from the array's rank, which a 'dim a( )' cannot tell at compile time.
-sub EmitDimensionCheck_ _
+''
+'' 'rankOnly' leaves the two null tests out: an array that only is not dimensioned YET passes.
+private sub EmitDimensionCheck_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval target as Tko.NodeId, _
-      byref desc as MirValue, byval count as int32 )
+      byref desc as MirValue, byval count as int32, byval rankOnly as boolean )
 
     if desc.kind = cast( uint8, MV_NONE ) then return
     dim as MirType zt = MT_I64
@@ -238,15 +277,20 @@ sub EmitDimensionCheck_ _
     '' then a rank (FBARRAY.dimensions, the fifth word) other than the subscript count.
     '' Any of them takes the failure path, where the runtime tells NOTDIMENSIONED from
     '' WRONGDIMENSIONS and words the message itself.
-    dim as int32 dataB = NewBlock( c, "dimdata" )
-    dim as int32 rankB = NewBlock( c, "dimrank" )
+    dim as int32 dataB = -1, rankB = -1
+    if rankOnly = false then
+        dataB = NewBlock( c, "dimdata" )
+        rankB = NewBlock( c, "dimrank" )
+    end if
     dim as int32 failB = NewBlock( c, "dimfail" )
     dim as int32 contB = NewBlock( c, "errok" )
-    dim as MirValue nul = ConstInt( c, 0, MT_PTR )
-    Terminate( c, MTERM_CONDBR, failB, dataB, Cmp_( c, M_ICMP_EQ, desc, nul ) )
-    c.curBlock = dataB
-    Terminate( c, MTERM_CONDBR, failB, rankB, Cmp_( c, M_ICMP_EQ, DynArrayDataPtr( c, desc ), nul ) )
-    c.curBlock = rankB
+    if rankOnly = false then
+        dim as MirValue nul = ConstInt( c, 0, MT_PTR )
+        Terminate( c, MTERM_CONDBR, failB, dataB, Cmp_( c, M_ICMP_EQ, desc, nul ) )
+        c.curBlock = dataB
+        Terminate( c, MTERM_CONDBR, failB, rankB, Cmp_( c, M_ICMP_EQ, DynArrayDataPtr( c, desc ), nul ) )
+        c.curBlock = rankB
+    end if
     dim as MirInst fa
     fa.op = cast( uint16, M_FIELD_ADDR )
     fa.ty = cast( uint8, MT_PTR )
@@ -260,10 +304,47 @@ sub EmitDimensionCheck_ _
     c.curBlock = failB
 
     dim as containers.Array( of uint32 ) da
-    PushArg_( da, ConstInt( c, count, zt ) )
-    PushArg_( da, desc )
-    PushWhere_( c, da, id, target )
+    PushDimension_( c, da, id, target, desc, count )
     FailPath_( c, contB, RTL_ARRAY_DIMENSION_CHK, da )
+end sub
+
+'' -exx: INDEX k OF A SUBSCRIPT ON A DYNAMIC ARRAY, the value just evaluated as 'iv'.
+''
+'' THE INDEX FIRST, THEN THE CHECK, THEN THE NEXT INDEX, which is fbc 1.10.1's order, read from
+'' its '-gen gcc -exx -r' for reads, writes, 'op=', '@', byref arguments, fields and 'a( )'
+'' parameters:
+''
+''     TMP$32 = G( 3 )
+''     fb_ArrayBoundChk( TMP$32, M.DIMTB[0].LBOUND, M.DIMTB[0].UBOUND, ... )
+''     TMP$33 = H( 4 )
+''     fb_ArrayBoundChk( TMP$33, M.DIMTB[1].LBOUND, M.DIMTB[1].UBOUND, ... )
+''
+'' AN INDEX MAY DIMENSION THE ARRAY IT INDEXES -- 'a( Grow( 3 ) )' -- and the program is a
+'' correct one. The dimension check ran ahead of every index until 2026-12-19, as fbc 1.20
+'' has it, and stopped that program with error 18. So it waits for the LAST index. Until
+'' then an undimensioned array's bounds are 0 to 0, and an earlier index outside them fails
+'' there, as in 1.10.1, but as error 18 (RangeCheck_).
+''
+'' DIMTB[0] IS IN EVERY DESCRIPTOR, AND A LATER ENTRY ONLY WHERE THE RANK SAYS SO (see
+'' DynBoundInline_), so an index between the first and the last has the rank tested first.
+sub EmitDynIndexCheck_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval target as Tko.NodeId, _
+      byref desc as MirValue, byval k as int32, byval rank as int32, _
+      byref iv as MirValue, byval offTy as MirType )
+
+    dim as boolean bounds = ((c.errFlags and 8) <> 0)        '' -earray, in -exx
+    dim as boolean dims = ((c.errFlags and 1024) <> 0)
+    dim as boolean isLast = (k = rank - 1)
+    if dims andalso (isLast orelse (bounds andalso (k > 0))) then
+        EmitDimensionCheck_( c, id, target, desc, rank, isLast = false )
+    end if
+    if bounds = false then return
+    '' DIMTB[k] is ELEMENTS, LBOUND, UBOUND.
+    dim as MirValue lov = DescDimField_( c, desc, k, 1, offTy )
+    dim as MirValue hiv = DescDimField_( c, desc, k, 2, offTy )
+    dim as int32 asks = 0
+    if dims andalso (isLast = false) then asks = rank
+    RangeCheck_( c, id, target, iv, lov, hiv, desc, asks )
 end sub
 
 '' THE JUMP A FAILED CHECK HANDS BACK. Every -e check returns an address: null when

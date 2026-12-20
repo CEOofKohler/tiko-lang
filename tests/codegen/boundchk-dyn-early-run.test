@@ -1,0 +1,13 @@
+'' RUN: under -exx an index before the last one is checked before the next is evaluated, as
+'' fbc 1.10.1 does, and on an array never dimensioned the failure is error 18 (fbc 1.10.1
+'' says error 6; it has no such check).
+'' TEST: cli
+'' ARGS: -exx -target windows-x86_64 tests/codegen/src/boundchk-dyn-early.bas -o tests/codegen/boundchkdynearly.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/boundchkdynearly.exe
+'' RUN: tests/codegen/boundchkdynearly.exe
+'' EXPECT-RUN-EXIT: 18
+'' EXPECT-RUN-OUT: runtime error 18 (array not dimensioned) at line 8 of
+'' EXPECT-RUN-OUT: 'M' not dimensioned and array elements are not allocated
+'' EXPECT-RUN-NOT: late

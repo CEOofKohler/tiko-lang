@@ -1,0 +1,21 @@
+'' RUN: boundchk-dyn-order-run without -exx. Here the rank 3 line was wrong: the second
+'' dimension's element count was read before the third index, so an index that REDIMs the
+'' array got an address made with the old count.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/boundchk-dyn-order.bas -o tests/codegen/boundchkdynorderoff.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/boundchkdynorderoff.exe
+'' RUN: tests/codegen/boundchkdynorderoff.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: read 30 5000000
+'' EXPECT-RUN-OUT: write 7
+'' EXPECT-RUN-OUT: op 18000001
+'' EXPECT-RUN-OUT: byref 28000001
+'' EXPECT-RUN-OUT: addr 38000002
+'' EXPECT-RUN-OUT: string s3 s300000
+'' EXPECT-RUN-OUT: field 6 800000
+'' EXPECT-RUN-OUT: ptr 5
+'' EXPECT-RUN-OUT: rank2 4 0 900901
+'' EXPECT-RUN-OUT: rank3 2 10211
+'' EXPECT-RUN-OUT: param 5 400001

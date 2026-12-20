@@ -1079,6 +1079,9 @@ end function
 '' already biased by the runtime, so subtracting one here would apply the bias twice.
 ''
 ''     addr = DATA + ((..(i0 * E1 + i1) * E2 + i2 ..) + i(n-1)) * ELEMENT_LEN
+''
+'' EVERY INDEX IS EVALUATED BEFORE THE DESCRIPTOR IS READ FOR THE ADDRESS, fbc 1.10.1's order,
+'' measured: an index may call what REDIMs this very array, so each E and DATA is read last.
 function LowerDynArrayIndex _
     ( byref c as Ctx, byval id as Tko.NodeId, byval sp as Tko.ListPayload ptr, _
       byval at as Tko.TypeId ) as MirValue
@@ -1099,24 +1102,20 @@ function LowerDynArrayIndex _
     dim as MirType offTy = DescIntTy_( c )
     dim as int32 pb = DescPtrBytes_( c )
 
-    '' -exx: dimensioned at all, and with this rank -- before any bound is read (T21).
-    if (c.errFlags and 1024) <> 0 then EmitDimensionCheck_( c, id, sp->target, desc, rank )
-
-    dim as MirValue acc
+    dim as containers.Array( of MirValue ) ivs
     for k as int32 = 0 to rank - 1
         dim as Tko.NodeId ix = c.ast->ChildAt( sp->first, k )
         dim as MirValue iv = LowerExprN_( c, ix )
         if iv.kind = cast( uint8, MV_NONE ) then return none_
         iv = CoerceTy( c, iv, offTy, NumSrcType_( c, ix ))
 
-        '' -exx: CHECKED against this dimension's bounds, read from the descriptor --
-        '' DIMTB[k] is ELEMENTS, LBOUND, UBOUND (T21; lowerboundchk.tiko).
-        if (c.errFlags and 8) <> 0 then           '' -earray, in -exx
-            dim as MirValue lov = DescDimField_( c, desc, k, 1, offTy )
-            dim as MirValue hiv = DescDimField_( c, desc, k, 2, offTy )
-            EmitBoundsCheckRange_( c, id, sp->target, iv, lov, hiv )
-        end if
+        EmitDynIndexCheck_( c, id, sp->target, desc, k, rank, iv, offTy )   '' -exx (T21)
+        ivs.Push( iv )
+    next
 
+    dim as MirValue acc
+    for k as int32 = 0 to rank - 1
+        dim as MirValue iv = ivs[k]
         if acc.kind = cast( uint8, MV_NONE ) then
             acc = iv
         else
