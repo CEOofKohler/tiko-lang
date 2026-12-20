@@ -1,0 +1,13 @@
+'' What a derived type may not do with its base's generic methods: call a private one, or a protected
+'' one from outside, and use a generic OPERATOR -- a derived type inherits no operator, generic or
+'' ordinary (fbc 1.10.1 refuses the ordinary one: its errors 20 and 28). Priv( l ) in a method named
+'' without 'this' was TKO0809.
+'' TEST: cli
+'' ARGS: --dump-ir tests/diagnostics/src/generic-method-inherited.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: generic-method-inherited.bas(23,16): error TKO0625
+'' EXPECT-OUT: generic-method-inherited.bas(23,29): error TKO0625
+'' EXPECT-OUT: generic-method-inherited.bas(27,8): error TKO0625
+'' EXPECT-OUT: generic-method-inherited.bas(28,8): error TKO0625
+'' EXPECT-OUT: generic-method-inherited.bas(29,1): error TKO0820: no operator '+='
+'' EXPECT-MAX-DIAG: 5

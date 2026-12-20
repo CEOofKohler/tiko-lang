@@ -10,6 +10,34 @@
 '' was TKO0994. Generic free procedures and members of generic TYPES were fine; only
 '' this shape, a method that is generic by itself, was missing.
 
+'' A member of a UDT by name, its own or the nearest BASE's that has one. TypeMemberNamed_ looks
+'' in the type's own scope only, so 'gg.S( l )' over 'type D extends G' found no generic S and the
+'' call bound to the template: TKO0994. CiMember_ (collinit.tiko) walks the bases and says which
+'' symbol the name is; this finds the chain that symbol heads. It answers none where the nearest
+'' member belongs to a base that is an instance of a generic TYPE and has none of its own yet --
+'' the generic's template, which must still hide a member further up.
+'' Not for an OPERATOR: a derived type does not inherit one, generic or ordinary.
+private function InheritedNamed_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byref nm as string ) as Tko.SymbolId
+
+    dim as Tko.SymbolId sid = TypeMemberNamed_( c, t, nm )
+    if (sid <> Tko.SYMBOL_NONE) orelse (t = Tko.TYPE_NONE) then return sid
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Inner( t )
+    dim as Tko.Symbol ptr want = CiMember_( c, t, c.names->Fold( c.names->GetString( nm ) ), 0 )
+    if want = nullptr then return Tko.SYMBOL_NONE
+    for depth as int32 = 0 to 31
+        dim as Tko.Symbol ptr b = c.syms->SymbolAt( TypeMemberNamed_( c, t, "base" ) )
+        if b = nullptr then exit for
+        if b->kind <> cast( uint8, Tko.SYM_FIELD ) then exit for
+        t = b->type_
+        sid = TypeMemberNamed_( c, t, nm )
+        if sid = Tko.SYMBOL_NONE then continue for
+        return iif( c.syms->SymbolAt( sid ) = want, sid, Tko.SYMBOL_NONE )
+    next
+    return Tko.SYMBOL_NONE
+end function
+
 '' THE METHOD A MEMBER CALL NAMES, when it is a generic one -- or SYMBOL_NONE, which is
 '' every ordinary member call and every 'NS.f( )'. The base's type is the same answer
 '' the inference pass already gives a method call's result (InferArgType_), so a
@@ -39,7 +67,7 @@ private function GenericMethodHead_ _
         if c.types->Kind( bt ) <> Tko.TK_POINTER then return Tko.SYMBOL_NONE
         bt = c.types->Inner( bt )
     end if
-    dim as Tko.SymbolId msid = TypeMemberNamed_( c, bt, _
+    dim as Tko.SymbolId msid = InheritedNamed_( c, bt, _
         c.names->Spelling( IdentNameOf( c, qbp->rhs ) ) )
     if msid = Tko.SYMBOL_NONE then return Tko.SYMBOL_NONE
     if GenericByCost_( c, msid ) = false then

@@ -656,6 +656,11 @@ function InstantiateGenericProc_ _
         gsid = c.syms->LookupLocal( lookScope, gname )
     else
         gsid = c.syms->Lookup( lookScope, gname )
+        '' 'S( l )' IN A METHOD is the base's S before a module's, as WalkExpr's N_IDENT arm has it.
+        if (gsid = Tko.SYMBOL_NONE) orelse SymbolIsOuterName_( c, gsid ) then
+            dim as Tko.SymbolId inh = Tko.SYMBOL_NONE
+            if InheritedMember_( c, scope_, gname, inh ) then gsid = inh
+        end if
     end if
     dim as Tko.Symbol ptr gs = c.syms->SymbolAt( gsid )
     if gs = nullptr then return Tko.SYMBOL_NONE
