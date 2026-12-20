@@ -1,0 +1,55 @@
+'' lowerlate.ti -- an address or an index evaluated in fbc's order around a call that may
+'' REDIM the array, or move the pointer, it is computed from. lowerlate.tiko has the rule.
+
+#ifndef __TKO_LOWERLATE_BI__
+#define __TKO_LOWERLATE_BI__
+
+#include once "mir/lowerctx.ti"
+
+namespace Tko.Mir
+
+    '' MAY EVALUATING e RUN CODE THE PROGRAM WROTE? True wherever it is not known.
+    declare function HasCall_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
+    '' ...and for an assignment's right-hand side, a conversion into the target's type included.
+    declare function ValueCalls_ _
+        ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId ) as boolean
+    '' Is 'target op= value''s value worked out before the target is read? The target's own
+    '' calls are made here, ahead of it.
+    declare function ValueFirst_ _
+        ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId ) as boolean
+    '' Before 'target <op> value': makes the target's address late where the value has a call.
+    declare sub ArmAssign_ _
+        ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId, byval op as Tko.TokenKind )
+    '' Before 'swap a, b' and the runtime statements: the two operands' calls, then the addresses.
+    declare sub ArmSwap_( byref c as Ctx, byval a as Tko.NodeId, byval b as Tko.NodeId )
+    '' Before a value with calls in 'other' is lowered: n's address is taken when it is used.
+    declare sub ArmOver_( byref c as Ctx, byval n as Tko.NodeId, byval other as Tko.NodeId )
+    '' Before a call's or an operator's operands are lowered: the address of each one another
+    '' operand's call may move is taken when it is used.
+    declare sub ArmOperands_( byref c as Ctx, byval n as Tko.NodeId )
+    declare sub ArmArgs_( byref c as Ctx, byval first as int32, byval count as int32 )
+    '' Before 'o.P = value' or 'o.P( i ) = value', a property's setter: the same for o.
+    declare sub ArmReceiver_( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId )
+    '' n's own calls, made now where they can be.
+    declare sub PinAhead_( byref c as Ctx, byval n as Tko.NodeId )
+    '' Is n a target ArmAssign_ made late?
+    declare function IsLate_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    '' LowerAddr's and LowerExpr's question about a node, and Emit's about an instruction.
+    declare function LateAddr_( byref c as Ctx, byval n as Tko.NodeId, byref outv as MirValue ) as boolean
+    declare function PinnedExpr_( byref c as Ctx, byval n as Tko.NodeId, byref outv as MirValue ) as boolean
+    declare function HasLate_( byref c as Ctx, byref ins as MirInst ) as boolean
+    declare sub ResolveLate_( byref c as Ctx, byref v as MirValue )
+    declare sub ResolveLateInst_( byref c as Ctx, byref ins as MirInst )
+    '' '*( p + G( ) )': the pointer's value, the offset first.
+    declare function DerefPointer_( byref c as Ctx, byval operand as Tko.NodeId ) as MirValue
+    '' Forgets the pinned values, or the late addresses, from 'mark' up.
+    declare sub UnpinTo_( byref c as Ctx, byval mark as int32 )
+    declare sub DisarmTo_( byref c as Ctx, byval mark as int32 )
+    '' The two lowerings LowerArrayIndex and LowerPtrIndex wrap (lowerarr.tiko).
+    declare function LowerArrayIndexIn_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+    declare function LowerPtrIndexIn_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+    declare function LowerPtrIndex( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+
+end namespace
+
+#endif

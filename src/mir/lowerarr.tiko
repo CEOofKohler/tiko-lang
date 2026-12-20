@@ -22,7 +22,6 @@ declare function UserOpTempAddr_ _
 
 
 '' Defined below; LowerAddr above it needs the name.
-declare function LowerPtrIndex( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
 
 declare function ArrayStrides _
     ( byref c as Ctx, byval t as Tko.TypeId, byref strides as containers.Array( of int64 ), _
@@ -263,6 +262,7 @@ function LowerAddr _
 
     dim as MirValue v
     if id = Tko.NODE_NONE then return v
+    if (c.lates.Count > 0) andalso LateAddr_( c, id, v ) then return v   '' taken when it is used: lowerlate.tiko
     '' 'move( x )' IS A TEMPORARY holding x's object, x reset (RFC 0018 V3, lowermove.tiko).
     if IsMoveCall_( c, id ) then return LowerMoveTemp_( c, id )
     '' A BARE TYPE NAME AS A VALUE -- 'cast( P, C )', 'f( foo )', '= foo' with C and foo TYPES -- is a
@@ -842,18 +842,6 @@ function LowerAddr _
         end if
     end if
 
-    '' Parentheses are kept in the tree for diagnostics, so an address has to see through
-    '' them: '(*p).M( )' is a PAREN around a deref, and stopping at the paren lost the
-    '' receiver.
-    if c.ast->Kind( id ) = Tko.N_PAREN then
-        dim as Tko.ListPayload ptr pp = _
-            c.ast->ListOf( id )
-        if pp->count = 1 then
-            return LowerAddr( c, cast( Tko.NodeId, c.ast->ChildSlot( pp->first ) ) )
-        end if
-        return v
-    end if
-
     '' The address of '*p' IS p. Without this '(*p).M( )' had no receiver to pass, and
     '' 'sub P( byref x as T )' -- which lowering sees as a dereference -- had no address
     '' to store through.
@@ -875,7 +863,7 @@ function LowerAddr _
         '' reading '*p' lowers to LowerAddr and then a load, and assigning to it
         '' lowers to LowerAddr and then a store. One check covers the pair, and two
         '' would be two places to drift apart.
-        dim as MirValue pv = LowerExpr( c, dp->operand )
+        dim as MirValue pv = DerefPointer_( c, dp->operand )
         '' ...BUT NOT WHEN THE POINTEE IS A STRING. fbc checks where the generated code
         '' LOADS OR STORES through the pointer, and a 'zstring ptr' or 'wstring ptr'
         '' deref mostly does neither -- the pointer itself is what the runtime is given.
@@ -1078,7 +1066,7 @@ function CharElemSize_( byref c as Ctx, byval t as Tko.TypeId ) as int32
     return 0
 end function
 
-function LowerPtrIndex( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+function LowerPtrIndexIn_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
     dim as MirValue none_
     if c.ast->Kind( id ) <> Tko.N_INDEX then return none_
     dim as Tko.ListPayload ptr sp = _
@@ -1307,7 +1295,7 @@ function IsArrayIndex( byref c as Ctx, byval id as Tko.NodeId ) as boolean
 end function
 
 '' The ADDRESS of one element.
-function LowerArrayIndex( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+function LowerArrayIndexIn_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
     dim as MirValue none_
     dim as Tko.ListPayload ptr sp = _
         c.ast->ListOf( id )

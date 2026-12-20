@@ -5,6 +5,15 @@
 '' are intrinsics whose lowering is a runtime call PICKED BY THE SHAPE of an
 '' argument, which is what they have in common. Nothing in them changed in the move.
 
+'' A USTRING SOURCE IS CONVERTED TO NARROW FIRST (T26): measured, fbc emits
+'' 'fb_UStrToStr( &US, -1 )' and passes that to fb_StrAssignMid. Passed as it stood,
+'' its UTF-16 bytes were written into the string as narrow text -- 'a� def' for 'aÄÖf'.
+private function MidSource_ _
+    ( byref c as Ctx, byval value as Tko.NodeId, byref src as MirValue ) as boolean
+    if UStrOperandToNarrow_( c, value, src ) then return (src.kind <> cast( uint8, MV_NONE ))
+    return StrDescriptorOf_( c, value, src )
+end function
+
 '' 'mid( dst, start [, len ] ) = value' -- MID AS AN ASSIGNMENT TARGET, which was not
 '' lowered at all: the whole statement produced nothing and the string was left
 '' untouched. string/mid_set.bas is eighteen of them and is the largest in-scope file
@@ -46,6 +55,17 @@ function LowerMidAssign _
     dim as Tko.NodeId lenN = Tko.NODE_NONE
     if cp->count = 3 then lenN = cast( Tko.NodeId, c.ast->ChildSlot( cp->first + 2 ) )
 
+    ArmOver_( c, dstN, value )   '' where the source's calls left it: lowerlate.tiko
+    '' ...which fbc makes before the position's. A buffer's descriptor is made from its address,
+    '' so a narrow source with a call is lowered here, ahead of both.
+    dim as Tko.TypeId dt = c.info->TypeOf_( dstN )
+    dim as int64 dn
+    dim as int32 dk = StrSwapKind_( c, dt, dn )
+    dim as MirValue src
+    if HasCall_( c, value ) andalso (IsUStringType( c, dt ) = false) andalso _
+       ((dk = 0) orelse (dk = 1) orelse (dk = 3)) then
+        if MidSource_( c, value, src ) = false then return false
+    end if
     dim as MirValue sv = LowerNumArg_( c, startN, MT_I64 )
     if sv.kind = cast( uint8, MV_NONE ) then return false
 
@@ -58,10 +78,6 @@ function LowerMidAssign _
         lv = LowerNumArg_( c, lenN, MT_I64 )
         if lv.kind = cast( uint8, MV_NONE ) then return false
     end if
-
-    dim as Tko.TypeId dt = c.info->TypeOf_( dstN )
-    dim as int64 dn
-    dim as int32 dk = StrSwapKind_( c, dt, dn )
 
     '' A UDT THAT CASTS TO A WSTRING IS A WIDE DESTINATION. StrSwapKind_ answers -1 for
     '' one -- it classifies TYPES, and a UDT is not a string type -- so the wide branch
@@ -186,14 +202,8 @@ function LowerMidAssign _
         return false
     end if
 
-    '' A USTRING SOURCE IS CONVERTED TO NARROW FIRST (T26): measured, fbc emits
-    '' 'fb_UStrToStr( &US, -1 )' and passes that to fb_StrAssignMid. Passed as it stood,
-    '' its UTF-16 bytes were written into the string as narrow text -- 'a� def' for 'aÄÖf'.
-    dim as MirValue src
-    if UStrOperandToNarrow_( c, value, src ) then
-        if src.kind = cast( uint8, MV_NONE ) then return false
-    elseif StrDescriptorOf_( c, value, src ) = false then
-        return false
+    if src.kind = cast( uint8, MV_NONE ) then
+        if MidSource_( c, value, src ) = false then return false
     end if
 
     dim as containers.Array( of uint32 ) args

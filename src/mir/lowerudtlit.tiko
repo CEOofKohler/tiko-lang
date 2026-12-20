@@ -299,6 +299,15 @@ private function BitfieldParenInit_ _
     dim as int32 sz = c.udts->udts[ui].size
     if sz <= 0 then return false
 
+    '' A VALUE'S CALL MAY MOVE THE OBJECT (lowerlate.tiko): built apart and copied in whole.
+    if self_.kind = cast( uint8, MV_LATE ) then
+        dim as MirValue apart
+        apart.kind = cast( uint8, MV_LOCAL ) : apart.ty = cast( uint8, MT_PTR ) : apart.id = NewTempLocal( c, MT_AGG, sz )
+        if BitfieldParenInit_( c, apart, t, init ) = false then return false
+        StoreThrough( c, self_, LowerExprLoad( c, apart, MT_AGG, sz ) )
+        return true
+    end if
+
     dim as containers.Array( of uint32 ) za
     za.Push( cast( uint32, self_.kind ) ) : za.Push( cast( uint32, self_.id ) )
     za.Push( cast( uint32, MV_CONST_INT ) ) : za.Push( 0 )

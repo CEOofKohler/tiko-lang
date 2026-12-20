@@ -432,6 +432,7 @@ sub FlattenConcat _
     ( byref c as Ctx, byval id as Tko.NodeId, byref outp as containers.Array( of uint32 ) )
 
     if id = Tko.NODE_NONE then return
+    ArmOperands_( c, id )   '' a term's address after a later term's call: lowerlate.tiko
     '' A PARENTHESISED STRING CHAIN IS THE SAME CHAIN: 'a & ( b & c )' is 'a & b & c'.
     '' Left whole it was ONE term, typed STRING by Check whatever it held, so a wide or a
     '' ustring inside went unseen -- measured against fbc, which prints aqbc and xUy:
@@ -614,7 +615,7 @@ function WideAssignViaTemp_ _
 
     dim as containers.Array( of uint32 ) terms
     FlattenConcat( c, value, terms )
-    dim as boolean reads = false
+    dim as boolean reads = IsLate_( c, target ) andalso (terms.Count > 1)   '' or a term's call may move it
     for i as int32 = 1 to terms.Count - 1
         if TermReadsLValue_( c, target, cast( Tko.NodeId, terms[i] ) ) then reads = true
     next

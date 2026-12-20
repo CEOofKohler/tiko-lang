@@ -75,6 +75,20 @@ type StmtState
     as uint32                blameNode
 end type
 
+'' ONE ADDRESS TAKEN WHEN IT IS USED rather than where it is asked for -- lowerlate.tiko. 'addr'
+'' is the last one computed, in 'block' with Ctx.callSeq at 'seq'; 'busy' while it is being.
+const LATE_NOCALLS as int32 = 0     '' the node has no call in it: it may be computed again
+const LATE_PINS    as int32 = 1     '' ...has, all pinnable: made once, the rest computed again
+const LATE_KEEPS   as int32 = 2     '' ...has one that is not: the whole address is computed once
+type LateAddr
+    as uint32   node
+    as int32    calls
+    as boolean  busy
+    as int32    block
+    as uint32   seq
+    as MirValue addr
+end type
+
 type Ctx
     as LowerIndex           ix       '' lookup indexes over the tables below -- lowerindex.ti
     as StmtState            stmt     '' the statement being lowered -- StmtState above
@@ -189,6 +203,15 @@ type Ctx
     as containers.Array( of uint32 )  withNode
     as containers.Array( of uint32 )  withKind
     as containers.Array( of uint32 )  withId
+    '' ADDRESSES AND INDEXES AROUND A CALL (lowerlate.tiko): the late addresses of the statement
+    '' being lowered, how many calls have been emitted, the compound assignment's target, and
+    '' the index nodes already evaluated with the value each gave.
+    as containers.Array( of LateAddr ) lates
+    as uint32                callSeq
+    as Tko.NodeId            lateOpTarget, lateOpOther   '' ...or a swap's two operands
+    as Tko.NodeId            lateDone                    '' the chain ArmOperands_ has been through
+    as containers.Array( of uint32 )   pinNode
+    as containers.Array( of MirValue ) pinVal
     as Tko.SourceManager ptr srcMgr    '' only for the constant evaluator
     '' THE DRIVER'S DiagnosticEngine, or 0 (tools call Lower without one). Lowering reports
     '' almost nothing; see CountUnlowredCall for the one error it does.
