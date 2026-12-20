@@ -186,7 +186,296 @@ private function BrSymOf_ _
     return c.syms->SymbolAt( cast( SymbolId, s - 1 ) )
 end function
 
-private sub BrWalk_ _
+'' ---------------------------------------------------- 'base( ... )' as a field list
+''
+'' 'base( 1, ( 2, k ), { k, 4 }, 9 )' OVER A BASE WITH NO CONSTRUCTOR is the list 'type<T>( ... )'
+'' takes, so each value is matched to the field it fills. Measured on fbc 1.10.1, 2026-12-20, over
+'' 'type V : x as long : n as N : fx( 0 to 1 ) as long : y as long', N being two longs:
+''
+''     base( 1, 2, k, { k, 4 }, 9 )         fine -- an unbracketed value flows on into n
+''     base( 1, nn, { k }, 9 )              fine -- nn, an N, is the whole of n
+''     base( { 1 }, ... )                   error 63, as is '{ 2, k }' for n and '{ 9 }' for y
+''     base( 1, ( 2, k ), { k, 4, 5 } )     error 65
+''     base( 1, ( 2, k ), { k, 4 }, 9, 8 )  error 67
+''
+'' A base of the base is a field like n, its fields reached by flowing on. A union takes one value,
+'' for its first member. src/mir/lowerinitalign.tiko AlignUdt_ walks the same way to store them.
+declare sub BrWalk_ _
+    ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval id as NodeId, _
+      byval arrRes as boolean, byval isVar as boolean )
+declare function BrFillUdt_ _
+    ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval t as TypeId, _
+      byval lst as NodeId, byref ci as int32, byval depth as int32 ) as boolean
+
+'' A bare '( ... )' -- not 'type<T>( ... )', which is a value of its own.
+private function BrBareList_ ( byref c as Ctx, byval v as NodeId ) as boolean
+    select case c.ast->Kind( v )
+    case N_PAREN : return true
+    case N_TUPLE : return (c.ast->ListOf( v )->target = NODE_NONE) andalso ((c.ast->Flags( v ) and NF_TYPE_LITERAL) = 0)
+    end select
+    return false
+end function
+
+'' A value for a field that is no array: no brace list in it fills anything.
+private sub BrFillValue_ _
+    ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval v as NodeId )
+    if BrBareList_( c, v ) = false then
+        BrWalk_( c, map, v, false, false )
+        return
+    end if
+    dim as ListPayload ptr lp = c.ast->ListOf( v )
+    dim as int32 first_ = lp->first, count_ = lp->count
+    for i as int32 = 0 to count_ - 1
+        BrFillValue_( c, map, cast( NodeId, c.ast->ChildSlot( first_ + i ) ) )
+    next
+end sub
+
+'' A LIST THIS DOES NOT MODEL: no brace list in the rest of it is known to fill an array, so each is
+'' refused, and it is not counted.
+private function BrFillRest_ _
+    ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval lst as NodeId, byref ci as int32 ) as boolean
+    dim as ListPayload ptr lp = c.ast->ListOf( lst )
+    dim as int32 first_ = lp->first, count_ = lp->count
+    for i as int32 = ci to count_ - 1
+        BrFillValue_( c, map, cast( NodeId, c.ast->ChildSlot( first_ + i ) ) )
+    next
+    ci = count_
+    return true
+end function
+
+'' Is 'v' an object of type 't', or of one derived from it? 'other' when it is some other object,
+'' which an 'operator cast' may turn into a t or into its first field: not modelled.
+private function BrIsObject_ _
+    ( byref c as Ctx, byval v as NodeId, byval t as TypeId, byref other as boolean ) as boolean
+    other = false
+    dim as TypeId vt = ValueType_( c, c.info->TypeOf_( v ) )
+    if vt = TYPE_NONE then
+        other = true
+        return false
+    end if
+    if c.types->Kind( vt ) <> TK_UDT then return false
+    if (vt = t) orelse DerivesFrom_( c, vt, t ) then return true
+    other = true
+    return false
+end function
+
+'' Does a 't' start with an object of type 'want' -- its first field, or that one's? A base is one.
+private function BrLeadsWith_ ( byref c as Ctx, byval t as TypeId, byval want as TypeId ) as boolean
+    for depth as int32 = 0 to 8
+        dim as Symbol ptr ts = UdtSymbolOf_( c, t )
+        if ts = nullptr then return false
+        if ts->inner = SCOPE_NONE then return false
+        dim as SymScope ptr sc = c.syms->ScopeAt( ts->inner )
+        dim as Symbol ptr f = nullptr
+        if sc <> nullptr then f = c.syms->SymbolAt( sc->firstSym )
+        while f <> nullptr
+            if (f->kind = cast( uint8, SYM_FIELD )) andalso ((f->flags and SYMF_STATIC) = 0) then exit while
+            f = c.syms->SymbolAt( f->nextInScope )
+        wend
+        if f = nullptr then return false
+        t = c.types->Unqualify( f->type_ )
+        if t = want then return true
+        if c.types->Kind( t ) <> TK_UDT then return false
+    next
+    return false
+end function
+
+'' Each of these takes the values from 'ci' on that its slot holds, and moves past them. FALSE
+'' means a list too long, reported here, and the rest is not judged.
+
+'' A field or an element that is no array itself.
+private function BrFillSlot_ _
+    ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval t as TypeId, _
+      byval lst as NodeId, byref ci as int32, byval depth as int32, byval nm as InternId ) as boolean
+    dim as NodeId v = c.ast->ChildAt( c.ast->ListOf( lst )->first, ci )
+    if c.ast->Kind( v ) = N_INITIALIZER then
+        BrReportList_( c, v )
+        ci += 1
+        return true
+    end if
+    if c.types->Kind( t ) <> TK_UDT then
+        BrFillValue_( c, map, v )
+        ci += 1
+        return true
+    end if
+    dim as boolean other = false
+    if BrBareList_( c, v ) then
+        ci += 1
+        dim as ListPayload ptr lp = c.ast->ListOf( v )
+        dim as int32 count_ = lp->count
+        if count_ = 1 then
+            dim as NodeId only_ = c.ast->ChildAt( lp->first, 0 )        '' '( nn )' is nn
+            if (c.ast->Kind( only_ ) <> N_INITIALIZER) andalso BrIsObject_( c, only_, t, other ) then
+                BrFillValue_( c, map, only_ )
+                return true
+            end if
+        end if
+        dim as int32 sub_ = 0
+        if BrFillUdt_( c, map, t, v, sub_, depth + 1 ) = false then return false
+        if sub_ >= count_ then return true
+        c.diags->Report( TKO0618, PointRange( c.ast->Loc( v ) ), c.names->Spelling( nm ) )
+        return false
+    end if
+    if BrIsObject_( c, v, t, other ) then
+        BrWalk_( c, map, v, false, false )
+        ci += 1
+        return true
+    end if
+    '' ...and 'nn, 3' fills a T that extends N, or starts with one: nn is that part of it.
+    if other andalso (BrLeadsWith_( c, t, ValueType_( c, c.info->TypeOf_( v ) ) ) = false) then return BrFillRest_( c, map, lst, ci )
+    return BrFillUdt_( c, map, t, lst, ci, depth + 1 )                  '' unbracketed: flows on
+end function
+
+'' The '{ ... }' of an array field: one level of nesting a dimension, then its elements.
+private function BrFillArray_ _
+    ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval arrT as TypeId, _
+      byval lst as NodeId, byval dimNo as int32, byval depth as int32, byval nm as InternId ) as boolean
+    dim as int32 count_ = c.ast->ListOf( lst )->count
+    dim as TypeId et = c.types->Unqualify( c.types->Inner( arrT ) )
+    dim as boolean knownLo, knownHi
+    dim as int64 lo = c.types->ArrayBound( arrT, dimNo, false, knownLo )
+    dim as int64 hi = c.types->ArrayBound( arrT, dimNo, true, knownHi )
+    dim as int32 ci = 0
+    if (knownLo = false) orelse (knownHi = false) orelse (hi < lo) then return BrFillRest_( c, map, lst, ci )
+    dim as boolean isRow = (dimNo + 1 < c.types->types[cast( int32, arrT )].dims)
+    for j as int64 = lo to hi
+        if ci >= count_ then return true
+        dim as NodeId v = c.ast->ChildAt( c.ast->ListOf( lst )->first, ci )
+        if isRow andalso (c.ast->Kind( v ) = N_INITIALIZER) then
+            ci += 1
+            if BrFillArray_( c, map, arrT, v, dimNo + 1, depth, nm ) = false then return false
+        elseif isRow then
+            BrFillValue_( c, map, v )
+            ci += 1
+        elseif BrFillSlot_( c, map, et, lst, ci, depth, nm ) = false then
+            return false
+        end if
+    next
+    if ci >= count_ then return true
+    c.diags->Report( TKO0618, PointRange( c.ast->Loc( lst ) ), c.names->Spelling( nm ) )
+    return false
+end function
+
+'' The fields of 't', in order, from 'ci' on: all of them, or until the list runs out.
+function BrFillUdt_ _
+    ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval t as TypeId, _
+      byval lst as NodeId, byref ci as int32, byval depth as int32 ) as boolean
+    dim as Symbol ptr ts = UdtSymbolOf_( c, t )
+    dim as SymScope ptr sc = nullptr
+    if ts <> nullptr then
+        if ts->inner <> SCOPE_NONE then sc = c.syms->ScopeAt( ts->inner )
+    end if
+    if (depth > 8) orelse (sc = nullptr) then return BrFillRest_( c, map, lst, ci )
+    dim as NodeId decl = cast( NodeId, ts->payload )
+    dim as int32 count_ = c.ast->ListOf( lst )->count
+    '' WHICH FIELDS TAKE A VALUE: the first of each union's, as AlignUdt_ reads them.
+    dim as boolean isU( 0 to 16 )
+    dim as int32 alt( 0 to 16 )
+    if decl <> NODE_NONE then
+        if c.ast->Kind( decl ) = N_TYPE then isU( 0 ) = ((c.ast->Flags( decl ) and NF_IS_UNION) <> 0)
+    end if
+    dim as SymbolId cur = sc->firstSym
+    while cur <> SYMBOL_NONE
+        dim as Symbol ptr f = c.syms->SymbolAt( cur )
+        if f = nullptr then exit while
+        cur = f->nextInScope
+        if f->kind <> cast( uint8, SYM_FIELD ) then continue while
+        if (f->flags and SYMF_STATIC) <> 0 then continue while
+        dim as int32 fd = f->anonDepth
+        if fd > 16 then return BrFillRest_( c, map, lst, ci )
+        dim as int32 firstNew = fd - f->anonOpen + 1
+        for lv as int32 = firstNew to fd
+            if lv >= 1 then
+                isU( lv ) = ((f->anonUnionMask and cast( uint16, 1 shl (lv - 1) )) <> 0)
+                alt( lv ) = 0
+            end if
+        next
+        dim as boolean skipF = false
+        for lv as int32 = 0 to fd
+            if isU( lv ) then
+                if (lv = fd) orelse (lv + 1 >= firstNew) then alt( lv ) += 1
+                if alt( lv ) > 1 then skipF = true
+            end if
+        next
+        if skipF then continue while
+        if ci >= count_ then return true                     '' the rest take their defaults
+        dim as TypeId ft = c.types->Unqualify( f->type_ )
+        if ft = TYPE_NONE then return BrFillRest_( c, map, lst, ci )
+        dim as InternId nm = f->name
+        '' 'base( ( 1, ( 2, k ), ... ) )' over a first field that is no object: fbc's 7, and tiko's
+        '' list for the whole base.
+        if (depth = 0) andalso (count_ = 1) andalso (c.types->Kind( ft ) <> TK_UDT) then
+            dim as NodeId whole = c.ast->ChildAt( c.ast->ListOf( lst )->first, 0 )
+            if BrBareList_( c, whole ) andalso (c.ast->ListOf( whole )->count > 1) then
+                dim as int32 sub_ = 0
+                if BrFillUdt_( c, map, t, whole, sub_, 1 ) = false then return false
+                if sub_ >= c.ast->ListOf( whole )->count then ci = 1
+                if ci = 0 then c.diags->Report( TKO0693, PointRange( c.ast->Loc( whole ) ) )
+                return (ci = 1)
+            end if
+        end if
+        if (c.types->Kind( ft ) <> TK_ARRAY) orelse TcString_( c, ft ) then
+            if BrFillSlot_( c, map, ft, lst, ci, depth, nm ) = false then return false
+            continue while
+        end if
+        dim as NodeId v = c.ast->ChildAt( c.ast->ListOf( lst )->first, ci )
+        if c.ast->Kind( v ) = N_INITIALIZER then
+            ci += 1
+            if BrFillArray_( c, map, ft, v, 0, depth + 1, nm ) = false then return false
+            continue while
+        end if
+        '' NO BRACES is fbc's 64; tiko fills the elements from the list itself.
+        dim as TypeId et = c.types->Unqualify( c.types->Inner( ft ) )
+        for j as int32 = 1 to c.types->ElemCount( ft )
+            if ci >= count_ then exit for
+            if BrFillSlot_( c, map, et, lst, ci, depth, nm ) = false then return false
+        next
+    wend
+    return true
+end function
+
+'' 'base( ... )' in a constructor whose base has none: true when the list was judged here.
+private function BrBaseList_ _
+    ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval id as NodeId ) as boolean
+    if c.curProc = NODE_NONE then return false
+    dim as ListPayload ptr lp = c.ast->ListOf( id )
+    dim as int32 first_ = lp->first, count_ = lp->count
+    if (lp->target = NODE_NONE) orelse (count_ = 0) then return false
+    if c.ast->Kind( lp->target ) <> N_IDENT then return false
+    if c.names->Fold( c.ast->IdentOf( lp->target )->name ) <> c.names->Fold( c.baseName ) then return false
+    dim as TypeId here = ProcOwner_( c, c.curProc )
+    if here = TYPE_NONE then return false
+    dim as TypeId bt = BaseOf_( c, here )
+    if bt = TYPE_NONE then return false
+    '' IN A GENERIC TYPE'S OWN TEXT the fields have no types yet: its instances are judged.
+    dim as Symbol ptr hs = UdtSymbolOf_( c, here )
+    if hs <> nullptr then
+        dim as NodeId hn = cast( NodeId, hs->payload )
+        dim as boolean isGen = (hn <> NODE_NONE) andalso (instr( c.names->Spelling( hs->name ), "<" ) = 0)
+        if isGen then isGen = (c.ast->Kind( hn ) = N_TYPE)
+        if isGen then isGen = (c.ast->StmtOf( hn )->b <> NODE_NONE)
+        if isGen then return true
+    end if
+    bt = c.types->Unqualify( bt )
+    if TcNeedsCtor_( c, bt, 0 ) then return false             '' arguments, not a field list
+    dim as int32 ci = 0
+    if count_ = 1 then
+        '' ONE OBJECT OF THE BASE'S TYPE, or of one derived from it, is a copy.
+        dim as NodeId only_ = c.ast->ChildAt( first_, 0 )
+        dim as boolean other = false
+        if c.ast->Kind( only_ ) <> N_INITIALIZER then
+            if BrIsObject_( c, only_, bt, other ) then
+                BrWalk_( c, map, only_, false, false )
+                return true
+            end if
+        end if
+    end if
+    if BrFillUdt_( c, map, bt, id, ci, 0 ) = false then return true
+    if ci < count_ then c.diags->Report( TKO0693, PointRange( c.ast->Loc( id ) ) )
+    return true
+end function
+
+sub BrWalk_ _
     ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval id as NodeId, _
       byval arrRes as boolean, byval isVar as boolean )
     if id = NODE_NONE then return
@@ -285,7 +574,9 @@ private sub BrWalk_ _
             dim as int32 first_ = lp->first
             dim as int32 count_ = lp->count
             '' 'type<R>( {1, 2} )' fills R the way a declarator's paren list does.
-            if k = N_TUPLE then
+            if (k = N_CALL) andalso BrBaseList_( c, map, id ) then
+                return
+            elseif k = N_TUPLE then
                 dim as TypeId tt = TYPE_NONE
                 if tgt <> NODE_NONE then tt = c.info->TypeOf_( tgt )
                 BrTuple_( c, id, tt )
@@ -317,12 +608,15 @@ private sub BrWalk_ _
     dim as NodeId cc = sp->c
     dim as int32 first_ = sp->first
     dim as int32 count_ = sp->count
+    dim as NodeId outerProc = c.curProc        '' whose 'base( ... )' it is -- BrBaseList_
+    if k = N_PROC then c.curProc = id
     BrWalk_( c, map, a, arrRes, false )
     BrWalk_( c, map, b, arrRes, false )
     BrWalk_( c, map, cc, arrRes, false )
     for i as int32 = 0 to count_ - 1
         BrWalk_( c, map, cast( NodeId, c.ast->ChildSlot( first_ + i ) ), arrRes, isVar )
     next
+    c.curProc = outerProc
 end sub
 
 sub CheckBraceLists_ ( byref c as Ctx )
@@ -345,4 +639,25 @@ sub CheckBraceLists_ ( byref c as Ctx )
         map[cast( int32, n )] = cast( uint32, i + 1 )
     next
     BrWalk_( c, map, c.root, false, false )
+    '' 'base( ... )' IN A GENERIC TYPE'S CONSTRUCTOR, whose instances are not under the root.
+    for i as int32 = 0 to c.ast->extraTopLevel.Count - 1
+        dim as NodeId pn = cast( NodeId, c.ast->extraTopLevel[i] )
+        if c.ast->Kind( pn ) <> N_PROC then continue for
+        dim as StmtPayload ptr pp = c.ast->StmtOf( pn )
+        if (pp->op <> cast( uint16, KW_CONSTRUCTOR )) orelse (pp->b = NODE_NONE) then continue for
+        if c.ast->Kind( pp->b ) <> N_BLOCK then continue for
+        dim as NodeId body = pp->b
+        dim as NodeId outerProc = c.curProc
+        dim as int32 fr = c.info->InstFrameOf( pn )      '' the line that asked for it, as visinst.tiko does
+        c.curProc = pn
+        c.diags->EnterInst( fr )
+        for k as int32 = 0 to c.ast->ListOf( body )->count - 1
+            dim as NodeId st = c.ast->ChildAt( c.ast->ListOf( body )->first, k )
+            if c.ast->Kind( st ) = N_AMBIGUOUS then st = c.ast->StmtOf( st )->a
+            if st = NODE_NONE then continue for
+            if c.ast->Kind( st ) = N_CALL then BrBaseList_( c, map, st )
+        next
+        c.diags->LeaveInst( fr )
+        c.curProc = outerProc
+    next
 end sub

@@ -3,6 +3,32 @@
 '' Split out of lowerctor.tiko at the 1500-line cap and INCLUDED from it, inside the
 '' same namespace.
 
+'' A BASE'S DEFAULT CONSTRUCTION, for a constructor that writes no 'base( ... )' and for one
+'' that writes 'base( )' over a base with no declared constructor.
+sub ConstructBase_ ( byref c as Ctx, byval bt as Tko.TypeId, byref ba as MirValue )
+    dim as Tko.SymbolId bc = StructorWithArity( c, StructorOf( c, bt, "__ctor" ), 0 )
+    if bc <> Tko.SYMBOL_NONE then
+        dim as containers.Array( of uint32 ) none_
+        EmitStructorCall( c, bc, -1, @ba, @none_ )
+    elseif TypeNeedsInit_( c, bt ) then
+        CallImplicitCtor_( c, bt, ba )
+    else
+        '' A BASE WITH NO CONSTRUCTOR AT ALL IS ZEROED. Measured: fbc emits
+        '' 'memset( (P*)THIS, 0, sizeof(P) )' as the first statement of the
+        '' derived constructor, and tiko-lang emitted NOTHING -- it did not
+        '' decline either, it silently left the base subobject holding whatever
+        '' the allocation held.
+        dim as int32 bsz = SizeOfType( c, bt )
+        if bsz > 0 then
+            dim as containers.Array( of uint32 ) bz
+            bz.Push( cast( uint32, ba.kind ) ) : bz.Push( cast( uint32, ba.id ) )
+            bz.Push( cast( uint32, MV_CONST_INT ) ) : bz.Push( 0 )
+            bz.Push( cast( uint32, MV_CONST_INT ) ) : bz.Push( cast( uint32, bsz ) )
+            EmitRtl( c, RTL_MEMSET, bz )
+        end if
+    end if
+end sub
+
 '' 'base( ... )' WHERE THE BASE DECLARES NO CONSTRUCTOR IS A FIELD-WISE INITIALISER,
 '' not a call -- there is nothing to call.
 ''
@@ -17,9 +43,12 @@
 ''
 '' The base subobject sits at offset 0, which is the same fact single inheritance rests
 '' on everywhere else in this file.
+''
+'' 'new T( ... )' over a type with no constructor is the same thing (lowernew.tiko). 'init' is the
+'' node the arguments belong to, 'first_' the child slot of the first of them.
 function LowerBaseFieldInit_ _
     ( byref c as Ctx, byval selfAddr as MirValue, byval bt as Tko.TypeId, _
-      byval first_ as int32, byval count as int32 ) as boolean
+      byval init as Tko.NodeId, byval first_ as int32, byval count as int32 ) as boolean
 
     dim as int32 bsz = SizeOfType( c, bt )
     if bsz <= 0 then return false
@@ -55,20 +84,20 @@ function LowerBaseFieldInit_ _
         end if
     end if
 
-    '' THE LEADING FIELDS, one value each, in declaration order.
+    '' THE LEADING FIELDS, one value each, in declaration order -- each stored before the next is
+    '' read, as fbc does: 'new( p ) B( p->y, p->x )' gives y twice.
     dim as containers.Array( of uint32 ) lOff, lTy   '' a base subobject is entered -- lowernew.tiko BaseLeafSlots_
-    if BaseLeafSlots_( c, bt, first_, count, lOff, lTy ) = false then return false
+    if BaseLeafSlots_( c, bt, first_, count, lOff, lTy ) = false then
+        '' ...AND EVERY OTHER LIST -- a nested '( 2, k )' or '{ k, 4 }', a bitfield, a union, a
+        '' fixed-length string -- is 'type<T>( ... )'s field list. Plain data only, as in fbc.
+        if TypeNeedsInit_( c, bt ) then return false
+        return LowerFieldList_( c, selfAddr, c.types->Unqualify( bt ), init, first_ - c.ast->ListOf( init )->first )
+    end if
     dim as int32 tailOff = bsz
     for i as int32 = 0 to count - 1
         dim as Tko.TypeId fty = cast( Tko.TypeId, lTy[i] ) : dim as int32 foff = cast( int32, lOff[i] )
         dim as MirType fmt = LowerType( fty, *c.types )
-        if fmt = MT_VOID then return false
         dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( first_ + i ) )
-        '' A RECORD-TYPED FIELD takes a value of exactly its type, stored whole with its
-        '' size: 'new Line2( type<Point>( 1, 2 ), 9 )' (T32). Anything else is declined.
-        if fmt = MT_AGG then
-            if c.types->Unqualify( c.info->TypeOf_( a ) ) <> c.types->Unqualify( fty ) then return false
-        end if
         dim as MirValue av = LowerExpr( c, a )
         if av.kind = cast( uint8, MV_NONE ) then return false
         if fmt <> MT_AGG then av = CoerceTy( c, av, fmt, c.info->TypeOf_( a ))

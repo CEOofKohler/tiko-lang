@@ -1,0 +1,100 @@
+'' lowerleaf.tiko -- one LEAF of a field list: the object that starts at it, where it ends, and
+'' the stores a plain one does not cover (zero bytes, a bitfield).
+''
+'' Split out of lowerudtlit.tiko at the 1500-line cap and #included by it, inside its namespace.
+
+'' Does T hold, at byte offset OFF (nested fields included), a whole field of type WANT?
+'' A string-first UDT field flattens to a STRING LEAF at its own offset, and only this
+'' tells 'kv.value' (the whole Ent) from a string value meant for that leaf.
+function UdtFieldAt_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval off as int32, _
+      byval want as Tko.TypeId, byval depth as int32 ) as boolean
+    if depth > 8 then return false
+    dim as int32 ui = c.udts->Find( t )
+    if ui < 0 then return false
+    for i as int32 = 0 to c.udts->udts[ui].count - 1
+        dim as Tko.UdtField ptr fld = @c.udts->fields[c.udts->udts[ui].first + i]
+        if fld->offset > off then continue for
+        dim as Tko.TypeId ft = c.types->Unqualify( fld->type_ )
+        dim as int32 rel = off - fld->offset
+        '' AN ELEMENT OF AN ARRAY OF UDTs is such a field: '{ n2, n2 }' over 'm( 0 to 1 ) as N'.
+        if c.types->Kind( ft ) = Tko.TK_ARRAY then
+            if c.types->IsDynArray( ft ) then continue for
+            dim as int32 whole = SizeOfType( c, ft )
+            ft = c.types->Unqualify( c.types->Inner( ft ) )
+            if c.types->Kind( ft ) <> Tko.TK_UDT then continue for
+            dim as int32 esz = SizeOfType( c, ft )
+            if (esz <= 0) orelse (rel >= whole) then continue for
+            rel = rel mod esz
+        end if
+        if c.types->Kind( ft ) <> Tko.TK_UDT then continue for
+        if (rel = 0) andalso (ft = want) then return true
+        if UdtFieldAt_( c, ft, rel, want, depth + 1 ) then return true
+    next
+    return false
+end function
+
+'' THE UDT ELEMENT a value of another type lands on, when that element converts through
+'' its own 'operator let' -- the OUTERMOST UDT starting at 'off' that declares one, or
+'' TYPE_NONE. A tuple declares none, so '( ( k, 1 ), 2 )' finds the element inside it.
+private function LetFieldAt_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval off as int32, _
+      byval vt as Tko.TypeId, byval depth as int32 ) as Tko.TypeId
+    if depth > 8 then return Tko.TYPE_NONE
+    dim as int32 ui = c.udts->Find( t )
+    if ui < 0 then return Tko.TYPE_NONE
+    for i as int32 = 0 to c.udts->udts[ui].count - 1
+        dim as Tko.UdtField ptr fld = @c.udts->fields[c.udts->udts[ui].first + i]
+        if (fld->offset > off) orelse (c.types->Kind( fld->type_ ) <> Tko.TK_UDT) then continue for
+        dim as Tko.TypeId ft = c.types->Unqualify( fld->type_ )
+        if off >= fld->offset + SizeOfType( c, ft ) then continue for
+        if (fld->offset = off) andalso (ft <> c.types->Unqualify( vt )) then
+            if StructorOf( c, ft, "let" ) <> Tko.SYMBOL_NONE then return ft
+        end if
+        return LetFieldAt_( c, ft, off - fld->offset, vt, depth + 1 )
+    next
+    return Tko.TYPE_NONE
+end function
+
+'' WHERE A LEAF ENDS. A bitfield (MT_VOID, see FlattenUdtFields_) ends with its declared type.
+private function LeafEnd_ _
+    ( byref c as Ctx, byval off as uint32, byval ty as uint32, byval ft as uint32 ) as int32
+    dim as Tko.TypeId lt = cast( Tko.TypeId, ft )
+    if ty = cast( uint32, MT_VOID ) then lt = c.udts->fields[ft].type_
+    return cast( int32, off ) + SizeOfType( c, lt )
+end function
+
+'' 'n' zero bytes at 'off' in the object at 'base_'.
+private function ZeroAt_ _
+    ( byref c as Ctx, byref base_ as MirValue, byval off as int32, byval n as int32 ) as boolean
+    dim as MirInst fa
+    fa.op = cast( uint16, M_FIELD_ADDR )
+    fa.ty = cast( uint8, MT_PTR )
+    fa.a = base_
+    fa.imm = off
+    dim as MirValue addr = Emit( c, fa )
+    if addr.kind = cast( uint8, MV_NONE ) then return false
+    dim as containers.Array( of uint32 ) za
+    za.Push( cast( uint32, addr.kind ) ) : za.Push( cast( uint32, addr.id ) )
+    za.Push( cast( uint32, MV_CONST_INT ) ) : za.Push( 0 )
+    za.Push( cast( uint32, MV_CONST_INT ) ) : za.Push( cast( uint32, n ) )
+    EmitRtl( c, RTL_MEMSET, za )
+    return true
+end function
+
+'' A VALUE INTO A BITFIELD LEAF: 'off' is the field's place in the whole object, 'fi' its
+'' field record, and BitfieldFieldStore_ wants the address of the type that declares it.
+private function BitLeafStore_ _
+    ( byref c as Ctx, byref base_ as MirValue, byval off as uint32, byval fi as uint32, _
+      byref v as MirValue ) as boolean
+    dim as int32 owner_ = cast( int32, off ) - c.udts->fields[fi].offset
+    if owner_ = 0 then return BitfieldFieldStore_( c, base_, cast( int32, fi ), v )
+    dim as MirInst fa
+    fa.op = cast( uint16, M_FIELD_ADDR )
+    fa.ty = cast( uint8, MT_PTR )
+    fa.a = base_
+    fa.imm = owner_
+    dim as MirValue oaddr = Emit( c, fa )
+    if oaddr.kind = cast( uint8, MV_NONE ) then return false
+    return BitfieldFieldStore_( c, oaddr, cast( int32, fi ), v )
+end function

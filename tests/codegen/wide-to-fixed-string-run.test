@@ -1,0 +1,45 @@
+'' RUN: a wide string assigned to a 'string * N' keeps all N characters and writes nothing after
+'' them. The last one was lost and the byte after the string became 0: 'v.g = w' over 'g as
+'' string * 4' gave "qrs " and cleared the low byte of the next field. The text and the neighbours
+'' are fbc 1.10.1's; '.' stands for padding.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/wide-to-fixed-string.bas -o tests/codegen/widetofixedstring.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/widetofixedstring.exe
+'' RUN: tests/codegen/widetofixedstring.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: long [qrst] 7-1
+'' EXPECT-RUN-OUT: short [ab..] 7-1
+'' EXPECT-RUN-OUT: exact [mnop] 7-1
+'' EXPECT-RUN-OUT: empty [....] 7-1
+'' EXPECT-RUN-OUT: concat call [qrst] 7-1
+'' EXPECT-RUN-OUT: concat call short [abz.] 7-1
+'' EXPECT-RUN-OUT: wstr [1234] 7-1
+'' EXPECT-RUN-OUT: mid [rstu] 7-1
+'' EXPECT-RUN-OUT: literal [lite] 7-1
+'' EXPECT-RUN-OUT: pointer [qrst] 7-1
+'' EXPECT-RUN-OUT: with [qrst] 7-1
+'' EXPECT-RUN-OUT: ptr field [mnop] 7-1
+'' EXPECT-RUN-OUT: ptr field long [qrst] 7-1
+'' EXPECT-RUN-OUT: bytes [qrst]200201202203
+'' EXPECT-RUN-OUT: zstring [qrst] 79-1
+'' EXPECT-RUN-OUT: zstring [ab] 79-1
+'' EXPECT-RUN-OUT: zstring [mnop] 79-1
+'' EXPECT-RUN-OUT: zstring dim [qrst]
+'' EXPECT-RUN-OUT: field elem [AAAA][qrst][CCCC] 7-1
+'' EXPECT-RUN-OUT: field elem [AAAA][qrst][qrst] 7-1
+'' EXPECT-RUN-OUT: elem [qrst][BBBB][CCCC]
+'' EXPECT-RUN-OUT: elem [qrst][mnop][CCCC]
+'' EXPECT-RUN-OUT: elem init [qrst][ab..][qrst]
+'' EXPECT-RUN-OUT: redim [AAAA][qrst][CCCC]
+'' EXPECT-RUN-OUT: dim [qrst][ab..][mnop][qrst][....][q]
+'' EXPECT-RUN-OUT: static [qrst]
+'' EXPECT-RUN-OUT: pair [qrst][2222]
+'' EXPECT-RUN-OUT: pair [qrst][mnop]
+'' EXPECT-RUN-OUT: default [qrst] 1 2
+'' EXPECT-RUN-OUT: default [ab..][mnop] 2
+'' EXPECT-RUN-OUT: default call [qrst] 2
+'' EXPECT-RUN-OUT: default new [qrst] 1 2
+'' EXPECT-RUN-OUT: default array [qrst] 2[qrst] 1 2
+'' EXPECT-RUN-OUT: read [read]-1
