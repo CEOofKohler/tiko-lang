@@ -388,9 +388,11 @@ end function
 private function TemplateCode_ _
     ( byval ix as int32, byref types as Tko.TypeContext, _
       byref syms as Tko.SymbolTable, byref names as Tko.Interner, _
-      byref subs as Substitutions ) as string
+      byref subs as Substitutions, byref opCode as string = "" ) as string
 
-    dim as string nm = SrcName( names.Spelling( cast( Tko.InternId, types.instSpell[ix] ) ) )
+    '' 'opCode': a generic member OPERATOR is named by its code, as C++ names one -- pLIxE.
+    dim as string nm = opCode
+    if len( nm ) = 0 then nm = SrcName( names.Spelling( cast( Tko.InternId, types.instSpell[ix] ) ) )
     subs.AddRaw( nm )
     dim as string enc = nm & "I"
     dim as int32 af = types.instArgFirst[ix]
@@ -766,10 +768,11 @@ private function OperatorCode _
       byref types as Tko.TypeContext, byref syms as Tko.SymbolTable, _
       byref names as Tko.Interner, _
       byref info as Tko.SemanticInfo, byref subs as Substitutions, _
-      byref ident as string ) as string
+      byref ident as string, byval spelled as Tko.InternId = 0 ) as string
 
     dim as Tko.StmtPayload ptr sp = StmtOf( ast, proc_ )
-    dim as string nm = Tko.Text.LowerAscii( names.Spelling( sp->name ) )
+    if spelled = 0 then spelled = sp->name      '' an instance's own name is '+=<8>'
+    dim as string nm = Tko.Text.LowerAscii( names.Spelling( spelled ) )
     if nm = "let" then return "aS"
     '' ALLOCATION, and all four have Itanium codes. Measured:
     ''
@@ -1313,7 +1316,19 @@ private function ProcNameCore _
         elseif isDtor then
             outp += "D1"
         elseif kw = cast( uint16, Tko.KW_OPERATOR ) then
-            outp += OperatorCode( ast, proc_, types, syms, names, info, subs, ident )
+            '' A TYPE'S GENERIC OPERATOR, instantiated: _ZN3BOXpLIxEERKx. A GLOBAL one's instance
+            '' keeps the name it always had, so only a type for the innermost qualifier counts.
+            dim as int32 opInst = -1
+            dim as uint32 inner = 0
+            if qualTypes.Count > 0 then inner = qualTypes[qualTypes.Count - 1]
+            if (inner <> 0) andalso (inner <> CHAIN_QUAL) then opInst = FindInst_( types, sp->name )
+            if opInst >= 0 then
+                outp += TemplateCode_( opInst, types, syms, names, subs, _
+                    OperatorCode( ast, proc_, types, syms, names, info, subs, ident, _
+                                  cast( Tko.InternId, types.instSpell[opInst] ) ) )
+            else
+                outp += OperatorCode( ast, proc_, types, syms, names, info, subs, ident )
+            end if
         elseif procInst >= 0 then
             outp += TemplateCode_( procInst, types, syms, names, subs )
         else

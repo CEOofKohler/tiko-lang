@@ -149,7 +149,7 @@ function SelfOpMemberCall_ _
     ''
     '' A TIE PICKS NOTHING. Two candidates the operand converts to equally well is
     '' exactly the case where guessing writes a call to the wrong one.
-    dim as Tko.SymbolId cur = UdtMemberNamed_( c, ut, opn )
+    dim as Tko.SymbolId cur = Tko.Check.SkipGenericProcs( *c.ast, *c.syms, UdtMemberNamed_( c, ut, opn ) )
     dim as Tko.SymbolId want = Tko.SYMBOL_NONE
     dim as int32 best = Tko.Check.CONV_NONE
     dim as int32 ties = 0
@@ -179,7 +179,7 @@ function SelfOpMemberCall_ _
                 elseif (acost = best) andalso (acost < Tko.Check.CONV_NONE) then
                     ties += 1
                 end if
-                cur = os->nextOverload
+                cur = Tko.Check.SkipGenericProcs( *c.ast, *c.syms, os->nextOverload )
                 continue while
             end if
             if pt <> Tko.TYPE_NONE then
@@ -217,7 +217,7 @@ function SelfOpMemberCall_ _
                 end if
             end if
         end if
-        cur = os->nextOverload
+        cur = Tko.Check.SkipGenericProcs( *c.ast, *c.syms, os->nextOverload )
     wend
     '' A WIDE VALUE takes the wide-character member when the type has one, as fbc does: 'v += " ("
     '' & wstr( n ) & "%)"' over DWSTRING is '_ZN7AFXNOVA8DWSTRINGpLEPw' with the fb_WstrConcatWA

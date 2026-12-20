@@ -491,6 +491,8 @@ private sub ResolveAmbiguous _
             dim as Tko.SymbolId qsid = c.info->RefOf( callee )
             if qsid <> Tko.SYMBOL_NONE then sid = qsid
         end if
+        '' 'g[ x ] = v' through a generic 'operator []' is a store to a place, no call of a name.
+        if IsIndexAsCall_( c, sp->a ) then sid = Tko.SYMBOL_NONE
     end if
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
 
@@ -631,6 +633,9 @@ private sub ResolveAmbiguous _
         end if
         if isResult then
             c.info->SetAmbiguous( id, Tko.AMB_RESULT )
+        elseif (propSet = false) andalso GenericAssignAsCall_( c, id, scope_ ) then   '' genericop.tiko
+            c.st->calls += 1
+            return
         else
             c.info->SetAmbiguous( id, Tko.AMB_ASSIGN )
         end if

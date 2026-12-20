@@ -584,6 +584,7 @@ end function
 
 #include once "symbols/genericset.tiko"
 #include once "symbols/genericmethod.tiko"
+#include once "symbols/genericop.tiko"
 
 function InstantiateGenericProc_ _
     ( byref c as Ctx, byval callId as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.SymbolId
@@ -805,7 +806,7 @@ function InstantiateProcAt_ _
     '' structor. Without this the bootstrap's link failed on FB::FSFAIL<N> and
     '' FB::FAIL<N,M> -- fb/fsresult.bi's error helpers, called from many modules.
     dim as Tko.Symbol ptr ipsym = c.syms->SymbolAt( isid )
-    if ipsym <> nullptr then ipsym->flags or= Tko.SYMF_GENERIC_INST or (gs->flags and Tko.SYMF_MODMASK)
+    if ipsym <> nullptr then ipsym->flags or= Tko.SYMF_GENERIC_INST or (gs->flags and (Tko.SYMF_MODMASK or Tko.SYMF_MEMB_PRIVATE or Tko.SYMF_MEMB_PROTECTED))
     '' FOR THE MANGLER: _Z5IdentI8FBSTRINGES0_, by the DECLARED name.
     scope
         dim as Tko.InternId pspell = StmtOf( c, gn )->rawName

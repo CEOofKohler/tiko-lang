@@ -1,0 +1,147 @@
+'' genericop.tiko -- A USE OF A GENERIC MEMBER OPERATOR OF AN ORDINARY TYPE.
+''
+'' Included from generic.tiko after genericmethod.tiko, whose machinery it feeds.
+''
+'' 'declare operator += ( of U )( byref x as const U )' inside a NON-generic type declares a
+'' template, and only an N_CALL instantiates one: 'g += l' found the template itself and stopped
+'' on TKO0994. So a use the generic wins is REWRITTEN here as the member call it is -- 'g.+=( l )',
+'' 'g.let( l )', 'g.[]( l )' -- and the rest of the compiler sees a generic method's call. A use it
+'' does not win is left as written, and the ordinary operators judge it as they always did.
+''
+'' fbc refuses the declaration, so nothing here can change a program fbc compiles; the pick is by
+'' COST even in a set of one generic (GenericByCost_, genericset.tiko).
+
+'' The type an operand has for an operator: unqualified, and through a reference.
+private function OperandType_( byref c as Ctx, byval n as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
+    dim as Tko.TypeId t = InferArgType_( c, n, scope_ )
+    if t = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    return t
+end function
+
+'' Does the operator 'nm' of the type 'base' has, called with the list node's arguments, reach a
+'' GENERIC? One that fails only a constraint counts: its instantiation reports TKO1384.
+private function GenericOperatorWins_ _
+    ( byref c as Ctx, byval base_ as Tko.NodeId, byref nm as string, byval callId as Tko.NodeId, _
+      byval scope_ as Tko.ScopeId ) as boolean
+
+    dim as Tko.TypeId bt = OperandType_( c, base_, scope_ )
+    if bt = Tko.TYPE_NONE then return false
+    dim as Tko.SymbolId head = TypeMemberNamed_( c, bt, nm )
+    if (head = Tko.SYMBOL_NONE) orelse (GenericCountOf_( c, head ) = 0) then return false
+    dim as Tko.SymbolId win = GenericOfSet_( c, head, callId, scope_ )
+    if win = Tko.SYMBOL_NONE then return false
+    dim as int32 spec
+    return (SetCandidateCost_( c, callId, scope_, win, false, 0, 0, spec ) <> -1)
+end function
+
+private function NewNode_ _
+    ( byref c as Ctx, byval k as Tko.NodeKind, byval lc as Tko.SourceLoc, byval payload as uint32 ) as Tko.NodeId
+    dim as Tko.AstNode n
+    n.kind = cast( uint16, k )
+    n.loc = lc
+    n.data = payload
+    c.ast->PushNode( n )
+    c.info->Resize( c.ast->NodePoolCount( ) )
+    return cast( Tko.NodeId, c.ast->NodePoolCount( ) - 1 )
+end function
+
+'' 'base.nm' as a call's target.
+private function OperatorMember_ _
+    ( byref c as Ctx, byval base_ as Tko.NodeId, byref nm as string, byval lc as Tko.SourceLoc ) as Tko.NodeId
+
+    dim as Tko.IdentPayload ip
+    ip.name = c.names->Fold( c.names->GetString( nm ) )
+    c.ast->PushIdent( ip )
+    dim as Tko.BinaryPayload bp
+    bp.op = cast( uint16, Tko.TK_DOT )
+    bp.lhs = base_
+    bp.rhs = NewNode_( c, Tko.N_IDENT, lc, c.ast->IdentPoolCount( ) - 1 )
+    c.ast->PushBinary( bp )
+    dim as Tko.NodeId callee = NewNode_( c, Tko.N_MEMBER, lc, c.ast->BinaryPoolCount( ) - 1 )
+    c.ast->OrFlags( callee, Tko.NF_CALL_TARGET )
+    return callee
+end function
+
+'' A PROPERTY IS SET THROUGH ITS SETTER, never through its type's operators.
+private function IsPropertyTarget_( byref c as Ctx, byval a as Tko.NodeId, byval scope_ as Tko.ScopeId ) as boolean
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( a ) )
+    if (s = nullptr) andalso (c.ast->Kind( a ) = Tko.N_MEMBER) then
+        dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( a )
+        dim as Tko.TypeId bt = OperandType_( c, bp->lhs, scope_ )
+        if (bt <> Tko.TYPE_NONE) andalso (c.types->Kind( bt ) = Tko.TK_POINTER) then bt = c.types->Inner( bt )
+        if bt <> Tko.TYPE_NONE then s = CiMember_( c, bt, IdentNameOf( c, bp->rhs ), 0 )
+    end if
+    if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) then return false
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return false
+    return (StmtOf( c, pn )->op = cast( uint16, Tko.KW_PROPERTY ))
+end function
+
+'' 'a = b' AND 'a += b' -- the statement 'id', its operands walked. True when it is now the call.
+function GenericAssignAsCall_( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId ) as boolean
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    if (sp->a = Tko.NODE_NONE) orelse (sp->b = Tko.NODE_NONE) orelse (sp->op = 0) then return false
+    dim as Tko.TypeId lt = OperandType_( c, sp->a, scope_ )
+    if lt = Tko.TYPE_NONE then return false
+    if c.types->Kind( lt ) <> Tko.TK_UDT then return false
+    '' '+=' is one token and 'mod=' two, kept as the word.
+    dim as string nm = lcase( Tko.TokenKindText( cast( Tko.TokenKind, sp->op ) ) )
+    if nm = "=" then
+        nm = "let"
+        '' THE TYPE'S OWN COPY STAYS, as in C++: a template never replaces the copy assignment.
+        if OperandType_( c, sp->b, scope_ ) = lt then return false
+    elseif right( nm, 1 ) <> "=" then
+        nm += "="
+    end if
+    dim as Tko.SymbolId head = TypeMemberNamed_( c, lt, nm )
+    if (head = Tko.SYMBOL_NONE) orelse (GenericCountOf_( c, head ) = 0) then return false
+    if IsPropertyTarget_( c, sp->a, scope_ ) then return false
+
+    '' The argument list first, as a node nothing reads until the generic wins it.
+    dim as Tko.SourceLoc lc = c.ast->Loc( id )
+    dim as Tko.NodeId target = sp->a
+    dim as Tko.ListPayload lp
+    lp.target = Tko.NODE_NONE
+    lp.first = c.ast->ChildPoolCount( )
+    lp.count = 1
+    c.ast->PushChild( cast( uint32, sp->b ) )
+    c.ast->PushList( lp )
+    dim as Tko.NodeId callId = NewNode_( c, Tko.N_ELIDED, lc, c.ast->ListPoolCount( ) - 1 )
+    if GenericOperatorWins_( c, target, nm, callId, scope_ ) = false then return false
+
+    dim as Tko.NodeId callee = OperatorMember_( c, target, nm, lc )
+    ListOf( c, callId )->target = callee
+    c.ast->SetKind( callId, Tko.N_CALL )
+    sp = StmtOf( c, id )                  '' the pick may have moved the payloads
+    sp->a = callId
+    sp->b = Tko.NODE_NONE
+    sp->op = 0
+    WalkExpr( c, callId, scope_ )
+    c.info->SetAmbiguous( id, Tko.AMB_CALL )
+    return true
+end function
+
+'' 'g[ x ]' -- the N_INDEX 'id', its parts walked, which becomes the call in place.
+sub GenericIndexAsCall_( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
+    dim as Tko.ListPayload ptr lp = ListOf( c, id )
+    if (lp->count <> 1) orelse (lp->target = Tko.NODE_NONE) then return
+    if c.ast->Kind( lp->target ) = Tko.N_TYPEREF then return
+    dim as Tko.NodeId target = lp->target
+    if GenericOperatorWins_( c, target, "[]", id, scope_ ) = false then return
+    dim as Tko.NodeId callee = OperatorMember_( c, target, "[]", c.ast->Loc( id ) )
+    ListOf( c, id )->target = callee
+    c.ast->SetKind( id, Tko.N_CALL )
+end sub
+
+'' Is this the call 'g[ x ]' became? As an assignment's target it is a PLACE, where a written
+'' call with arguments is read again as 'f( x = v )' (ReadCallAssignAsCall_).
+function IsIndexAsCall_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    if c.ast->Kind( n ) <> Tko.N_CALL then return false
+    dim as Tko.NodeId tgt = ListOf( c, n )->target
+    if (tgt = Tko.NODE_NONE) orelse (c.ast->Kind( tgt ) <> Tko.N_MEMBER) then return false
+    dim as Tko.NodeId r = c.ast->BinaryOf( tgt )->rhs
+    if c.ast->Kind( r ) <> Tko.N_IDENT then return false
+    return (c.names->Spelling( IdentNameOf( c, r ) ) = "[]")
+end function

@@ -191,6 +191,36 @@ function Sum( of T as Floating )( byval a as T ) as ustring
 
 fbc refuses every such set (its error 4, "Duplicated definition"), so no fbc program changes meaning. `std/containers` uses one: `Sort`, `StableSort` and `IsSorted` take an Array or a LinkedList, with or without a comparer, and `LowerBound`, `BinarySearch` and the rest take an optional comparer; the old `SortBy`, `SortList`, `...By` names remain, deprecated.
 
+### Generic Member Operators
+
+An ordinary type's `let`, `[]` and compound assignments (`+=`, `mod=` ...) may each be generic. The type argument is inferred from the operand:
+
+```freebasic
+type Tally
+    n as int32
+    slots( 0 to 3 ) as int32
+    declare operator += ( of U )( byref x as const U )
+    declare operator [] ( of U )( byref i as const U ) byref as int32
+end type
+
+operator Tally.+= ( of U )( byref x as const U )
+    this.n += cast( int32, x )
+end operator
+
+operator Tally.[] ( of U )( byref i as const U ) byref as int32
+    return this.slots( cast( int32, i ) )
+end operator
+
+dim as Tally t
+dim as int64 q = 2
+t += q                                  '' Tally.+= ( of int64 )
+t[ q ] = 7                              '' Tally.[] ( of int64 )
+```
+
+They overload as generic procedures do, by cost, and an ordinary operator wins a tie. A generic `let` never replaces the copy: `a = b` with both of one type copies as it always did. The operand's type must be inferable, as a call's argument must be, so the result of an intrinsic such as `len( s )` goes through a variable or a `cast` first. The other member operators (`cast`, `@`, `new`, `delete`, `for`, `step`, `next`) have no operand to infer from and cannot be generic (TKO1415).
+
+fbc refuses the declaration, so no fbc program changes meaning.
+
 ## WHEN AND static_fail
 
 `when` branches on a type, while compiling, once per instantiation. Only the branch that holds is resolved, checked and compiled, so a branch may use what only some type arguments have:
