@@ -164,6 +164,10 @@ end function
 '' there fbc takes the definition as a NEW overload. 'declare sub g overload( byval a as
 '' long )' then 'sub g( byval a as double )' runs under fbc; joined, the body took g(long)'s
 '' name and the call to g( 1.5 ) linked to a G(int) nothing defined.
+'' A GENERIC definition takes the declaration it fits BEST, uniquely, as a generic method's does
+'' (GenericDefFit_), and never one it is certainly not the body of (GenericApart_). By arity alone,
+'' 'F( of T as Integral )( byval a as T )' and 'F( of T as Floating )( byval a as T )' joined
+'' neither declaration, and the set of four made every call ambiguous (TKO1385).
 private function InModFile_( byref w as Walker, byval loc as Tko.SourceLoc ) as boolean
     if (w.src = nullptr) orelse (loc = Tko.LOC_NONE) then return false
     dim as uint32 f = cast( uint32, w.src->Decode( loc ).file )
@@ -192,7 +196,8 @@ private function UndefinedProcWithArity _
         modOverload = InModFile_( w, loc )
     end if
     dim as Tko.SymbolId found = Tko.SYMBOL_NONE
-    dim as int32 hits = 0
+    dim as int32 hits = 0, best = 0
+    dim as boolean isGen = ((sp->extra and Tko.PF_GENERIC_PROC) <> 0)
     dim as Tko.SymbolId cur = w.syms->LookupLocal( scope_, nm )
     while cur <> Tko.SYMBOL_NONE
         dim as Tko.Symbol ptr s = w.syms->SymbolAt( cur )
@@ -234,7 +239,14 @@ private function UndefinedProcWithArity _
         if isProc then
             if (StmtOf( w, pn )->extra and Tko.PF_OVERLOAD) <> 0 then ovl = true
             if (s->flags and Tko.SYMF_DEFINED) = 0 then
-                if ProcArity( w, StmtOf( w, pn ) ) = want then
+                dim as boolean fits = (ProcArity( w, StmtOf( w, pn ) ) = want)
+                if fits andalso isGen then fits = (GenericApart_( w, StmtOf( w, pn ), sp, scope_ ) = false)
+                if fits andalso isGen then
+                    dim as int32 fit = GenericDefFit_( w, StmtOf( w, pn ), sp, scope_ )
+                    if fit > best then best = fit : hits = 0
+                    fits = (fit = best)
+                end if
+                if fits then
                     found = cur
                     hits += 1
                 end if
