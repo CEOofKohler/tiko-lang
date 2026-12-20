@@ -1,0 +1,165 @@
+'' fieldland.tiko -- WHICH FIELD AN OBJECT LANDS ON IN A FIELD LIST, for Check and lowering.
+''
+'' In '( 1, v, 5 )' over 'type V : x as long : n as N : y as long', with v some object, fbc tries
+'' the INNERMOST first field of n, then each type around it, and takes the first that v converts
+'' to -- hUDTInit hands a value its first field refused back to the type that holds the field.
+'' Measured on fbc 1.10.1, 2026-12-20, over 'type N : a as long : b as long', the same in
+'' 'type<V>( ... )', 'new V( ... )', 'dim ... = ( ... )' and 'base( ... )':
+''
+''     v casts to long             a = v, and the NEXT value fills b
+''     v casts to N                v is the whole of n
+''     v casts to both             the long: a is tried first
+''     v is an N                   the whole of n -- unless N itself casts to long, and then a is
+''                                 that long
+''     v is neither, or extends N, or inherits its cast, or casts to a type extending N
+''                                 error 24
+''
+'' A TYPE THAT IS CONSTRUCTED -- a constructor, a string or a dynamic array in it -- is not entered
+'' by fbc: the object converts to it or is refused. tiko also enters it, after that, since it fills
+'' such a type from a list where fbc does not.
+''
+'' Its own unit (build/sources.txt), namespace Tko.Check, declared in check.ti.
+
+#import "std/containers"
+#include once "symbols/check.ti"
+
+namespace Tko.Check
+
+private function LandScope_ _
+    ( byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, byval t as Tko.TypeId ) as Tko.SymScope ptr
+    dim as Tko.InternId tn = types.NameOf( t )
+    if tn = 0 then return nullptr
+    dim as Tko.ScopeId ds = cast( Tko.ScopeId, types.DeclScopeOf( t ) )
+    dim as Tko.SymbolId ts = syms.LookupLocalTyped( ds, tn, true )
+    if ts = Tko.SYMBOL_NONE then ts = syms.LookupTyped( ds, tn, true )
+    dim as Tko.Symbol ptr s = syms.SymbolAt( ts )
+    if s = nullptr then return nullptr
+    if s->inner = Tko.SCOPE_NONE then return nullptr
+    return syms.ScopeAt( s->inner )
+end function
+
+'' A string of any kind, a fixed-length one included.
+private function LandString_( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as boolean
+    if types.Kind( t ) = Tko.TK_ARRAY then t = types.Unqualify( types.Inner( t ) )
+    if types.Kind( t ) <> Tko.TK_BUILTIN then return false
+    select case types.BuiltinOf( t )
+    case Tko.TY_STRING, Tko.TY_ZSTRING, Tko.TY_WSTRING, Tko.TY_USTRING, Tko.TY_FIXSTR, Tko.TY_FIXUSTR : return true
+    end select
+    return false
+end function
+
+'' Is a 't' constructed -- by a constructor of its own, or for a string, a dynamic array, a '= value'
+'' or such a type inside it?
+private function LandBuilt_ _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byval t as Tko.TypeId, byval depth as int32 ) as boolean
+    if depth > 8 then return false
+    t = types.Unqualify( t )
+    if types.IsDynArray( t ) orelse types.IsDelegate( t ) then return true
+    if types.Kind( t ) = Tko.TK_ARRAY then t = types.Unqualify( types.Inner( t ) )
+    if types.Kind( t ) = Tko.TK_BUILTIN then
+        return (types.BuiltinOf( t ) = Tko.TY_STRING) orelse (types.BuiltinOf( t ) = Tko.TY_USTRING)
+    end if
+    if types.Kind( t ) <> Tko.TK_UDT then return false
+    if StructorNamed( syms, types, names, t, "__ctor" ) <> Tko.SYMBOL_NONE then return true
+    if lcase( names.Spelling( types.NameOf( t ) ) ) = "object" then return true
+    dim as Tko.SymScope ptr sc = LandScope_( syms, types, t )
+    if sc = nullptr then return false
+    dim as Tko.Symbol ptr f = syms.SymbolAt( sc->firstSym )
+    while f <> nullptr
+        if (f->kind = cast( uint8, Tko.SYM_FIELD )) andalso ((f->flags and Tko.SYMF_STATIC) = 0) then
+            dim as Tko.NodeId fn = cast( Tko.NodeId, f->payload )
+            if fn <> Tko.NODE_NONE then
+                if (ast.Kind( fn ) = Tko.N_FIELD) andalso ((f->flags and Tko.SYMF_BITFIELD) = 0) then
+                    if ast.StmtOf( fn )->c <> Tko.NODE_NONE then return true
+                end if
+            end if
+            if LandBuilt_( ast, syms, types, names, f->type_, depth + 1 ) then return true
+        end if
+        f = syms.SymbolAt( f->nextInScope )
+    wend
+    return false
+end function
+
+'' Does one of t's own 'which' take an 'st'?
+private function LandTakes_ _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byref info as Tko.SemanticInfo, _
+      byval t as Tko.TypeId, byval st as Tko.TypeId, byref which as string ) as boolean
+    dim as Tko.SymbolId head = StructorNamed( syms, types, names, t, which )
+    if head = Tko.SYMBOL_NONE then return false
+    dim as containers.Array( of uint32 ) one
+    one.Push( cast( uint32, st ) )
+    return (PickStructor( ast, syms, types, names, info, head, one ) <> Tko.SYMBOL_NONE)
+end function
+
+'' WHAT AN OBJECT OF TYPE 'st' BECOMES where a field of type 'ft' is next: 'ft' itself -- it is, or
+'' converts to, the whole field -- or the type of the field inside it that takes it, the rest of
+'' 'ft' being left for the next values. TYPE_NONE: nothing takes it. 'unsure' is set where a field
+'' is of a kind this does not judge, and then TYPE_NONE is no refusal.
+function FieldLanding _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byref info as Tko.SemanticInfo, _
+      byval ft as Tko.TypeId, byval st as Tko.TypeId, byref unsure as boolean, _
+      byval depth as int32 = 0 ) as Tko.TypeId
+
+    if (ft = Tko.TYPE_NONE) orelse (st = Tko.TYPE_NONE) orelse (depth > 8) then
+        unsure = true
+        return Tko.TYPE_NONE
+    end if
+    ft = types.Unqualify( ft )
+    if LandString_( types, ft ) then
+        return iif( UdtHasStrCast( syms, types, names, st ), ft, Tko.TYPE_NONE )
+    end if
+    select case types.Kind( ft )
+    case Tko.TK_ARRAY
+        if types.IsDynArray( ft ) = false then return FieldLanding( ast, syms, types, names, info, types.Inner( ft ), st, unsure, depth + 1 )
+    case Tko.TK_POINTER
+        dim as int32 fit = PtrCastFit( ast, syms, types, names, st, ft )
+        return iif( (fit = 0) orelse (fit = 2), ft, Tko.TYPE_NONE )
+    case Tko.TK_BUILTIN, Tko.TK_ENUM
+        if types.Kind( ft ) = Tko.TK_BUILTIN then
+            if NumericCastRank( types, ft ) = 0 then
+                unsure = true
+                return Tko.TYPE_NONE
+            end if
+        end if
+        dim as Tko.TypeId ch = Tko.TYPE_NONE
+        if NumericCastPick( syms, types, names, st, ft ) <> Tko.SYMBOL_NONE then return ft
+        return iif( CharRefCastPick( ast, syms, types, names, st, ch ) <> Tko.SYMBOL_NONE, ft, Tko.TYPE_NONE )
+    case Tko.TK_UDT
+        '' A tuple, an interface and a delegate convert by rules of their own, and take one value.
+        if types.IsInterface( ft ) orelse types.IsDelegate( ft ) then return ft
+        if ft <> st then
+            select case left( names.Spelling( types.NameOf( ft ) ), 1 )
+            case "(", "$", "~" : return ft
+            end select
+        end if
+        dim as boolean built = LandBuilt_( ast, syms, types, names, ft, 0 )
+        if built then
+            if (ft = st) orelse (types.BaseDistance( st, ft ) > 0) then return ft
+            if UdtCastSymTo( syms, types, names, st, ft ) <> Tko.SYMBOL_NONE then return ft
+            if LandTakes_( ast, syms, types, names, info, ft, st, "let" ) orelse _
+               LandTakes_( ast, syms, types, names, info, ft, st, "__ctor" ) then return ft
+        end if
+        dim as Tko.SymScope ptr sc = LandScope_( syms, types, ft )
+        dim as Tko.Symbol ptr f = nullptr
+        if sc <> nullptr then f = syms.SymbolAt( sc->firstSym )
+        while f <> nullptr
+            if (f->kind = cast( uint8, Tko.SYM_FIELD )) andalso ((f->flags and Tko.SYMF_STATIC) = 0) then exit while
+            f = syms.SymbolAt( f->nextInScope )
+        wend
+        if f <> nullptr then
+            dim as Tko.TypeId inner = FieldLanding( ast, syms, types, names, info, f->type_, st, unsure, depth + 1 )
+            if inner <> Tko.TYPE_NONE then return inner
+        end if
+        if ft = st then return ft
+        if UdtCastSymTo( syms, types, names, st, ft ) <> Tko.SYMBOL_NONE then return ft
+        if LandTakes_( ast, syms, types, names, info, ft, st, "let" ) then return ft
+        return Tko.TYPE_NONE
+    end select
+    unsure = true
+    return Tko.TYPE_NONE
+end function
+
+end namespace

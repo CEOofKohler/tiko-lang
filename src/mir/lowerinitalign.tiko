@@ -23,6 +23,7 @@ declare function AlignArray_ _
       byref vNode as containers.Array( of uint32 ), byref vStart as containers.Array( of uint32 ) ) as boolean
 
 '' lowerleaf.tiko
+declare function ObjType_( byref c as Ctx, byval e as Tko.NodeId ) as Tko.TypeId
 declare function UdtFieldAt_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byval off as int32, _
       byval want as Tko.TypeId, byval depth as int32 ) as boolean
@@ -32,6 +33,17 @@ private function IsBracketed_( byref c as Ctx, byval v as Tko.NodeId ) as boolea
     case Tko.N_TUPLE, Tko.N_PAREN, Tko.N_INITIALIZER : return true
     end select
     return false
+end function
+
+'' 'type<Cn>( 5 )' WHERE THE SLOT IS NO Cn is an object like any other, not a bracketed list for
+'' the slot: it converts by its 'operator cast'.
+private function IsObjLiteral_( byref c as Ctx, byval v as Tko.NodeId, byval slotT as Tko.TypeId ) as boolean
+    if c.ast->Kind( v ) <> Tko.N_TUPLE then return false
+    if c.ast->ListOf( v )->target = Tko.NODE_NONE then return false
+    dim as Tko.TypeId vt = c.info->TypeOf_( v )
+    if vt = Tko.TYPE_NONE then return false
+    vt = c.types->Unqualify( vt )
+    return (c.types->Kind( vt ) = Tko.TK_UDT) andalso (vt <> slotT)
 end function
 
 private function ListCount_( byref c as Ctx, byval lst as Tko.NodeId ) as int32
@@ -49,26 +61,25 @@ private function AlignUdtSlot_ _
       byval depth as int32 ) as boolean
 
     dim as Tko.NodeId v = ListAt_( c, lst, ci )
-    if IsBracketed_( c, v ) then
+    if IsBracketed_( c, v ) andalso (IsObjLiteral_( c, v, ut ) = false) then
         ci += 1
         dim as int32 sub_ = 0
         if AlignUdt_( c, ut, start, v, sub_, vNode, vStart, depth + 1 ) = false then return false
         return (sub_ >= ListCount_( c, v ))
     end if
-    dim as Tko.TypeId vt = c.info->TypeOf_( v )
+    dim as Tko.TypeId vt = ObjType_( c, v )
     if vt <> Tko.TYPE_NONE then
-        vt = c.types->Unqualify( vt )
-        if c.types->Kind( vt ) = Tko.TK_REFERENCE then vt = c.types->Unqualify( c.types->Inner( vt ) )
-        '' ...UNLESS IT IS ONLY THE SLOT'S FIRST PART, its base's object or its first field's:
-        '' '( nn, 3 )' over 'type EN extends N : c as long' is nn and then c.
-        dim as boolean leads = false
-        if (vt <> ut) andalso (c.types->Kind( vt ) = Tko.TK_UDT) andalso (IsBaseOf_( c, ut, vt ) = false) then
-            leads = (StructorOf( c, ut, "let" ) = Tko.SYMBOL_NONE) andalso UdtFieldAt_( c, ut, 0, vt, 0 )
-        end if
-        if (leads = false) andalso (c.types->Kind( vt ) = Tko.TK_UDT) then
-            vNode.Push( cast( uint32, v ) ) : vStart.Push( cast( uint32, start ) )
-            ci += 1
-            return true
+        '' ...UNLESS IT IS ONLY THE SLOT'S FIRST PART -- its base's object, its first field's, or
+        '' what its 'operator cast' gives that field: '( nn, 3 )' over 'type EN extends N : c as
+        '' long' is nn and then c, '( cs, 5 )' over an N, cs casting to long, a and then b.
+        if c.types->Kind( vt ) = Tko.TK_UDT then
+            dim as boolean unsure = false
+            dim as Tko.TypeId land = Tko.Check.FieldLanding( *c.ast, *c.syms, *c.types, *c.names, *c.info, ut, vt, unsure )
+            if (land = ut) orelse (land = Tko.TYPE_NONE) then
+                vNode.Push( cast( uint32, v ) ) : vStart.Push( cast( uint32, start ) )
+                ci += 1
+                return true
+            end if
         end if
     end if
     return AlignUdt_( c, ut, start, lst, ci, vNode, vStart, depth + 1 )   '' unbracketed: flows on
@@ -84,7 +95,8 @@ private function AlignElem_ _
     end if
     dim as Tko.NodeId v = ListAt_( c, lst, ci )
     select case c.ast->Kind( v )
-    case Tko.N_TUPLE, Tko.N_INITIALIZER : return false
+    case Tko.N_TUPLE : if IsObjLiteral_( c, v, Tko.TYPE_NONE ) = false then return false
+    case Tko.N_INITIALIZER : return false
     end select
     vNode.Push( cast( uint32, v ) ) : vStart.Push( cast( uint32, start ) )
     ci += 1
@@ -185,6 +197,17 @@ function AlignUdt_ _
         dim as int64 fsn
         dim as int32 fsk = StrSwapKind_( c, ft, fsn )
         if (c.types->Kind( ft ) = Tko.TK_UDT) andalso (IsStringType( c, ft ) = false) then
+            if IsTupleType_( c, t ) then                                   '' one whole value an element
+                dim as Tko.NodeId tv = ListAt_( c, lst, ci )
+                dim as Tko.TypeId tvt = ObjType_( c, tv )
+                if (tvt <> Tko.TYPE_NONE) andalso (IsBracketed_( c, tv ) = false) andalso (c.types->Kind( tvt ) = Tko.TK_UDT) then
+                    if (tvt = ft) orelse (UdtFieldAt_( c, ft, 0, tvt, 0 ) = false) then
+                        vNode.Push( cast( uint32, tv ) ) : vStart.Push( cast( uint32, leaf0 + a ) )
+                        ci += 1
+                        continue for
+                    end if
+                end if
+            end if
             if AlignUdtSlot_( c, ft, leaf0 + a, lst, ci, vNode, vStart, depth ) = false then return false
         elseif (c.types->Kind( ft ) = Tko.TK_ARRAY) andalso (c.types->IsDynArray( ft ) = false) andalso _
                (fsk <> 1) andalso (fsk <> 2) andalso (fsk <> 4) then
@@ -215,7 +238,8 @@ function AlignUdt_ _
         else
             dim as Tko.NodeId v = ListAt_( c, lst, ci )
             select case c.ast->Kind( v )
-            case Tko.N_TUPLE, Tko.N_INITIALIZER : return false
+            case Tko.N_TUPLE : if IsObjLiteral_( c, v, Tko.TYPE_NONE ) = false then return false
+            case Tko.N_INITIALIZER : return false
             end select
             vNode.Push( cast( uint32, v ) ) : vStart.Push( cast( uint32, leaf0 + a ) )
             ci += 1

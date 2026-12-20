@@ -301,48 +301,6 @@ function ArgUdtType_( byref c as Ctx, byval argNode as Tko.NodeId ) as Tko.TypeI
     return c.types->Unqualify( at )
 end function
 
-'' A UDT VALUE CONVERTED TO ANOTHER UDT BY THE SOURCE'S OWN 'operator cast' -- the
-'' VALUE, where UdtConvTemp_ hands back somewhere to find it. An initialiser, an
-'' assignment and an explicit 'cast( )' all want the converted aggregate itself; only
-'' an argument needs an address. Measured on fbc, a 56-byte source that casts to a
-'' 24-byte one prints the operator's values through every one of those positions, and
-'' tiko-lang blitted the source's first 24 bytes into the destination instead.
-''
-'' WHICH OF THE TWO RUNS DEPENDS ON WHETHER THE DESTINATION IS BEING CONSTRUCTED. Measured on
-'' fbc-modern, A casting to B2 and B2 constructible from A:
-''
-''     dim as B2 b = a / byval argument / return a / new B2( a )   the CONSTRUCTOR   300
-''     b = a / h.f = a / arr( 0 ) = a / cast( B2, a ) / byref arg  the CAST          400
-''
-'' 'constructing' says which: an initialiser passes true and the constructor wins; an
-'' assignment and an explicit 'cast( )' pass false. tiko let the constructor block the cast
-'' everywhere -- and an assignment, having no constructor to run either, copied A's own bytes
-'' into the B2 (overload re-pick refactor, Phase 3). A derived value is not a conversion at
-'' all: it is the base subobject, which the ordinary copy already gets right.
-function UdtCastValue_ _
-    ( byref c as Ctx, byval e as Tko.NodeId, byval dstT as Tko.TypeId, _
-      byref outv as MirValue, byval constructing as boolean = true ) as boolean
-
-    if e = Tko.NODE_NONE then return false
-    if dstT = Tko.TYPE_NONE then return false
-    dim as Tko.TypeId du = c.types->Unqualify( dstT )
-    if c.types->Kind( du ) = Tko.TK_REFERENCE then
-        du = c.types->Unqualify( c.types->Inner( du ) )
-    end if
-    if c.types->Kind( du ) <> Tko.TK_UDT then return false
-    dim as Tko.TypeId au = ArgUdtType_( c, e )
-    if au = Tko.TYPE_NONE then return false
-    if c.types->BaseDistance( au, du ) >= 0 then return false
-    if constructing andalso HasUdtConvCtor_( c, du, au ) then return false
-    dim as Tko.SymbolId cs = Tko.SYMBOL_NONE
-    if UdtCastArgOk_( c, au, du ) then cs = UdtCastToUdt_( c, au, du )
-    if cs = Tko.SYMBOL_NONE then return false
-    dim as MirValue self_ = LowerAddr( c, e )
-    if self_.kind = cast( uint8, MV_NONE ) then return false
-    outv = EmitMemberCall( c, cs, self_, MT_AGG )
-    return (outv.kind <> cast( uint8, MV_NONE ))
-end function
-
 '' COPY-CONSTRUCT 'dst' OF TYPE 'pt' FROM THE OBJECT AT 'src': its copy constructor, else
 '' the implicit copy, else the bytes. 'dst' is raw storage.
 function CopyIntoFromRef_ _

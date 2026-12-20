@@ -1,0 +1,294 @@
+'' objlist.tiko -- AN OBJECT IN A FIELD LIST THAT NO FIELD TAKES: fbc's error 24.
+''
+'' A Tko.Sem unit, called from RunLateSweeps2_ (latesweeps2.tiko). 'type<V>( 1, pp )', pp a record
+'' of some other type and V's second field an N, copied pp's bytes over the N -- and, when pp was
+'' the bigger, over the fields after it. fbc 1.10.1 refuses it, in 'type<V>( ... )', 'new V( ... )',
+'' a declaration's '( ... )' and 'base( ... )' alike. Which objects a field takes is Check's
+'' FieldLanding (fieldland.tiko), which lowering converts by; this finds the field each value meets,
+'' as src/mir/lowerinitalign.tiko AlignUdt_ does.
+''
+'' A SHAPE IT DOES NOT MODEL ENDS THE WALK and nothing is said: a brace list on a field that is no
+'' array and a list too long are braceinit.tiko's, a tuple's elements tupleconv.tiko's, and a type
+'' with a constructor takes arguments, not a list.
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "symbols/sumshape.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+'' The values of one list, and the next of them.
+type ObList
+    as int32 first, count, ci
+end type
+
+'' Each of these moves past the values its slot holds; FALSE ends the walk.
+declare function ObFill_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval depth as int32 ) as boolean
+
+private function ObListOf_ ( byref c as Ctx, byval n as NodeId ) as ObList
+    dim as ObList r
+    r.first = c.ast->ListOf( n )->first
+    r.count = c.ast->ListOf( n )->count
+    return r
+end function
+
+private function ObBare_ ( byref c as Ctx, byval v as NodeId ) as boolean
+    select case c.ast->Kind( v )
+    case N_PAREN : return true
+    case N_TUPLE : return (c.ast->ListOf( v )->target = NODE_NONE) andalso ((c.ast->Flags( v ) and NF_TYPE_LITERAL) = 0)
+    end select
+    return false
+end function
+
+'' The type a value has, the object's for 'this', which is typed as a pointer to it.
+function ObjectType_ ( byref c as Ctx, byval v as NodeId ) as TypeId
+    dim as TypeId vt = ValueType_( c, c.info->TypeOf_( v ) )
+    if vt = TYPE_NONE then return TYPE_NONE
+    if (c.types->Kind( vt ) = TK_POINTER) andalso IsThisBase_( c, v ) then return c.types->Unqualify( c.types->Inner( vt ) )
+    return vt
+end function
+
+'' The type of an object, TYPE_NONE for any other value.
+private function ObTypeOf_ ( byref c as Ctx, byval v as NodeId ) as TypeId
+    dim as TypeId vt = ObjectType_( c, v )
+    if vt = TYPE_NONE then return TYPE_NONE
+    if (c.types->Kind( vt ) <> TK_UDT) orelse TcTuple_( c, vt ) then return TYPE_NONE
+    if c.types->IsInterface( vt ) orelse c.types->IsDelegate( vt ) then return TYPE_NONE
+    return vt
+end function
+
+'' What object 'v' becomes over a 't', reported when that is nothing.
+private function ObLand_ ( byref c as Ctx, byval t as TypeId, byval v as NodeId, byval vt as TypeId ) as TypeId
+    dim as boolean unsure = false
+    dim as TypeId land = Tko.Check.FieldLanding( *c.ast, *c.syms, *c.types, *c.names, *c.info, t, vt, unsure )
+    if (land = TYPE_NONE) andalso (unsure = false) then c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
+    return land
+end function
+
+'' WHERE A VALUE STANDS, as fbc 1.10.1 tells them apart over N, DN extending it, Cs casting to long
+'' and Cb to both a long and an N:
+''
+''     a field                             '1, dn' is 24          '1, cs, 2' fills a, then b
+''     an element of a field's array       '{ dn }' is its N      '{ cs, 2 }' fills a, then b
+''     an element of a variable's array    '{ dn }' is its N      '{ cs }' is 24, '{ cb }' the N
+enum ObPlace_
+    OB_FIELD
+    OB_FIELD_ELEM
+    OB_VAR_ELEM
+end enum
+
+'' One field or element that is no array.
+private function ObSlot_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval depth as int32, byval place as int32 = OB_FIELD ) as boolean
+    dim as NodeId v = c.ast->ChildAt( lst.first, lst.ci )
+    if c.ast->Kind( v ) = N_INITIALIZER then return false
+    dim as boolean isUdt = (c.types->Kind( t ) = TK_UDT)
+    if ObBare_( c, v ) then
+        lst.ci += 1
+        dim as ObList own = ObListOf_( c, v )
+        if own.count = 1 then
+            '' '( nn )' is nn.
+            dim as NodeId only_ = c.ast->ChildAt( own.first, 0 )
+            if ObBare_( c, only_ ) orelse (isUdt = false) then return ObSlot_( c, t, own, depth + 1, iif( place = OB_FIELD, OB_FIELD, OB_FIELD_ELEM ) )
+            dim as TypeId ot = ObTypeOf_( c, only_ )
+            if ot <> TYPE_NONE then
+                if (place = OB_FIELD) orelse (DerivesFrom_( c, ot, t ) = false) then ObLand_( c, t, only_, ot )
+                return true
+            end if
+        end if
+        if isUdt then ObFill_( c, t, own, depth + 1 )
+        return true
+    end if
+    dim as TypeId vt = ObTypeOf_( c, v )
+    if vt <> TYPE_NONE then
+        if isUdt andalso (place <> OB_FIELD) andalso DerivesFrom_( c, vt, t ) then
+            lst.ci += 1
+            return true
+        end if
+        dim as TypeId land = t
+        if (place <> OB_VAR_ELEM) orelse (vt <> t) then land = ObLand_( c, t, v, vt )
+        if isUdt andalso (place = OB_VAR_ELEM) then
+            if (land <> t) andalso (land <> TYPE_NONE) then
+                if Tko.Check.UdtCastSymTo( *c.syms, *c.types, *c.names, vt, t ) = SYMBOL_NONE then c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
+            end if
+            lst.ci += 1
+            return true
+        end if
+        if (isUdt = false) orelse (land = t) orelse (land = TYPE_NONE) then
+            lst.ci += 1
+            return true
+        end if
+    elseif isUdt = false then
+        lst.ci += 1
+        return true
+    elseif (c.info->TypeOf_( v ) = TYPE_NONE) orelse TcNeedsCtor_( c, t, 0 ) orelse (StructorOf_( c, t, "let" ) <> nullptr) then
+        return false                                      '' one value, or the first of several
+    end if
+    return ObFill_( c, t, lst, depth + 1 )                '' unbracketed: flows on
+end function
+
+'' An array field's or variable's '{ ... }', one level a dimension.
+private function ObArray_ ( byref c as Ctx, byval arrT as TypeId, byval lst as NodeId, byval dimNo as int32, byval depth as int32, byval place as int32 ) as boolean
+    dim as ObList own = ObListOf_( c, lst )
+    if depth > 16 then return false
+    if dimNo + 1 < c.types->types[cast( int32, arrT )].dims then
+        for i as int32 = 0 to own.count - 1
+            dim as NodeId row = c.ast->ChildAt( own.first, i )
+            if c.ast->Kind( row ) <> N_INITIALIZER then return false
+            if ObArray_( c, arrT, row, dimNo + 1, depth + 1, place ) = false then return false
+        next
+        return true
+    end if
+    while own.ci < own.count
+        if ObSlot_( c, c.types->Unqualify( c.types->Inner( arrT ) ), own, depth + 1, place ) = false then return false
+    wend
+    return true
+end function
+
+'' The fields of 't' in order, from the next value on. A union, named or anonymous, takes one value,
+'' for its first member.
+function ObFill_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval depth as int32 ) as boolean
+    dim as Symbol ptr ts = UdtSymbolOf_( c, t )
+    if (ts = nullptr) orelse (depth > 16) then return false
+    if (ts->inner = SCOPE_NONE) orelse IsSumUdt( *c.syms, *c.names, ts ) then return false
+    dim as NodeId decl = cast( NodeId, ts->payload )
+    dim as boolean isU( 0 to 16 )
+    dim as int32 alt( 0 to 16 )
+    if decl <> NODE_NONE then
+        if c.ast->Kind( decl ) = N_TYPE then isU( 0 ) = ((c.ast->Flags( decl ) and NF_IS_UNION) <> 0)
+    end if
+    dim as Symbol ptr f = c.syms->SymbolAt( c.syms->ScopeAt( ts->inner )->firstSym )
+    while (f <> nullptr) andalso (lst.ci < lst.count)
+        dim as Symbol ptr fld = f
+        f = c.syms->SymbolAt( f->nextInScope )
+        if (fld->kind <> cast( uint8, SYM_FIELD )) orelse ((fld->flags and SYMF_STATIC) <> 0) then continue while
+        dim as int32 fd = fld->anonDepth
+        if fd > 16 then return false
+        dim as int32 firstNew = fd - fld->anonOpen + 1
+        dim as boolean skipF = false
+        for lv as int32 = 0 to fd
+            if (lv >= 1) andalso (lv >= firstNew) then
+                isU( lv ) = ((fld->anonUnionMask and cast( uint16, 1 shl (lv - 1) )) <> 0)
+                alt( lv ) = 0
+            end if
+            if isU( lv ) andalso ((lv = fd) orelse (lv + 1 >= firstNew)) then alt( lv ) += 1
+            if isU( lv ) andalso (alt( lv ) > 1) then skipF = true
+        next
+        if skipF then continue while
+        dim as TypeId ft = c.types->Unqualify( fld->type_ )
+        if ft = TYPE_NONE then return false
+        if (c.types->Kind( ft ) <> TK_ARRAY) orelse TcString_( c, ft ) then
+            if ObSlot_( c, ft, lst, depth ) = false then return false
+            continue while
+        end if
+        if c.types->IsDynArray( ft ) then return false
+        dim as NodeId v = c.ast->ChildAt( lst.first, lst.ci )
+        if c.ast->Kind( v ) = N_INITIALIZER then
+            lst.ci += 1
+            if ObArray_( c, ft, v, 0, depth + 1, OB_FIELD_ELEM ) = false then return false
+            continue while
+        end if
+        '' NO BRACES is fbc's 64; tiko fills the elements from the list itself.
+        for j as int32 = 1 to c.types->ElemCount( ft )
+            if lst.ci >= lst.count then exit for
+            if ObSlot_( c, c.types->Unqualify( c.types->Inner( ft ) ), lst, depth, OB_FIELD_ELEM ) = false then return false
+        next
+    wend
+    return true
+end function
+
+'' A whole list over a 't'.
+private sub ObJudge_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList )
+    if (t = TYPE_NONE) orelse (lst.count < 1) then return
+    t = c.types->Unqualify( t )
+    if (c.types->Kind( t ) <> TK_UDT) orelse TcTuple_( c, t ) then return
+    if c.types->IsInterface( t ) orelse c.types->IsDelegate( t ) orelse DeclaresAnywhere_( c, t, "__ctor" ) then return
+    if lst.count = 1 then
+        '' ONE OBJECT may be the whole of it, sliced from a derived type too.
+        dim as NodeId only_ = c.ast->ChildAt( lst.first, 0 )
+        dim as TypeId vt = ObTypeOf_( c, only_ )
+        if vt <> TYPE_NONE then
+            if (vt <> t) andalso (DerivesFrom_( c, vt, t ) = false) then ObLand_( c, t, only_, vt )
+            return
+        end if
+    end if
+    ObFill_( c, t, lst, 0 )
+end sub
+
+'' A variable's or a field's initializer.
+private sub ObDeclInit_ ( byref c as Ctx, byval t as TypeId, byval init as NodeId )
+    if (t = TYPE_NONE) orelse (init = NODE_NONE) then return
+    t = c.types->Unqualify( t )
+    if ObBare_( c, init ) then
+        dim as ObList lst = ObListOf_( c, init )
+        ObJudge_( c, t, lst )
+    elseif (c.ast->Kind( init ) = N_INITIALIZER) andalso (c.types->Kind( t ) = TK_ARRAY) then
+        if c.types->IsDynArray( t ) then return
+        dim as TypeId et = c.types->Unqualify( c.types->Inner( t ) )
+        if (c.types->Kind( et ) <> TK_UDT) orelse TcTuple_( c, et ) orelse DeclaresAnywhere_( c, et, "__ctor" ) then return
+        ObArray_( c, t, init, 0, 0, OB_VAR_ELEM )
+    end if
+end sub
+
+'' 'base( ... )' at the top of constructor 'pn'.
+private sub ObBaseList_ ( byref c as Ctx, byval pn as NodeId )
+    dim as StmtPayload ptr pp = c.ast->StmtOf( pn )
+    if (pp->op <> cast( uint16, KW_CONSTRUCTOR )) orelse (pp->b = NODE_NONE) then return
+    if c.ast->Kind( pp->b ) <> N_BLOCK then return
+    dim as TypeId here = ProcOwner_( c, pn )
+    if here = TYPE_NONE then return
+    dim as TypeId bt = BaseOf_( c, here )
+    if bt = TYPE_NONE then return
+    dim as ListPayload ptr body = c.ast->ListOf( pp->b )
+    for i as int32 = 0 to body->count - 1
+        dim as NodeId st = c.ast->ChildAt( body->first, i )
+        if c.ast->Kind( st ) = N_AMBIGUOUS then st = c.ast->StmtOf( st )->a
+        if st = NODE_NONE then continue for
+        if c.ast->Kind( st ) <> N_CALL then continue for
+        dim as NodeId tgt = c.ast->ListOf( st )->target
+        if tgt = NODE_NONE then continue for
+        if c.ast->Kind( tgt ) <> N_IDENT then continue for
+        if c.names->Fold( c.ast->IdentOf( tgt )->name ) <> c.names->Fold( c.baseName ) then continue for
+        dim as ObList lst = ObListOf_( c, st )
+        ObJudge_( c, bt, lst )
+        return
+    next
+end sub
+
+sub CheckObjectLists_ ( byref c as Ctx )
+    for i as int32 = 0 to c.syms->symbols.Count - 1
+        dim as Symbol ptr s = @c.syms->symbols[i]
+        if s->payload = 0 then continue for
+        dim as NodeId item = cast( NodeId, s->payload )
+        if s->kind = cast( uint8, SYM_VARIABLE ) then
+            if c.ast->Kind( item ) <> N_VAR_ITEM then continue for
+            if c.ast->StmtOf( item )->a = NODE_NONE then continue for      '' 'var': no type to fill
+            ObDeclInit_( c, s->type_, c.ast->StmtOf( item )->b )
+        elseif (s->kind = cast( uint8, SYM_FIELD )) andalso ((s->flags and SYMF_BITFIELD) = 0) then
+            if c.ast->Kind( item ) = N_FIELD then ObDeclInit_( c, s->type_, c.ast->StmtOf( item )->c )
+        end if
+    next
+    for i as int32 = 1 to c.ast->Count( )
+        dim as NodeId n = cast( NodeId, i )
+        select case c.ast->Kind( n )
+        case N_TUPLE
+            if ObBare_( c, n ) then continue for
+            dim as ObList lst = ObListOf_( c, n )
+            ObJudge_( c, c.info->TypeOf_( n ), lst )
+        case N_NEW
+            if ((c.ast->Flags( n ) and NF_ARRAY) <> 0) orelse (c.ast->ListOf( n )->target = NODE_NONE) then continue for
+            dim as ObList lst
+            NewCtorArgs_( c, n, lst.first, lst.count )
+            ObJudge_( c, c.info->TypeOf_( c.ast->ListOf( n )->target ), lst )
+        case N_PROC
+            ObBaseList_( c, n )
+        end select
+    next
+end sub
+
+end namespace

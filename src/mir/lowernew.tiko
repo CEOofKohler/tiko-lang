@@ -332,6 +332,15 @@ private function BaseLeafWalk_ _
         case Tko.N_PAREN
             if isBase andalso (at_ <> ft) then return false
         end select
+        dim as Tko.TypeId tt = Tko.TYPE_NONE
+        dim as MirValue ta
+        if ThisObjectAddr_( c, a, tt, ta, true ) then return false   '' typed as a pointer, and an object
+        '' AN OBJECT THAT IS NOT STORED WHOLE: its 'operator cast' gives a number, or part of the field.
+        if (c.types->Kind( at_ ) = Tko.TK_UDT) andalso ((isBase = false) orelse (at_ = ft)) then
+            dim as boolean unsure = false
+            if at_ <> ft then return false
+            if Tko.Check.FieldLanding( *c.ast, *c.syms, *c.types, *c.names, *c.info, ft, at_, unsure ) <> ft then return false
+        end if
         if isBase andalso (at_ <> ft) then
             if BaseLeafWalk_( c, ft, off + fld->offset, first_, n, ai, lOff, lTy ) = false then return false
             continue for

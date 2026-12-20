@@ -33,6 +33,9 @@ declare sub FlattenInitLeaves_ _
       byref outv as containers.Array( of uint32 ) )
 
 
+declare function CopyIntoFromRef_ _
+    ( byref c as Ctx, byval pt as Tko.TypeId, byref dst as MirValue, byref src as MirValue ) as boolean   '' lowercallarg.tiko
+
 declare function LowerStrArrayInit_ _
     ( byref c as Ctx, byval slot as int32, byval t as Tko.TypeId, _
       byval init as Tko.NodeId, byval selfv as MirValue ptr = nullptr, _
@@ -562,6 +565,21 @@ function LowerUdtElemInit_ _
     '' converting constructor since it was written; only the ELEMENT position had not.
     if LowerConvCtorInit_( c, -1, et, e, @dst ) then return true
 
+    '' AN OBJECT THAT CASTS TO THE ELEMENT is converted: '{ cn }' into an array of N, cn casting to N,
+    '' stored cn's own bytes. 'this' is an object too, typed as a pointer.
+    '' 'type<Cn>( 5 )' too, which is no field list of the element's; '( cn )' is.
+    dim as MirValue upv
+    dim as Tko.TypeId tt = Tko.TYPE_NONE
+    dim as MirValue ta
+    if ThisObjectAddr_( c, e, tt, ta, true ) andalso (tt = et) then
+        if ThisObjectAddr_( c, e, tt, ta ) = false then return false
+        return CopyIntoFromRef_( c, et, dst, ta )
+    end if
+    if (c.ast->Kind( e ) <> Tko.N_PAREN) andalso UdtCastValue_( c, e, et, upv ) then
+        StoreThrough( c, dst, upv )
+        return true
+    end if
+
     '' A BARE PARENTHESISED FIELD LIST -- '{ ( 7, 8, 9 ) }' -- IS THE ELEMENT'S OWN
     '' FIELDS, and it has to be built with the ELEMENT'S type. Left to LowerExpr below
     '' it went to the tuple path, which infers a synthetic UDT from the values: over
@@ -588,7 +606,6 @@ function LowerUdtElemInit_ _
 
     '' A DERIVED VALUE IS ITS BASE PART: '{ x4 }' into an array of t2 copies sizeof( t2 ) bytes.
     '' The whole t4 was stored and ran into the next element (structs/udt-upcast-3.bas).
-    dim as MirValue upv
     if UpcastAggInit_( c, e, et, upv ) then
         StoreThrough( c, dst, upv )
         return true
