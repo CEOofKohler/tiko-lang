@@ -1,0 +1,24 @@
+'' A generic METHOD called through a DERIVED type's value: 'gg.S( l )' over 'type D extends G' was
+'' TKO0994, its type arguments written or not. The lookup read the type's own scope and never a
+'' base's (InheritedNamed_, symbols/genericmethod.tiko). Two levels up and ten, through a pointer, a
+'' static one through either type's name, overload sets, a protected one, and the derived type's own
+'' method of the name, generic or ordinary, hiding the base's. An unqualified call inside a method
+'' finds the base's too: it was TKO0809, or ran a MODULE's generic of the same name where an
+'' ordinary inherited method wins ('inherited', not 'module'). tiko-only: fbc has no generic methods.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/generic-method-inherited-run.bas -o tests/mir/generic-method-inherited-run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/generic-method-inherited-run.exe
+'' RUN: tests/mir/generic-method-inherited-run.exe
+'' EXPECT-RUN-OUT: one3/8 one3/8
+'' EXPECT-RUN-OUT: one3/8 far9/8 far9/2
+'' EXPECT-RUN-OUT: one3/8 far9/8 one3/8
+'' EXPECT-RUN-OUT: st8 st2 st8
+'' EXPECT-RUN-OUT: one3/8 one3/8 one3/8 one3/2 far9/8 st8 prot3 inherited
+'' EXPECT-RUN-OUT: integral floating value pointer
+'' EXPECT-RUN-OUT: derived derived base derived derived
+'' EXPECT-RUN-OUT: box far9/8
+'' EXPECT-RUN-OUT: one3/8 far9/8
+'' EXPECT-RUN-OUT: one3/8
+'' EXPECT-RUN-OUT:  7 23 7
