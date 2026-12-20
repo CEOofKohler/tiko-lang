@@ -497,6 +497,11 @@ sub CheckByvalResultTarget_ ( byref c as Ctx, byval id as NodeId )
     if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return
     if (c.ast->Flags( pn ) and NF_BYREF) <> 0 then return
     dim as StmtPayload ptr pp = c.ast->StmtOf( pn )
+    '' A GENERIC 'operator []' is a call by now (genericop.tiko), and the same 3.
+    if cast( TokenKind, pp->op ) = KW_OPERATOR then
+        c.diags->Report( TKO0932, PointRange( c.ast->Loc( sp->a ) ), "operator []" )
+        return
+    end if
     if cast( TokenKind, pp->op ) <> KW_FUNCTION then return
     c.diags->Report( TKO0932, PointRange( c.ast->Loc( sp->a ) ), c.names->Spelling( s->name ) )
 end sub

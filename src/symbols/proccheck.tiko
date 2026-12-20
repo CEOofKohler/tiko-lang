@@ -52,8 +52,17 @@ sub CheckMemberOnlyOperator_ ( byref c as Ctx, byval id as NodeId )
         c.ast->StmtOf( id )
     if cast( TokenKind, sp->op ) <> KW_OPERATOR then return
     if (c.ast->Flags( id ) and NF_QUALIFIED) <> 0 then return
-    if ProcOwner_( c, id ) <> TYPE_NONE then return
     dim as string nm = Text.LowerAscii( c.names->Spelling( sp->name ) )
+    if ProcOwner_( c, id ) <> TYPE_NONE then
+        '' A MEMBER'S OWN '( of U )' IS INFERRED FROM AN OPERAND (genericop.tiko), and these have
+        '' none to infer it from, so no use could ever instantiate one.
+        if (sp->extra and PF_GENERIC_PROC) = 0 then return
+        select case nm
+        case "cast", "@", "new", "new[]", "delete", "delete[]", "for", "step", "next"
+            c.diags->Report( TKO1415, PointRange( c.ast->Loc( id ) ), nm )
+        end select
+        return
+    end if
     dim as boolean memberOnly = false
     select case nm
     '' NOT '->': a GLOBAL 'operator ->' is legal, and fb/comptr.bi, fb/sharedptr.bi and
@@ -1009,7 +1018,7 @@ sub CheckUdtCompound_ ( byref c as Ctx, byval id as NodeId )
         if StructorOf_( c, lt, selfNm ) <> nullptr then
             if OperatorTakesArg_( c, lt, selfNm, rt ) <> 0 then return
         end if
-        if StructorOf_( c, lt, "let" ) <> nullptr then
+        if Tko.Check.SkipGenericProcs( *c.ast, *c.syms, Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, lt, "let" ) ) <> SYMBOL_NONE then
             if StructorOf_( c, lt, "cast" ) <> nullptr then return
             if ProcNamedAnywhere_( c, left( selfNm, len( selfNm ) - 1 ) ) then return
         end if
@@ -1428,11 +1437,16 @@ end sub
 ''
 '' 1 when some overload takes the operand, 0 when none does, -1 when this cannot say --
 '' no such operator, an operand that is not a builtin, enum or pointer (a UDT brings casts
-'' and generics this does not model), or a candidate it cannot cost.
+'' this does not model), or a candidate it cannot cost. A GENERIC overload is no candidate:
+'' a use it takes is a call by now (genericop.tiko).
 function OperatorTakesArg_ _
     ( byref c as Ctx, byval udt as TypeId, byref nm as string, byval at as TypeId ) as int32
 
     if (udt = TYPE_NONE) orelse (at = TYPE_NONE) then return -1
+    dim as SymbolId cur = Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, udt, nm )
+    if cur = SYMBOL_NONE then return -1
+    cur = Tko.Check.SkipGenericProcs( *c.ast, *c.syms, cur )
+    if cur = SYMBOL_NONE then return 0
     dim as TypeId au = c.types->Unqualify( at )
     if c.types->Kind( au ) = TK_REFERENCE then au = c.types->Unqualify( c.types->Inner( au ) )
     select case c.types->Kind( au )
@@ -1442,8 +1456,6 @@ function OperatorTakesArg_ _
     case else
         return -1
     end select
-    dim as SymbolId cur = Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, udt, nm )
-    if cur = SYMBOL_NONE then return -1
     dim as int32 guard = 0
     while (cur <> SYMBOL_NONE) andalso (guard < 4096)
         guard += 1
@@ -1453,7 +1465,6 @@ function OperatorTakesArg_ _
         dim as NodeId pn = cast( NodeId, s->payload )
         if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return -1
         dim as StmtPayload ptr pp = c.ast->StmtOf( pn )
-        if (pp->extra and PF_GENERIC_PROC) <> 0 then return -1
         dim as NodeId prm = NODE_NONE
         dim as int32 np = 0
         for i as int32 = 0 to pp->count - 1
@@ -1473,7 +1484,7 @@ function OperatorTakesArg_ _
         dim as TypeId pu = c.types->Unqualify( pt )
         if c.types->Kind( pu ) = TK_REFERENCE then pt = c.types->Inner( pu ) : pu = c.types->Unqualify( pt )
         if (c.types->Kind( pu ) = TK_UDT) andalso (c.types->IsConst( pt ) = false) then return -1
-        cur = s->nextOverload
+        cur = Tko.Check.SkipGenericProcs( *c.ast, *c.syms, s->nextOverload )
     wend
     return 0
 end function

@@ -90,6 +90,19 @@ function StructorNamed _
     return syms.LookupLocal( s->inner, names.Fold( names.GetString( which ) ) )
 end function
 
+'' The overload chain from 'sid' on, past any GENERIC one: a template is no candidate for an
+'' ordinary pick, and a use a generic operator takes is a call by now (genericop.tiko).
+function SkipGenericProcs _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byval sid as Tko.SymbolId ) as Tko.SymbolId
+    for guard as int32 = 0 to 4095
+        dim as Tko.NodeId pn = SpProcNode_( ast, syms, sid )
+        if pn = Tko.NODE_NONE then exit for
+        if (SpStmt_( ast, pn )->extra and Tko.PF_GENERIC_PROC) = 0 then exit for
+        sid = syms.SymbolAt( sid )->nextOverload
+    next
+    return sid
+end function
+
 '' A UDT PARAMETER THE ARGUMENT REACHES THROUGH ONE OF THAT UDT'S OWN CONSTRUCTORS. The
 '' standard conversions alone found nothing for 'dim as X x2 = 13' over 'constructor X(
 '' byref w as W )' and 'constructor W( byval v as long )', where fbc writes '_ZN1WC1Ei(
@@ -527,7 +540,7 @@ function PickStructor _
     dim as Tko.SymbolId best = Tko.SYMBOL_NONE
     dim as int32 bestCost = CONV_NONE
     dim as int32 ties = 0
-    dim as Tko.SymbolId cur = first_
+    dim as Tko.SymbolId cur = SkipGenericProcs( ast, syms, first_ )
     while cur <> Tko.SYMBOL_NONE
         dim as Tko.Symbol ptr s = syms.SymbolAt( cur )
         if s = nullptr then exit while
@@ -638,7 +651,7 @@ function PickStructor _
                 end if
             end if
         end if
-        cur = s->nextOverload
+        cur = SkipGenericProcs( ast, syms, s->nextOverload )
     wend
     if tiesOut <> nullptr then *tiesOut = iif( best = Tko.SYMBOL_NONE, 0, ties )
     if ties > 0 then return Tko.SYMBOL_NONE

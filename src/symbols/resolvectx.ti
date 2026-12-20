@@ -161,6 +161,8 @@ declare function ArrayFromBounds _
     ( byref c as Ctx, byval base_ as Tko.TypeId, byval first as int32, _
       byval count as int32, _
       byval scope_ as Tko.ScopeId = Tko.SCOPE_NONE ) as Tko.TypeId
+declare sub WalkExpr _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
 declare sub WalkStmt _
     ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
 declare function ListOf _
@@ -254,6 +256,10 @@ declare function InferArgType_( byref c as Ctx, byval a as Tko.NodeId, byval sco
 declare function GenericArgType_( byref c as Ctx, byval an as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
 '' A type argument that is a generic TEMPLATE, 'Holder( of T )' in a template body -- genericinfer.tiko.
 declare function TemplateArgIn_( byref c as Ctx, byref args as containers.Array( of uint32 ) ) as boolean
+'' A use of a generic member operator, rewritten as the member's call -- genericop.tiko.
+declare function GenericAssignAsCall_( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId ) as boolean
+declare sub GenericIndexAsCall_( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
+declare function IsIndexAsCall_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
 '' A member by name, an instantiation's from its generic, up the base chain -- collinit.tiko.
 declare function CiMember_( byref c as Ctx, byval t as Tko.TypeId, byval nm as Tko.InternId, byval depth as int32 ) as Tko.Symbol ptr
 declare sub WalkBlock_ _

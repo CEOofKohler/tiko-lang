@@ -42,7 +42,9 @@ private function GenericMethodHead_ _
     dim as Tko.SymbolId msid = TypeMemberNamed_( c, bt, _
         c.names->Spelling( IdentNameOf( c, qbp->rhs ) ) )
     if msid = Tko.SYMBOL_NONE then return Tko.SYMBOL_NONE
-    if GenericOfSet_( c, msid ) = Tko.SYMBOL_NONE then return Tko.SYMBOL_NONE
+    if GenericByCost_( c, msid ) = false then
+        if GenericOfSet_( c, msid ) = Tko.SYMBOL_NONE then return Tko.SYMBOL_NONE
+    end if
     return msid
 end function
 
@@ -98,15 +100,14 @@ end sub
 '' THE PAYLOAD AN INSTANCE OF A GENERIC METHOD GETS: its own re-parsed body, or 0 for
 '' anything else. Collect binds 'function Box.PUT_<n>( )' to the instance symbol as a
 '' declaration's definition, and a definition sets no payload, so the call scored nothing.
-'' An OPERATOR's instance stays without one, as it always was: given its body, 'x->v' over
-'' Box( of T )'s generic '->' found no field 'v' (tests/mir/generic-global-operator).
+'' A GLOBAL operator's instance has no type for a home and stays without one: given its body,
+'' 'x->v' over Box( of T )'s generic '->' found no field 'v' (tests/mir/generic-global-operator).
 private function GenericMethodPayload_ _
     ( byref c as Ctx, byval home as Tko.ScopeId, byval fresh as Tko.NodeId ) as int64
 
     dim as Tko.SymScope ptr sc = c.syms->ScopeAt( home )
     if sc = nullptr then return 0
     if sc->kind <> cast( uint8, Tko.SCOPEK_TYPE ) then return 0
-    if StmtOf( c, fresh )->op = cast( uint16, Tko.KW_OPERATOR ) then return 0
     return fresh
 end function
 

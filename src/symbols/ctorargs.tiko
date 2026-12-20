@@ -331,7 +331,10 @@ private function StructorChainFit_ _
         dim as NodeId decl = cast( NodeId, s->payload )
         if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return -1
         dim as StmtPayload ptr pp = c.ast->StmtOf( decl )
-        if (pp->extra and PF_GENERIC_PROC) <> 0 then return -1
+        if (pp->extra and PF_GENERIC_PROC) <> 0 then            '' a generic 'let' builds nothing
+            s = c.syms->SymbolAt( s->nextOverload )
+            continue while
+        end if
         '' One argument: a first parameter, every other one defaulted.
         dim as NodeId first_ = NODE_NONE
         dim as boolean oneArg = true

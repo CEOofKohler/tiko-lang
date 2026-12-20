@@ -263,11 +263,21 @@ private function PickFromGenericSet_ _
     return Tko.SYMBOL_NONE
 end function
 
+'' WHICH SETS PICK BY COST: two or more generics, or a generic OPERATOR -- fbc has no generic
+'' member operator at all, so there is no order rule of its to keep for a set of one.
+private function GenericByCost_( byref c as Ctx, byval head as Tko.SymbolId ) as boolean
+    dim as int32 n = GenericCountOf_( c, head )
+    if n <> 1 then return (n > 1)
+    dim as Tko.NodeId pn = cast( Tko.NodeId, c.syms->SymbolAt( head )->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return false
+    return (StmtOf( c, pn )->op = cast( uint16, Tko.KW_OPERATOR ))
+end function
+
 private function GenericOfSet_ _
     ( byref c as Ctx, byval head as Tko.SymbolId, byval callId as Tko.NodeId = Tko.NODE_NONE, _
       byval scope_ as Tko.ScopeId = Tko.SCOPE_NONE, byval written as boolean = false, _
       byval taFirst as int32 = 0, byval taCount as int32 = 0 ) as Tko.SymbolId
-    if (callId <> Tko.NODE_NONE) andalso (GenericCountOf_( c, head ) >= 2) then
+    if (callId <> Tko.NODE_NONE) andalso GenericByCost_( c, head ) then
         return PickFromGenericSet_( c, head, callId, scope_, written, taFirst, taCount )
     end if
     return GenericOfSetByOrder_( c, head )

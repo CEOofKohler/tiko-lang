@@ -18,9 +18,6 @@ namespace Tko.Resolve
 '' more than one module scope.
 '' Defined below; ResolveTypeRef above it resolves a 'typeof' operand expression.
 declare function RedimReachesOuter_( byref c as Ctx, byval here as Tko.ScopeId, byval item as Tko.NodeId, byval nm as Tko.InternId, byval et as Tko.TypeId ) as boolean
-declare sub WalkExpr _
-    ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
-
 '' A procedure symbol declared STATIC. Static-ness lives on the AST payload, not on the
 '' symbol, so it is read back through 'payload' -- which for a proc is its N_PROC node.
 private function IsStaticProc_ _
@@ -239,7 +236,7 @@ end function
 '' A type parameter, or 'cva_list', named in expression position (T84).
 #include once "symbols/exprtypename.tiko"
 
-private sub WalkExpr _
+sub WalkExpr _
     ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
 
     if id = Tko.NODE_NONE then return
@@ -685,6 +682,7 @@ private sub WalkExpr _
                 ArgTarget_( c, lp, i, arg, scope_ )             '' target-typed by its parameter: genericinfer.tiko
             end if
         next
+        if c.ast->Kind( id ) = Tko.N_INDEX then GenericIndexAsCall_( c, id, scope_ ) : lp = ListOf( c, id )   '' genericop.tiko
         if c.ast->Kind( id ) = Tko.N_CALL then
             LenOperandPrefix_( c, id, scope_ )   '' 'len( NS.f( ) )' is f in view -- see there
             '' 'Ok( of Decimal, FinanceError )( v )' -- A GENERIC PROCEDURE, whose type
