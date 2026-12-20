@@ -443,6 +443,9 @@ sub ArmAssign_ _
     c.lateOpTarget = iif( op = Tko.TK_EQ, Tko.NODE_NONE, target )
     c.lateOpOther = Tko.NODE_NONE
     if ValueCalls_( c, target, value ) = false then return
+    '' A COPY OF A BARE 'object' IS NO INSTRUCTION AT ALL, so a late address would never be taken, nor
+    '' the calls in it made: 'o( F( ) ) = o( G( ) )' lost F (virtual/byval-copy.bas). fbc makes F, then G.
+    if IsObjectT_( c, c.types->Unqualify( c.info->TypeOf_( target ) ) ) then return
     dim as int32 sh = AddrShape_( c, target )
     if sh < 0 then return
     if HasCall_( c, target ) then
