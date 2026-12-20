@@ -2,10 +2,9 @@
 
 #import "std/strings"
 
-function Fannkuch( byval n as int32, byref checksum as int32 ) as int32
-    dim as int32 perm( 0 to 15 ), perm1( 0 to 15 ), count( 0 to 15 )
-    dim as int32 maxFlips = 0, permCount = 0, r = n
-    checksum = 0
+function Fannkuch( byval n as int32 ) as ( checksum as int32, maxFlips as int32 )
+    dim as int32 perm( 0 to 15 ) = any, perm1( 0 to 15 ) = any, count( 0 to 15 ) = any
+    dim as int32 checksum = 0, maxFlips = 0, permCount = 0, r = n
     for i as int32 = 0 to n - 1
         perm1( i ) = i
     next
@@ -22,9 +21,7 @@ function Fannkuch( byval n as int32, byref checksum as int32 ) as int32
         do while k <> 0
             dim as int32 k2 = ( k + 1 ) shr 1
             for i as int32 = 0 to k2 - 1
-                dim as int32 t = perm( i )
-                perm( i ) = perm( k - i )
-                perm( k - i ) = t
+                swap perm( i ), perm( k - i )
             next
             flips += 1
             k = perm( 0 )
@@ -35,7 +32,7 @@ function Fannkuch( byval n as int32, byref checksum as int32 ) as int32
         checksum += iif( permCount mod 2 = 0, flips, -flips )
         do
             if r = n then
-                return maxFlips
+                return ( checksum, maxFlips )
             end if
             dim as int32 perm0 = perm1( 0 )
             for i as int32 = 0 to r - 1
@@ -53,6 +50,5 @@ function Fannkuch( byval n as int32, byref checksum as int32 ) as int32
 end function
 
 dim as int32 n = iif( len( command( 1 ) ) > 0, valint( command( 1 ) ), 7 )
-dim as int32 checksum
-dim as int32 maxFlips = Fannkuch( n, checksum )
-print strings.Format( !"{}\nPfannkuchen({}) = {}\n", checksum, n, maxFlips );
+var ( checksum, maxFlips ) = Fannkuch( n )
+print !$"{checksum}\nPfannkuchen({n}) = {maxFlips}\n";

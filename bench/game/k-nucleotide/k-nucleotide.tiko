@@ -3,28 +3,28 @@
 #import "std/containers"
 #import "std/strings"
 #include once "crt/stdio.bi"
-#ifdef __FB_WIN32__
+#if defined( TIKO_OS_WINDOWS )
 #include once "crt/io.bi"
 #endif
 
 using containers
 
-'' All of stdin; returns the number of bytes read into buf( ).
-function ReadAll( buf( ) as uint8 ) as integer
-    dim as integer cap = 1 shl 20, n = 0
-    redim buf( 0 to cap - 1 )
+'' All of stdin, its first n elements; n is the number of bytes read.
+function ReadAll( byref n as int64 ) as uint8( )
+    dim as uint8 buf( any ) = any   '' 'any': never cleared, fread fills it
+    redim buf( 0 to ( 1 shl 20 ) - 1 )
+    n = 0
     do
-        if n = cap then
-            cap *= 2
-            redim preserve buf( 0 to cap - 1 )
+        if n > ubound( buf ) then
+            redim preserve buf( 0 to 2 * n - 1 )
         end if
-        dim as integer got = fread( @buf( n ), 1, cap - n, stdin )
+        dim as int64 got = fread( @buf( n ), 1, ubound( buf ) + 1 - n, stdin )
         if got = 0 then
             exit do
         end if
         n += got
     loop
-    return n
+    return buf   '' moved to the caller, not copied
 end function
 
 function CodeOf( byval c as uint8 ) as uint64
@@ -36,72 +36,73 @@ function CodeOf( byval c as uint8 ) as uint64
     end select
 end function
 
-sub CountAll( byref counts as Map( of uint64, int32 ), seq( ) as uint8, byval n as integer, byval k as int32 )
+'' How often each k-letter run of seq occurs, two bits to a letter.
+function CountAll( seq( ) as const uint8, byval k as int32 ) as Map( of uint64, int32 )
+    dim as Map( of uint64, int32 ) counts
     dim as uint64 mask = ( 1ull shl ( 2 * k ) ) - 1
     dim as uint64 key = 0
-    for i as integer = 0 to k - 2
+    for i as int64 = 0 to k - 2
         key = ( key shl 2 ) or CodeOf( seq( i ) )
     next
-    for i as integer = k - 1 to n - 1
+    for i as int64 = k - 1 to ubound( seq )
         key = ( ( key shl 2 ) or CodeOf( seq( i ) ) ) and mask
         counts[key] += 1
     next
-end sub
+    return counts   '' moved, not copied
+end function
 
 type Entry
     as uint64 key
     as int32 count
 end type
 
-sub WriteFrequencies( seq( ) as uint8, byval n as integer, byval k as int32 )
-    dim as Map( of uint64, int32 ) counts
-    CountAll( counts, seq( ), n, k )
+sub WriteFrequencies( seq( ) as const uint8, byval k as int32 )
+    var counts = CountAll( seq( ), k )
     dim as Array( of Entry ) entries
     for each kv in counts
-        dim as Entry e
-        e.key = kv.key
-        e.count = kv.value
-        entries.Push( e )
+        with entries.Emplace( )
+            .key = kv.key
+            .count = kv.value
+        end with
     next
-    SortBy( entries, function( byref x as Entry, byref y as Entry ) as boolean
+    SortBy( entries, function( byref x as const Entry, byref y as const Entry ) as boolean
         if x.count <> y.count then
             return x.count > y.count
         end if
         return x.key < y.key
     end function )
     dim as string letters = "ACGT"
-    dim as integer total = n - k + 1
-    for i as int32 = 0 to entries.Count( ) - 1
+    dim as int64 total = ubound( seq ) + 2 - k
+    for each byref e in entries
         dim as string name_ = space( k )
         for j as int32 = 0 to k - 1
-            name_[j] = letters[( entries[i].key shr ( 2 * ( k - 1 - j ) ) ) and 3]
+            name_[j] = letters[( e.key shr ( 2 * ( k - 1 - j ) ) ) and 3]
         next
-        print strings.Format( !"{} {:.3f}\n", name_, 100.0 * entries[i].count / total );
+        print !$"{name_} {100.0 * e.count / total:.3f}\n";
     next
     print !"\n";
 end sub
 
-sub WriteCount( seq( ) as uint8, byval n as integer, byref frag as const string )
+sub WriteCount( seq( ) as const uint8, byref frag as const string )
     dim as int32 k = len( frag )
-    dim as Map( of uint64, int32 ) counts
-    CountAll( counts, seq( ), n, k )
+    var counts = CountAll( seq( ), k )
     dim as uint64 key = 0
     for i as int32 = 0 to k - 1
         key = ( key shl 2 ) or CodeOf( frag[i] )
     next
     dim as int32 c = 0
     counts.TryGet( key, c )
-    print strings.Format( !"{}\t{}\n", c, frag );
+    print !$"{c}\t{frag}\n";
 end sub
 
-#ifdef __FB_WIN32__
+#if defined( TIKO_OS_WINDOWS )
 _setmode( 0, &h8000 )   '' stdin binary: _O_BINARY
 #endif
 
-dim as uint8 text( )
-dim as integer length = ReadAll( text( ) )
+dim as int64 length
+var text = ReadAll( length )
 '' the sequence after the ">THREE" header line, upper-cased, newlines dropped
-dim as integer i = 0
+dim as int64 i = 0
 do
     if length - i >= 6 andalso text( i ) = asc( ">" ) andalso text( i + 1 ) = asc( "T" ) _
             andalso text( i + 2 ) = asc( "H" ) andalso text( i + 3 ) = asc( "R" ) then
@@ -116,7 +117,7 @@ do while text( i ) <> 10
     i += 1
 loop
 i += 1
-dim as integer n = 0
+dim as int64 n = 0
 do while i < length
     if text( i ) <> 10 then
         text( n ) = text( i ) and not &h20
@@ -125,10 +126,12 @@ do while i < length
     i += 1
 loop
 
-WriteFrequencies( text( ), n, 1 )
-WriteFrequencies( text( ), n, 2 )
-WriteCount( text( ), n, "GGT" )
-WriteCount( text( ), n, "GGTA" )
-WriteCount( text( ), n, "GGTATT" )
-WriteCount( text( ), n, "GGTATTTTAATT" )
-WriteCount( text( ), n, "GGTATTTTAATTTATAGT" )
+'' the sequence as a span: a part of text( ), no copy
+dim as span( of uint8 ) seq = text( 0 to n - 1 )
+WriteFrequencies( seq, 1 )
+WriteFrequencies( seq, 2 )
+WriteCount( seq, "GGT" )
+WriteCount( seq, "GGTA" )
+WriteCount( seq, "GGTATT" )
+WriteCount( seq, "GGTATTTTAATT" )
+WriteCount( seq, "GGTATTTTAATTTATAGT" )

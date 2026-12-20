@@ -15,31 +15,31 @@ arithmetic order. Every output is verified before it is timed, against a Python 
 
 | Program | tiko | C | Rust | Go | Zig |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `binary-trees` | 17.54 (1.05) | 16.65 | 17.55 (1.05) | 11.62 (0.70) | 6.00 (0.36) |
-| `fannkuch-redux` | 23.14 (0.99) | 23.39 | 17.73 (0.76) | 21.85 (0.93) | 24.25 (1.04) |
-| `fasta` | 2.40 (1.08) | 2.22 | 2.14 (0.96) | 2.33 (1.05) | 2.09 (0.94) |
-| `k-nucleotide` | 4.51 (1.20) | 3.75 | 3.00 (0.80) | 9.49 (2.53) | 5.53 (1.48) |
-| `mandelbrot` | 10.75 (1.01) | 10.62 | 11.00 (1.04) | 11.79 (1.11) | 11.00 (1.04) |
-| `n-body` | 2.05 (0.95) | 2.15 | 1.54 (0.72) | 2.58 (1.20) | 1.48 (0.69) |
-| `pidigits` | 0.39 (0.97) | 0.40 | 0.40 (1.00) | 1.00 (2.49) | 0.39 (0.97) |
-| `regex-redux` | 1.63 (1.01) | 1.62 | 0.67 (0.41) | 21.11 (13.06) | 1.58 (0.98) |
-| `reverse-complement` | 0.50 (1.08) | 0.46 | 0.69 (1.50) | 0.59 (1.29) | 0.46 (1.01) |
-| `spectral-norm` | 1.19 (1.05) | 1.14 | 1.16 (1.02) | 1.12 (0.99) | 1.15 (1.01) |
+| `binary-trees` | 17.65 (1.06) | 16.60 | 17.43 (1.05) | 11.58 (0.70) | 5.99 (0.36) |
+| `fannkuch-redux` | 24.30 (1.04) | 23.33 | 17.62 (0.76) | 21.87 (0.94) | 24.25 (1.04) |
+| `fasta` | 2.37 (1.08) | 2.20 | 2.14 (0.97) | 2.32 (1.05) | 2.08 (0.94) |
+| `k-nucleotide` | 3.87 (1.04) | 3.73 | 3.01 (0.81) | 9.50 (2.55) | 5.51 (1.48) |
+| `mandelbrot` | 10.75 (1.01) | 10.64 | 11.00 (1.03) | 11.79 (1.11) | 10.98 (1.03) |
+| `n-body` | 2.06 (0.96) | 2.15 | 1.54 (0.72) | 2.57 (1.20) | 1.46 (0.68) |
+| `pidigits` | 0.40 (0.99) | 0.40 | 0.40 (0.98) | 0.99 (2.45) | 0.40 (0.99) |
+| `regex-redux` | 1.63 (1.00) | 1.62 | 0.66 (0.41) | 21.12 (13.01) | 1.59 (0.98) |
+| `reverse-complement` | 0.46 (1.02) | 0.45 | 0.69 (1.53) | 0.60 (1.32) | 0.44 (0.97) |
+| `spectral-norm` | 1.18 (1.03) | 1.14 | 1.15 (1.01) | 1.13 (0.98) | 1.17 (1.02) |
 
 ### Ubuntu 22.04 under WSL2 (linux-x86_64)
 
 | Program | tiko | C | Rust | Go | Zig |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `binary-trees` | 7.71 (0.91) | 8.45 | 6.69 (0.79) | 10.59 (1.25) | 5.37 (0.64) |
-| `fannkuch-redux` | 24.23 (0.99) | 24.53 | 17.85 (0.73) | 20.54 (0.84) | 25.19 (1.03) |
-| `fasta` | 2.21 (1.02) | 2.16 | 2.12 (0.98) | 2.28 (1.06) | 2.24 (1.03) |
-| `k-nucleotide` | 4.08 (1.19) | 3.42 | 2.80 (0.82) | 8.41 (2.46) | 5.21 (1.52) |
-| `mandelbrot` | 10.41 (1.00) | 10.41 | 10.59 (1.02) | 11.34 (1.09) | 10.64 (1.02) |
-| `n-body` | 1.96 (0.96) | 2.04 | 1.49 (0.73) | 2.47 (1.21) | 1.34 (0.66) |
-| `pidigits` | 0.41 (1.01) | 0.41 | 0.41 (0.99) | 0.92 (2.25) | 0.41 (0.99) |
-| `regex-redux` | 0.86 (1.01) | 0.85 | 0.57 (0.67) | 18.50 (21.75) | 0.80 (0.95) |
-| `reverse-complement` | 0.43 (1.29) | 0.33 | 0.54 (1.61) | 0.54 (1.63) | 0.37 (1.11) |
-| `spectral-norm` | 1.10 (1.03) | 1.07 | 1.07 (1.00) | 1.04 (0.98) | 1.07 (1.00) |
+| `binary-trees` | 7.68 (0.93) | 8.24 | 6.73 (0.82) | 10.51 (1.28) | 5.28 (0.64) |
+| `fannkuch-redux` | 23.38 (0.95) | 24.55 | 18.13 (0.74) | 20.63 (0.84) | 25.19 (1.03) |
+| `fasta` | 2.14 (0.98) | 2.19 | 2.10 (0.96) | 2.26 (1.03) | 2.25 (1.03) |
+| `k-nucleotide` | 3.56 (1.04) | 3.43 | 2.76 (0.80) | 8.40 (2.45) | 5.20 (1.51) |
+| `mandelbrot` | 10.37 (1.00) | 10.38 | 10.62 (1.02) | 11.33 (1.09) | 10.66 (1.03) |
+| `n-body` | 1.97 (0.96) | 2.05 | 1.49 (0.72) | 2.47 (1.20) | 1.35 (0.66) |
+| `pidigits` | 0.42 (1.02) | 0.41 | 0.41 (1.01) | 0.93 (2.26) | 0.41 (1.01) |
+| `regex-redux` | 0.81 (0.96) | 0.84 | 0.57 (0.68) | 18.36 (21.83) | 0.80 (0.96) |
+| `reverse-complement` | 0.38 (1.13) | 0.34 | 0.55 (1.63) | 0.54 (1.60) | 0.36 (1.07) |
+| `spectral-norm` | 1.09 (1.04) | 1.05 | 1.07 (1.02) | 1.04 (1.00) | 1.05 (1.00) |
 
 Fastest of three runs, in seconds; the ratio to C is in brackets, so below 1.00 is faster than
 C. Measured 2026-12-19 on one desktop (AMD Ryzen 9 7950X3D, 64 GB), each process pinned to one
@@ -49,7 +49,7 @@ this page had before: those came from a laptop, and their Windows runs were not 
 
 | Language | Compiler | Flags |
 | --- | --- | --- |
-| tiko | tiko 0.2.3, the packaged toolchain at `fdd31c1c2` | `-O2` |
+| tiko | tiko 0.2.3, built from the commit after `7bc0217b5`, which makes `= any` work on dynamic arrays and `Map` look keys up faster | `-O2` |
 | C | clang 23.1.5 on Windows, 18.1.8 on Linux -- the clang tiko itself uses | `-O2` |
 | Rust | rustc 1.100.0 | `-C opt-level=3` |
 | Go | go 1.27.2 | defaults |
@@ -63,22 +63,26 @@ Rust's `regex` crate 1.13.1, and Go's `regexp`.
 ### Where tiko stands
 
 tiko and C go through the same clang, so the gap between them is what the language and its
-library cost. On eight of the ten programs tiko is within 8% of C on both targets, and faster on
-some. The two exceptions are both library, not code generation:
+library cost. On nine of the ten programs tiko is within 8% of C on both targets, and faster on
+some. The exception:
 
-- **k-nucleotide, 1.2x on both.** It counts with `std/containers` `Map`, where C has a small
-  table written for this program.
-  - Every `m[ k ] += 1` in the hot loop is inlined. The only call left in `CountAll` is the
-    map's `InsertBlank`, which runs only when a key is new.
-  - So the remaining gap is inside the unit, not across modules. Cross-module inlining does not
-    help it: the same objects relinked with ThinLTO (`-flto=thin`) ran about 4% slower
-    (tiko 0.1.8, 2026-11-29).
-- **reverse-complement on Linux, 1.3x** (1.1x on Windows). tiko's arrays are zero-filled when
-  they are dimensioned and `redim preserve` copies, where C's `malloc` leaves memory untouched
-  and glibc's `realloc` grows a large block without copying it; switching the two output arrays to
-  `allocate` brought the Windows time into C's range when it was tried (2026-10-17). The program
-  takes under half a second, and on Linux single runs of it vary widely; eleven runs of each
-  gave the same ratio.
+- **reverse-complement on Linux, 1.13x** (1.02x on Windows). It runs for under half a second and
+  the ratio moves between runs: fifteen of each, taken in turn, gave 1.08x by the fastest and
+  1.00x by the median.
+  - The program reads and writes through spans. Written with plain arrays it is slower (1.08x on
+    Windows and 1.22x on Linux in the same fifteen runs): the compiler reloads an array's data
+    pointer from its descriptor after every byte stored, since that store might have changed it.
+    A span keeps its pointer in a register.
+  - Its buffers are declared `= any`, so they are not cleared first.
+
+An earlier version of this page blamed reverse-complement on zero-filled arrays and a
+`redim preserve` that copies. Neither holds: a large cleared block comes from the system already
+zero, and `redim preserve` is C's `realloc`.
+
+The tiko programs were rewritten on 2026-12-19 to use what the language has gained since they were
+first written: spans, array and map results that are moved, `= any`, interpolated strings. Against
+the old versions, under the same compiler, most times moved by 3% or less. reverse-complement
+gained 7-11%; fannkuch-redux lost 5% on Windows and gained 3% on Linux.
 
 ### Why some languages beat C
 
@@ -86,13 +90,13 @@ some. The two exceptions are both library, not code generation:
 million 16-byte nodes, so it measures memory management.
 
 - C, tiko and Rust call the system allocator once per node: the Universal CRT's heap on Windows,
-  which is slow per call (17-18 s), and glibc's on Linux, whose per-thread cache is fast (7-8 s).
+  which is slow per call (about 17 s), and glibc's on Linux, whose per-thread cache is fast (7-8 s).
 - Zig's default allocator in a release build is its own (`smp_allocator`): per-size pools, no
   locking. Built against the C runtime, where its default becomes `malloc`, the same Zig program
   takes 19.3 s on Windows and 9.4 s on Linux -- slower than C on both.
 - Go never frees a node: allocation is a pointer bump and the garbage collector reclaims whole
   dead trees, cheaply, because nearly all of them die young. The tables hold it to one CPU, which
-  it shares with its collector: 11-12 s on both systems. Not pinned, the collector runs beside the
+  it shares with its collector: 10.5-11.6 s on both systems. Not pinned, the collector runs beside the
   program on other cores and Go takes 5.8-5.9 s on both, for more CPU time in total (14 s against
   11 s on Linux).
 
@@ -103,15 +107,18 @@ body pointers `restrict` changes neither that count nor the time with clang 23.1
 where C is, or slightly faster.
 
 **fannkuch-redux: Rust, by a quarter, on both systems.** Not investigated. Here the runs repeat
-within 1%, but the program is sensitive to the shape of the code: on the laptop these tables used
-to come from, with rustc 1.98.0, Rust was 5-8% *slower* than C.
+within 1%, but the program is sensitive to the shape of the code: rewriting tiko's without
+changing the algorithm moved it 5% one way on Windows and 3% the other on Linux, and on the laptop
+these tables used to come from, with rustc 1.98.0, Rust was 5-8% *slower* than C.
 
 **k-nucleotide: the hash tables.** Rust uses std's `HashMap` (a SwissTable) with a cheap
 multiplicative hasher in place of the default SipHash, which resists hash flooding and is slow;
 Zig its `AutoHashMap`; C a small open-addressing table of its own; Go its built-in map. tiko's
 `Map` is open-addressed too, and like C's it picks a key's slot from the high bits of the key
 times 2^64/phi: the k-mer keys are small dense integers, which that spreads over nearly distinct
-slots where a random-looking hash collides at the load factor's rate.
+slots where a random-looking hash collides at the load factor's rate. It was 1.2x C until 2026-12-19, and
+none of that was the design: `Map`'s probe loop counted its steps, and `m[ k ]` went through a slot
+number on its way to the value. With the loop written out in the indexer it is 1.04x.
 
 **regex-redux: the regex engines.** Rust's `regex` crate (finite automata with literal
 prefilters, no backtracking) is fastest. C, tiko and Zig all run PCRE2's JIT, so they tie. Go's

@@ -1,36 +1,36 @@
 '' reverse-complement: write the reverse complement of each DNA sequence.
 
 #include once "crt/stdio.bi"
-#ifdef __FB_WIN32__
+#if defined( TIKO_OS_WINDOWS )
 #include once "crt/io.bi"
 #endif
 
 const LINE_WIDTH = 60
 
-'' All of stdin; returns the number of bytes read into buf( ).
-function ReadAll( buf( ) as uint8 ) as integer
-    dim as integer cap = 1 shl 20, n = 0
-    redim buf( 0 to cap - 1 )
+'' All of stdin, its first n elements; n is the number of bytes read.
+function ReadAll( byref n as int64 ) as uint8( )
+    dim as uint8 buf( any ) = any   '' 'any': never cleared, fread fills it
+    redim buf( 0 to ( 1 shl 20 ) - 1 )
+    n = 0
     do
-        if n = cap then
-            cap *= 2
-            redim preserve buf( 0 to cap - 1 )
+        if n > ubound( buf ) then
+            redim preserve buf( 0 to 2 * n - 1 )
         end if
-        dim as integer got = fread( @buf( n ), 1, cap - n, stdin )
+        dim as int64 got = fread( @buf( n ), 1, ubound( buf ) + 1 - n, stdin )
         if got = 0 then
             exit do
         end if
         n += got
     loop
-    return n
+    return buf   '' moved to the caller, not copied
 end function
 
-#ifdef __FB_WIN32__
+#if defined( TIKO_OS_WINDOWS )
 _setmode( 0, &h8000 )   '' stdin and stdout binary: _O_BINARY
 _setmode( 1, &h8000 )
 #endif
 
-dim as uint8 comp( 0 to 255 )
+dim as uint8 comp( 0 to 255 ) = any
 for i as int32 = 0 to 255
     comp( i ) = i
 next
@@ -40,29 +40,33 @@ for i as int32 = 0 to len( from_ ) - 1
     comp( from_[i] ) = to_[i]
 next
 
-dim as uint8 text( )
-dim as integer length = ReadAll( text( ) )
-dim as uint8 seq( 0 to length )
-dim as uint8 outp( 0 to length + length \ LINE_WIDTH + 1 )
-dim as integer o = 0, i = 0
+dim as int64 length
+var text = ReadAll( length )
+'' 'any': both are written before they are read
+dim as int64 outLast = length + length \ LINE_WIDTH + 1
+dim as uint8 seqBuf( 0 to length ) = any, outBuf( 0 to outLast ) = any
+'' spans: no copy, and no descriptor to reload after every byte stored
+dim as span( of uint8 ) src = text( 0 to length - 1 )
+dim as span( of uint8 ) seq = seqBuf( 0 to length ), outp = outBuf( 0 to outLast )
+dim as int64 o = 0, i = 0
 do while i < length
     '' header line, copied as is
-    dim as integer start = i
-    do while i < length andalso text( i ) <> 10
+    dim as int64 start = i
+    do while i < length andalso src( i ) <> 10
         i += 1
     loop
-    for j as integer = start to i - 1
-        outp( o ) = text( j )
+    for j as int64 = start to i - 1
+        outp( o ) = src( j )
         o += 1
     next
     outp( o ) = 10
     o += 1
     i += 1
     '' sequence lines up to the next header, newlines dropped
-    dim as integer s = 0
-    do while i < length andalso text( i ) <> asc( ">" )
-        if text( i ) <> 10 then
-            seq( s ) = text( i )
+    dim as int64 s = 0
+    do while i < length andalso src( i ) <> asc( ">" )
+        if src( i ) <> 10 then
+            seq( s ) = src( i )
             s += 1
         end if
         i += 1

@@ -1,7 +1,7 @@
 '' fasta: generate DNA sequences by copying and by weighted random selection.
 
 #include once "crt/stdio.bi"
-#ifdef __FB_WIN32__
+#if defined( TIKO_OS_WINDOWS )
 #include once "crt/io.bi"
 #endif
 
@@ -37,7 +37,7 @@ end sub
 sub RepeatFasta( byref s as const string, byval n as int32 )
     dim as int32 slen = len( s )
     dim as string doubled = s & left( s, LINE_WIDTH )
-    dim as uint8 lineBuf( 0 to LINE_WIDTH )
+    dim as uint8 lineBuf( 0 to LINE_WIDTH ) = any
     dim as int32 pos_ = 0
     do while n > 0
         dim as int32 count = iif( n < LINE_WIDTH, n, LINE_WIDTH )
@@ -54,16 +54,16 @@ sub RepeatFasta( byref s as const string, byval n as int32 )
     loop
 end sub
 
-sub RandomFasta( table( ) as Freq, byval n as int32 )
+sub RandomFasta( table( ) as const Freq, byval n as int32 )
     dim as int32 size = ubound( table ) + 1
-    dim as float64 cum( 0 to size - 1 )
+    dim as float64 cum( 0 to size - 1 ) = any
     dim as float64 p = 0.0
     for i as int32 = 0 to size - 1
         p += table( i ).p
         cum( i ) = p
     next
     dim as int32 last = size - 1
-    dim as uint8 lineBuf( 0 to LINE_WIDTH )
+    dim as uint8 lineBuf( 0 to LINE_WIDTH ) = any
     do while n > 0
         dim as int32 count = iif( n < LINE_WIDTH, n, LINE_WIDTH )
         for i as int32 = 0 to count - 1
@@ -80,20 +80,20 @@ sub RandomFasta( table( ) as Freq, byval n as int32 )
     loop
 end sub
 
-dim as Freq iub( 0 to 14 ) = { _
+dim as const Freq iub( 0 to 14 ) = { _
     ( asc( "a" ), 0.27 ), ( asc( "c" ), 0.12 ), ( asc( "g" ), 0.12 ), ( asc( "t" ), 0.27 ), _
     ( asc( "B" ), 0.02 ), ( asc( "D" ), 0.02 ), ( asc( "H" ), 0.02 ), ( asc( "K" ), 0.02 ), _
     ( asc( "M" ), 0.02 ), ( asc( "N" ), 0.02 ), ( asc( "R" ), 0.02 ), ( asc( "S" ), 0.02 ), _
     ( asc( "V" ), 0.02 ), ( asc( "W" ), 0.02 ), ( asc( "Y" ), 0.02 ) }
 
-dim as Freq homosapiens( 0 to 3 ) = { _
+dim as const Freq homosapiens( 0 to 3 ) = { _
     ( asc( "a" ), 0.3029549426680 ), ( asc( "c" ), 0.1979883004921 ), _
     ( asc( "g" ), 0.1975473066391 ), ( asc( "t" ), 0.3015094502008 ) }
 
-#ifdef __FB_WIN32__
+#if defined( TIKO_OS_WINDOWS )
 _setmode( 1, &h8000 )   '' stdout binary: _O_BINARY
 #endif
-dim shared as uint8 outBuf( 0 to 65535 )
+dim shared as uint8 outBuf( 0 to 65535 ) = any
 setvbuf( stdout, cast( zstring ptr, @outBuf( 0 ) ), _IOFBF, 65536 )
 
 dim as int32 n = iif( len( command( 1 ) ) > 0, valint( command( 1 ) ), 1000 )

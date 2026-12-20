@@ -1,18 +1,16 @@
 '' mandelbrot: the Mandelbrot set as a 1-bit portable bitmap.
 
+#import "std/strings"
 #include once "crt/stdio.bi"
-#ifdef __FB_WIN32__
+#if defined( TIKO_OS_WINDOWS )
 #include once "crt/io.bi"
-#endif
-
-#ifdef __FB_WIN32__
 _setmode( 1, &h8000 )   '' stdout binary: _O_BINARY
 #endif
 
 dim as int32 n = iif( len( command( 1 ) ) > 0, valint( command( 1 ) ), 200 )
 dim as int32 w = n, h = n
 dim as int32 rowBytes = ( w + 7 ) \ 8
-dim as uint8 bitmap( 0 to rowBytes * h - 1 )
+dim as uint8 bitmap( 0 to rowBytes * h - 1 ) = any
 dim as int32 p = 0
 for y as int32 = 0 to h - 1
     dim as float64 ci = 2.0 * y / h - 1.0
@@ -42,6 +40,6 @@ for y as int32 = 0 to h - 1
         p += 1
     end if
 next
-dim as string header = "P4" & chr( 10 ) & w & " " & h & chr( 10 )
+dim as string header = !$"P4\n{w} {h}\n"
 fwrite( strptr( header ), 1, len( header ), stdout )
 fwrite( @bitmap( 0 ), 1, p, stdout )

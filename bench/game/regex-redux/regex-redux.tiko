@@ -5,7 +5,7 @@
 #cinclude "string.h"
 #cinclude "pcre2.h"
 #foreignlib PCRE2 dynamic "../libs/pcre2"
-#ifdef __FB_WIN32__
+#if defined( TIKO_OS_WINDOWS )
 #cinclude "io.h"
 #define STDIN_FILE __acrt_iob_func( 0 )
 #else
@@ -18,7 +18,7 @@
 '' the unsuffixed spellings are macros naming them, which it does not translate.
 
 function Compile( byref pattern as const string ) as pcre2_code_8 ptr
-    dim as long errc
+    dim as int32 errc
     dim as PCRE2_SIZE errOffset
     dim as pcre2_code_8 ptr re = pcre2_compile_8( cast( PCRE2_SPTR8, strptr( pattern ) ), _
         PCRE2_ZERO_TERMINATED, 0, @errc, @errOffset, nullptr )
@@ -26,64 +26,64 @@ function Compile( byref pattern as const string ) as pcre2_code_8 ptr
     return re
 end function
 
-function CountMatches( byref pattern as const string, byval s as uint8 ptr, byval length as integer ) as integer
+function CountMatches( byref pattern as const string, s( ) as const uint8 ) as int64
     dim as pcre2_code_8 ptr re = Compile( pattern )
+    defer pcre2_code_free_8( re )
     dim as pcre2_match_data_8 ptr md = pcre2_match_data_create_from_pattern_8( re, nullptr )
+    defer pcre2_match_data_free_8( md )
     dim as PCRE2_SIZE ptr ov = pcre2_get_ovector_pointer_8( md )
-    dim as integer count = 0
+    dim as int64 count = 0
     dim as PCRE2_SIZE off = 0
-    do while pcre2_jit_match_8( re, s, length, off, 0, md, nullptr ) > 0
+    do while pcre2_jit_match_8( re, @s( 0 ), ubound( s ) + 1, off, 0, md, nullptr ) > 0
         count += 1
         off = ov[1]
     loop
-    pcre2_match_data_free_8( md )
-    pcre2_code_free_8( re )
     return count
 end function
 
 '' Every match of pattern in src replaced by rep, into dst; returns dst's length.
-function ReplaceAll( byref pattern as const string, byval src as uint8 ptr, byval length as integer, _
-                     byref rep as const string, byval dst as uint8 ptr ) as integer
+function ReplaceAll( byref pattern as const string, src( ) as const uint8, _
+                     byref rep as const string, dst( ) as uint8 ) as int64
     dim as pcre2_code_8 ptr re = Compile( pattern )
+    defer pcre2_code_free_8( re )
     dim as pcre2_match_data_8 ptr md = pcre2_match_data_create_from_pattern_8( re, nullptr )
+    defer pcre2_match_data_free_8( md )
     dim as PCRE2_SIZE ptr ov = pcre2_get_ovector_pointer_8( md )
-    dim as integer repLen = len( rep ), o = 0
+    dim as int64 length = ubound( src ) + 1, repLen = len( rep ), o = 0
     dim as PCRE2_SIZE off = 0
-    do while pcre2_jit_match_8( re, src, length, off, 0, md, nullptr ) > 0
-        memcpy( dst + o, src + off, ov[0] - off )
+    do while pcre2_jit_match_8( re, @src( 0 ), length, off, 0, md, nullptr ) > 0
+        memcpy( @dst( o ), @src( 0 ) + off, ov[0] - off )
         o += ov[0] - off
         if repLen > 0 then
-            memcpy( dst + o, strptr( rep ), repLen )
+            memcpy( @dst( o ), strptr( rep ), repLen )
             o += repLen
         end if
         off = ov[1]
     loop
-    memcpy( dst + o, src + off, length - off )
+    memcpy( @dst( o ), @src( 0 ) + off, length - off )
     o += length - off
-    pcre2_match_data_free_8( md )
-    pcre2_code_free_8( re )
     return o
 end function
 
-'' All of stdin; returns the number of bytes read into buf( ).
-function ReadAll( buf( ) as uint8 ) as integer
-    dim as integer cap = 1 shl 20, n = 0
-    redim buf( 0 to cap - 1 )
+'' All of stdin, its first n elements; n is the number of bytes read.
+function ReadAll( byref n as int64 ) as uint8( )
+    dim as uint8 buf( any ) = any   '' 'any': never cleared, fread fills it
+    redim buf( 0 to ( 1 shl 20 ) - 1 )
+    n = 0
     do
-        if n = cap then
-            cap *= 2
-            redim preserve buf( 0 to cap - 1 )
+        if n > ubound( buf ) then
+            redim preserve buf( 0 to 2 * n - 1 )
         end if
-        dim as integer got = fread( @buf( n ), 1, cap - n, STDIN_FILE )
+        dim as int64 got = fread( @buf( n ), 1, ubound( buf ) + 1 - n, STDIN_FILE )
         if got = 0 then
             exit do
         end if
         n += got
     loop
-    return n
+    return buf   '' moved to the caller, not copied
 end function
 
-#ifdef __FB_WIN32__
+#if defined( TIKO_OS_WINDOWS )
 _setmode( 0, &h8000 )   '' stdin binary: _O_BINARY
 #endif
 
@@ -101,20 +101,21 @@ dim as string variants( 0 to 8 ) = { _
 dim as string substFrom( 0 to 4 ) = { "tHa[Nt]", "aND|caN|Ha[DS]|WaS", "a[NSt]|BY", "<[^>]*>", "\|[^|][^|]*\|" }
 dim as string substTo( 0 to 4 ) = { "<4>", "<3>", "<2>", "|", "-" }
 
-dim as uint8 text( )
-dim as integer ilen = ReadAll( text( ) )
+dim as int64 ilen
+var text = ReadAll( ilen )
 '' room for the substitutions, which can lengthen the text
-dim as uint8 bufA( 0 to ilen * 2 + 16 ), bufB( 0 to ilen * 2 + 16 )
-dim as uint8 ptr a = @bufA( 0 ), b = @bufB( 0 )
-dim as integer clen = ReplaceAll( !">.*\n|\n", @text( 0 ), ilen, "", a )
+dim as int64 last = ilen * 2 + 15
+dim as uint8 bufA( 0 to last ) = any, bufB( 0 to last ) = any
+dim as span( of uint8 ) a = bufA( 0 to last ), b = bufB( 0 to last )
+dim as int64 clen = ReplaceAll( !">.*\n|\n", text( 0 to ilen - 1 ), "", a )
 
-for i as int32 = 0 to 8
-    print strings.Format( !"{} {}\n", variants( i ), CountMatches( variants( i ), a, clen ) );
+for each byref variant_ in variants
+    print !$"{variant_} {CountMatches( variant_, a( 0 to clen - 1 ) )}\n";
 next
 
-dim as integer length = clen
+dim as int64 length = clen
 for i as int32 = 0 to 4
-    length = ReplaceAll( substFrom( i ), a, length, substTo( i ), b )
+    length = ReplaceAll( substFrom( i ), a( 0 to length - 1 ), substTo( i ), b )
     swap a, b
 next
-print strings.Format( !"\n{}\n{}\n{}\n", ilen, clen, length );
+print !$"\n{ilen}\n{clen}\n{length}\n";
