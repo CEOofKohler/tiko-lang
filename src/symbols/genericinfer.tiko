@@ -24,6 +24,20 @@
 '' TypeMemberNamed_ is written, and the N_INDEX arm below needs it.
 declare function TypeMemberNamed_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byref nm as string ) as Tko.SymbolId
+'' ...and up the bases: genericmethod.tiko. Not for an operator, which no type inherits.
+declare function InheritedNamed_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byref nm as string ) as Tko.SymbolId
+
+'' WHAT A BARE NAME IS, as WalkExpr's N_IDENT arm binds it: a member the enclosing type inherits
+'' comes after the procedure's locals and the type's own members, and before a module's name.
+private function InferName_ _
+    ( byref c as Ctx, byval scope_ as Tko.ScopeId, byval nm as Tko.InternId ) as Tko.SymbolId
+
+    dim as Tko.SymbolId sid = c.syms->Lookup( scope_, nm )
+    if (sid <> Tko.SYMBOL_NONE) andalso (SymbolIsOuterName_( c, sid ) = false) then return sid
+    dim as Tko.SymbolId inh = Tko.SYMBOL_NONE
+    return iif( InheritedMember_( c, scope_, nm, inh ), inh, sid )
+end function
 
 function ProcPtrTypeOfName_ _
     ( byref c as Ctx, byval n as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
@@ -188,7 +202,7 @@ function InferDelegateArg_ _
         elseif (op <> Tko.NODE_NONE) andalso (c.ast->Kind( op ) = Tko.N_MEMBER) then
             dim as Tko.BinaryPayload ptr mp = c.ast->BinaryOf( op )
             if (mp->rhs <> Tko.NODE_NONE) andalso (c.ast->Kind( mp->rhs ) = Tko.N_IDENT) then
-                dim as Tko.SymbolId msid = TypeMemberNamed_( c, InferArgType_( c, mp->lhs, scope_ ), _
+                dim as Tko.SymbolId msid = InheritedNamed_( c, InferArgType_( c, mp->lhs, scope_ ), _
                     c.names->Spelling( IdentNameOf( c, mp->rhs ) ) )
                 dim as Tko.Symbol ptr sy = c.syms->SymbolAt( msid )
                 if sy <> nullptr then
@@ -421,7 +435,7 @@ function InferArgType_ _
     case Tko.N_IDENT
         dim as Tko.InternId nm = IdentNameOf( c, a )
         if nm = 0 then return Tko.TYPE_NONE
-        dim as Tko.Symbol ptr sy = c.syms->SymbolAt( c.syms->Lookup( scope_, nm ) )
+        dim as Tko.Symbol ptr sy = c.syms->SymbolAt( InferName_( c, scope_, nm ) )
         if sy = nullptr then return Tko.TYPE_NONE
         '' A PARAMETER too. Inside a macro-expanded 'AbsChecked( byval a as T )' the
         '' argument to 'Some( a )' IS the parameter, which is most of what the checked
@@ -584,7 +598,7 @@ function InferArgType_ _
         '' bracket spelling is N_INDEX and has its own arm above; this is the same
         '' question in the other syntax.
         if cqual = false then
-            dim as Tko.Symbol ptr avs = c.syms->SymbolAt( c.syms->Lookup( scope_, cn ) )
+            dim as Tko.Symbol ptr avs = c.syms->SymbolAt( InferName_( c, scope_, cn ) )
             if avs <> nullptr then
                 dim as boolean avVar = (avs->kind = cast( uint8, Tko.SYM_VARIABLE ))
                 if avVar = false then
@@ -675,7 +689,7 @@ function InferArgType_ _
             if cqual then
                 psid = c.syms->LookupLocal( cscope, cn )
             else
-                psid = c.syms->Lookup( cscope, cn )
+                psid = InferName_( c, cscope, cn )
             end if
             dim as Tko.Symbol ptr psy = c.syms->SymbolAt( psid )
             if psy = nullptr then return Tko.TYPE_NONE
@@ -818,7 +832,7 @@ function InferArgType_ _
         if c.types->Kind( mbt ) = Tko.TK_REFERENCE then mbt = c.types->Unqualify( c.types->Inner( mbt ) )
         if c.types->Kind( mbt ) = Tko.TK_POINTER then mbt = c.types->Unqualify( c.types->Inner( mbt ) )
         dim as Tko.Symbol ptr mfs = c.syms->SymbolAt( _
-            TypeMemberNamed_( c, mbt, c.names->Spelling( IdentNameOf( c, mbp->rhs ) ) ) )
+            InheritedNamed_( c, mbt, c.names->Spelling( IdentNameOf( c, mbp->rhs ) ) ) )
         if mfs = nullptr then return Tko.TYPE_NONE
         if mfs->kind <> cast( uint8, Tko.SYM_FIELD ) then return Tko.TYPE_NONE
         dim as Tko.TypeId mft = mfs->type_

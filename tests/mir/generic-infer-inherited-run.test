@@ -1,0 +1,20 @@
+'' A type argument inferred from an INHERITED member: 'Id( gg.n )', 'Id( this.n )', 'Id( n )' and
+'' 'Id( Q( ) )' over 'type D extends G' were TKO0809, where D's own members answered -- and with a
+'' MODULE's name of that spelling the bare ones took ITS type (InferName_ and InheritedNamed_,
+'' symbols/genericinfer.tiko). At any depth, through a pointer, out of a generic type's instance, and
+'' '@gg.Method' into a generic's delegate, which was TKO1009. Locals and the type's own members still
+'' come first. The sizes are fbc-modern 1.20's, but for the two last lines: it has neither shape.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/generic-infer-inherited-run.bas -o tests/mir/generic-infer-inherited-run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/generic-infer-inherited-run.exe
+'' RUN: tests/mir/generic-infer-inherited-run.exe
+'' EXPECT-RUN-OUT: value 42412
+'' EXPECT-RUN-OUT: pointer 42
+'' EXPECT-RUN-OUT: bare 4241 12
+'' EXPECT-RUN-OUT: dotted 4241 12 42
+'' EXPECT-RUN-OUT: locals 8142 44 22
+'' EXPECT-RUN-OUT: exprs 222844
+'' EXPECT-RUN-OUT: instance 22222222
+'' EXPECT-RUN-OUT: delegate 5
