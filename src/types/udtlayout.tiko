@@ -78,6 +78,30 @@ function UdtLayouts.FieldOffset _
     return this.FieldOffsetType( t, nm, found, ft )
 end function
 
+'' AN INHERITED FIELD. 'extends T' is a field named 'base', so a name this type does
+'' not hold is looked for in that field's type, and its offset is added -- which is
+'' zero today, because the base is always the first member, but adding it is what
+'' makes the walk state the rule rather than rely on it.
+function UdtLayouts.FieldIndexUp _
+    ( byval t as TypeId, byval nm as InternId, byref baseOff as int32 ) as int32
+
+    baseOff = 0
+    dim as TypeId cur = t
+    do
+        dim as int32 ui = this.Find( cur )
+        if ui < 0 then return -1
+        dim as int32 fi = this.FieldIndexIn( ui, nm )
+        if fi >= 0 then return fi
+        if nm = this.baseName then return -1
+        dim as int32 baseAt = this.BaseFieldIn( ui )
+        if baseAt < 0 then return -1
+        dim as TypeId bt = this.fields[baseAt].type_
+        if (bt = TYPE_NONE) orelse (bt = cur) then return -1
+        baseOff += this.fields[baseAt].offset
+        cur = bt
+    loop
+end function
+
 '' The same walk, also handing back the field's own type -- see the header.
 function UdtLayouts.FieldOffsetType _
     ( byval t as TypeId, byval nm as InternId, byref found as boolean, _
@@ -85,34 +109,12 @@ function UdtLayouts.FieldOffsetType _
 
     found = false
     fieldType = TYPE_NONE
-    dim as int32 ui = this.Find( t )
-    if ui < 0 then return 0
-    dim as int32 fi = this.FieldIndexIn( ui, nm )
-    if fi >= 0 then
-        found = true
-        fieldType = this.fields[fi].type_
-        return this.fields[fi].offset
-    end if
-    dim as int32 baseAt = this.BaseFieldIn( ui )
-
-    '' AN INHERITED FIELD. 'extends T' is a field named 'base', so a name this type does
-    '' not hold is looked for in that field's type, and its offset is added -- which is
-    '' zero today, because the base is always the first member, but adding it is what
-    '' makes the walk state the rule rather than rely on it.
-    if (baseAt >= 0) andalso (nm <> this.baseName) then
-        dim as TypeId bt = this.fields[baseAt].type_
-        if (bt <> TYPE_NONE) andalso (bt <> t) then
-            dim as boolean up = false
-            dim as TypeId uft = TYPE_NONE
-            dim as int32 off = this.FieldOffsetType( bt, nm, up, uft )
-            if up then
-                found = true
-                fieldType = uft
-                return this.fields[baseAt].offset + off
-            end if
-        end if
-    end if
-    return 0
+    dim as int32 baseOff = 0
+    dim as int32 fi = this.FieldIndexUp( t, nm, baseOff )
+    if fi < 0 then return 0
+    found = true
+    fieldType = this.fields[fi].type_
+    return baseOff + this.fields[fi].offset
 end function
 
 private function AlignUp( byval n as int32, byval a as int32 ) as int32

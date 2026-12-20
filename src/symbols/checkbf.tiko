@@ -9,17 +9,25 @@
 ''
 '' IN AN 'extern "c"' RECORD A SIGNED ONE IS INTEGER: C sign-extends, so a C library's -1
 '' in 'int x:3' reads -1, not fbc's 7. lowerbf.tiko keys the sign extension off this type.
-'' 'owner' is the UDT the field was looked up in, already unqualified.
+'' The record that DECLARES the field decides: a type that extends a C record reads the
+'' inherited field as a pointer to that record does. 'owner', the UDT it was looked up in,
+'' already unqualified, stands in when the field's scope names no type.
 private function BitfieldReadType_ _
     ( byref c as Ctx, byval f as Tko.Symbol ptr, byval owner as Tko.TypeId ) as Tko.TypeId
 
+    dim as Tko.TypeId decl = owner
+    dim as Tko.SymScope ptr fsc = c.syms->ScopeAt( f->parent )
+    if (fsc <> nullptr) andalso (fsc->kind = cast( uint8, Tko.SCOPEK_TYPE )) then
+        dim as Tko.Symbol ptr ow = c.syms->SymbolAt( fsc->owner )
+        if (ow <> nullptr) andalso (ow->type_ <> Tko.TYPE_NONE) then decl = ow->type_
+    end if
     dim as Tko.TypeId bft = c.types->Unqualify( f->type_ )
     if c.types->Kind( bft ) = Tko.TK_BUILTIN then
         select case c.types->BuiltinOf( bft )
         case Tko.TY_BOOLEAN
             return c.types->Builtin( Tko.TY_BYTE )
         case Tko.TY_BYTE, Tko.TY_SHORT, Tko.TY_LONG, Tko.TY_INTEGER, Tko.TY_LONGINT
-            if c.types->IsCLayout( owner ) then return c.types->Builtin( Tko.TY_INTEGER )
+            if c.types->IsCLayout( decl ) then return c.types->Builtin( Tko.TY_INTEGER )
         end select
     end if
     return c.types->Builtin( Tko.TY_UINTEGER )
