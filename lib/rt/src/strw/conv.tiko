@@ -75,7 +75,6 @@ private function hNoMultibyte _
 		w += 1
 	wend
 
-	dst[w] = 0
 	return w
 
 end function
@@ -108,7 +107,9 @@ function tkort_wstr_ConvToA alias "fb_wstr_ConvToA" _
 		return chars
 	end if
 
-	return hNoMultibyte( dst, dst_chars, src )
+	chars = hNoMultibyte( dst, dst_chars, src )
+	dst[chars] = 0
+	return chars
 
 end function
 
@@ -185,6 +186,17 @@ function tkort_WstrAssignFromA alias "fb_WstrAssignFromA" _
 
 end function
 
+'' The text of a STRING * N: at most N bytes and NO terminator, because the field is N bytes and
+'' the next one starts right after it. fb_wstr_ConvToA needs N + 1, which fbc's STRING * N has and
+'' tiko's has not: through it the last character was lost and the byte after the string zeroed.
+'' wcstombs never writes part of a multibyte character, so the count can be short of N.
+private function hConvToFixed _
+	( byval dst as zstring ptr, byval n as integer, byval src as wstring ptr ) as integer
+	dim as integer written = cast( integer, wcstombs( dst, src, n ) )
+	if( written >= 0 ) then return written
+	return hNoMultibyte( dst, n, src )
+end function
+
 '' WSTRING -> STRING, assignment, over all four destination forms.
 function tkort_WstrAssignToAEx alias "fb_WstrAssignToAEx" _
 	( byval dst as any ptr, byval dst_chars as integer, byval src as wstring ptr, _
@@ -233,10 +245,7 @@ function tkort_WstrAssignToAEx alias "fb_WstrAssignToAEx" _
 		dim as integer written = 0
 		dst_chars and= FB_STRSIZEMSK
 
-		if( src_chars > 0 ) then
-			if( dst_chars < src_chars ) then src_chars = dst_chars
-			written = tkort_wstr_ConvToA( cptr( zstring ptr, dst ), dst_chars, src )
-		end if
+		if( src_chars > 0 ) then written = hConvToFixed( cptr( zstring ptr, dst ), dst_chars, src )
 
 		if( (dst_chars - written) > 0 ) then
 			memset( cptr( uint8 ptr, dst ) + written, 32, dst_chars - written )

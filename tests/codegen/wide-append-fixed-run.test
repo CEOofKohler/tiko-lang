@@ -1,0 +1,60 @@
+'' RUN: a wide string appended to a fixed string -- 'g &= w' over a 'zstring * N' or 'string * N', a
+'' variable, a field, an element or through a pointer -- and to a wstring with no declared size. The
+'' first two and a wide concatenation into a 'wstring * N' were an internal error (TKO0994); '*wp &= w'
+'' appended nothing. The text is fbc 1.10.1's, with two exceptions. 'elem call': fbc writes over the
+'' next element. The 'fixed' rows: a 'string * N' is always full in tiko, so an append changes nothing.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/wide-append-fixed.bas -o tests/codegen/wideappendfixed.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/wideappendfixed.exe
+'' RUN: tests/codegen/wideappendfixed.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: z [abqrstu]
+'' EXPECT-RUN-OUT: z += [abqrstu]
+'' EXPECT-RUN-OUT: z full [abqrstu]
+'' EXPECT-RUN-OUT: z fits [abqrstuvwx]
+'' EXPECT-RUN-OUT: z concat [abqrstuvwxXY]
+'' EXPECT-RUN-OUT: z narrow first [abXYqrstuvwx5]
+'' EXPECT-RUN-OUT: z call [abqrstuvwxz]
+'' EXPECT-RUN-OUT: z literal [ablit]
+'' EXPECT-RUN-OUT: z wstr [ab123]
+'' EXPECT-RUN-OUT: z mid [abrst]
+'' EXPECT-RUN-OUT: z self [ababqrstuvwx]
+'' EXPECT-RUN-OUT: z empty [ab]
+'' EXPECT-RUN-OUT: z onto empty [qrstuvwx]
+'' EXPECT-RUN-OUT: z cast [abdw]
+'' EXPECT-RUN-OUT: z high bytes 320023399
+'' EXPECT-RUN-OUT: z utf-8 bytes 319516999
+'' EXPECT-RUN-OUT: field [abqrstu] 79-1
+'' EXPECT-RUN-OUT: field concat [abqrstu] 79-1
+'' EXPECT-RUN-OUT: field short [abcd] 79-1
+'' EXPECT-RUN-OUT: with [abqrstu] 79-1
+'' EXPECT-RUN-OUT: ptr field [abqrstu] 79-1
+'' EXPECT-RUN-OUT: elem [0][1qrstuv][2]
+'' EXPECT-RUN-OUT: elem late [0][1cz][2] 1
+'' EXPECT-RUN-OUT: elem call [0qrstuv][1cz][2]
+'' EXPECT-RUN-OUT: redim [0][1qrstuv][2]
+'' EXPECT-RUN-OUT: field elem [0][1][2qrstuv]-1
+'' EXPECT-RUN-OUT: *zp [abqrstuvwx]
+'' EXPECT-RUN-OUT: *zp concat [abqrstuvwxz]
+'' EXPECT-RUN-OUT: *wp [abqrstuvwx]
+'' EXPECT-RUN-OUT: *wp concat [abqrstuvwxXY]
+'' EXPECT-RUN-OUT: *wp narrow [abXY]
+'' EXPECT-RUN-OUT: *wp number [ab5]
+'' EXPECT-RUN-OUT: *wp self [abab]
+'' EXPECT-RUN-OUT: *wp empty [ab]
+'' EXPECT-RUN-OUT: byref [abqrstuvwxXY][abqrstuvwxXY]
+'' EXPECT-RUN-OUT: wide [abqrstu] 79-1
+'' EXPECT-RUN-OUT: wide concat [abqrstu] 79-1
+'' EXPECT-RUN-OUT: wide narrow first [abXYqrs] 79-1
+'' EXPECT-RUN-OUT: wide literal [abcXY5] 79-1
+'' EXPECT-RUN-OUT: wide call [abqrstu] 79-1
+'' EXPECT-RUN-OUT: fixed narrow [ab  ] 79-1
+'' EXPECT-RUN-OUT: fixed [ab  ] 79-1
+'' EXPECT-RUN-OUT: fixed concat [ab  ] 79-1
+'' EXPECT-RUN-OUT: fixed call [ab  ] 79-1
+'' EXPECT-RUN-OUT: calls 1
+'' EXPECT-RUN-OUT: fixed var [ab    ]
+'' EXPECT-RUN-OUT: fixed elem [AAAA][B   ]
+'' EXPECT-RUN-OUT: fixed ptr [mnop] 79-1

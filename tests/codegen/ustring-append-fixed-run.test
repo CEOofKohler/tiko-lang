@@ -1,0 +1,16 @@
+'' RUN: a ustring appended to a 'zstring * N' is its narrow text, alone (TKO0994 before) or in a chain
+'' (one character before); a 'string * N' is full and stays as it is. The neighbours are untouched.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/ustring-append-fixed.bas -o tests/codegen/ustringappendfixed.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/ustringappendfixed.exe
+'' RUN: tests/codegen/ustringappendfixed.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: field [abqrstu]9 [cd  ]-1
+'' EXPECT-RUN-OUT: field chain [abqrstu]9 [cd  ]-1
+'' EXPECT-RUN-OUT: var [abqrstuvwx]
+'' EXPECT-RUN-OUT: chain [abqrstuvwxXY]
+'' EXPECT-RUN-OUT: narrow first [abXYqrstuvwx5]
+'' EXPECT-RUN-OUT: call [abrst]
+'' EXPECT-RUN-OUT: pointer [abqrstuvwxXY]
