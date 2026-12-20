@@ -800,6 +800,9 @@ function LowerCtorInit _
     '' ...AND THE NODES THEY CAME FROM, because a byval STRING parameter needs the
     '' argument again once the overload is known: see the temporary below.
     dim as containers.Array( of uint32 ) argNode
+    '' WITH A CALL AMONG THEM THEY GO RIGHT TO LEFT, as a call's do (ArgsCall_): the loop below
+    '' lowers every one then, and this one only its type.
+    dim as boolean r2l = ArgsCall_( c, cp->first, cp->count )
     for i as int32 = 0 to cp->count - 1
         dim as Tko.NodeId a = c.ast->ChildAt( cp->first, i )
         argNode.Push( cast( uint32, a ) )
@@ -819,7 +822,7 @@ function LowerCtorInit _
         '' ...AND SO DOES A STRING, OR A CALL RETURNING A UDT -- CtorArgLowersLate_. The loop
         '' below lowers it again from its node for the parameter it binds; a value taken here
         '' was dead, and for a call it was a second evaluation.
-        if CtorArgLowersLate_( c, a ) then
+        if r2l orelse CtorArgLowersLate_( c, a ) then
             argT.Push( cast( uint32, CtorArgTypeOf_( c, a ) ) ) : argKind.Push( cast( uint32, MV_NONE ) ) : argId.Push( 0 ) : argDesc.Push( 0 )
             continue for
         end if
@@ -848,21 +851,30 @@ function LowerCtorInit _
     dim as containers.Array( of uint32 ) strTmp
     dim as containers.Array( of uint32 ) strTmpTy
     dim as containers.Array( of uint32 ) backN, backS   '' byref copy-backs owed -- FlushStrCopyBacks
-    dim as int32 ai2 = 0
+    dim as containers.Array( of uint32 ) prms, segFrom
     for i as int32 = 0 to cpp->count - 1
         dim as Tko.NodeId prm = c.ast->ChildAt( cpp->first, i )
-        if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
-        if ai2 >= argT.Count then exit for
-        if argDesc[ai2] <> 0 then
-            ai2 += 1
-            continue for
-        end if
+        if (c.ast->Kind( prm ) = Tko.N_PARAM) andalso (prms.Count < argT.Count) then prms.Push( cast( uint32, prm ) ) : segFrom.Push( 0 )
+    next
+    dim as containers.Array( of LateArg ) later
+    dim as int32 tempMark = c.udtTemps.Count, pinMark = c.pinNode.Count
+    for i as int32 = 0 to prms.Count - 1
+        dim as int32 ai2 = iif( r2l, prms.Count - 1 - i, i )
+        dim as Tko.NodeId prm = cast( Tko.NodeId, prms[ai2] )
+        segFrom[ai2] = cast( uint32, c.udtTemps.Count )
+        if argDesc[ai2] <> 0 then continue for
         dim as MirValue av
         av.kind = cast( uint8, argKind[ai2] )
         av.ty = cast( uint8, LowerType( cast( Tko.TypeId, argT[ai2] ), *c.types ) )
         av.id = argId[ai2]
         dim as Tko.StmtPayload ptr sp3 = StmtOf( c, prm )
         dim as Tko.TypeId pty = c.info->TypeOf_( sp3->a )
+        if r2l then
+            if DeferArg_( c, Tko.NODE_NONE, cast( Tko.NodeId, argNode[ai2] ), pty, ParamIsByref( c, pick, ai2 ), cp->first, 0, ai2 - 1, ai2, later ) then
+                argT[ai2] = cast( uint32, pty )
+                continue for
+            end if
+        end if
 
         '' A BYREF PARAMETER TAKES AN ADDRESS, and this passed the loaded VALUE.
         '' Measured: 'WeakPtr( of T )( sp )' over a
@@ -886,10 +898,7 @@ function LowerCtorInit _
             '' ...AND A NARROW ONE FOR A USTRING PARAMETER IS CONVERSION -- UStrParamArgTemp_.
             dim as MirValue usd
             if UStrParamArgTemp_( c, cast( Tko.NodeId, argNode[ai2] ), pty, usd ) then
-                argKind[ai2] = cast( uint32, usd.kind )
-                argId[ai2] = cast( uint32, usd.id )
-                argT[ai2] = cast( uint32, pty )
-                ai2 += 1
+                argKind[ai2] = cast( uint32, usd.kind ) : argId[ai2] = cast( uint32, usd.id ) : argT[ai2] = cast( uint32, pty )
                 continue for
             end if
             if IsStringType( c, c.types->Unqualify( pty ) ) then
@@ -900,18 +909,14 @@ function LowerCtorInit _
                 '' 'U( str( n ) )' handed over the pool temporary, which its first read freed.
                 dim as MirValue wsa
                 if NarrowRefStrArg_( c, cast( Tko.NodeId, argNode[ai2] ), pty, wsa, strTmp, strTmpTy, backN, backS ) then
-                    argKind[ai2] = cast( uint32, wsa.kind )
-                    argId[ai2] = cast( uint32, wsa.id )
+                    argKind[ai2] = cast( uint32, wsa.kind ) : argId[ai2] = cast( uint32, wsa.id )
                     argT[ai2] = cast( uint32, pty )
-                    ai2 += 1
                     continue for
                 end if
                 dim as MirValue sd
                 if StrDescriptorOf_( c, cast( Tko.NodeId, argNode[ai2] ), sd ) then
-                    argKind[ai2] = cast( uint32, sd.kind )
-                    argId[ai2] = cast( uint32, sd.id )
+                    argKind[ai2] = cast( uint32, sd.kind ) : argId[ai2] = cast( uint32, sd.id )
                     argT[ai2] = cast( uint32, pty )
-                    ai2 += 1
                     continue for
                 end if
             end if
@@ -919,17 +924,14 @@ function LowerCtorInit _
             '' gave 'dim as WU f = WU( "Mars" )' the narrow text's own address.
             dim as MirValue wra
             if WideRefCtorArg_( c, cast( Tko.NodeId, argNode[ai2] ), pty, wra ) then
-                argKind[ai2] = cast( uint32, wra.kind )
-                argId[ai2] = cast( uint32, wra.id )
-                argT[ai2] = cast( uint32, pty )
-                ai2 += 1
+                argKind[ai2] = cast( uint32, wra.kind ) : argId[ai2] = cast( uint32, wra.id ) : argT[ai2] = cast( uint32, pty )
                 continue for
             end if
             '' ...OR A TEMPORARY'S, when the argument is an rvalue -- CtorByrefArgAddr_.
             dim as MirValue ba
             if CtorByrefArgAddr_( c, cast( Tko.NodeId, argNode[ai2] ), pty, ba ) then
                 argKind[ai2] = cast( uint32, ba.kind ) : argId[ai2] = cast( uint32, ba.id )
-                argT[ai2] = cast( uint32, pty ) : ai2 += 1
+                argT[ai2] = cast( uint32, pty )
                 continue for
             end if
         end if
@@ -937,13 +939,13 @@ function LowerCtorInit _
         '' A BYVAL UDT THE ARGUMENT ONLY CASTS TO -- CtorByvalUdtCastArg_ (lowercallarg.tiko).
         if CtorByvalUdtCastArg_( c, pick, ai2, cast( Tko.NodeId, argNode[ai2] ), av ) then
             if av.kind = cast( uint8, MV_NONE ) then return false
-            argKind[ai2] = av.kind : argId[ai2] = av.id : argT[ai2] = cast( uint32, pty ) : ai2 += 1
+            argKind[ai2] = av.kind : argId[ai2] = av.id : argT[ai2] = cast( uint32, pty )
             continue for
         end if
         '' A BYVAL UDT PASSED INDIRECTLY TAKES A COPY'S ADDRESS -- CtorIndirectUdtArg_ (lowercallarg.tiko).
         if CtorIndirectUdtArg_( c, pick, ai2, cast( Tko.NodeId, argNode[ai2] ), av ) then
             if av.kind = cast( uint8, MV_NONE ) then return false
-            argKind[ai2] = av.kind : argId[ai2] = av.id : argT[ai2] = cast( uint32, pty ) : ai2 += 1
+            argKind[ai2] = av.kind : argId[ai2] = av.id : argT[ai2] = cast( uint32, pty )
             continue for
         end if
         '' A BYVAL VAR-LENGTH STRING PARAMETER TAKES A DESCRIPTOR THE CALLER BUILDS,
@@ -959,12 +961,9 @@ function LowerCtorInit _
             dim as MirValue sa
             dim as int32 sslot = -1
             if ByvalStrTemp_( c, cast( Tko.NodeId, argNode[ai2] ), pty, sa, sslot ) then
-                argKind[ai2] = cast( uint32, sa.kind )
-                argId[ai2] = cast( uint32, sa.id )
+                argKind[ai2] = cast( uint32, sa.kind ) : argId[ai2] = cast( uint32, sa.id )
                 argT[ai2] = cast( uint32, pty )
-                strTmp.Push( cast( uint32, sslot ) )
-                strTmpTy.Push( cast( uint32, pty ) )
-                ai2 += 1
+                strTmp.Push( cast( uint32, sslot ) ) : strTmpTy.Push( cast( uint32, pty ) )
                 continue for
             end if
         end if
@@ -977,10 +976,8 @@ function LowerCtorInit _
             dim as int32 cpk = PtrStrArg_( c, cast( Tko.NodeId, argNode[ai2] ), pty, false, cpv, strTmp, strTmpTy, backN, backS )
             if cpk < 0 then return false
             if cpk > 0 then
-                argKind[ai2] = cast( uint32, cpv.kind )
-                argId[ai2] = cast( uint32, cpv.id )
+                argKind[ai2] = cast( uint32, cpv.kind ) : argId[ai2] = cast( uint32, cpv.id )
                 argT[ai2] = cast( uint32, pty )
-                ai2 += 1
                 continue for
             end if
         end scope
@@ -993,7 +990,6 @@ function LowerCtorInit _
                 dim as MirValue ncv
                 if CtorArgValue_( c, cast( Tko.NodeId, argNode[ai2] ), pty, ncv ) = false then return false
                 argKind[ai2] = ncv.kind : argId[ai2] = ncv.id : argT[ai2] = cast( uint32, pty )
-                ai2 += 1
                 continue for
             end if
         end scope
@@ -1015,8 +1011,10 @@ function LowerCtorInit _
         '' the two only disagree when a generic's parameter is narrower than the
         '' argument -- which is why it took a generic to show.
         if pty <> Tko.TYPE_NONE then argT[ai2] = cast( uint32, pty )
-        ai2 += 1
     next
+    if LateArgs_( c, later, argKind, argId ) = false then return false
+    UnpinTo_( c, pinMark )
+    if r2l then CallTempsInSourceOrder_( c, tempMark, tempMark, c.udtTemps.Count, segFrom )
 
     '' EVERY PARAMETER PAST THE WRITTEN ARGUMENTS TAKES ITS DEFAULT, now that a
     '' constructor with a defaulted tail can be picked at all. Without this the
@@ -1224,18 +1222,27 @@ function PushCtorArgs_ _
     if cn2 = Tko.NODE_NONE then return false
     dim as Tko.StmtPayload ptr pp = StmtOf( c, cn2 )
 
-    dim as int32 pi = 0
-    for i as int32 = 0 to count - 1
+    '' RIGHT TO LEFT WITH A CALL AMONG THEM, as a call's arguments go, each number read after
+    '' the calls to its left too (DeferArg_). A typed variadic keeps its order.
+    dim as boolean r2l = ArgsCall_( c, first_, count )
+    if r2l then r2l = (ParamIsVariadic_( c, ctor, ParamCountOf( c, ctor ) - 1 ) = false)
+    dim as containers.Array( of uint32 ) kinds, ids, segFrom
+    dim as containers.Array( of LateArg ) later
+    dim as int32 tempMark = c.udtTemps.Count, pinMark = c.pinNode.Count, passed = count
+    for i as int32 = 0 to count - 1 : kinds.Push( 0 ) : ids.Push( 0 ) : segFrom.Push( 0 ) : next
+    for n as int32 = 0 to count - 1
+        dim as int32 i = iif( r2l, count - 1 - n, n )
         dim as Tko.NodeId ae = cast( Tko.NodeId, c.ast->ChildSlot( first_ + i ) )
+        segFrom[i] = cast( uint32, c.udtTemps.Count )
 
         '' A TYPED VARIADIC takes every argument from here on, packed -- unless it is ONE
         '' whole array, which is spread and passed below like any array argument.
-        if ParamIsVariadic_( c, ctor, pi ) then
+        if ParamIsVariadic_( c, ctor, i ) then
             if (count - i <> 1) orelse (IsWholeArrayArg_( c, ae ) = false) then
                 dim as MirValue tvv
-                if PackTypedVariadic_( c, ctor, pi, first_ + i, count - i, tvv ) = false then return false
-                args.Push( cast( uint32, tvv.kind ) ) : args.Push( cast( uint32, tvv.id ) )
-                pi += 1
+                if PackTypedVariadic_( c, ctor, i, first_ + i, count - i, tvv ) = false then return false
+                kinds[i] = cast( uint32, tvv.kind ) : ids[i] = cast( uint32, tvv.id )
+                passed = i + 1
                 exit for
             end if
         end if
@@ -1251,9 +1258,8 @@ function PushCtorArgs_ _
         '' produced nothing and was pushed anyway: a constructor call with a hole where
         '' its only argument belongs. It verified.
         dim as MirValue adv
-        if ArrayDescArg_( c, ae, ParamIsArray( c, ctor, pi ), adv ) then
-            args.Push( cast( uint32, adv.kind ) ) : args.Push( cast( uint32, adv.id ) )
-            pi += 1
+        if ArrayDescArg_( c, ae, ParamIsArray( c, ctor, i ), adv ) then
+            kinds[i] = cast( uint32, adv.kind ) : ids[i] = cast( uint32, adv.id )
             continue for
         end if
 
@@ -1268,13 +1274,16 @@ function PushCtorArgs_ _
         for k as int32 = 0 to pp->count - 1
             dim as Tko.NodeId prm = c.ast->ChildAt( pp->first, k )
             if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
-            if seen = pi then
+            if seen = i then
                 pt = c.info->TypeOf_( StmtOf( c, prm )->a )
                 ptByref = ((c.ast->Flags( prm ) and Tko.NF_BYREF) <> 0)
                 exit for
             end if
             seen += 1
         next
+        if r2l then
+            if DeferArg_( c, Tko.NODE_NONE, ae, pt, ptByref, first_, 0, i - 1, i, later ) then continue for
+        end if
         '' A REFERENCE IS TRANSPARENT TO TypeOf_, so the typeref above answers with the
         '' REFERENT and CtorArgValue_'s byref-UDT arm never fired through this path.
         '' 'new T( v )' over 'constructor( byref o as T )' passed the LOADED AGGREGATE
@@ -1286,20 +1295,23 @@ function PushCtorArgs_ _
                 pt = c.types->Reference( pt )
             end if
         end if
-        pi += 1
         '' CtorArgValue_ IS THE SHARED RULE, and this loop had its own: the string,
         '' zstring-pointer and wide cases it knows were all reached through the other
         '' constructor path and not through this one.
         dim as MirValue av
-        if CtorByvalUdtCastArg_( c, ctor, pi - 1, ae, av ) then
-        elseif (CtorIndirectUdtArg_( c, ctor, pi - 1, ae, av ) = false) andalso _
-           (ByvalStrCopyArg_( c, ctor, pi - 1, ae, av ) = false) andalso (CtorArgValue_( c, ae, pt, av ) = false) then
+        if CtorByvalUdtCastArg_( c, ctor, i, ae, av ) then
+        elseif (CtorIndirectUdtArg_( c, ctor, i, ae, av ) = false) andalso _
+           (ByvalStrCopyArg_( c, ctor, i, ae, av ) = false) andalso (CtorArgValue_( c, ae, pt, av ) = false) then
             return false
         end if
         if av.kind = cast( uint8, MV_NONE ) then return false
-        args.Push( cast( uint32, av.kind ) ) : args.Push( cast( uint32, av.id ) )
+        kinds[i] = cast( uint32, av.kind ) : ids[i] = cast( uint32, av.id )
     next
-    return PushCtorDefaults_( c, ctor, pi, args )
+    if LateArgs_( c, later, kinds, ids ) = false then return false
+    UnpinTo_( c, pinMark )
+    if r2l then CallTempsInSourceOrder_( c, tempMark, tempMark, c.udtTemps.Count, segFrom )
+    for i as int32 = 0 to passed - 1 : args.Push( kinds[i] ) : args.Push( ids[i] ) : next
+    return PushCtorDefaults_( c, ctor, passed, args )
 end function
 
 '' EVERY PARAMETER PAST THE WRITTEN ARGUMENTS TAKES ITS DEFAULT. fbc fills
@@ -1439,6 +1451,9 @@ function LowerBaseCtorCall_ _
         '' corpus statements, in the four files whose whole subject is base initialisers.
         dim as MirValue frecv = AddrOfThisField( c, bsid )
         if frecv.kind = cast( uint8, MV_NONE ) then return false
+        '' 'base( )' IS THE CONSTRUCTOR fbc WRITES for a string, a '= value', a vtable. It emitted
+        '' nothing, and the prologue leaves the base to it: a string was the frame's garbage.
+        if cp->count = 0 then ConstructBase_( c, bt, frecv ) : return true
         return LowerBaseFieldInit_( c, frecv, bt, id, cp->first, cp->count )
     end if
 

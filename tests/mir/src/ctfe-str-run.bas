@@ -51,6 +51,16 @@ function WCount( byval k as integer ) as integer
     return len( w ) * 1000 + w[1] * 10 + len( t ) + len( back ) * 100000 + iif( w = "abDzz", 1000000, 0 )
 end function
 
+'' A wide value cut to a string * N: all N characters, and the next element untouched.
+function WFix( byval k as integer ) as string
+    dim as wstring * 16 w = wstr( "qrstuvwx" ) & k
+    dim as string * 4 f( 0 to 1 )
+    f( 1 ) = "MNOP"
+    f( 0 ) = w
+    dim as string * 4 g = w
+    return f( 0 ) & f( 1 ) & g
+end function
+
 type Rec
     as zstring * 8 z
     as long n
@@ -86,6 +96,7 @@ const K1 = Score( 3 )                                               '' 11
 const H1 = Hash( Name_( 5 ) )                                       '' 11
 const M1 = Cmp( )                                                   '' 11
 const WK = WCount( 2 )                                              '' 11
+const WF = WFix( 2 )                                                '' 11
 dim shared z1 as zstring * 8 = Nm( 4 )                              '' 11
 dim shared f1 as string * 6 = Nm( 6 )                               '' 11
 dim shared w1 as wstring * 8 = Nm( 5 )                              '' 11
@@ -104,6 +115,7 @@ print "score"; K1; Score( 3 )
 print "hash "; H1, Hash( Name_( 5 ) )
 print "cmp  "; M1; Cmp( )
 print "wide "; WK; WCount( 2 )
+print "wide fixed "; WF; "|"; WFix( 2 )
 T( )
 dim as string * 6 lf = Nm( 6 )
 dim as wstring * 8 lw = Nm( 5 )

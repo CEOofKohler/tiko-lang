@@ -664,6 +664,7 @@ private function TypeOfUncached_ _
         if sid <> c.info->RefOf( id ) then c.info->SetRef( id, sid )
         sid = ParenlessMethodOf_( c, sid, id )
         dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+        if (s <> nullptr) andalso (s->kind = cast( uint8, Tko.SYM_FIELD )) andalso ((s->flags and Tko.SYMF_BITFIELD) <> 0) then t = BitfieldReadType_( c, s, Tko.TYPE_NONE ) : exit select   '' 'b1' in a method is 'this.b1': checkbf.tiko
         if s <> nullptr then t = s->type_ : if (s->kind = cast( uint8, Tko.SYM_PROC )) andalso c.types->IsDynArray( t ) then t = Tko.TYPE_NONE   '' an ARRAY RESULT is not the procedure's own type: the callee of 'f( )' must not read as an array being subscripted
 
         '' A REFERENCE IS TRANSPARENT IN AN EXPRESSION. 'byref n as integer' makes the

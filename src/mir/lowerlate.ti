@@ -8,6 +8,52 @@
 
 namespace Tko.Mir
 
+    '' A PIN'S KEY: a node for its value; with PIN_ADDR for its address, with PIN_CONV for the
+    '' number its 'operator cast' made of it.
+    const PIN_ADDR as uint32 = &h40000000
+    const PIN_CONV as uint32 = &h80000000
+    '' ...and a string's: with PIN_TERM its (pointer, length) pair -- the length is the next pin --
+    '' and with PIN_WIDE its wide pointer.
+    const PIN_TERM as uint32 = &hC0000000
+    const PIN_WIDE as uint32 = &h20000000
+
+    '' How a chain hands its terms over: narrow, UTF-16, each by its own flavour, a wide chain's
+    '' (narrow terms stay narrow), or every one wide.
+    const HOW_NARROW as int32 = 0
+    const HOW_UTF16  as int32 = 1
+    const HOW_CHAIN  as int32 = 2
+    const HOW_MIXED  as int32 = 3
+    const HOW_WIDE   as int32 = 4
+
+    '' Does the ORDER of this chain show: a call in it, beside another term that reads?
+    declare function ChainWaits_( byref c as Ctx, byref terms as containers.Array( of uint32 ) ) as boolean
+    declare function ValueWaits_( byref c as Ctx, byval value as Tko.NodeId ) as boolean
+    '' What a chain works out, made now, last term first. Nothing when ChainWaits_ is false.
+    declare sub HoistTerms_( byref c as Ctx, byref terms as containers.Array( of uint32 ), byval how as int32 )
+    declare function PinnedTerm_ _
+        ( byref c as Ctx, byref args as containers.Array( of uint32 ), byval term as Tko.NodeId ) as boolean
+    declare function PinnedWide_( byref c as Ctx, byval n as Tko.NodeId, byref outv as MirValue ) as boolean
+    '' Which way fbc builds 'target = chain' (or '&='): CB_PLACE term by term into the target,
+    '' CB_TEMP in a temporary, read after the calls.
+    const CB_PLACE as int32 = 0
+    const CB_TEMP  as int32 = 1
+    declare function ChainBuild_ _
+        ( byref c as Ctx, byval target as Tko.NodeId, byref terms as containers.Array( of uint32 ), _
+          byval appends as boolean ) as int32
+    '' lowerconcat.tiko: the chain in a temporary, built term by term in the order written.
+    declare function ChainInOrder_ _
+        ( byref c as Ctx, byref terms as containers.Array( of uint32 ), byval isU as boolean, _
+          byref outv as MirValue ) as boolean
+    declare function WaitingChain_ _
+        ( byref c as Ctx, byref dst as MirValue, byval target as Tko.NodeId, _
+          byref terms as containers.Array( of uint32 ), byval isU as boolean, byref needsTemp as boolean ) as boolean
+    declare function SlotChain_ _
+        ( byref c as Ctx, byref dst as MirValue, byval value as Tko.NodeId, _
+          byref terms as containers.Array( of uint32 ) ) as boolean
+    declare function FixedChainAssign_ _
+        ( byref c as Ctx, byref dst as MirValue, byval n as int64, _
+          byval target as Tko.NodeId, byval value as Tko.NodeId ) as boolean
+
     '' MAY EVALUATING e RUN CODE THE PROGRAM WROTE? True wherever it is not known.
     declare function HasCall_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
     '' ...and for an assignment's right-hand side, a conversion into the target's type included.
@@ -37,6 +83,43 @@ namespace Tko.Mir
     '' LowerAddr's and LowerExpr's question about a node, and Emit's about an instruction.
     declare function LateAddr_( byref c as Ctx, byval n as Tko.NodeId, byref outv as MirValue ) as boolean
     declare function PinnedExpr_( byref c as Ctx, byval n as Tko.NodeId, byref outv as MirValue ) as boolean
+    declare function PinnedAddr_( byref c as Ctx, byval n as Tko.NodeId, byref outv as MirValue ) as boolean
+    declare function PinnedConv_( byref c as Ctx, byval n as Tko.NodeId, byref outv as MirValue ) as boolean
+    '' The lowering LowerExpr wraps (lowerexpr.tiko).
+    declare function LowerExprIn_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+    '' The calls of a numeric expression, made now, for one that is read later.
+    declare sub Hoist_( byref c as Ctx, byval n as Tko.NodeId )
+    '' AN ARGUMENT PUT OFF until the calls of the list are made, its own among them: the node, the
+    '' parameter's type, the argument's place in the list, and whether an address is wanted.
+    type LateArg
+        as Tko.NodeId node
+        as Tko.TypeId pt
+        as int32      slot
+        as boolean    byRef_
+    end type
+    '' Puts 'e', the argument at 'slot', off when it is a number and one of the arguments lo to hi,
+    '' still to be evaluated, or the receiver has a call. False, with nothing emitted, otherwise.
+    declare function DeferArg_ _
+        ( byref c as Ctx, byval callee as Tko.NodeId, byval e as Tko.NodeId, byval pt as Tko.TypeId, _
+          byval wantsRef as boolean, byval first as int32, byval lo as int32, byval hi as int32, _
+          byval slot as int32, byref later as containers.Array( of LateArg ) ) as boolean
+    '' Is there a call in a list of two arguments or more?
+    declare function ArgsCall_( byref c as Ctx, byval first as int32, byval count as int32 ) as boolean
+    '' The calls in a NUMBER, made now. False, with nothing emitted, for anything else.
+    declare function HoistNumber_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
+    '' The calls in the NUMBERS of a runtime function's arguments, made now, last first, where one
+    '' of them has a call. True when there is one.
+    declare function HoistArgs_( byref c as Ctx, byval first as int32, byval count as int32 ) as boolean
+    '' lowerbyref.tiko
+    declare function LateArgs_ _
+        ( byref c as Ctx, byref later as containers.Array( of LateArg ), _
+          byref slotKind as containers.Array( of uint32 ), _
+          byref slotId as containers.Array( of uint32 ) ) as boolean
+    declare sub ConvertArg_ _
+        ( byref c as Ctx, byval argNode as Tko.NodeId, byval pt as Tko.TypeId, byref a as MirValue )
+    declare function ArrParamAt_ _
+        ( byref c as Ctx, byval callee as Tko.SymbolId, byval sigT as Tko.TypeId, _
+          byval viaPointer as boolean, byval at as int32 ) as boolean
     declare function HasLate_( byref c as Ctx, byref ins as MirInst ) as boolean
     declare sub ResolveLate_( byref c as Ctx, byref v as MirValue )
     declare sub ResolveLateInst_( byref c as Ctx, byref ins as MirInst )

@@ -1,0 +1,17 @@
+'' RUN: 'o( F( 1 ) ) = o( F( 2 ) )' over a bare 'object' copies nothing but makes both calls, the
+'' target's first. F( 1 ) was never made: its address was to be taken when used, and nothing used
+'' it (lowerlate.tiko). The output is fbc 1.10.1's, with -exx and without.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/addr-object-copy.bas -o tests/codegen/addrobjectcopy.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/addrobjectcopy.exe
+'' RUN: tests/codegen/addrobjectcopy.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: target 1
+'' EXPECT-RUN-OUT: source 1
+'' EXPECT-RUN-OUT: both 12
+'' EXPECT-RUN-OUT: dynamic 12
+'' EXPECT-RUN-OUT: pointer 12
+'' EXPECT-RUN-OUT: function 1m
+'' EXPECT-RUN-OUT: cast 12

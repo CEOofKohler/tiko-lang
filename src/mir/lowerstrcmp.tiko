@@ -15,7 +15,7 @@
 '' with the second operand replaced by 0. The (pointer, length) pairs follow the
 '' fb_StrAssign convention, where a literal's length INCLUDES the terminator: fbc passes
 '' 4 for "lit" here, not the 3 fb_StrAllocTempDescZEx takes.
-function LowerStrCompare _
+private function LowerStrCompareIn_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval bp as Tko.BinaryPayload ptr, _
       byval tk as Tko.TokenKind ) as MirValue
 
@@ -77,6 +77,10 @@ function LowerStrCompare _
     dim as boolean lU = IsUStringType( c, c.info->TypeOf_( bp->lhs ) ) orelse IsUStrChain_( c, bp->lhs ) orelse UdtCastIsUStr_( c, bp->lhs )
     dim as boolean rU = IsUStringType( c, c.info->TypeOf_( bp->rhs ) ) orelse IsUStrChain_( c, bp->rhs ) orelse UdtCastIsUStr_( c, bp->rhs )
     if lU orelse rU then isWide = false
+    '' fb_StrCompare's operands are its arguments: the right one's calls first.
+    dim as containers.Array( of uint32 ) sides
+    sides.Push( cast( uint32, bp->lhs ) ) : sides.Push( cast( uint32, bp->rhs ) )
+    HoistTerms_( c, sides, iif( isWide, HOW_WIDE, iif( lU orelse rU, HOW_CHAIN, HOW_NARROW ) ) )
     if isWide then
         '' EITHER SIDE MAY BE AN RVALUE. LowerAddr alone accepted only an addressable
         '' wide variable, so 'trim( a ) = b' and 'a = wstr( 1 )' produced no comparison
@@ -144,6 +148,15 @@ function LowerStrCompare _
         return Emit( c, neg )
     end if
     return res
+end function
+
+function LowerStrCompare _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval bp as Tko.BinaryPayload ptr, _
+      byval tk as Tko.TokenKind ) as MirValue
+    dim as int32 mark = c.pinNode.Count
+    dim as MirValue v = LowerStrCompareIn_( c, id, bp, tk )
+    UnpinTo_( c, mark )
+    return v
 end function
 
 '' Tuple equality, in its own file at the 1500-line cap.
