@@ -836,3 +836,78 @@ function CtorLitArgIsWide_ _
     next
     return false
 end function
+
+'' TO THE PARAMETER'S TYPE, not the argument's. 'randomize 42' passes an
+'' INTEGER literal to a 'byval as double', and handing the callee the
+'' narrow value puts half a quantity in a wide slot -- the same rule the
+'' type-constructor path already applies to its own arguments.
+''
+'' An AGGREGATE is passed whole and has nothing to convert.
+sub ConvertArg_ _
+    ( byref c as Ctx, byval argNode as Tko.NodeId, byval pt as Tko.TypeId, byref a as MirValue )
+
+    if (pt <> Tko.TYPE_NONE) andalso (a.kind <> cast( uint8, MV_NONE )) then
+        dim as MirType pmt = LowerType( pt, *c.types )
+        if (pmt <> MT_VOID) andalso (pmt <> MT_AGG) then
+            '' ARGUMENT'S TYPE IS THE SOURCE, PARAMETER'S THE DESTINATION.
+            '' 'pt' went in the srcTid slot, so CoerceTy never saw a BOOLEAN
+            '' destination and narrowing to a boolean TRUNCATED: 'foo( 256 )'
+            '' over a 'byval as boolean' passed FALSE, 256 and 0xFF being 0.
+            EmitNarrowCheck_( c, argNode, a, c.info->TypeOf_( argNode ), pt ) : a = CoerceTy( c, a, pmt, c.info->TypeOf_( argNode ), pt )   '' -eoverflow
+        end if
+    elseif (pt = Tko.TYPE_NONE) andalso (a.kind <> cast( uint8, MV_NONE )) then
+        '' DEFAULT ARGUMENT PROMOTION. An argument past the named parameters
+        '' has no declared type to be coerced to, and went out at its own
+        '' width: a UBYTE wrote EIGHT BITS of an eight-byte slot and left the
+        '' rest stale, so the callee's 'cva_arg( ap, short )' read a byte of
+        '' value and a byte of rubbish -- 0, 127, 255 came back as 2304, 127,
+        '' 10751. C promotes every narrower integer to int and every SINGLE
+        '' to DOUBLE before it reaches the tail, and fbc emits exactly that.
+        dim as MirType amt = cast( MirType, a.ty )
+        dim as Tko.TypeId ant = c.info->TypeOf_( argNode )
+        select case amt
+        case MT_I8, MT_I16
+            a = Coerce( c, a, MT_I32, IsUnsignedType( c, ant ) )
+        case MT_F32  : a = Coerce( c, a, MT_F64, false )
+        case MT_I128 : a = VarargI128_( c, a )   '' Windows: by address (lowercva.tiko)
+        end select
+    end if
+end sub
+
+'' Is the parameter at 'at' an ARRAY -- by the signature, for a call through a pointer?
+function ArrParamAt_ _
+    ( byref c as Ctx, byval callee as Tko.SymbolId, byval sigT as Tko.TypeId, _
+      byval viaPointer as boolean, byval at as int32 ) as boolean
+
+    if (viaPointer = false) orelse (sigT = Tko.TYPE_NONE) then return ParamIsArray( c, callee, at )
+    dim as Tko.TypeId spt = c.types->Unqualify( c.types->ProcParam( sigT, at ) )
+    if c.types->Kind( spt ) = Tko.TK_REFERENCE then spt = c.types->Unqualify( c.types->Inner( spt ) )
+    return c.types->IsDynArray( spt )
+end function
+
+'' THE ARGUMENTS DeferArg_ PUT OFF, lowered now that every call has been made.
+function LateArgs_ _
+    ( byref c as Ctx, byref later as containers.Array( of LateArg ), _
+      byref slotKind as containers.Array( of uint32 ), _
+      byref slotId as containers.Array( of uint32 ) ) as boolean
+
+    for i as int32 = 0 to later.Count - 1
+        dim as Tko.NodeId e = later[i].node
+        dim as Tko.TypeId pt = later[i].pt
+        dim as MirValue a
+        if later[i].byRef_ then
+            if ByrefUdtArg_( c, e, pt, a ) = false then return false
+            if a.kind = cast( uint8, MV_NONE ) then a = ByrefTemp_( c, e, pt )
+        else
+            a = LowerExprWant_( c, e, pt )
+            ConvertArg_( c, e, pt, a )
+        end if
+        if a.kind = cast( uint8, MV_NONE ) then
+            c.stmt.blameNode = cast( uint32, e )
+            return false
+        end if
+        slotKind[later[i].slot] = cast( uint32, a.kind )
+        slotId[later[i].slot] = cast( uint32, a.id )
+    next
+    return true
+end function

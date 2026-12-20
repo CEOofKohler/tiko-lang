@@ -45,7 +45,10 @@ function LowerRadixCall_ _
 
     dim as Tko.NodeId a0 = cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) )
     dim as Tko.NodeId a1 = Tko.NODE_NONE
-    if cp->count = 2 then a1 = cast( Tko.NodeId, c.ast->ChildSlot( cp->first + 1 ) )
+    if cp->count = 2 then
+        a1 = cast( Tko.NodeId, c.ast->ChildSlot( cp->first + 1 ) )
+        if instr( " string wstring hex oct bin whex woct wbin ", " " & nm & " " ) > 0 then HoistArgs_( c, cp->first, 2 )
+    end if
 
     '' SPACE and STRING first: their argument is a COUNT, not a value to render, and
     '' neither takes a width.
