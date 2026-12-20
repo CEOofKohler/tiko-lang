@@ -5,9 +5,15 @@
 '' AT P0 THE DECLARATION ORDER DECIDES, and fbc-modern 1.20 does the same (measured, every row
 '' equal): when ANY ordinary procedure of the name is declared before the generic, the generic
 '' takes every call; when the generic comes first, it is never reached. The two kinds are never
-'' ranked. Here the generics come last, so every line prints GENERIC. Each line ends with what
-'' F12 would have printed; F12 was REPLACED by F12', which keeps this rule, so this trace must
-'' never change. RFC 0020 §14.
+'' ranked. Here the generics come last, so at P0 every line printed GENERIC. Each line names what
+'' F12 would have printed; F12 was REPLACED by F12', which keeps fbc's rule. RFC 0020 §14.
+''
+'' TWO GENERICS OF ONE NAME ARE A SET SINCE H1 (73b9ebbe1, symbols/genericset.tiko): fbc refuses
+'' the second generic, so nothing it compiles changes, and the call picks by cost, then ordinary
+'' over generic, then the more specialised. G.Visit has two, so the methods print what F12 says;
+'' Emit has ONE, so the free half still prints GENERIC, by fbc's order rule, and must not change.
+'' 'Inner' then 'Array( of Inner )' instantiate both generics at one U, which is also what
+'' tests/mir/generic-method-set-run pins.
 #import "std/containers"
 
 type Inner

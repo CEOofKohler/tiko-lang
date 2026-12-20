@@ -939,6 +939,7 @@ sub InstantiatePendingProcs_( byref c as Ctx )
 
             c.ast->extraTopLevel.Push( cast( uint32, fresh ) )
             c.info->Resize( c.ast->Count( ) )
+            dim as boolean ownSym = GenericMethodOwnBody_( c, home, isid, fresh )   '' genericmethod.tiko
             Tko.Collect.One( *c.ast, fresh, home, *c.syms, *c.names, *c.types, _
                              *c.diags, *c.info )
             '' ...AND WHAT THAT BODY IS BOUND TO IS MODULE CODE when its generic is (ADR 0017).
@@ -973,12 +974,11 @@ sub InstantiatePendingProcs_( byref c as Ctx )
             '' -- without this the call mangles against a symbol with no payload and
             '' comes out as the bare source spelling.
             dim as Tko.Symbol ptr isym = c.syms->SymbolAt( isid )
-            dim as Tko.SymbolId made = c.syms->LookupLocal( home, inm )
+            '' A generic METHOD's definition declares none: its instance symbol is the one.
+            dim as Tko.SymbolId made = iif( ownSym, isid, c.syms->LookupLocal( home, inm ) )
             dim as Tko.Symbol ptr msym = c.syms->SymbolAt( made )
             if (isym <> nullptr) andalso (msym <> nullptr) then
                 if isym->payload = 0 then isym->payload = msym->payload
-                '' ...or its own body, for a generic METHOD -- GenericMethodPayload_.
-                if isym->payload = 0 then isym->payload = GenericMethodPayload_( c, home, fresh )
                 if isym->type_ = Tko.TYPE_NONE then isym->type_ = msym->type_
                 isym->inner = msym->inner
                 isym->flags or= Tko.SYMF_DEFINED or Tko.SYMF_GENERIC_INST
