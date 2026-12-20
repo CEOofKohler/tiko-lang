@@ -296,62 +296,60 @@ private function LowerNewArray_ _
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
 
-'' Whether the first 'n' fields of 'el' can take the 'n' arguments one value each -- a
-'' scalar, or a record given a value of exactly its type -- the shape LowerBaseFieldInit_
-'' fills (T32).
-private function ScalarFieldList_ _
-    ( byref c as Ctx, byval el as Tko.TypeId, byval n as int32, byval first_ as int32 ) as boolean
-    dim as containers.Array( of uint32 ) lOff, lTy
-    if BaseLeafSlots_( c, el, first_, n, lOff, lTy ) = false then return false
-    for i as int32 = 0 to n - 1
-        dim as MirType fmt = LowerType( cast( Tko.TypeId, lTy[i] ), *c.types )
-        if fmt = MT_VOID then return false
-        '' A record field needs an argument of exactly its type (LowerBaseFieldInit_).
-        if fmt = MT_AGG then
-            dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( first_ + i ) )
-            if c.types->Unqualify( c.info->TypeOf_( a ) ) <> _
-               c.types->Unqualify( cast( Tko.TypeId, lTy[i] ) ) then return false
-        end if
-    next
-    return true
-end function
-
-'' THE SLOTS 'n' field-list arguments fill in 't', as (offset, type) pairs: each field in order,
-'' except that a BASE subobject whose argument is not of the base's own type is ENTERED and its
-'' fields filled in turn. 'new T3( i, j, k )' over 'T3 extends T2 extends T1' is measured as i,
-'' j and k into T1.i, T2.j and T3.k (structs/udt-upcast-2.bas); tiko wanted a T2 for the first.
-'' 'object' is never entered -- its one field is the vptr. False when the arguments outnumber
-'' the slots.
-private sub BaseLeafWalk_ _
+'' THE SLOTS 'n' field-list arguments fill in 't' one value each, as (offset, type) pairs: each
+'' field in order, except that a BASE subobject whose argument is not of the base's own type is
+'' ENTERED and its fields filled in turn. 'new T3( i, j, k )' over 'T3 extends T2 extends T1' is
+'' measured as i, j and k into T1.i, T2.j and T3.k (structs/udt-upcast-2.bas); tiko wanted a T2
+'' for the first. 'object' is never entered -- its one field is the vptr.
+''
+'' False for any list that is not that, which LowerBaseFieldInit_ hands to LowerFieldList_: an
+'' argument in brackets ('( 2, k )', '{ k, 4 }'), a field sharing its bytes with another (a
+'' bitfield, a union's), a record or a string field given a value of another type. These were
+'' taken for one value a slot, and 'new T' then dropped every argument: 'new V( 1, ( 2, k ) )'
+'' came back all zeros. A record value of exactly the field's type is stored whole (T32).
+private function BaseLeafWalk_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byval off as int32, byval first_ as int32, _
       byval n as int32, byref ai as int32, byref lOff as containers.Array( of uint32 ), _
-      byref lTy as containers.Array( of uint32 ) )
+      byref lTy as containers.Array( of uint32 ) ) as boolean
     dim as int32 ui = c.udts->Find( t )
-    if ui < 0 then return
+    if ui < 0 then return false
     dim as int32 f0 = c.udts->udts[ui].first
+    dim as int32 free_ = 0      '' the first byte no earlier field of 't' holds
     for i as int32 = 0 to c.udts->udts[ui].count - 1
-        if ai >= n then return
         dim as Tko.UdtField ptr fld = @c.udts->fields[f0 + i]
         dim as Tko.TypeId ft = c.types->Unqualify( fld->type_ )
+        '' Asked of the field AFTER the last value too: a union's is under the one written.
+        if (fld->bitWidth <> 0) orelse (fld->offset < free_) then return false
+        if ai >= n then return true
+        free_ = fld->offset + SizeOfType( c, ft )
+        dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( first_ + ai ) )
+        dim as Tko.TypeId at_ = c.types->Unqualify( c.info->TypeOf_( a ) )
         dim as boolean isBase = (c.vts <> nullptr) andalso (c.types->Kind( ft ) = Tko.TK_UDT)
         if isBase then isBase = (fld->name = c.vts->baseName) andalso (c.types->NameOf( ft ) <> c.names->GetString( "object" ))
-        if isBase then
-            dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( first_ + ai ) )
-            if c.types->Unqualify( c.info->TypeOf_( a ) ) <> ft then
-                BaseLeafWalk_( c, ft, off + fld->offset, first_, n, ai, lOff, lTy )
-                continue for
-            end if
+        select case c.ast->Kind( a )
+        case Tko.N_TUPLE, Tko.N_INITIALIZER
+            if at_ <> ft then return false
+        case Tko.N_PAREN
+            if isBase andalso (at_ <> ft) then return false
+        end select
+        if isBase andalso (at_ <> ft) then
+            if BaseLeafWalk_( c, ft, off + fld->offset, first_, n, ai, lOff, lTy ) = false then return false
+            continue for
         end if
+        dim as MirType fmt = LowerType( fld->type_, *c.types )
+        if fmt = MT_VOID then return false
+        if (fmt = MT_AGG) andalso (at_ <> ft) then return false
         lOff.Push( cast( uint32, off + fld->offset ) ) : lTy.Push( cast( uint32, fld->type_ ) )
         ai += 1
     next
-end sub
+    return true
+end function
 
 function BaseLeafSlots_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byval first_ as int32, byval n as int32, _
       byref lOff as containers.Array( of uint32 ), byref lTy as containers.Array( of uint32 ) ) as boolean
     dim as int32 ai = 0
-    BaseLeafWalk_( c, t, 0, first_, n, ai, lOff, lTy )
+    if BaseLeafWalk_( c, t, 0, first_, n, ai, lOff, lTy ) = false then return false
     return (ai = n)
 end function
 
@@ -393,6 +391,7 @@ function LowerNew_ _
     dim as boolean noInit = ((c.ast->Flags( id ) and Tko.NF_NOINIT) <> 0)
     dim as int32 argFirst = np->first
     dim as int32 argCount = np->count
+    dim as Tko.NodeId argList = id      '' the node the arguments are children of
     dim as MirValue raw
     if isPlace then
         if argCount < 1 then return false
@@ -486,6 +485,7 @@ function LowerNew_ _
                     if StructorOf( c, el, "__ctor" ) = Tko.SYMBOL_NONE then
                         argFirst = tlp->first
                         argCount = tlp->count
+                        argList = tla
                     end if
                 end if
             end if
@@ -598,10 +598,8 @@ function LowerNew_ _
     fiCand = fiCand andalso (implCopy = false) andalso (upCopy = false) andalso (scalarInit = false)
     if fiCand andalso (c.types->Kind( el ) = Tko.TK_UDT) then
         fieldInit = (TypeNeedsInit_( c, el ) = false)
-        '' ...AND ONLY A LIST OF SCALAR FIELDS, decided BEFORE the guard is built: the
-        '' field-by-field initialiser refuses a record-typed field, and refusing after
-        '' the branch was emitted left a block with no terminator.
-        if fieldInit then fieldInit = ScalarFieldList_( c, el, argCount, argFirst )
+        '' ...and dropping the list would build an object without its values.
+        if fieldInit = false then return false
     end if
 
     '' PLACEMENT NEW OVER A TYPE WITH NO CONSTRUCTOR ZEROES, because there is no
@@ -697,7 +695,13 @@ function LowerNew_ _
             if iv.kind = cast( uint8, MV_NONE ) then return false
             StoreThrough( c, pv, iv )
         elseif fieldInit then
-            if LowerBaseFieldInit_( c, pv, el, argFirst, argCount ) = false then return false
+            '' A LIST THAT DOES NOT FIT THE TYPE IS DECLINED, with the guard's branch closed: the
+            '' arguments were dropped instead, and the object came back zeroed.
+            if LowerBaseFieldInit_( c, pv, el, argList, argFirst, argCount ) = false then
+                Terminate( c, MTERM_BR, joinB, -1, NoVal( ) )
+                c.curBlock = joinB
+                return false
+            end if
         elseif placeZero then
             dim as containers.Array( of uint32 ) pz
             pz.Push( cast( uint32, pv.kind ) ) : pz.Push( cast( uint32, pv.id ) )
