@@ -310,6 +310,62 @@ end sub
 '' file, because every corpus case declares a constructor and a constructor is a possible
 '' conversion path this pass does not model. Measured and withdrawn.
 
+'' A FIELD'S '= value', '= any' included. A bitfield's 'payload' is its width, not its node
+'' (resolve), so its N_FIELD is found by name in the type's body, anonymous records entered.
+private function FieldNodeNamed_ ( byref c as Ctx, byval tn as NodeId, byval nm as InternId, byval depth as int32 ) as NodeId
+    if (tn = NODE_NONE) orelse (depth > 8) then return NODE_NONE
+    if c.ast->Kind( tn ) <> N_TYPE then return NODE_NONE
+    dim as StmtPayload ptr tp = c.ast->StmtOf( tn )
+    for i as int32 = 0 to tp->count - 1
+        dim as NodeId ch = c.ast->ChildAt( tp->first, i )
+        if (c.ast->Kind( ch ) = N_FIELD) andalso (c.ast->StmtOf( ch )->name = nm) then return ch
+        if (c.ast->Kind( ch ) = N_TYPE) andalso (c.ast->StmtOf( ch )->name = 0) then
+            dim as NodeId r = FieldNodeNamed_( c, ch, nm, depth + 1 )
+            if r <> NODE_NONE then return r
+        end if
+    next
+    return NODE_NONE
+end function
+
+'' IS THERE A DEFAULT CONSTRUCTOR TO CALL, declared or written by fbc. Measured on fbc 1.10.1,
+'' 2026-12-20, 'base( )' over a base holding, itself or through a member, a fixed array of them
+'' or a base of its own:
+''
+''     a field with '= value' or '= any', a bitfield's included      accepted
+''     a string, a dynamic array, a constructor, 'extends object'    accepted
+''     plain fields, a fixed-length string, a pointer, a union, a static member,
+''       only a destructor, only an 'operator let'                   error 9
+private function HasImplicitCtor_ ( byref c as Ctx, byval t as TypeId, byval depth as int32 ) as boolean
+    if depth > 32 then return false
+    t = c.types->Unqualify( t )
+    if c.types->IsDynArray( t ) then return true
+    if c.types->Kind( t ) = TK_ARRAY then return HasImplicitCtor_( c, c.types->Inner( t ), depth + 1 )
+    if TcNeedsCtor_( c, t, 0 ) then return true
+    if c.types->Kind( t ) = TK_BUILTIN then
+        select case c.types->BuiltinOf( t )
+        case TY_STRING, TY_USTRING : return true
+        end select
+    end if
+    dim as Symbol ptr us = UdtSymbolOf_( c, t )
+    if (us = nullptr) orelse (us->inner = SCOPE_NONE) then return false
+    dim as SymScope ptr sc = c.syms->ScopeAt( us->inner )
+    dim as SymbolId cur = iif( sc <> nullptr, sc->firstSym, SYMBOL_NONE )
+    for guard as int32 = 0 to 99999
+        dim as Symbol ptr f = c.syms->SymbolAt( cur )
+        if f = nullptr then exit for
+        if (f->kind = cast( uint8, SYM_FIELD )) andalso ((f->flags and SYMF_STATIC) = 0) then
+            dim as NodeId fn = cast( NodeId, f->payload )
+            if (f->flags and SYMF_BITFIELD) <> 0 then fn = FieldNodeNamed_( c, cast( NodeId, us->declAt ), f->name, 0 )
+            if (fn <> NODE_NONE) andalso (c.ast->Kind( fn ) = N_FIELD) then
+                if c.ast->StmtOf( fn )->c <> NODE_NONE then return true
+            end if
+            if HasImplicitCtor_( c, f->type_, depth + 1 ) then return true
+        end if
+        cur = f->nextInScope
+    next
+    return false
+end function
+
 '' 'base( 1, 2, 3, 4 )' HANDS THE PARENT MORE VALUES THAN IT HAS FIELDS -- fbc error 67,
 '' "Too many expressions". Measured over a parent of three fields: three is accepted, two
 '' is accepted (the rest default), four is refused. So only MORE is an error.
@@ -356,9 +412,9 @@ sub CheckBaseInitCount_ _
         return
     end if
     '' ...AND 'base( )' WITH NOTHING, over a base that has no constructor at all -- declared,
-    '' or written by fbc for a string field or a vtable -- is error 9 (structs/base-init-
-    '' initializer-miscount-2). Over one with a string field or 'extends object' it is fine.
-    if (lp->count = 0) andalso (TcNeedsCtor_( c, base_, 0 ) = false) then
+    '' or written by fbc (HasImplicitCtor_) -- is error 9 (structs/base-init-initializer-
+    '' miscount-2).
+    if (lp->count = 0) andalso (HasImplicitCtor_( c, base_, 0 ) = false) then
         c.diags->Report( TKO0892, PointRange( c.ast->Loc( id ) ) )
         return
     end if
