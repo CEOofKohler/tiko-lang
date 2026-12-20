@@ -1439,6 +1439,9 @@ function LowerBaseCtorCall_ _
         '' corpus statements, in the four files whose whole subject is base initialisers.
         dim as MirValue frecv = AddrOfThisField( c, bsid )
         if frecv.kind = cast( uint8, MV_NONE ) then return false
+        '' 'base( )' IS THE CONSTRUCTOR fbc WRITES for a string, a '= value', a vtable. It emitted
+        '' nothing, and the prologue leaves the base to it: a string was the frame's garbage.
+        if cp->count = 0 then ConstructBase_( c, bt, frecv ) : return true
         return LowerBaseFieldInit_( c, frecv, bt, id, cp->first, cp->count )
     end if
 
