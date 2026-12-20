@@ -705,8 +705,15 @@ private function LayOutOne _
             if notReady = false then
                 '' ...UNQUALIFIED: a 'const A' member waited forever for a layout keyed by 'A', so
                 '' its type was never laid out and every field access on it declined.
-                if types.Kind( types.Unqualify( f->type_ ) ) = TK_UDT then
-                    if store.Find( types.Unqualify( f->type_ ) ) < 0 then notReady = true
+                '' ...AND THROUGH A FIXED ARRAY, which is as big as its elements: 'arr( 0 to 2 ) as O'
+                '' with O extending 'object' was measured as 0 bytes, and the fields overlapped. A
+                '' DYNAMIC array is its descriptor: known already, and it may be of this very type.
+                dim as TypeId mt = types.Unqualify( f->type_ )
+                while (types.Kind( mt ) = TK_ARRAY) andalso (types.IsDynArray( mt ) = false)
+                    mt = types.Unqualify( types.Inner( mt ) )
+                wend
+                if types.Kind( mt ) = TK_UDT then
+                    if store.Find( mt ) < 0 then notReady = true
                 end if
             end if
             if notReady then
