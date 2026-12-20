@@ -568,15 +568,9 @@ private function AssignToA_( byref it as Interp, byref a as containers.Array( of
         if ConvToA_( it, dd.dat, dch, s, written, why ) = false then return false
         return Wr_( it, dst, dd.dat, cast( uint64, written ) or iif( dd.temp, SV_TEMPBIT, 0ull ), dd.size, why )
     elseif dch < 0 then
-        dch = dch and cast( int64, SV_MASK )
-        if sc > 0 then
-            if ConvToA_( it, dst, dch, s, written, why ) = false then return false
-        end if
-        if dch - written > 0 then
-            dim as CtfeVal pos_ = Off_( dst, written )
-            return MemWrite( it, pos_, space( cast( int32, dch - written ) ), why )
-        end if
-        return true
+        dch = dch and cast( int64, SV_MASK )   '' 'string * N': N bytes and no terminator
+        if sc > dch then s = left( s, cast( int32, dch ) ) : sc = dch
+        return MemWrite( it, dst, s & space( cast( int32, dch - sc ) ), why )
     end if
     if sc = 0 then
         if (fill <> 0) andalso (dch > 0) then return MemWrite( it, dst, string( cast( int32, dch ), 0 ), why )
