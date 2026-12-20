@@ -1,0 +1,375 @@
+'' bfaddr.tiko -- the post-Check pass: A BITFIELD HAS NO ADDRESS, wherever one is needed.
+''
+'' THE LOST WRITE. 'sub RI( byref x as uinteger ) : x = 2 : end sub' given 'v.b1', a field
+'' 'b1 : 3 as long', compiled: lowering passed a temporary holding the field's value, and the
+'' 2 went into it. fbc 1.10.1 refuses every such call with error 58, "Type mismatch", const
+'' parameter or not, whatever the parameter's type, and through every road to a byref
+'' parameter. Measured 2026-12-20, each error 58 (tiko: TKO0753):
+''
+''     RI( v.b1 )    RI( (v.b1) )    RI( pv->b1 )    RI( b1 ) in a method    RI v.b1
+''     a method, a property's index or value, a procedure pointer, a THREADCALL
+''     a constructor: 'U( v.b1 )', 'as U = v.b1', 'type<U>( v.b1 )', 'new U( v.b1 )', an
+''         argument or a result converted to U
+''     an operator: 'u + v.b1', 'u += v.b1', 'u[v.b1]', 'u = v.b1' through 'let'
+''     a byref default that names one, where the call leaves it out
+''
+'' An EXPRESSION over one is a value and passes as any other: 'RI( v.b1 + 0 )', as in fbc.
+'' fbc also refuses 'RI( cast( uinteger, v.b1 ) )', whose cast changes nothing and is dropped;
+'' here a cast says 'a copy of it' and is accepted.
+''
+'' WHICH OVERLOAD IS CHOSEN DOES NOT CHANGE. With 'byref as uinteger' beside 'byval as
+'' string', fbc takes the first and then refuses, and so does this. So the pass runs after
+'' Check, over the callee Check recorded, and adds nothing to overload resolution.
+''
+'' THE ADDRESS ITSELF. '@v.b1', 'varptr', 'strptr' and 'sadd' are fbc's error 24, 'read' and
+'' 'input' its 58 (tiko: TKO1414). Each stopped on TKO0994, "internal compiler error".
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+'' The bitfield an expression names, through parentheses, or nullptr.
+private function BitfieldNamed_( byref c as Ctx, byval e as NodeId ) as Symbol ptr
+    if e = NODE_NONE then return nullptr
+    e = Unparen3_( c, e )
+    if e = NODE_NONE then return nullptr
+    dim as Symbol ptr s
+    select case c.ast->Kind( e )
+    case N_IDENT
+        s = c.syms->SymbolAt( c.info->RefOf( e ) )
+    case N_MEMBER
+        s = c.syms->SymbolAt( c.info->RefOf( e ) )
+        if s = nullptr then s = c.syms->SymbolAt( c.info->RefOf( c.ast->BinaryOf( e )->rhs ) )
+    end select
+    if s = nullptr then return nullptr
+    if (s->kind <> cast( uint8, SYM_FIELD )) orelse ((s->flags and SYMF_BITFIELD) = 0) then return nullptr
+    return s
+end function
+
+private function Reported_( byref c as Ctx, byval loc as SourceLoc, byval id as DiagId ) as boolean
+    for k as int32 = 0 to c.diags->pending.Count - 1
+        if (c.diags->pending[k].range.first = loc) andalso (c.diags->pending[k].id = id) then return true
+    next
+    return false
+end function
+
+'' One report per argument. A parameter of another type is TKO0698 already, at the same place.
+private sub RefuseByref_( byref c as Ctx, byval arg as NodeId, byval at as NodeId )
+    dim as Symbol ptr f = BitfieldNamed_( c, arg )
+    if f = nullptr then return
+    dim as SourceLoc loc = c.ast->Loc( at )
+    if Reported_( c, loc, TKO0698 ) orelse Reported_( c, loc, TKO0753 ) then return
+    c.diags->Report( TKO0753, PointRange( loc ), c.names->Spelling( f->name ) )
+end sub
+
+private sub RefuseAddress_( byref c as Ctx, byval opnd as NodeId, byref what as const string )
+    dim as Symbol ptr f = BitfieldNamed_( c, opnd )
+    if f = nullptr then return
+    c.diags->Report( TKO1414, PointRange( c.ast->Loc( opnd ) ), c.names->Spelling( f->name ), what )
+end sub
+
+'' The declaration of a procedure that has one set of parameters, or NODE_NONE.
+private function CalleeDecl_( byref c as Ctx, byval sid as SymbolId ) as NodeId
+    dim as Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return NODE_NONE
+    if (s->kind <> cast( uint8, SYM_PROC )) orelse (s->payload = 0) then return NODE_NONE
+    dim as NodeId pn = cast( NodeId, s->payload )
+    if c.ast->Kind( pn ) <> N_PROC then return NODE_NONE
+    if (c.ast->StmtOf( pn )->extra and PF_GENERIC_PROC) <> 0 then return NODE_NONE
+    return pn
+end function
+
+'' THE CONSTRUCTOR (or 'let', or '+=') OF UDT 't' THAT THESE ARGUMENTS RUN, by the resolver
+'' lowering uses.
+private function StructorFor_ _
+    ( byref c as Ctx, byval t as TypeId, byref which as string, _
+      byval first_ as int32, byval count as int32 ) as SymbolId
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> TK_UDT then return SYMBOL_NONE
+    dim as SymbolId head = Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, t, which )
+    if head = SYMBOL_NONE then return SYMBOL_NONE
+    dim as containers.Array( of uint32 ) argT
+    for i as int32 = 0 to count - 1
+        dim as TypeId at = c.info->TypeOf_( c.ast->ChildAt( first_, i ) )
+        if at = TYPE_NONE then return SYMBOL_NONE
+        argT.Push( cast( uint32, at ) )
+    next
+    return Tko.Check.PickStructor( *c.ast, *c.syms, *c.types, *c.names, *c.info, head, argT )
+end function
+
+'' ...and for ONE value, which is not in the child list.
+private function StructorForOne_ _
+    ( byref c as Ctx, byval t as TypeId, byref which as string, byval v as NodeId ) as SymbolId
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> TK_UDT then return SYMBOL_NONE
+    dim as SymbolId head = Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, t, which )
+    dim as TypeId vt = c.info->TypeOf_( v )
+    if (head = SYMBOL_NONE) orelse (vt = TYPE_NONE) then return SYMBOL_NONE
+    dim as containers.Array( of uint32 ) argT
+    argT.Push( cast( uint32, vt ) )
+    return Tko.Check.PickStructor( *c.ast, *c.syms, *c.types, *c.names, *c.info, head, argT )
+end function
+
+declare sub JudgeValueInto_( byref c as Ctx, byval v as NodeId, byval t as TypeId )
+
+'' EACH ARGUMENT AGAINST THE PARAMETER IT BINDS, the omitted ones' defaults included. 'extra_',
+'' the value a property's setter stores, follows the written arguments.
+private sub JudgeArgs_ _
+    ( byref c as Ctx, byval sid as SymbolId, byval call_ as NodeId, _
+      byval first_ as int32, byval count as int32, byval extra_ as NodeId = NODE_NONE )
+
+    dim as NodeId decl = CalleeDecl_( c, sid )
+    if decl = NODE_NONE then return
+    dim as StmtPayload ptr pp = c.ast->StmtOf( decl )
+    dim as int32 ai = 0
+    for i as int32 = 0 to pp->count - 1
+        dim as NodeId prm = c.ast->ChildAt( pp->first, i )
+        if c.ast->Kind( prm ) <> N_PARAM then continue for
+        dim as StmtPayload ptr prp = c.ast->StmtOf( prm )
+        dim as uint16 pfl = c.ast->Flags( prm )
+        if (prp->op = cast( uint16, TK_ELLIPSIS )) orelse ((pfl and NF_VARIADIC) <> 0) then return
+        dim as NodeId arg = NODE_NONE
+        if ai < count then
+            arg = c.ast->ChildAt( first_, ai )
+            if c.ast->Kind( arg ) = N_ELIDED then arg = NODE_NONE
+        elseif ai = count then
+            arg = extra_
+        end if
+        ai += 1
+        if (pfl and NF_ARRAY) <> 0 then continue for
+        if arg = NODE_NONE then
+            if (prp->b <> NODE_NONE) andalso ((pfl and NF_BYREF) <> 0) then RefuseByref_( c, prp->b, call_ )
+            continue for
+        end if
+        if (pfl and NF_BYREF) <> 0 then
+            '' CONVERTED FIRST, where the parameter is a UDT built from it: the constructor's own
+            '' parameter decides then, and the sweep below judges that.
+            if c.info->CoercionKindOf( arg ) <> COER_CTOR then RefuseByref_( c, arg, arg )
+        end if
+        if prp->a <> NODE_NONE then JudgeValueInto_( c, arg, c.info->TypeOf_( prp->a ) )
+    next
+end sub
+
+'' A TYPE LITERAL takes its type from where it goes: 'type<U>( v.b1 )' names it, and
+'' 'dim z as U = type( v.b1 )' does not.
+private sub JudgeValueInto_( byref c as Ctx, byval v as NodeId, byval t as TypeId )
+    if (v = NODE_NONE) orelse (t = TYPE_NONE) then return
+    if c.ast->Kind( v ) <> N_TUPLE then return
+    dim as ListPayload ptr lp = c.ast->ListOf( v )
+    if (lp->target <> NODE_NONE) orelse (lp->count = 0) then return
+    JudgeArgs_( c, StructorFor_( c, t, "__ctor", lp->first, lp->count ), v, lp->first, lp->count )
+end sub
+
+'' A call through a procedure POINTER, whose signature holds the modes.
+private sub JudgePointerArgs_( byref c as Ctx, byval tgt as NodeId, byval first_ as int32, byval count as int32 )
+    dim as TypeId sig = c.types->Unqualify( c.info->TypeOf_( tgt ) )
+    if sig = TYPE_NONE then return
+    if c.types->Kind( sig ) = TK_REFERENCE then sig = c.types->Unqualify( c.types->Inner( sig ) )
+    if c.types->Kind( sig ) = TK_POINTER then sig = c.types->Unqualify( c.types->Inner( sig ) )
+    if c.types->Kind( sig ) <> TK_PROC then return
+    dim as int32 np = c.types->ProcParamCount( sig )
+    if c.types->IsTypedVariadic( sig ) then np -= 1
+    for i as int32 = 0 to iif( count < np, count, np ) - 1
+        if c.types->Kind( c.types->ProcParam( sig, i ) ) <> TK_REFERENCE then continue for
+        dim as NodeId arg = c.ast->ChildAt( first_, i )
+        if c.info->CoercionKindOf( arg ) <> COER_CTOR then RefuseByref_( c, arg, arg )
+    next
+end sub
+
+private sub JudgeCall_( byref c as Ctx, byval n as NodeId )
+    dim as ListPayload ptr lp = c.ast->ListOf( n )
+    dim as NodeId tgt = lp->target
+    if tgt = NODE_NONE then return
+    dim as SymbolId sid = c.info->RefOf( n )
+    dim as Symbol ptr ts = c.syms->SymbolAt( c.info->RefOf( tgt ) )
+    if ts <> nullptr then
+        if (ts->kind = cast( uint8, SYM_UDT )) orelse (ts->kind = cast( uint8, SYM_TYPEDEF )) then
+            JudgeArgs_( c, c.info->DecisionOf( n ), n, lp->first, lp->count )    '' 'U( v.b1 )'
+            return
+        end if
+    end if
+    if sid = SYMBOL_NONE then
+        '' 'varptr( x )' and its like are builtins: calls with no symbol.
+        if ts = nullptr then
+            if (lp->count >= 1) andalso (c.ast->Kind( tgt ) = N_IDENT) then
+                dim as string nm = Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( tgt )->name ) )
+                select case nm
+                case "varptr", "strptr", "sadd"
+                    RefuseAddress_( c, c.ast->ChildAt( lp->first, 0 ), nm )
+                    return
+                end select
+            end if
+        else
+            sid = c.info->RefOf( tgt )
+        end if
+    end if
+    '' THE SETTER, for the target of 'o.P( i ) = v' (propaccess.tiko RecordPropertyStores_):
+    '' the statement judges that one, with its value.
+    if (ts <> nullptr) andalso (cast( int32, tgt ) < c.chosenFor.Count) then
+        dim as SymbolId ch = cast( SymbolId, c.chosenFor[cast( int32, tgt )] )
+        if (ch <> SYMBOL_NONE) andalso (ch <> sid) then return
+    end if
+    if CalleeDecl_( c, sid ) <> NODE_NONE then
+        JudgeArgs_( c, sid, n, lp->first, lp->count )
+    else
+        JudgePointerArgs_( c, tgt, lp->first, lp->count )
+    end if
+end sub
+
+'' 'o.P = v' and 'o.P( i ) = v'. Answers whether the target is a property.
+private function JudgeProperty_( byref c as Ctx, byval sp as StmtPayload ptr, byval n as NodeId ) as boolean
+    dim as NodeId mem = sp->a
+    dim as int32 first_ = 0, count = 0
+    if c.ast->Kind( mem ) = N_CALL then
+        dim as ListPayload ptr lp = c.ast->ListOf( mem )
+        mem = lp->target
+        first_ = lp->first
+        count = lp->count
+        if mem = NODE_NONE then return false
+    end if
+    dim as SymbolId setter = SYMBOL_NONE
+    if sp->op = cast( uint16, TK_EQ ) then
+        if cast( int32, mem ) < c.chosenFor.Count then setter = cast( SymbolId, c.chosenFor[cast( int32, mem )] )
+    else
+        '' 'o.P += v' stores the SUM, a value.
+        if cast( int32, mem ) < c.propSetFor.Count then setter = cast( SymbolId, c.propSetFor[cast( int32, mem )] )
+    end if
+    dim as NodeId decl = CalleeDecl_( c, setter )
+    if decl = NODE_NONE then return false
+    if c.ast->StmtOf( decl )->op <> cast( uint16, KW_PROPERTY ) then return false
+    JudgeArgs_( c, setter, n, first_, count, iif( sp->op = cast( uint16, TK_EQ ), sp->b, NODE_NONE ) )
+    return true
+end function
+
+'' 'let' and the self-operators, which lowering picks from the target's type. Answers whether
+'' one takes the value, which then is not converted by a constructor.
+private function JudgeStore_( byref c as Ctx, byval sp as StmtPayload ptr, byval n as NodeId ) as boolean
+    dim as string which = "let"
+    if sp->op <> cast( uint16, TK_EQ ) then which = CompoundSelfName_( cast( TokenKind, sp->op ) )
+    if len( which ) = 0 then return false
+    dim as SymbolId op = StructorForOne_( c, c.info->TypeOf_( sp->a ), which, sp->b )
+    dim as NodeId decl = CalleeDecl_( c, op )
+    if decl = NODE_NONE then return false
+    dim as NodeId prm = ProcDeclParam_( c.ast, decl, 0 )
+    if prm = NODE_NONE then return false
+    if (c.ast->Flags( prm ) and NF_BYREF) <> 0 then RefuseByref_( c, sp->b, sp->b )
+    return true
+end function
+
+'' A binary operator's operands: both for a global one, the right one alone for a member.
+private sub JudgeOperator_( byref c as Ctx, byval sid as SymbolId, byval lhs as NodeId, byval rhs as NodeId )
+    dim as NodeId decl = CalleeDecl_( c, sid )
+    if decl = NODE_NONE then return
+    dim as int32 np = 0
+    dim as StmtPayload ptr pp = c.ast->StmtOf( decl )
+    for i as int32 = 0 to pp->count - 1
+        if c.ast->Kind( c.ast->ChildAt( pp->first, i ) ) = N_PARAM then np += 1
+    next
+    for i as int32 = 0 to np - 1
+        dim as NodeId v = iif( i = np - 1, rhs, lhs )
+        dim as NodeId prm = ProcDeclParam_( c.ast, decl, i )
+        if (prm = NODE_NONE) orelse ((c.ast->Flags( prm ) and NF_BYREF) = 0) then continue for
+        if c.info->CoercionKindOf( v ) <> COER_CTOR then RefuseByref_( c, v, v )
+    next
+end sub
+
+sub CheckBitfieldAddresses_( byref c as Ctx )
+    '' Values a 'let' takes: the constructor recorded for one is not run.
+    dim as containers.Map( of uint32, int32 ) letTaken
+    for i as int32 = 1 to c.ast->Count( )
+        dim as NodeId n = cast( NodeId, i )
+        if c.ast->Kind( n ) <> N_AMBIGUOUS then continue for
+        dim as StmtPayload ptr sp = c.ast->StmtOf( n )
+        if sp->a = NODE_NONE then continue for
+        if (sp->op = 0) orelse (sp->b = NODE_NONE) then
+            '' 'F v.b1'. With parentheses the N_CALL has the arguments.
+            if c.info->AmbiguousOf( n ) <> AMB_CALL then continue for
+            if (c.ast->Kind( sp->a ) <> N_IDENT) andalso (c.ast->Kind( sp->a ) <> N_MEMBER) then continue for
+            dim as SymbolId sid = c.info->RefOf( n )
+            if CalleeDecl_( c, sid ) = NODE_NONE then sid = c.info->RefOf( sp->a )
+            JudgeArgs_( c, sid, n, sp->first, sp->count )
+        elseif JudgeProperty_( c, sp, n ) then
+            continue for
+        elseif JudgeStore_( c, sp, n ) orelse Reported_( c, c.ast->Loc( n ), TKO0738 ) then
+            letTaken.Put( cast( uint32, sp->b ), 1 )
+        else
+            JudgeValueInto_( c, sp->b, c.info->TypeOf_( sp->a ) )
+            if sp->op <> cast( uint16, TK_EQ ) then JudgeOperator_( c, c.info->RefOf( n ), sp->a, sp->b )
+        end if
+    next
+
+    for i as int32 = 1 to c.ast->Count( )
+        dim as NodeId n = cast( NodeId, i )
+        if c.info->CoercionKindOf( n ) = COER_CTOR then
+            if (BitfieldNamed_( c, n ) <> nullptr) andalso (letTaken.Contains( cast( uint32, n ) ) = false) then
+                dim as NodeId decl = CalleeDecl_( c, c.info->CoercionViaOf( n ) )
+                if decl <> NODE_NONE then
+                    dim as NodeId prm = ProcDeclParam_( c.ast, decl, 0 )
+                    if (prm <> NODE_NONE) andalso ((c.ast->Flags( prm ) and NF_BYREF) <> 0) then RefuseByref_( c, n, n )
+                end if
+            end if
+        end if
+        select case c.ast->Kind( n )
+        case N_CALL
+            JudgeCall_( c, n )
+        case N_BINARY
+            if c.info->RefOf( n ) <> SYMBOL_NONE then
+                dim as BinaryPayload ptr bp = c.ast->BinaryOf( n )
+                JudgeOperator_( c, c.info->RefOf( n ), bp->lhs, bp->rhs )
+            end if
+        case N_INDEX
+            dim as ListPayload ptr xp = c.ast->ListOf( n )
+            JudgeArgs_( c, c.info->RefOf( n ), n, xp->first, xp->count )
+        case N_NEW
+            dim as int32 nf, nc
+            NewCtorArgs_( c, n, nf, nc )
+            dim as TypeId nt = c.types->Unqualify( c.info->TypeOf_( n ) )
+            if c.types->Kind( nt ) = TK_POINTER then nt = c.types->Inner( nt )
+            if nc > 0 then JudgeArgs_( c, StructorFor_( c, nt, "__ctor", nf, nc ), n, nf, nc )
+        case N_TUPLE
+            dim as ListPayload ptr tp = c.ast->ListOf( n )
+            if (tp->target <> NODE_NONE) andalso (tp->count > 0) then
+                JudgeArgs_( c, StructorFor_( c, c.info->TypeOf_( tp->target ), "__ctor", tp->first, tp->count ), n, tp->first, tp->count )
+            end if
+        case N_VAR_ITEM
+            dim as StmtPayload ptr ip = c.ast->StmtOf( n )
+            if (ip->a <> NODE_NONE) andalso (ip->b <> NODE_NONE) then JudgeValueInto_( c, ip->b, c.info->TypeOf_( ip->a ) )
+        case N_FIELD
+            '' 'f as U = v.b1' -- converted where each constructor of the record runs it.
+            dim as StmtPayload ptr fp = c.ast->StmtOf( n )
+            if (fp->a <> NODE_NONE) andalso (fp->c <> NODE_NONE) then
+                dim as TypeId ft = c.info->TypeOf_( fp->a )
+                JudgeValueInto_( c, fp->c, ft )
+                if BitfieldNamed_( c, fp->c ) <> nullptr then
+                    dim as NodeId fd = CalleeDecl_( c, StructorForOne_( c, ft, "__ctor", fp->c ) )
+                    if fd <> NODE_NONE then
+                        dim as NodeId fprm = ProcDeclParam_( c.ast, fd, 0 )
+                        if (fprm <> NODE_NONE) andalso ((c.ast->Flags( fprm ) and NF_BYREF) <> 0) then RefuseByref_( c, fp->c, fp->c )
+                    end if
+                end if
+            end if
+        case N_ADDROF
+            dim as UnaryPayload ptr up = c.ast->UnaryOf( n )
+            RefuseAddress_( c, up->operand, iif( up->op = cast( uint16, TK_AT ), "@", "varptr" ) )
+        case N_INTRINSIC
+            dim as StmtPayload ptr sp = c.ast->StmtOf( n )
+            dim as TokenKind ik = cast( TokenKind, sp->op )
+            if (ik = KW_READ) orelse (ik = KW_INPUT) then
+                for k as int32 = 0 to sp->count - 1
+                    RefuseAddress_( c, c.ast->ChildAt( sp->first, k ), iif( ik = KW_READ, "read", "input" ) )
+                next
+            end if
+        end select
+    next
+end sub
+
+end namespace

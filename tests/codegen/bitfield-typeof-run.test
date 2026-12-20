@@ -1,0 +1,32 @@
+'' 'typeof' OF A BITFIELD IS UINTEGER, the type its read has. 'typeof( v.b1 )' was TKO0994, as it was
+'' for every member named without parentheses, and 'typeof( b1 )' in a method the declared type, 4
+'' bytes. symbols/typeofmember.tiko.
+''
+'' Expected output is fbc 1.10.1's (-gen gas64, 2026-12-20) but for two lines it has no syntax for:
+'' 'cc.c1', a record laid out as C's, and the generic Box.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/bitfield-typeof.bas -o tests/codegen/bftypeof.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/bftypeof.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: b1 8 818446744073709551615
+'' EXPECT-RUN-OUT: (b1) 8 818446744073709551615
+'' EXPECT-RUN-OUT: this.b1 8 818446744073709551615
+'' EXPECT-RUN-OUT: (this.b1) 8 818446744073709551615
+'' EXPECT-RUN-OUT: n 2 2-1
+'' EXPECT-RUN-OUT: this.n 2 2-1
+'' EXPECT-RUN-OUT: v.b1 8 818446744073709551615
+'' EXPECT-RUN-OUT: (v.b1) 8 818446744073709551615
+'' EXPECT-RUN-OUT: v.ub 8 818446744073709551615
+'' EXPECT-RUN-OUT: pv->b1 8 818446744073709551615
+'' EXPECT-RUN-OUT: ww.t.b1 8 818446744073709551615
+'' EXPECT-RUN-OUT: NS.g.b1 8 818446744073709551615
+'' EXPECT-RUN-OUT: dd.b1 8 818446744073709551615
+'' EXPECT-RUN-OUT: cc.c1 8 8-1
+'' EXPECT-RUN-OUT: v.n 2 2-1
+'' EXPECT-RUN-OUT: 18446744073709551615
+'' EXPECT-RUN-OUT:  16 8
+'' EXPECT-RUN-OUT: 18446744073709551615
+'' EXPECT-RUN-OUT: text
+'' EXPECT-RUN-OUT:  8

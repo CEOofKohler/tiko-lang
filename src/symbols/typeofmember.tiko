@@ -1,0 +1,162 @@
+'' typeofmember.tiko -- 'typeof( v.b1 )' in Resolve: the MEMBER operand of a 'typeof'.
+''
+'' THE PARSER READS 'a.b' IN A TYPE POSITION AS A QUALIFIED TYPE NAME, 'NS.T', and cannot
+'' tell it from a field of a variable. So the operand arrived as a TYPEREF naming no type,
+'' nothing typed it, and 'dim as typeof( v.b1 ) t' was TKO0994 -- while 'typeof( (v.b1) )',
+'' which the parser does read as an expression, worked. Resolve has the symbols, so it
+'' rewrites such a TYPEREF as the member access it is.
+''
+'' A BITFIELD'S 'typeof' IS THE TYPE ITS READ HAS, not the declared one: UINTEGER, size 8,
+'' for 'b1 : 3 as long' on fbc 1.10.1, through 'v.b1', 'this.b1', a bare 'b1' in a method
+'' and '(v.b1)' alike. 'typeof( T.b1 )', through the TYPE's name, is the declared type there
+'' and here: that one still resolves as a name and never reaches this file.
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+#include once "symbols/check.ti"
+
+namespace Tko.Resolve
+
+'' Whether a symbol is a bitfield, whose uses have the type of its read.
+function IsBitfieldSym_( byval s as Tko.Symbol ptr ) as boolean
+    if s = nullptr then return false
+    if s->kind <> cast( uint8, Tko.SYM_FIELD ) then return false
+    return ((s->flags and Tko.SYMF_BITFIELD) <> 0)
+end function
+
+'' Whether a dotted qualifier names a VALUE, past any namespaces and types it starts with.
+private function QualNamesValue_ _
+    ( byref c as Ctx, byref path as string, byval scope_ as Tko.ScopeId ) as boolean
+
+    dim as Tko.ScopeId sc = scope_
+    dim as int32 at = 1
+    while at <= len( path )
+        dim as int32 stop_ = instr( at, path, "." )
+        if stop_ = 0 then stop_ = len( path ) + 1
+        if stop_ = at then return false             '' the '..' prefix: a type or nothing
+        dim as Tko.InternId cid = c.names->Fold( c.names->GetString( mid( path, at, stop_ - at ) ) )
+        dim as Tko.SymbolId sid
+        if at = 1 then
+            sid = c.syms->Lookup( sc, cid )
+        else
+            sid = c.syms->LookupLocal( sc, cid )
+            if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupInNamespace( sc, cid )
+        end if
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+        if s = nullptr then return false
+        select case s->kind
+        case cast( uint8, Tko.SYM_VARIABLE ), cast( uint8, Tko.SYM_PARAMETER ), _
+             cast( uint8, Tko.SYM_FIELD ), cast( uint8, Tko.SYM_PROC )
+            return true
+        case cast( uint8, Tko.SYM_NAMESPACE ), cast( uint8, Tko.SYM_UDT )
+            if s->inner = Tko.SCOPE_NONE then return false
+            sc = s->inner
+        case else
+            return false
+        end select
+        at = stop_ + 1
+    wend
+    return false
+end function
+
+private function NewNode_ _
+    ( byref c as Ctx, byval kind as uint16, byval loc as Tko.SourceLoc, byval data_ as int32 ) as Tko.NodeId
+    dim as Tko.AstNode n
+    n.kind = kind
+    n.loc = loc
+    n.data = cast( uint32, data_ )
+    c.ast->PushNode( n )
+    return cast( Tko.NodeId, c.ast->NodePoolCount( ) - 1 )
+end function
+
+private function NewIdent_ _
+    ( byref c as Ctx, byref nm as string, byval loc as Tko.SourceLoc ) as Tko.NodeId
+    dim as Tko.IdentPayload ip
+    ip.name = c.names->Fold( c.names->GetString( nm ) )
+    c.ast->PushIdent( ip )
+    return NewNode_( c, cast( uint16, Tko.N_IDENT ), loc, c.ast->IdentPoolCount( ) - 1 )
+end function
+
+'' 'tr', the operand's TYPEREF, as the member access it spells -- or NODE_NONE when its
+'' qualifier names no value, and the name is an unknown type's. The TREE GROWS here, so the
+'' caller refetches every payload pointer it holds.
+function MemberOperand_ _
+    ( byref c as Ctx, byval tr as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.NodeId
+
+    if (c.ast->Flags( tr ) and (Tko.NF_PTR or Tko.NF_ARRAY or Tko.NF_PROC_TYPE)) <> 0 then return Tko.NODE_NONE
+    dim as Tko.StmtPayload ptr tp = StmtOf( c, tr )
+    if (tp->ownerName = 0) orelse (tp->name = 0) orelse (tp->count <> 0) then return Tko.NODE_NONE
+    dim as string path = c.names->Spelling( tp->ownerName )
+    if QualNamesValue_( c, path, scope_ ) = false then return Tko.NODE_NONE
+
+    dim as Tko.SourceLoc loc = c.ast->Loc( tr )
+    path &= "." & c.names->Spelling( tp->name )
+    dim as Tko.NodeId e = Tko.NODE_NONE
+    dim as int32 at = 1
+    while at <= len( path )
+        dim as int32 stop_ = instr( at, path, "." )
+        if stop_ = 0 then stop_ = len( path ) + 1
+        dim as Tko.NodeId part = NewIdent_( c, mid( path, at, stop_ - at ), loc )
+        if e = Tko.NODE_NONE then
+            e = part
+        else
+            dim as Tko.BinaryPayload bp
+            bp.op = cast( uint16, Tko.TK_DOT )
+            bp.lhs = e
+            bp.rhs = part
+            c.ast->PushBinary( bp )
+            e = NewNode_( c, cast( uint16, Tko.N_MEMBER ), loc, c.ast->BinaryPoolCount( ) - 1 )
+        end if
+        at = stop_ + 1
+    wend
+    c.info->Resize( c.ast->NodePoolCount( ) )
+    return e
+end function
+
+'' THE TYPE OF A 'typeof' OPERAND THAT IS A FIELD, as far as Resolve can say it, or
+'' TYPE_NONE: Check types the operand when it gets there (RepairTypeofRef_). Early because a
+'' generic's type argument, a result type and a field's type are read before Check runs.
+'' A text type, and an array, keep Check's answer: each has a rule of its own there.
+function TypeofFieldType_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
+
+    for guard as int32 = 0 to 255
+        if c.ast->Kind( e ) <> Tko.N_PAREN then exit for
+        dim as Tko.ListPayload ptr pp = ListOf( c, e )
+        if pp->count <> 1 then return Tko.TYPE_NONE
+        e = cast( Tko.NodeId, c.ast->ChildSlot( pp->first ) )
+    next
+    if c.ast->Kind( e ) = Tko.N_IDENT then
+        dim as Tko.Symbol ptr fs = c.syms->SymbolAt( c.syms->Lookup( scope_, IdentNameOf( c, e ) ) )
+        if IsBitfieldSym_( fs ) = false then return Tko.TYPE_NONE
+        return Tko.Check.BitfieldReadType( *c.syms, *c.types, fs, Tko.TYPE_NONE )
+    end if
+    if c.ast->Kind( e ) <> Tko.N_MEMBER then return Tko.TYPE_NONE
+
+    dim as Tko.BinaryPayload ptr mp = c.ast->BinaryOf( e )
+    if (mp->lhs = Tko.NODE_NONE) orelse (c.ast->Kind( mp->rhs ) <> Tko.N_IDENT) then return Tko.TYPE_NONE
+    dim as Tko.InternId fnm = IdentNameOf( c, mp->rhs )
+    dim as Tko.TypeId bt = InferArgType_( c, mp->lhs, scope_ )
+    if bt = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    bt = c.types->Unqualify( bt )
+    if c.types->Kind( bt ) = Tko.TK_REFERENCE then bt = c.types->Unqualify( c.types->Inner( bt ) )
+    if c.types->Kind( bt ) = Tko.TK_POINTER then bt = c.types->Unqualify( c.types->Inner( bt ) )
+    dim as Tko.Symbol ptr f = CiMember_( c, bt, fnm, 0 )
+    if (f = nullptr) orelse (f->kind <> cast( uint8, Tko.SYM_FIELD )) then return Tko.TYPE_NONE
+    if IsBitfieldSym_( f ) then return Tko.Check.BitfieldReadType( *c.syms, *c.types, f, bt )
+    dim as Tko.TypeId ft = f->type_
+    if ft = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    if c.types->Kind( ft ) = Tko.TK_REFERENCE then ft = c.types->Inner( ft )
+    select case c.types->Kind( c.types->Unqualify( ft ) )
+    case Tko.TK_UDT, Tko.TK_ENUM, Tko.TK_POINTER
+        return ft
+    case Tko.TK_BUILTIN
+        select case c.types->BuiltinOf( c.types->Unqualify( ft ) )
+        case Tko.TY_ZSTRING, Tko.TY_WSTRING, Tko.TY_FIXSTR : return Tko.TYPE_NONE
+        end select
+        return ft
+    end select
+    return Tko.TYPE_NONE
+end function
+
+end namespace

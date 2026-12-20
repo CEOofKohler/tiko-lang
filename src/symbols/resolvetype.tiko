@@ -713,8 +713,20 @@ function ResolveTypeRefAt_ _
         '' a keyword, kept by the parser as a nested TYPEREF; walking one as an
         '' expression would bind nothing.
         if sp->b <> Tko.NODE_NONE then
+            dim as Tko.TypeId ity = Tko.TYPE_NONE
             if c.ast->Kind( sp->b ) = Tko.N_TYPEREF then
-                dim as Tko.TypeId ity = ResolveTypeRef( c, sp->b, scope_ )
+                ity = ResolveTypeRef( c, sp->b, scope_ )
+                sp = StmtOf( c, id )
+                '' 'typeof( v.b1 )' -- a field of a VALUE, read as the type name 'v.b1'.
+                if ity = Tko.TYPE_NONE then
+                    dim as Tko.NodeId me_ = MemberOperand_( c, sp->b, scope_ )
+                    if me_ <> Tko.NODE_NONE then
+                        sp = StmtOf( c, id )
+                        sp->b = me_
+                    end if
+                end if
+            end if
+            if c.ast->Kind( sp->b ) = Tko.N_TYPEREF then
                 if ity <> Tko.TYPE_NONE then
                     if c.types->Kind( ity ) = Tko.TK_REFERENCE then
                         ity = c.types->Inner( ity )
@@ -738,6 +750,7 @@ function ResolveTypeRefAt_ _
             else
                 WalkExpr( c, sp->b, scope_ )
                 DropNsPrefix_( c, sp->b, scope_ )    '' as LEN's: resolveintr.tiko
+                base_ = TypeofFieldType_( c, sp->b, scope_ )
             end if
         end if
 
@@ -803,6 +816,8 @@ function ResolveTypeRefAt_ _
                     if (ts2->kind = cast( uint8, Tko.SYM_PARAMETER )) andalso (c.types->Kind( base_ ) = Tko.TK_POINTER) then
                         if ts2->name = c.names->Fold( c.names->GetString( "this" ) ) then base_ = c.types->Inner( base_ )
                     end if
+                    '' A BITFIELD named bare in a method has the type of its read -- typeofmember.tiko.
+                    if IsBitfieldSym_( ts2 ) then base_ = Tko.Check.BitfieldReadType( *c.syms, *c.types, ts2, Tko.TYPE_NONE )
                 end if
             end if
         end if
