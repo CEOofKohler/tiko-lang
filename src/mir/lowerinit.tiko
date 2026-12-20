@@ -120,6 +120,13 @@ private function ResultFieldListInit_ _
     if (c.ast->Flags( e ) and Tko.NF_TYPE_LITERAL) = 0 then
         if IsTupleType_( c, c.resultType ) = false then return false
     end if
+    '' 'function = type( )' over a type with an 'operator let' calls it.
+    dim as Tko.TypeId rt = c.types->Unqualify( c.resultType )
+    if EmptyLitInit_( c, rt, e ) andalso (StructorOf( c, rt, "let" ) <> Tko.SYMBOL_NONE) then
+        dim as MirValue ra
+        ra.kind = cast( uint8, MV_LOCAL ) : ra.ty = cast( uint8, MT_PTR ) : ra.id = c.resultSlot
+        return AssignEmptyLit_( c, rt, ra, e )
+    end if
     return LowerUdtParenInit_( c, c.resultSlot, c.resultType, e )
 end function
 

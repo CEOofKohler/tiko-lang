@@ -185,6 +185,29 @@ private function LowerTupleListAssign_ _
     return AssignTemp_( c, dt, sz, daddr, tv )
 end function
 
+'' 'type( )' -- 'T( )', 'type<T>( )' -- INTO AN OBJECT THAT IS ALREADY BUILT: a temporary,
+'' assigned, and destroyed at the end of the statement, which is the life fbc gives it. Also
+'' 'function = type( )', whose result was constructed at entry: its bytes were overwritten, and
+'' what it held was never destroyed.
+function AssignEmptyLit_ _
+    ( byref c as Ctx, byval dt as Tko.TypeId, byval daddr as MirValue, byval value as Tko.NodeId ) as boolean
+    dim as int32 sz = SizeOfType( c, dt )
+    if sz <= 0 then return false
+    dim as int32 tslot = NewTempLocal( c, MT_AGG, sz )
+    if tslot < 0 then return false
+    '' A type with no constructor is declined with nothing emitted yet.
+    if LowerCtorInit( c, tslot, dt, value ) = false then return false
+    if TypeNeedsDtor_( c, dt ) then
+        c.udtTemps.Push( cast( uint32, tslot ) )
+        c.udtTempTypes.Push( cast( uint32, dt ) )
+    end if
+    dim as MirValue taddr
+    taddr.kind = cast( uint8, MV_LOCAL )
+    taddr.ty = cast( uint8, MT_PTR )
+    taddr.id = tslot
+    return AssignTemp_( c, dt, sz, daddr, taddr )
+end function
+
 '' 'x = type( )' -- a BARE type literal assigned to an existing variable.
 ''
 '' Recognised by SHAPE: an empty N_TUPLE marked as a type literal, with no type name of
@@ -220,25 +243,7 @@ private function LowerBareTypeLiteralAssign_ _
     dim as MirValue daddr = LowerAddr( c, target )
     if daddr.kind = cast( uint8, MV_NONE ) then return false
 
-    dim as int32 tslot = NewTempLocal( c, MT_AGG, sz )
-    if tslot < 0 then return false
-    if LowerCtorInit( c, tslot, dt, value ) = false then
-        '' A TYPE WITH NO CONSTRUCTOR still has a default value -- fbc emits the
-        '' memset its implicit constructor would -- but nothing here has been emitted
-        '' yet, so declining leaves the statement clean.
-        return false
-    end if
-    '' DESTROYED AT THE END OF THE STATEMENT, which is the life fbc gives it.
-    if TypeNeedsDtor_( c, dt ) then
-        c.udtTemps.Push( cast( uint32, tslot ) )
-        c.udtTempTypes.Push( cast( uint32, dt ) )
-    end if
-
-    dim as MirValue taddr
-    taddr.kind = cast( uint8, MV_LOCAL )
-    taddr.ty = cast( uint8, MT_PTR )
-    taddr.id = tslot
-    return AssignTemp_( c, dt, sz, daddr, taddr )
+    return AssignEmptyLit_( c, dt, daddr, value )
 end function
 
 '' A SPAWN FRAME'S ARGUMENT IS PASSED, NOT ASSIGNED. The parser desugars 'spawn f( a )'

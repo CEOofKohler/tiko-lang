@@ -171,3 +171,36 @@ sub Fields( )
 end sub
 Dirty( )
 Fields( )
+
+'' 'function = type( )' assigns a result built at entry: each object built is destroyed.
+dim shared live as long
+type MG
+    q as long
+    declare constructor( )
+    declare destructor( )
+end type
+constructor MG( )
+    live += 1 : this.q = 4
+end constructor
+destructor MG( )
+    live -= 1
+end destructor
+type TGone : y as long : m as MG : end type
+function Gone( ) as TGone
+    function = type( )
+end function
+function Let2( ) as TLet
+    function = type( )
+end function
+sub Results( )
+    scope
+        dim a as TGone = Gone( ), b as TGone = (type( )), c as TGone = (TGone( ))
+        a = type( )
+        print live; a.m.q; b.m.q; c.m.q;
+    end scope
+    print live;
+    lets = 0
+    dim d as TLet = (TLet( ))
+    print lets; Let2( ).m.q; lets
+end sub
+Results( )
