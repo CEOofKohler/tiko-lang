@@ -65,6 +65,22 @@ private function OperandCalls_( byref c as Ctx, byval e as Tko.NodeId ) as boole
     return IsUdtValue_( c, e ) orelse HasCall_( c, e )
 end function
 
+'' 'sizeof( T )', 'offsetof( T, f )', 'procptr( T.p )', 'len( T )': the compiler answers it, and its
+'' operand names something. A type's name reads as a UDT value and a procedure's as a call.
+private function NamesOnly_( byref c as Ctx, byval cp as Tko.ListPayload ptr ) as boolean
+    dim as string nm = LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( cp->target )->name )
+    select case nm
+    case "sizeof", "offsetof", "procptr", "typeof"
+        return true
+    case "len"
+        if cp->count <> 1 then return false
+        dim as Tko.Symbol ptr s = SymOf_( c, c.ast->ChildAt( cp->first, 0 ) )
+        if s = nullptr then return false
+        return (s->kind = cast( uint8, Tko.SYM_UDT )) orelse (s->kind = cast( uint8, Tko.SYM_TYPEDEF ))
+    end select
+    return false
+end function
+
 function HasCall_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
     if e = Tko.NODE_NONE then return false
     select case c.ast->Kind( e )
@@ -127,6 +143,7 @@ function HasCall_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
             if c.ast->Kind( cp->target ) <> Tko.N_IDENT then return true
             if c.info->RefOf( e ) <> Tko.SYMBOL_NONE then return true
             if c.info->RefOf( cp->target ) <> Tko.SYMBOL_NONE then return true
+            if NamesOnly_( c, cp ) then return false
         elseif HasCall_( c, cp->target ) then
             return true
         end if
