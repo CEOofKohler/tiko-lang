@@ -126,6 +126,9 @@ private function MemberDeclForDef_ _
         dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
         if (pn <> Tko.NODE_NONE) andalso (w.ast->Kind( pn ) = Tko.N_PROC) then
             dim as Tko.StmtPayload ptr dp = StmtOf( w, pn )
+            '' ITS OWN NODE: an instance of a generic method (GenericMethodOwnBody_), whose name
+            '' another generic's instance may share.
+            if dp = sp then return cur
             if ProcArity( w, dp ) = want then
                 if SameSignature_( w, dp, sp, scope_ ) then
                     found = cur

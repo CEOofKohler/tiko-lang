@@ -109,3 +109,20 @@ private function GenericMethodPayload_ _
     if StmtOf( c, fresh )->op = cast( uint16, Tko.KW_OPERATOR ) then return 0
     return fresh
 end function
+
+'' ...AND IT GETS IT BEFORE COLLECT SEES THE BODY. Two generic methods of one name, instantiated
+'' at the same arguments, are two symbols of ONE name in the type's scope: 'Visit( of U )( byref
+'' x as const U )' and 'Visit( of U )( byref a as Array( of U ) )' both make 'VISIT<Inner>'. Given
+'' its payload afterwards, an instance had nothing for MemberDeclForDef_ to match, so both bodies
+'' bound to the head of the chain, the second instance took the first one's signature, and its
+'' call was TKO0698. True when the instance carries its own body.
+private function GenericMethodOwnBody_ _
+    ( byref c as Ctx, byval home as Tko.ScopeId, byval isid as Tko.SymbolId, _
+      byval fresh as Tko.NodeId ) as boolean
+
+    dim as int64 own = GenericMethodPayload_( c, home, fresh )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( isid )
+    if (own = 0) orelse (s = nullptr) then return false
+    if s->payload = 0 then s->payload = own
+    return true
+end function
