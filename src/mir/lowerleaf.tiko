@@ -3,6 +3,75 @@
 ''
 '' Split out of lowerudtlit.tiko at the 1500-line cap and #included by it, inside its namespace.
 
+'' WHAT OBJECT A VALUE IS, AND WHERE. 'this' is one, though it is typed as a pointer (ThisObjectAddr_):
+'' '( 1, this, 5 )' stored the pointer's own bytes in the field.
+function ObjType_( byref c as Ctx, byval e as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.TypeId t = Tko.TYPE_NONE
+    dim as MirValue unused
+    if ThisObjectAddr_( c, e, t, unused, true ) then return t
+    t = c.info->TypeOf_( e )
+    if t = Tko.TYPE_NONE then return t
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    return t
+end function
+
+private function ObjAddr_( byref c as Ctx, byval e as Tko.NodeId ) as MirValue
+    dim as Tko.TypeId t = Tko.TYPE_NONE
+    dim as MirValue a
+    if ThisObjectAddr_( c, e, t, a ) then return a
+    return LowerAddr( c, e )
+end function
+
+'' A UDT VALUE CONVERTED TO ANOTHER UDT BY THE SOURCE'S OWN 'operator cast' -- the
+'' VALUE, where UdtConvTemp_ hands back somewhere to find it. An initialiser, an
+'' assignment and an explicit 'cast( )' all want the converted aggregate itself; only
+'' an argument needs an address. Measured on fbc, a 56-byte source that casts to a
+'' 24-byte one prints the operator's values through every one of those positions, and
+'' tiko-lang blitted the source's first 24 bytes into the destination instead.
+''
+'' WHICH OF THE TWO RUNS DEPENDS ON WHETHER THE DESTINATION IS BEING CONSTRUCTED. Measured on
+'' fbc-modern, A casting to B2 and B2 constructible from A:
+''
+''     dim as B2 b = a / byval argument / return a / new B2( a )   the CONSTRUCTOR   300
+''     b = a / h.f = a / arr( 0 ) = a / cast( B2, a ) / byref arg  the CAST          400
+''
+'' 'constructing' says which: an initialiser passes true and the constructor wins; an
+'' assignment and an explicit 'cast( )' pass false. tiko let the constructor block the cast
+'' everywhere -- and an assignment, having no constructor to run either, copied A's own bytes
+'' into the B2 (overload re-pick refactor, Phase 3). A derived value is not a conversion at
+'' all: it is the base subobject, which the ordinary copy already gets right.
+function UdtCastValue_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byval dstT as Tko.TypeId, _
+      byref outv as MirValue, byval constructing as boolean = true ) as boolean
+
+    if e = Tko.NODE_NONE then return false
+    if dstT = Tko.TYPE_NONE then return false
+    dim as Tko.TypeId du = c.types->Unqualify( dstT )
+    if c.types->Kind( du ) = Tko.TK_REFERENCE then
+        du = c.types->Unqualify( c.types->Inner( du ) )
+    end if
+    if c.types->Kind( du ) <> Tko.TK_UDT then return false
+    dim as Tko.TypeId au = ObjType_( c, e )
+    if au = Tko.TYPE_NONE then return false
+    if c.types->BaseDistance( au, du ) >= 0 then return false
+    if constructing andalso HasUdtConvCtor_( c, du, au ) then return false
+    dim as Tko.SymbolId cs = Tko.SYMBOL_NONE
+    if UdtCastArgOk_( c, au, du ) then cs = UdtCastToUdt_( c, au, du )
+    if cs = Tko.SYMBOL_NONE then return false
+    dim as MirValue self_ = ObjAddr_( c, e )
+    if self_.kind = cast( uint8, MV_NONE ) then return false
+    if UdtByrefCast_( c, au, du ) <> Tko.SYMBOL_NONE then
+        '' 'operator cast( ) byref as N' hands back an ADDRESS: the value is what it points at.
+        dim as MirValue ra = EmitMemberCall( c, cs, self_, MT_PTR )
+        if ra.kind = cast( uint8, MV_NONE ) then return false
+        outv = LowerExprLoad( c, ra, MT_AGG, SizeOfType( c, du ) )
+    else
+        outv = EmitMemberCall( c, cs, self_, MT_AGG )
+    end if
+    return (outv.kind <> cast( uint8, MV_NONE ))
+end function
+
 '' Does T hold, at byte offset OFF (nested fields included), a whole field of type WANT?
 '' A string-first UDT field flattens to a STRING LEAF at its own offset, and only this
 '' tells 'kv.value' (the whole Ent) from a string value meant for that leaf.
@@ -54,6 +123,102 @@ private function LetFieldAt_ _
         return LetFieldAt_( c, ft, off - fld->offset, vt, depth + 1 )
     next
     return Tko.TYPE_NONE
+end function
+
+'' WHAT AN OBJECT OF TYPE 'vt' BECOMES at byte 'off' of a T: the type Tko.Check.FieldLanding finds
+'' in the outermost field or element that starts there, or TYPE_NONE.
+private function LandAt_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval off as int32, byval vt as Tko.TypeId, _
+      byref unsure as boolean, byval depth as int32 ) as Tko.TypeId
+    dim as int32 ui = c.udts->Find( t )
+    if (ui < 0) orelse (depth > 8) then return Tko.TYPE_NONE
+    for i as int32 = 0 to c.udts->udts[ui].count - 1
+        dim as Tko.UdtField ptr fld = @c.udts->fields[c.udts->udts[ui].first + i]
+        dim as Tko.TypeId ft = c.types->Unqualify( fld->type_ )
+        dim as int32 rel = off - fld->offset
+        if (rel < 0) orelse (rel >= SizeOfType( c, ft )) then continue for
+        dim as int64 n
+        dim as boolean isElem = false
+        if (c.types->Kind( ft ) = Tko.TK_ARRAY) andalso (c.types->IsDynArray( ft ) = false) andalso (StrSwapKind_( c, ft, n ) < 0) then
+            ft = c.types->Unqualify( c.types->Inner( ft ) )
+            dim as int32 esz = SizeOfType( c, ft )
+            if esz <= 0 then continue for
+            rel = rel mod esz
+            isElem = true
+        end if
+        dim as Tko.TypeId land = Tko.TYPE_NONE
+        if rel = 0 then
+            land = Tko.Check.FieldLanding( *c.ast, *c.syms, *c.types, *c.names, *c.info, ft, vt, unsure )
+            '' AN ELEMENT, unlike a field, also takes the base part of a derived object.
+            if (land = Tko.TYPE_NONE) andalso isElem andalso (c.types->BaseDistance( vt, ft ) > 0) then land = ft
+            '' A TUPLE'S ELEMENT TAKES ONE VALUE, whole: '( q, 1 )' into a '( Q, long )' is q, even
+            '' when a Q casts to its first field's type.
+            if IsTupleType_( c, t ) andalso (c.types->Kind( ft ) = Tko.TK_UDT) andalso (land <> ft) then
+                if vt = ft then return ft
+                unsure = true                    '' a tuple's own conversions, in the caller
+                return Tko.TYPE_NONE
+            end if
+        elseif c.types->Kind( ft ) = Tko.TK_UDT then
+            land = LandAt_( c, ft, rel, vt, unsure, depth + 1 )
+        end if
+        if land <> Tko.TYPE_NONE then return land
+    next
+    return Tko.TYPE_NONE
+end function
+
+'' AN OBJECT THAT IS NOT THE FIELD ITSELF, converted by its 'operator cast' to the field it lands
+'' on, 'landT'. Its bytes were copied over the field instead: '( 1, cn )' over an N of two longs,
+'' cn holding one long and casting to N, gave n.a that long and n.b nothing.
+''
+'' 1: converted, in 'outv'. 0: no object, the whole field as it is, a string, or a type with a
+'' conversion of its own ('operator let'): the caller's other ways. -1: nothing converts it.
+private function ConvertObject_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval off as int32, byval e as Tko.NodeId, _
+      byval alone as boolean, byref landT as Tko.TypeId, byref outv as MirValue ) as int32
+    dim as Tko.TypeId vt = ObjType_( c, e )
+    if vt = Tko.TYPE_NONE then return 0
+    if c.types->Kind( vt ) <> Tko.TK_UDT then return 0
+    dim as boolean unsure = false
+    landT = LandAt_( c, t, off, vt, unsure, 0 )
+    '' ONE VALUE for the whole list may also convert to the type itself: 'type<N>( cn )'.
+    if (landT = Tko.TYPE_NONE) andalso alone then
+        landT = Tko.Check.FieldLanding( *c.ast, *c.syms, *c.types, *c.names, *c.info, t, vt, unsure )
+    end if
+    if landT = Tko.TYPE_NONE then return iif( unsure, 0, -1 )
+    dim as MirValue self_
+    dim as Tko.TypeId tt = Tko.TYPE_NONE
+    dim as boolean isThis = ThisObjectAddr_( c, e, tt, self_, true )
+    if landT = vt then
+        if (isThis = false) orelse NeedsLetBody_( c, vt ) orelse TypeNeedsDtor_( c, vt ) then return 0
+        outv = LowerExprLoad( c, ObjAddr_( c, e ), MT_AGG, SizeOfType( c, vt ) )
+        return iif( outv.kind = cast( uint8, MV_NONE ), -1, 1 )
+    end if
+    if IsStringType( c, landT ) orelse (c.types->Kind( landT ) = Tko.TK_ARRAY) then return 0
+    if c.types->Kind( landT ) = Tko.TK_UDT then
+        if c.types->BaseDistance( vt, landT ) > 0 then
+            if isThis orelse NeedsLetBody_( c, landT ) orelse TypeNeedsDtor_( c, landT ) then return 0
+            return iif( UpcastAggInit_( c, e, landT, outv ), 1, -1 )
+        end if
+        if UdtCastToUdt_( c, vt, landT ) = Tko.SYMBOL_NONE then return 0
+        if UdtCastValue_( c, e, landT, outv ) then return 1
+        '' A result that copies or destroys is not stored: counted here, or 'dim x as T = ( ... )'
+        '' went on to store the values' own bytes over the object.
+        SkipHere( c )
+        return -1
+    end if
+    if isThis = false then return iif( UserConvToScalar_( c, e, landT, outv ), 1, -1 )
+    dim as Tko.SymbolId cs = Tko.SYMBOL_NONE
+    if c.types->Kind( landT ) = Tko.TK_POINTER then
+        cs = Tko.Check.PtrCastPick( *c.syms, *c.types, *c.names, vt, landT )
+    else
+        cs = UserCastNumOverload_( c, vt, landT )
+    end if
+    if cs = Tko.SYMBOL_NONE then return -1
+    dim as Tko.TypeId rt = c.types->Unqualify( c.syms->SymbolAt( cs )->type_ )
+    self_ = ObjAddr_( c, e )
+    outv = EmitMemberCall( c, cs, self_, LowerType( rt, *c.types ) )
+    if outv.kind <> cast( uint8, MV_NONE ) then outv = CoerceTy( c, outv, LowerType( landT, *c.types ), rt, landT )
+    return iif( outv.kind = cast( uint8, MV_NONE ), -1, 1 )
 end function
 
 '' WHERE A LEAF ENDS. A bitfield (MT_VOID, see FlattenUdtFields_) ends with its declared type.

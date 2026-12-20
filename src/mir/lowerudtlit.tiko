@@ -12,6 +12,7 @@
 #include once "lowerstruct.ti"
 #include once "lowerexpr.ti"
 #include once "lowerstore.ti"
+#include once "lowercall.ti"
 
 namespace Tko.Mir
 
@@ -620,12 +621,39 @@ function LowerFieldList_ _
         '' declined; every Pairs( ) value came out empty. The deep copy below takes it.
         dim as boolean wholeUdt = false
         scope
-            dim as Tko.TypeId wt = c.info->TypeOf_( e )
+            dim as Tko.TypeId wt = ObjType_( c, e )
             if wt <> Tko.TYPE_NONE then
-                wt = c.types->Unqualify( wt )
                 if c.types->Kind( wt ) = Tko.TK_UDT then wholeUdt = UdtFieldAt_( c, t, cast( int32, fOff[cur] ), wt, 0 )
             end if
         end scope
+        '' AN OBJECT CONVERTED BY ITS 'operator cast' -- to this leaf, or to the field that opens here.
+        dim as Tko.TypeId landT = Tko.TYPE_NONE
+        dim as MirValue ov
+        dim as int32 how = ConvertObject_( c, t, cast( int32, fOff[cur] ), e, (vCount = 1) andalso (cur = 0), landT, ov )
+        if how < 0 then return false
+        if how > 0 then
+            dim as int32 lsz = 0
+            if c.types->Kind( landT ) = Tko.TK_UDT then
+                lsz = SizeOfType( c, landT )
+            elseif fmt = MT_VOID then
+                ov = CoerceTy( c, ov, MT_I64, c.info->TypeOf_( e ) )
+                bLeaf.Push( cast( uint32, cur ) )
+                bVal.Push( cast( uint32, ov.kind ) ) : bVal.Push( cast( uint32, ov.id ) ) : bVal.Push( cast( uint32, ov.ty ) )
+                cur += 1
+                continue for
+            else
+                ov = CoerceTy( c, ov, fmt, c.info->TypeOf_( e ), cast( Tko.TypeId, fFt[cur] ) )
+            end if
+            if ov.kind = cast( uint8, MV_NONE ) then return false
+            vOff.Push( fOff[cur] )
+            vals.Push( cast( uint32, ov.kind ) ) : vals.Push( cast( uint32, ov.id ) ) : vals.Push( cast( uint32, ov.ty ) )
+            dim as int32 lend = cast( int32, fOff[cur] ) + lsz
+            cur += 1
+            while (cur < fCount) andalso (cast( int32, fOff[cur] ) < lend)
+                cur += 1
+            wend
+            continue for
+        end if
         '' A VALUE OF ANOTHER TYPE LANDING ON A UDT ELEMENT is converted by that element's
         '' 'operator let', over the element the temporary's constructor has already built.
         '' Measured on fbc-modern 1.20, 2026-09-25, over '( k, true )' into '(V, boolean)':
@@ -691,7 +719,7 @@ function LowerFieldList_ _
         '' REDIMmed: before this, 0xC0000374 at scope end -- 'd' and the tuple freeing
         '' one buffer -- against fbc's exit 0. An empty array hides it, which is why the
         '' file as written passed either way.
-        dim as Tko.TypeId et = c.info->TypeOf_( e )
+        dim as Tko.TypeId et = ObjType_( c, e )
         if et <> Tko.TYPE_NONE then
             '' A TYPE WITH A DESTRUCTOR TAKES THE SAME ROUTE. NeedsLetBody_ asks
             '' whether the type OWNS something -- a string, a dynamic array -- and a
@@ -872,7 +900,7 @@ function LowerFieldList_ _
         cfa.imm = cast( int32, cOff[i] )
         dim as MirValue cdstv = Emit( c, cfa )
         if cdstv.kind = cast( uint8, MV_NONE ) then return false
-        dim as MirValue csrcv = LowerAddr( c, cast( Tko.NodeId, cNode[i] ) )
+        dim as MirValue csrcv = ObjAddr_( c, cast( Tko.NodeId, cNode[i] ) )
         if csrcv.kind = cast( uint8, MV_NONE ) then return false
         '' THE USER'S OWN COPY CONSTRUCTOR FIRST. CallImplicitCopy_ always names
         '' '<T>C1ERKS_' and the synthesised body is not emitted for a type that

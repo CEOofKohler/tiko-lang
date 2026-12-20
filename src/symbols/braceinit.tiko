@@ -314,20 +314,22 @@ private function BrFillRest_ _
     return true
 end function
 
-'' Is 'v' an object of type 't', or of one derived from it? 'other' when it is some other object,
-'' which an 'operator cast' may turn into a t or into its first field: not modelled.
+'' Is 'v' an object that is the whole of a 't' -- one, or one its 'operator cast' turns into a t
+'' (Check's FieldLanding)? FALSE for one that fills only the first part of it, as no object does.
+'' One nothing converts counts as the whole: objlist.tiko refuses it. 'other': not modelled.
 private function BrIsObject_ _
     ( byref c as Ctx, byval v as NodeId, byval t as TypeId, byref other as boolean ) as boolean
     other = false
-    dim as TypeId vt = ValueType_( c, c.info->TypeOf_( v ) )
+    dim as TypeId vt = ObjectType_( c, v )
     if vt = TYPE_NONE then
         other = true
         return false
     end if
     if c.types->Kind( vt ) <> TK_UDT then return false
-    if (vt = t) orelse DerivesFrom_( c, vt, t ) then return true
-    other = true
-    return false
+    dim as boolean unsure = false
+    dim as TypeId land = Tko.Check.FieldLanding( *c.ast, *c.syms, *c.types, *c.names, *c.info, t, vt, unsure )
+    other = (land = TYPE_NONE) andalso unsure
+    return (land = t) orelse ((land = TYPE_NONE) andalso (unsure = false))
 end function
 
 '' Does a 't' start with an object of type 'want' -- its first field, or that one's? A base is one.
