@@ -321,7 +321,8 @@ private function ProcShape_( byref w as Walker, byval sp as Tko.StmtPayload ptr 
     return out_
 end function
 
-'' HOW WELL A GENERIC METHOD'S DEFINITION FITS ONE DECLARATION of its name, 0 for not at all.
+'' HOW WELL A GENERIC'S DEFINITION, a method's or a free procedure's, FITS ONE DECLARATION of
+'' its name, 0 for not at all.
 '' SameSignature_ alone compares the types as written, so 'S( of T as Integral )( byval a as T )'
 '' and 'S( of T as Floating )( byval a as T )' both fitted either body, and '( of U )( byval a
 '' as U )' over a declaration's T fitted none; each fell back to the head of the chain.
@@ -340,6 +341,122 @@ private function GenericDefFit_ _
     if ProcShape_( w, dp ) = ProcShape_( w, sp ) then return iif( written, 4, 3 )
     if written = false then return 0
     return iif( HeadShape_( w, dp ) = HeadShape_( w, sp ), 2, 1 )
+end function
+
+'' WHAT A WRITTEN TYPE IS AT THE BOTTOM, pointers apart, for GenericApart_: a type parameter by
+'' position, a builtin by its keyword, a named type by its symbol -- or "" when it cannot be told.
+private function GenericBottom_ _
+    ( byref w as Walker, byval t as Tko.NodeId, byval gl as Tko.NodeId, byval scope_ as Tko.ScopeId ) as string
+
+    if (t = Tko.NODE_NONE) orelse (w.ast->Kind( t ) <> Tko.N_TYPEREF) then return ""
+    if (w.ast->Flags( t ) and Tko.NF_PROC_TYPE) <> 0 then return ""
+    dim as Tko.StmtPayload ptr tp = StmtOf( w, t )
+    select case cast( Tko.TokenKind, tp->op )
+    case Tko.KW_BYTE, Tko.KW_UBYTE, Tko.KW_SHORT, Tko.KW_USHORT, Tko.KW_LONG, Tko.KW_ULONG, _
+         Tko.KW_INTEGER, Tko.KW_UINTEGER, Tko.KW_LONGINT, Tko.KW_ULONGINT, Tko.KW_SINGLE, Tko.KW_DOUBLE, _
+         Tko.KW_BOOLEAN, Tko.KW_STRING, Tko.KW_USTRING, Tko.KW_ZSTRING, Tko.KW_WSTRING
+        return "k" & str( tp->op )
+    case Tko.TK_IDENT
+        if tp->ownerName <> 0 then return ""
+        if gl <> Tko.NODE_NONE then
+            for i as int32 = 0 to w.ast->ListOf( gl )->count - 1
+                dim as Tko.NodeId g = w.ast->ChildAt( w.ast->ListOf( gl )->first, i )
+                if w.ast->Kind( g ) <> Tko.N_IDENT then continue for
+                if w.names->Fold( w.ast->IdentOf( g )->name ) = w.names->Fold( tp->name ) then return "#" & str( i )
+            next
+        end if
+        '' 'Box( of T )' is declared under its key, 'box`1' (RFC 0023).
+        dim as Tko.InternId key = iif( tp->count > 0, w.names->ArityKey( tp->name, tp->count ), tp->name )
+        dim as Tko.SymbolId sid = w.syms->LookupTyped( scope_, key, true )
+        dim as Tko.Symbol ptr s = w.syms->SymbolAt( sid )
+        if s <> nullptr then
+            if (s->kind = cast( uint8, Tko.SYM_UDT )) orelse (s->kind = cast( uint8, Tko.SYM_ENUM )) then return "s" & str( sid )
+            return ""
+        end if
+        '' 'int32' is a name, and the same type as the keyword 'long'.
+        select case Tko.FixedWidthBuiltin( w.names->Spelling( tp->name ) )
+        case Tko.TY_BYTE     : return "k" & str( cast( uint16, Tko.KW_BYTE ) )
+        case Tko.TY_UBYTE    : return "k" & str( cast( uint16, Tko.KW_UBYTE ) )
+        case Tko.TY_SHORT    : return "k" & str( cast( uint16, Tko.KW_SHORT ) )
+        case Tko.TY_USHORT   : return "k" & str( cast( uint16, Tko.KW_USHORT ) )
+        case Tko.TY_LONG     : return "k" & str( cast( uint16, Tko.KW_LONG ) )
+        case Tko.TY_ULONG    : return "k" & str( cast( uint16, Tko.KW_ULONG ) )
+        case Tko.TY_LONGINT  : return "k" & str( cast( uint16, Tko.KW_LONGINT ) )
+        case Tko.TY_ULONGINT : return "k" & str( cast( uint16, Tko.KW_ULONGINT ) )
+        case Tko.TY_SINGLE   : return "k" & str( cast( uint16, Tko.KW_SINGLE ) )
+        case Tko.TY_DOUBLE   : return "k" & str( cast( uint16, Tko.KW_DOUBLE ) )
+        case Tko.TY_INT128   : return "i128"
+        case Tko.TY_UINT128  : return "u128"
+        end select
+    end select
+    return ""
+end function
+
+'' CERTAINLY TWO TYPES, as written in two generics whose type parameters are 'ga' and 'gb'.
+private function GenericTypesApart_ _
+    ( byref w as Walker, byval a as Tko.NodeId, byval b as Tko.NodeId, byval ga as Tko.NodeId, _
+      byval gb as Tko.NodeId, byval scope_ as Tko.ScopeId, byval depth as int32 ) as boolean
+
+    if depth > 8 then return false
+    '' A type parameter is asked first: a typedef of its name is not what it means.
+    if left( GenericBottom_( w, a, ga, scope_ ), 1 ) <> "#" then a = UnaliasWritten_( w, scope_, a )
+    if left( GenericBottom_( w, b, gb, scope_ ), 1 ) <> "#" then b = UnaliasWritten_( w, scope_, b )
+    if (a = Tko.NODE_NONE) orelse (b = Tko.NODE_NONE) then return false
+    if (w.ast->Kind( a ) <> Tko.N_TYPEREF) orelse (w.ast->Kind( b ) <> Tko.N_TYPEREF) then return false
+    dim as boolean pa = ((w.ast->Flags( a ) and Tko.NF_PTR) <> 0)
+    dim as boolean pb = ((w.ast->Flags( b ) and Tko.NF_PTR) <> 0)
+    dim as Tko.StmtPayload ptr ap = StmtOf( w, a )
+    dim as Tko.StmtPayload ptr bp = StmtOf( w, b )
+    if pa andalso pb then return GenericTypesApart_( w, ap->a, bp->a, ga, gb, scope_, depth + 1 )
+    if pa then return (GenericBottom_( w, b, gb, scope_ ) <> "")
+    if pb then return (GenericBottom_( w, a, ga, scope_ ) <> "")
+    dim as string sa = GenericBottom_( w, a, ga, scope_ )
+    dim as string sb = GenericBottom_( w, b, gb, scope_ )
+    if (sa = "") orelse (sb = "") then return false
+    if sa <> sb then return true
+    if ap->count <> bp->count then return false
+    for i as int32 = 0 to ap->count - 1
+        if GenericTypesApart_( w, w.ast->ChildAt( ap->first, i ), w.ast->ChildAt( bp->first, i ), _
+                               ga, gb, scope_, depth + 1 ) then return true
+    next
+    return false
+end function
+
+'' IS THIS GENERIC DEFINITION CERTAINLY NOT THE DECLARATION'S? CertainlyDifferentParams_ for two
+'' templates, whose type parameters it cannot read: another number of type parameters, two
+'' constraints that differ, or a parameter that is another type. 'function F( of T as Floating )(
+'' byval a as T )' beside a lone 'declare function F( of T as Integral )( byval a as T )' is a
+'' second member of the set, and by arity alone it took the declaration's symbol. What is not
+'' certain is not apart: a constraint only one side writes, or a name nothing resolves yet.
+private function GenericApart_ _
+    ( byref w as Walker, byval dp as Tko.StmtPayload ptr, byval sp as Tko.StmtPayload ptr, _
+      byval scope_ as Tko.ScopeId ) as boolean
+
+    dim as Tko.NodeId ga = dp->c, gb = sp->c
+    if (ga = Tko.NODE_NONE) orelse (gb = Tko.NODE_NONE) then return false
+    if (w.ast->Kind( ga ) <> Tko.N_BLOCK) orelse (w.ast->Kind( gb ) <> Tko.N_BLOCK) then return false
+    if w.ast->ListOf( ga )->count <> w.ast->ListOf( gb )->count then return true
+    for i as int32 = 0 to w.ast->ListOf( ga )->count - 1
+        dim as Tko.NodeId ca = Tko.ImplementsOf( *w.ast, w.ast->ChildAt( w.ast->ListOf( ga )->first, i ) )
+        dim as Tko.NodeId cb = Tko.ImplementsOf( *w.ast, w.ast->ChildAt( w.ast->ListOf( gb )->first, i ) )
+        if (ca = Tko.NODE_NONE) orelse (cb = Tko.NODE_NONE) then continue for
+        if (w.ast->Kind( ca ) <> Tko.N_BLOCK) orelse (w.ast->Kind( cb ) <> Tko.N_BLOCK) then continue for
+        if w.ast->ListOf( ca )->count <> w.ast->ListOf( cb )->count then return true
+        for j as int32 = 0 to w.ast->ListOf( ca )->count - 1
+            dim as Tko.NodeId ta = UnaliasWritten_( w, scope_, w.ast->ChildAt( w.ast->ListOf( ca )->first, j ) )
+            dim as Tko.NodeId tb = UnaliasWritten_( w, scope_, w.ast->ChildAt( w.ast->ListOf( cb )->first, j ) )
+            if TypeShape_( w, ta, ga, 0 ) <> TypeShape_( w, tb, gb, 0 ) then return true
+        next
+    next
+    if dp->count <> sp->count then return false
+    for i as int32 = 0 to dp->count - 1
+        dim as Tko.NodeId an = w.ast->ChildAt( dp->first, i )
+        dim as Tko.NodeId bn = w.ast->ChildAt( sp->first, i )
+        if (w.ast->Kind( an ) <> Tko.N_PARAM) orelse (w.ast->Kind( bn ) <> Tko.N_PARAM) then return false
+        if ((w.ast->Flags( an ) xor w.ast->Flags( bn )) and Tko.NF_ARRAY) <> 0 then return true
+        if GenericTypesApart_( w, StmtOf( w, an )->a, StmtOf( w, bn )->a, ga, gb, scope_, 0 ) then return true
+    next
+    return false
 end function
 
 private function GenericRedefined_ _
@@ -369,7 +486,9 @@ private function GenericRedefined_ _
         if live then live = (w.ast->Kind( pn ) = Tko.N_PROC) andalso (w.src->IsBuiltin( s->loc ) = false)
         if live then
             dim as Tko.StmtPayload ptr dp = StmtOf( w, pn )
-            if ((dp->extra and Tko.PF_GENERIC_PROC) <> 0) andalso (dp->b <> Tko.NODE_NONE) then
+            '' A DECLARE a body has joined has one too, and keeps its own node.
+            dim as boolean hasBody = (dp->b <> Tko.NODE_NONE) orelse ((s->flags and Tko.SYMF_DEFINED) <> 0)
+            if ((dp->extra and Tko.PF_GENERIC_PROC) <> 0) andalso hasBody then
                 '' Recomputed per earlier body: a set is small, and Collect runs once.
                 if ProcShape_( w, dp ) = ProcShape_( w, sp ) then return cur
             end if
