@@ -52,16 +52,16 @@
 public const MAP_MIN_CAPACITY as long = 8
 
 '' The largest power of two a long holds.  A table this size still grows no
-'' further: past ~8 x 10^8 live entries Put fills it, and when no slot is left
-'' Put returns FALSE without storing (there is no error channel).
+'' further: past ~8 x 10^8 live entries Put fills it, and when one slot is left Put
+'' returns FALSE without storing (there is no error channel).  That slot stays EMPTY
+'' because an EMPTY slot is what ends a probe -- see Locate.
 public const MAP_MAX_CAPACITY as long = &h40000000
 
 '' control bytes: EMPTY, or the USED bit with a fingerprint under it -- see CtrlOf( )
 const MAP_EMPTY    as ubyte = 0
 const MAP_USED_BIT as ubyte = &h80
 
-'' What Locate returns when no EMPTY slot ends the probe: the table is unallocated, or
-'' full at MAP_MAX_CAPACITY.  Below every 'not slot' a miss returns.
+'' What Locate returns when there is no table yet.  Below every 'not slot' a miss returns.
 const MAP_NOSLOT as long = -&h7FFFFFFF
 
 '' What iteration yields.  A pair, read through kv.key and kv.value.
@@ -95,8 +95,8 @@ public type Map( of TK, TV )
     declare function Locate( byref k as TK, byval h as ulongint ) as long
     declare function NeedsRoom( ) as boolean
     declare function MakeRoom( byref k as TK, byval h as ulongint ) as long
-    declare function InsertNew( byref k as TK, byref v as TV, byval h as ulongint, byval at as long ) as boolean   '' consumes v
-    declare function InsertBlank( byref k as TK, byval h as ulongint, byval at as long ) as long
+    declare function InsertNew( byval k as TK, byref v as TV, byval h as ulongint, byval at as long ) as boolean   '' consumes v
+    declare function InsertBlank( byval k as TK, byval h as ulongint, byval at as long ) as long
 
     public:
     declare function Count( ) as long
@@ -209,36 +209,42 @@ function Map( of TK, TV ).CtrlOf( byval h as ulongint ) as ubyte
     return MAP_USED_BIT or cast( ubyte, ( h shr ( this.shift_ - 7 ) ) and &h7F )
 end function
 
-'' THE ONE PROBE every operation makes, for k, whose Mix is h.  Returns k's slot; or,
-'' on a miss, 'not' the EMPTY slot that ended the probe (a negative number), which is
-'' where k goes if it is inserted; or MAP_NOSLOT.
+'' THE PROBE every operation makes, for k, whose Mix is h.  Returns k's slot; or, on a
+'' miss, 'not' the EMPTY slot that ended the probe (a negative number), which is where k
+'' goes if it is inserted; or MAP_NOSLOT.  The indexer has its own copy of the loop.
 ''
 '' Linear probing stops at the first EMPTY slot.  Remove keeps that sound without
 '' tombstones -- see there.
+''
+'' THE LOOP HAS NO OTHER END, and needs none: a table always has an EMPTY slot, since it
+'' grows at 0.75 and MakeRoom refuses the last one at MAP_MAX_CAPACITY.  It used to count
+'' its steps too, 'for probe = 0 to cap - 1', and the counter's registers cost every lookup
+'' that ended at its first slot: without it the k-nucleotide port's counting (875M
+'' 'm[ k ] += 1') went from 4.39 s to 4.00 s.
+'' THE INDEX IS 64 BITS WIDE: as a long it was sign-extended at every step, and TryGet over
+'' 100,000 integer keys ran 13% slower on Linux.
 function Map( of TK, TV ).Locate( byref k as TK, byval h as ulongint ) as long
     dim as long cap = this.cap_
     if( cap = 0 ) then
         return MAP_NOSLOT
     end if
 
-    dim as long mask = cap - 1
-    dim as long i = cast( long, h shr this.shift_ )
+    dim as longint mask = cap - 1
+    dim as longint i = cast( longint, h shr this.shift_ )
     dim as ubyte c = this.CtrlOf( h )
 
-    for probe as long = 0 to cap-1
+    do
         dim as ubyte s = this.ctrl( i )
         if( s = c ) then
             if( this.keys_( i ) = k ) then
-                return i
+                return cast( long, i )
             end if
         elseif( s = MAP_EMPTY ) then
-            return not i
+            return not cast( long, i )
         end if
 
         i = (i + 1) and mask
-    next
-
-    return MAP_NOSLOT
+    loop
 end function
 
 '' The slot holding k, or -1.
@@ -262,15 +268,15 @@ function Map( of TK, TV ).NeedsRoom( ) as boolean
 end function
 
 '' Grow for one more entry, then return the EMPTY slot k goes in -- or -1 when the
-'' table is full at MAP_MAX_CAPACITY.  k must not point into this map: the rehash
+'' table is full at MAP_MAX_CAPACITY, which is when one slot is left: a probe ends at an
+'' EMPTY slot, so there must always be one.  k must not point into this map: the rehash
 '' moves what it would point at.
 function Map( of TK, TV ).MakeRoom( byref k as TK, byval h as ulongint ) as long
     this.Reserve( this.num + 1 )
-    dim as long at = this.Locate( k, h )
-    if( at = MAP_NOSLOT ) then
+    if( this.num + 1 >= this.cap_ ) then
         return -1
     end if
-    return not at
+    return not this.Locate( k, h )
 end function
 
 '' Grow to at least n entries' worth of slots, keeping the load factor under
@@ -361,25 +367,21 @@ end sub
 '' returned -- or, when the load factor calls for it, at the slot it has after a
 '' rehash.  FALSE only when the table is full at MAP_MAX_CAPACITY.
 ''
-'' COPIED ONLY WHEN THE TABLE GROWS.  k or v may point INTO this map --
-'' 'm.Put( k2, m[ k1 ] )' is legal -- and the rehash moves what they point at, so
-'' then both are copied first and swapped into the new slot.  Otherwise they are
-'' assigned straight in: the slot is EMPTY, so it is neither of them.  Put copied
-'' both on every call, an allocation per string key or value even to overwrite.
-'' v IS CONSUMED: both callers own it -- Put's and Add's by-value v (RFC 0018) -- so it is
-'' swapped into the slot and never copied, and it cannot point into the map.
-function Map( of TK, TV ).InsertNew( byref k as TK, byref v as TV, byval h as ulongint, byval at as long ) as boolean
+'' BOTH ARE CONSUMED, swapped into the slot.  v belongs to the caller already -- Put's
+'' and Add's by-value v (RFC 0018).  k is by value for two reasons.  It may point INTO
+'' this map, and the rehash moves what it points at.  And it keeps the address of the
+'' CALLER's key out of a call that is not inlined, so that key can live in a register
+'' through a counting loop.  It costs the one copy of the key an insert makes anyway.
+function Map( of TK, TV ).InsertNew( byval k as TK, byref v as TV, byval h as ulongint, byval at as long ) as boolean
     if( this.NeedsRoom( ) ) then
-        dim as TK kk = k
-        at = this.MakeRoom( kk, h )
+        at = this.MakeRoom( k, h )
         if( at < 0 ) then
             return false
         end if
-        swap this.keys_( at ), kk
     else
         at = not at
-        this.keys_( at ) = k
     end if
+    swap this.keys_( at ), k
     swap this.vals_( at ), v
 
     this.ctrl( at ) = this.CtrlOf( h )
@@ -460,9 +462,6 @@ function Map( of TK, TV ).Remove( byref k as TK ) as boolean
         if( this.ctrl( j ) = MAP_EMPTY ) then
             exit do
         end if
-        if( j = i ) then                '' no EMPTY slot: full at MAP_MAX_CAPACITY
-            exit do
-        end if
 
         dim as long home = cast( long, this.Mix( this.keys_( j ) ) shr this.shift_ )
         if( ( (j - home) and mask ) >= ( (j - i) and mask ) ) then
@@ -484,15 +483,38 @@ function Map( of TK, TV ).Remove( byref k as TK ) as boolean
 end function
 
 '' INSERTS a default-constructed TV when k is absent.  See the header.
+''
+'' LOCATE'S LOOP, WRITTEN OUT, so that a hit returns from inside it.  Through Locate the
+'' slot came back as a number whose sign was tested and which then indexed: over the
+'' k-nucleotide port's counting, 4.00 s through Locate, 3.68 s like this (C 3.57 s).
 operator Map( of TK, TV ).[] ( byref k as TK ) byref as TV
     dim as ulongint h = this.Mix( k )
-    dim as long i = this.Locate( k, h )
+    dim as long at = MAP_NOSLOT
 
-    if( i < 0 ) then
-        i = this.InsertBlank( k, h, i )
+    if( this.cap_ <> 0 ) then
+        dim as longint mask = this.cap_ - 1
+        dim as longint i = cast( longint, h shr this.shift_ )
+        dim as ubyte c = this.CtrlOf( h )
+
+        do
+            dim as ubyte s = this.ctrl( i )
+            if( s = c ) then
+                if( this.keys_( i ) = k ) then
+                    return this.vals_( i )
+                end if
+            elseif( s = MAP_EMPTY ) then
+                exit do
+            end if
+
+            i = (i + 1) and mask
+        loop
+        at = not cast( long, i )
     end if
 
-    return this.vals_( i )
+    '' A STATEMENT OF ITS OWN: InsertBlank may allocate vals_, and -exx checks an array
+    '' before it evaluates the index -- 'vals_( InsertBlank( ... ) )' aborted on an empty map.
+    at = this.InsertBlank( k, h, at )
+    return this.vals_( at )
 end operator
 
 '' The indexer's miss path, kept OUT of the indexer: a 'dim as TK' inside its IF is
@@ -500,21 +522,19 @@ end operator
 '' pointer, a __chkstk and a stack adjustment around each call.  Measured over
 '' k-nucleotide: 7.18 s -> 6.34 s (C 4.31 s).
 ''
-'' Stores k at the slot InsertNew would, and no value: an EMPTY slot's value is
-'' already default-constructed.  Returns the slot -- -1 when the table is full at
-'' MAP_MAX_CAPACITY, which the indexer has no way to report.
-function Map( of TK, TV ).InsertBlank( byref k as TK, byval h as ulongint, byval at as long ) as long
+'' Stores k at the slot InsertNew would, by value for its reasons, and no
+'' value: an EMPTY slot's value is already default-constructed.  Returns the slot -- -1
+'' when the table is full at MAP_MAX_CAPACITY, which the indexer has no way to report.
+function Map( of TK, TV ).InsertBlank( byval k as TK, byval h as ulongint, byval at as long ) as long
     if( this.NeedsRoom( ) ) then
-        dim as TK kk = k                '' k may point into this map: see InsertNew
-        at = this.MakeRoom( kk, h )
+        at = this.MakeRoom( k, h )
         if( at < 0 ) then
             return -1
         end if
-        swap this.keys_( at ), kk
     else
         at = not at
-        this.keys_( at ) = k
     end if
+    swap this.keys_( at ), k
 
     this.ctrl( at ) = this.CtrlOf( h )
     this.num += 1
