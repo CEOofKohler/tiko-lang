@@ -107,6 +107,9 @@ end sub
 '' UNIQUELY OR NOT AT ALL. Two declarations of the same arity and the same return type
 '' differ only in their parameter types, which cannot be compared here, so picking
 '' either would be a guess and the guess would move a body onto the wrong symbol.
+''
+'' A GENERIC method's definition takes the declaration it fits BEST, uniquely: its constraints
+'' tell two apart that are written alike (GenericDefFit_, collectproc.tiko).
 private function MemberDeclForDef_ _
     ( byref w as Walker, byval scope_ as Tko.ScopeId, byval nm as Tko.InternId, _
       byval sp as Tko.StmtPayload ptr ) as Tko.SymbolId
@@ -114,8 +117,9 @@ private function MemberDeclForDef_ _
     dim as Tko.SymbolId head = w.syms->LookupLocal( scope_, nm )
     if head = Tko.SYMBOL_NONE then return head
     dim as int32 want = ProcArity( w, sp )
+    dim as boolean isGen = ((sp->extra and Tko.PF_GENERIC_PROC) <> 0)
     dim as Tko.SymbolId found = Tko.SYMBOL_NONE
-    dim as int32 hits = 0
+    dim as int32 hits = 0, best = 1
     dim as Tko.SymbolId cur = head
     dim as int32 guard = 0
     while (cur <> Tko.SYMBOL_NONE) andalso (guard < 100000)
@@ -130,7 +134,14 @@ private function MemberDeclForDef_ _
             '' another generic's instance may share.
             if dp = sp then return cur
             if ProcArity( w, dp ) = want then
-                if SameSignature_( w, dp, sp, scope_ ) then
+                dim as int32 fit
+                if isGen then
+                    fit = GenericDefFit_( w, dp, sp, scope_ )
+                else
+                    fit = iif( SameSignature_( w, dp, sp, scope_ ), 1, 0 )
+                end if
+                if fit > best then best = fit : hits = 0
+                if fit = best then
                     found = cur
                     hits += 1
                 end if
