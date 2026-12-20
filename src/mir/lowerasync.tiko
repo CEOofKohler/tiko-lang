@@ -506,7 +506,7 @@ function LowerYield_( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
     dim as MirValue sa = PromField_( c, HDR_RESULT )
     if c.types->Kind( c.types->Unqualify( t ) ) = Tko.TK_UDT then
         dim as boolean once_ = (c.ast->Kind( e ) = Tko.N_CALL)
-        if once_ = false then once_ = (FieldConvCtorPick_( c, t, e ) <> Tko.SYMBOL_NONE) orelse FieldSameTypeInit_( c, t, e )
+        if once_ = false then once_ = (FieldConvCtorPick_( c, t, e ) <> Tko.SYMBOL_NONE) orelse FieldSameTypeInit_( c, t, e ) orelse EmptyLitInit_( c, t, e )
         if (once_ = false) andalso TypeNeedsInit_( c, t ) then InitMember_( c, sa, t )
     end if
     '' A STRING IS ASSIGNED into the zeroed descriptor, as a variable is: the field route's

@@ -10,6 +10,7 @@ constructor MC( )
     this.q = 7
 end constructor
 type MS : s( 0 to 1 ) as string : end type
+type MN : s as string = "a text" : end type
 dim shared calls as long
 function Tick( ) as long
     calls += 1
@@ -20,6 +21,7 @@ type TValue : y as long : m as MI : z as long : end type
 type TValues : y as long : m( 0 to 2 ) as MI : z as long : end type
 type TMades : y as long : m( 0 to 2 ) as MC : z as long : end type
 type TTexts : y as long : s( 0 to 2 ) as string : z as long : end type
+type TNote : y as long : m as MN : z as long : end type
 type TDeep : y as long : m as MS : z as long : end type
 type TBits : y as long : a : 4 as ulong : b : 4 as ulong = 6 : z as long : end type
 type TBitsIn : y as long : m as TBits : z as long : end type
@@ -46,6 +48,9 @@ function Show( byref v as const TMades ) as string
 end function
 function Show( byref v as const TTexts ) as string
     return v.y & " [" & v.s( 0 ) & v.s( 2 ) & "] " & v.z
+end function
+function Show( byref v as const TNote ) as string
+    return v.y & " [" & v.m.s & "] " & v.z
 end function
 function Show( byref v as const TDeep ) as string
     return v.y & " [" & v.m.s( 0 ) & v.m.s( 1 ) & "] " & v.z
@@ -106,6 +111,7 @@ TryType( TValue )
 TryType( TValues )
 TryType( TMades )
 TryType( TTexts )
+TryType( TNote )
 TryType( TDeep )
 TryType( TBits )
 TryType( TBitsIn )
@@ -124,3 +130,44 @@ end sub
 Once( type( ) ) : Once( type<TCall>( ) ) : Once( TCall( ) )
 dim k as TCall = type<TCall>( )
 print calls
+
+'' 'x = type( )' goes through 'operator let', as 'x = type<T>( )' does.
+dim shared lets as long
+type TLet
+    y as long
+    m as MI
+    declare operator let( byref r as const TLet )
+end type
+operator TLet.let( byref r as const TLet )
+    lets += 1
+    this.y = r.y : this.m.q = r.m.q + 1
+end operator
+sub Assign( )
+    dim a as TLet, b( 0 to 1 ) as TLet
+    a.y = 9
+    a = type( ) : b( 1 ) = type( ) : a = type<TLet>( ) : a = TLet( )
+    print lets; a.y; a.m.q; b( 1 ).m.q
+end sub
+Assign( )
+
+'' A field's default value, which is built once; and redundant parentheses.
+type OType : z as long : f as TCall = type<TCall>( ) : end type
+type OBare : z as long : f as TNote = type( ) : end type
+type OCall : z as long : f as TNote = TNote( ) : end type
+type OTick : z as long : f as TCall = TCall( ) : end type
+function Note( ) as TNote
+    dim n as TNote
+    n.y = 3
+    return n
+end function
+sub Fields( )
+    calls = 0
+    dim a as OType, b as OBare, c as OCall, d as OTick
+    print Show( a.f ); " |"; Show( b.f ); " |"; Show( c.f ); " |"; Show( d.f ); calls
+    dim e as TNote = (type<TNote>( )), f as TNote = (type( )), g as TNote = (TNote( ))
+    dim h as TNote = (Note( )), i as TNote = (h)
+    f.y = 5 : f = (type( ))
+    print Show( e ); " |"; Show( f ); " |"; Show( g ); " |"; Show( h ); " |"; Show( i )
+end sub
+Dirty( )
+Fields( )

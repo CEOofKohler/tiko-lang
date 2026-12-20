@@ -29,6 +29,27 @@ sub ConstructBase_ ( byref c as Ctx, byval bt as Tko.TypeId, byref ba as MirValu
     end if
 end sub
 
+'' IS 'init' THE DEFAULT VALUE OF 't', WRITTEN OUT -- 'T( )', 'type<T>( )', 'type( )' -- so one
+'' construction is all there is? A field's was built by the prologue and again by its value:
+'' 'f as T = type<T>( )' evaluated T's initialisers twice.
+function EmptyLitInit_( byref c as Ctx, byval t as Tko.TypeId, byval init as Tko.NodeId ) as boolean
+    dim as Tko.NodeId n = Unparen_( c, init )
+    if n = Tko.NODE_NONE then return false
+    select case c.ast->Kind( n )
+    case Tko.N_TUPLE
+        if (c.ast->Flags( n ) and Tko.NF_TYPE_LITERAL) = 0 then return false
+        if c.ast->ListOf( n )->count <> 0 then return false
+        dim as Tko.TypeId lt = c.info->TypeOf_( n )
+        if (lt <> Tko.TYPE_NONE) andalso (c.types->Unqualify( lt ) <> c.types->Unqualify( t )) then return false
+    case Tko.N_CALL
+        if c.ast->ListOf( n )->count <> 0 then return false
+        if TypeCtorTypeOf_( c, n ) <> c.types->Unqualify( t ) then return false
+    case else
+        return false
+    end select
+    return TypeNeedsInit_( c, t )
+end function
+
 '' 'T( )' AND 'type<T>( )' WHERE fbc WRITES THE CONSTRUCTOR -- for a '= value', a string, a
 '' constructed member, a vtable -- build the object in place, as a declared one does. Only a local
 '' was built: 'dim shared x as T = T( )' and 'x = type( )' were TKO0994. A literal of a type

@@ -436,6 +436,15 @@ function EmptyTypeLit_ ( byref c as Ctx, byval n as NodeId ) as boolean
     return ((c.ast->Flags( n ) and NF_TYPE_LITERAL) <> 0) andalso (c.ast->ListOf( n )->count = 0)
 end function
 
+'' '(v)' OVER A VALUE OF 't' ITSELF IS THE VALUE, not a list of one field: fbc copies 'dim as T a =
+'' (b)' and '(mk( ))', and builds '(T( ))' (1.10.1, 2026-12-20).
+function SameUdtParen_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as boolean
+    if c.ast->Kind( n ) <> N_PAREN then return false
+    dim as TypeId vt = c.info->TypeOf_( Unparen3_( c, n ) )
+    if (t = TYPE_NONE) orelse (vt = TYPE_NONE) then return false
+    return (c.types->Unqualify( vt ) = c.types->Unqualify( t ))
+end function
+
 '' 'type( )' NAMES NO TYPE, so it is judged where the type it fills is known: an initializer, an
 '' assignment, an argument, a result, a default, an element. The same error 9 (fbc 1.10.1,
 '' 2026-12-20); tiko left 'dim as P a = type( )' holding the frame's garbage. True if reported.

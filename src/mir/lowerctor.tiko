@@ -685,16 +685,13 @@ private function ImplicitCopyCall_ _
     return true
 end function
 
-declare function ImplicitCtorInit_ _                   '' lowerbaseinit.tiko
-    ( byref c as Ctx, byval slot as int32, byval t as Tko.TypeId, byval init_ as Tko.NodeId, _
-      byval selfv as MirValue ptr ) as boolean
-
 function LowerCtorInit _
     ( byref c as Ctx, byval slot as int32, byval t as Tko.TypeId, _
       byval init_ as Tko.NodeId, byval selfv as MirValue ptr ) as boolean
 
     if init_ = Tko.NODE_NONE then return false
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
+    if EmptyLitInit_( c, t, init_ ) then init_ = Unparen_( c, init_ )   '' '(type( ))'
 
     '' TWO SPELLINGS, one meaning. 'dim as T x = T( 123 )' is an N_CALL naming the type;
     '' 'dim as T x = type<T>( 123 )' is the anonymous literal, an N_TUPLE. When the type

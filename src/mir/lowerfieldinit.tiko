@@ -624,6 +624,9 @@ sub EmitFieldInit_ _
     '' same walk 'dim as Inner x = ( 1, 2 )' does and takes an address already: the
     '' static-local path needed one first.
     if c.types->Kind( c.types->Unqualify( ft ) ) = Tko.TK_UDT then
+        if EmptyLitInit_( c, ft, init ) then
+            if LowerCtorInit( c, -1, c.types->Unqualify( ft ), init, @addr ) then return
+        end if
         if LowerUdtParenInit_( c, -1, ft, init, @addr ) then return
         if CtorCallOnAddr_( c, addr, ft, init ) then return
         if CopyCallResultOnAddr_( c, addr, ft, init ) then return
