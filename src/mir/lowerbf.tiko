@@ -10,6 +10,7 @@
 #include once "mir/lowerstruct.ti"
 #include once "mir/lowerexpr.ti"
 #include once "mir/lowerlate.ti"
+#include once "mir/lowerstore.ti"
 
 namespace Tko.Mir
 
@@ -63,10 +64,23 @@ private function BitfieldUnit_ _
     return true
 end function
 
+'' '(x.b1)' is x.b1: '(x.b1) = 2' and 'swap (x.b1), k' name the field as they would without.
+private function BfBare_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.NodeId
+    while c.ast->Kind( id ) = Tko.N_PAREN
+        dim as Tko.ListPayload ptr pp = c.ast->ListOf( id )
+        if pp->count <> 1 then exit while
+        id = c.ast->ChildAt( pp->first, 0 )
+    wend
+    return id
+end function
+
+'' 'x.b1', or 'b1' ALONE inside a method, which is 'this.b1': the bare name took the ordinary
+'' field path, so a read gave the whole unit and a write overwrote the neighbours in it.
 private function IsBitfieldMember_( byref c as Ctx, byval id as Tko.NodeId ) as boolean
-    if c.ast->Kind( id ) <> Tko.N_MEMBER then return false
+    id = BfBare_( c, id )
+    if (c.ast->Kind( id ) <> Tko.N_MEMBER) andalso (c.ast->Kind( id ) <> Tko.N_IDENT) then return false
     dim as Tko.Symbol ptr fs = c.syms->SymbolAt( c.info->RefOf( id ) )
-    if fs = nullptr then return false
+    if (fs = nullptr) orelse (fs->kind <> cast( uint8, Tko.SYM_FIELD )) then return false
     return ((fs->flags and Tko.SYMF_BITFIELD) <> 0)
 end function
 
@@ -77,22 +91,25 @@ function BitfieldParts _
       byref bitOff as int32, byref bitWidth as int32, byref unitTy as MirType, _
       byref unitUnsigned as boolean ) as boolean
 
-    if c.ast->Kind( id ) <> Tko.N_MEMBER then return false
-    dim as Tko.SymbolId fsym = c.info->RefOf( id )
-    dim as Tko.Symbol ptr fs = c.syms->SymbolAt( fsym )
-    if fs = nullptr then return false
-    if (fs->flags and Tko.SYMF_BITFIELD) = 0 then return false
+    if IsBitfieldMember_( c, id ) = false then return false
+    id = BfBare_( c, id )
+    dim as Tko.Symbol ptr fs = c.syms->SymbolAt( c.info->RefOf( id ) )
 
-    dim as Tko.BinaryPayload ptr mp = _
-        c.ast->BinaryOf( id )
-    dim as Tko.TypeId bt = c.info->TypeOf_( mp->lhs )
+    dim as Tko.TypeId bt
     dim as MirValue base_
-    if bt <> Tko.TYPE_NONE then
-        if c.types->Kind( bt ) = Tko.TK_POINTER then
-            base_ = LowerExpr( c, mp->lhs )
-            bt = c.types->Inner( bt )
-        else
-            base_ = LowerAddr( c, mp->lhs )
+    if c.ast->Kind( id ) = Tko.N_IDENT then
+        base_ = ThisObject_( c, bt )
+    else
+        dim as Tko.BinaryPayload ptr mp = _
+            c.ast->BinaryOf( id )
+        bt = c.info->TypeOf_( mp->lhs )
+        if bt <> Tko.TYPE_NONE then
+            if c.types->Kind( bt ) = Tko.TK_POINTER then
+                base_ = LowerExpr( c, mp->lhs )
+                bt = c.types->Inner( bt )
+            else
+                base_ = LowerAddr( c, mp->lhs )
+            end if
         end if
     end if
     if base_.kind = cast( uint8, MV_NONE ) then return false
@@ -198,7 +215,7 @@ private function BitfieldReadParts_ _
     '' A BOOLEAN BITFIELD READS AS A BOOLEAN: set, it is -1, not 1. 'a : 1 as boolean' then
     '' 'x.a = true' and 'dim k as integer = x.a' gave 1, '( x.a = true )' gave 0 and 'if
     '' x.a = -1' was not taken; fbc says -1 to all three. The bit is negated.
-    dim as Tko.Symbol ptr bfs = c.syms->SymbolAt( c.info->RefOf( id ) )
+    dim as Tko.Symbol ptr bfs = c.syms->SymbolAt( c.info->RefOf( BfBare_( c, id ) ) )
     if bfs <> nullptr then
         dim as Tko.TypeId bft = c.types->Unqualify( bfs->type_ )
         if c.types->Kind( bft ) = Tko.TK_BUILTIN then

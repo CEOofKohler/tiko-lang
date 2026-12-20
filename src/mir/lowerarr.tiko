@@ -996,6 +996,30 @@ end function
 '' invent an address for.
 function AddrOfThisField( byref c as Ctx, byval fsid as Tko.SymbolId ) as MirValue
     dim as MirValue v
+    dim as Tko.Symbol ptr fs = c.syms->SymbolAt( fsid )
+    if fs = nullptr then return v
+    '' A BITFIELD HAS NO ADDRESS OF ITS OWN, here as behind a '.': an ordinary load or store
+    '' through the unit's took every field packed beside it. lowerbf.tiko reads and writes one.
+    if (fs->flags and Tko.SYMF_BITFIELD) <> 0 then return v
+    dim as Tko.TypeId bt
+    dim as MirValue base_ = ThisObject_( c, bt )
+    if base_.kind = cast( uint8, MV_NONE ) then return v
+    dim as boolean found = false
+    dim as int32 off = c.udts->FieldOffset( bt, fs->name, found )
+    if found = false then return v
+
+    dim as MirInst fa
+    fa.op = cast( uint16, M_FIELD_ADDR )
+    fa.ty = cast( uint8, MT_PTR )
+    fa.a = base_
+    fa.imm = off
+    return Emit( c, fa )
+end function
+
+'' THE ENCLOSING METHOD'S OBJECT: THIS's value, and in 'bt' the type it points at. Nothing
+'' when no 'this' is in scope.
+function ThisObject_( byref c as Ctx, byref bt as Tko.TypeId ) as MirValue
+    dim as MirValue v
     if c.curProcSym = Tko.SYMBOL_NONE then return v
     dim as Tko.Symbol ptr me = c.syms->SymbolAt( c.curProcSym )
     if me = nullptr then return v
@@ -1008,28 +1032,14 @@ function AddrOfThisField( byref c as Ctx, byval fsid as Tko.SymbolId ) as MirVal
     if ts = nullptr then return v
     if ts->type_ = Tko.TYPE_NONE then return v
     if c.types->Kind( ts->type_ ) <> Tko.TK_POINTER then return v
-    dim as Tko.TypeId bt = c.types->Inner( ts->type_ )
+    bt = c.types->Inner( ts->type_ )
     if bt = Tko.TYPE_NONE then return v
-
-    dim as Tko.Symbol ptr fs = c.syms->SymbolAt( fsid )
-    if fs = nullptr then return v
-    dim as boolean found = false
-    dim as int32 off = c.udts->FieldOffset( bt, fs->name, found )
-    if found = false then return v
 
     '' THIS holds a pointer, so the base is its VALUE. Its own address would be a
     '' pointer to a pointer.
     dim as MirValue ta = AddrOfVar( c, tsid )
     if ta.kind = cast( uint8, MV_NONE ) then return v
-    dim as MirValue base_ = LowerExprLoad( c, ta, MT_PTR )
-    if base_.kind = cast( uint8, MV_NONE ) then return v
-
-    dim as MirInst fa
-    fa.op = cast( uint16, M_FIELD_ADDR )
-    fa.ty = cast( uint8, MT_PTR )
-    fa.a = base_
-    fa.imm = off
-    return Emit( c, fa )
+    return LowerExprLoad( c, ta, MT_PTR )
 end function
 
 '' 'p[i]' -- POINTER INDEXING, which is '*(p + i)' scaled by the pointee's size. There
