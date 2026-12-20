@@ -137,9 +137,14 @@ function AlignUdt_ _
         if skipF = false then
             if (a < lo.Count) andalso (cast( int32, lo[a] ) < fld->offset) then return false
         end if
-        while (b < lo.Count) andalso (cast( int32, lo[b] ) < fld->offset + fsz)
-            b += 1
-        wend
+        if fld->bitWidth <> 0 then
+            '' A BITFIELD IS ONE LEAF, and its neighbours' leaves are in the bytes of its type.
+            if a < lo.Count then if (lty[a] = cast( uint32, MT_VOID )) andalso (cast( int32, lo[a] ) = fld->offset) then b += 1
+        else
+            while (b < lo.Count) andalso (cast( int32, lo[b] ) < fld->offset + fsz)
+                b += 1
+            wend
+        end if
         if b > li then li = b
         if skipF then continue for
         if b = a then continue for

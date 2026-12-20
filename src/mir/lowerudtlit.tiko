@@ -238,9 +238,22 @@ private function UdtFieldAt_ _
     if ui < 0 then return false
     for i as int32 = 0 to c.udts->udts[ui].count - 1
         dim as Tko.UdtField ptr fld = @c.udts->fields[c.udts->udts[ui].first + i]
-        if (fld->offset > off) orelse (c.types->Kind( fld->type_ ) <> Tko.TK_UDT) then continue for
-        if (fld->offset = off) andalso (c.types->Unqualify( fld->type_ ) = want) then return true
-        if UdtFieldAt_( c, fld->type_, off - fld->offset, want, depth + 1 ) then return true
+        if fld->offset > off then continue for
+        dim as Tko.TypeId ft = c.types->Unqualify( fld->type_ )
+        dim as int32 rel = off - fld->offset
+        '' AN ELEMENT OF AN ARRAY OF UDTs is such a field: '{ n2, n2 }' over 'm( 0 to 1 ) as N'.
+        if c.types->Kind( ft ) = Tko.TK_ARRAY then
+            if c.types->IsDynArray( ft ) then continue for
+            dim as int32 whole = SizeOfType( c, ft )
+            ft = c.types->Unqualify( c.types->Inner( ft ) )
+            if c.types->Kind( ft ) <> Tko.TK_UDT then continue for
+            dim as int32 esz = SizeOfType( c, ft )
+            if (esz <= 0) orelse (rel >= whole) then continue for
+            rel = rel mod esz
+        end if
+        if c.types->Kind( ft ) <> Tko.TK_UDT then continue for
+        if (rel = 0) andalso (ft = want) then return true
+        if UdtFieldAt_( c, ft, rel, want, depth + 1 ) then return true
     next
     return false
 end function
@@ -267,75 +280,47 @@ private function LetFieldAt_ _
     return Tko.TYPE_NONE
 end function
 
-'' A FIELD LIST OVER A TYPE WITH BITFIELDS, at run time: the object zeroed, then each value
-'' stored into its field by position -- a bitfield by read-modify-write of its unit.
-'' Measured on fbc-modern: 'dim as T z = ( 1, k )' over 'f1 : 1, f2 : 31' is '1 5', and
-'' 'type<T>( ... )' clears the padding bits (structs/bitfield_init.bas). FlattenUdtFields_
-'' refuses a bitfield -- it has no store of its own -- and a tuple-layout copy took over:
-'' two i64s into a four-byte object, '1 0', and in a procedure no diagnostic at all.
-'' Top-level scalar and bitfield fields only; anything else still declines.
-private function BitfieldParenInit_ _
-    ( byref c as Ctx, byref self_ as MirValue, byval t as Tko.TypeId, _
-      byval init as Tko.NodeId ) as boolean
+'' WHERE A LEAF ENDS. A bitfield (MT_VOID, see FlattenUdtFields_) ends with its declared type.
+private function LeafEnd_ _
+    ( byref c as Ctx, byval off as uint32, byval ty as uint32, byval ft as uint32 ) as int32
+    dim as Tko.TypeId lt = cast( Tko.TypeId, ft )
+    if ty = cast( uint32, MT_VOID ) then lt = c.udts->fields[ft].type_
+    return cast( int32, off ) + SizeOfType( c, lt )
+end function
 
-    dim as int32 ui = c.udts->Find( t )
-    if ui < 0 then return false
-    dim as int32 f0 = c.udts->udts[ui].first
-    dim as int32 n = c.udts->udts[ui].count
-    dim as boolean anyBits = false
-    for i as int32 = 0 to n - 1
-        dim as Tko.UdtField ptr fld = @c.udts->fields[f0 + i]
-        if fld->bitWidth <> 0 then
-            anyBits = true
-            continue for
-        end if
-        dim as MirType fmt = LowerType( fld->type_, *c.types )
-        if (fmt = MT_VOID) orelse (fmt = MT_AGG) then return false
-    next
-    if anyBits = false then return false
-    dim as containers.Array( of uint32 ) vNode
-    if FlattenInitValues_( c, init, vNode, 0 ) = false then return false
-    if (vNode.Count <= 0) orelse (vNode.Count > n) then return false
-    dim as int32 sz = c.udts->udts[ui].size
-    if sz <= 0 then return false
-
-    '' A VALUE'S CALL MAY MOVE THE OBJECT (lowerlate.tiko): built apart and copied in whole.
-    if self_.kind = cast( uint8, MV_LATE ) then
-        dim as MirValue apart
-        apart.kind = cast( uint8, MV_LOCAL ) : apart.ty = cast( uint8, MT_PTR ) : apart.id = NewTempLocal( c, MT_AGG, sz )
-        if BitfieldParenInit_( c, apart, t, init ) = false then return false
-        StoreThrough( c, self_, LowerExprLoad( c, apart, MT_AGG, sz ) )
-        return true
-    end if
-
+'' 'n' zero bytes at 'off' in the object at 'base_'.
+private function ZeroAt_ _
+    ( byref c as Ctx, byref base_ as MirValue, byval off as int32, byval n as int32 ) as boolean
+    dim as MirInst fa
+    fa.op = cast( uint16, M_FIELD_ADDR )
+    fa.ty = cast( uint8, MT_PTR )
+    fa.a = base_
+    fa.imm = off
+    dim as MirValue addr = Emit( c, fa )
+    if addr.kind = cast( uint8, MV_NONE ) then return false
     dim as containers.Array( of uint32 ) za
-    za.Push( cast( uint32, self_.kind ) ) : za.Push( cast( uint32, self_.id ) )
+    za.Push( cast( uint32, addr.kind ) ) : za.Push( cast( uint32, addr.id ) )
     za.Push( cast( uint32, MV_CONST_INT ) ) : za.Push( 0 )
-    za.Push( cast( uint32, MV_CONST_INT ) ) : za.Push( cast( uint32, sz ) )
+    za.Push( cast( uint32, MV_CONST_INT ) ) : za.Push( cast( uint32, n ) )
     EmitRtl( c, RTL_MEMSET, za )
-
-    for i as int32 = 0 to vNode.Count - 1
-        dim as Tko.NodeId ve = cast( Tko.NodeId, vNode[i] )
-        dim as Tko.UdtField ptr fld = @c.udts->fields[f0 + i]
-        if fld->bitWidth <> 0 then
-            dim as MirValue bv = LowerNumArg_( c, ve, MT_I64 )
-            if bv.kind = cast( uint8, MV_NONE ) then return false
-            if BitfieldFieldStore_( c, self_, f0 + i, bv ) = false then return false
-            continue for
-        end if
-        dim as MirType fmt = LowerType( fld->type_, *c.types )
-        dim as MirValue fv = LowerNumArg_( c, ve, fmt )
-        if fv.kind = cast( uint8, MV_NONE ) then return false
-        dim as MirInst fa
-        fa.op = cast( uint16, M_FIELD_ADDR )
-        fa.ty = cast( uint8, MT_PTR )
-        fa.a = self_
-        fa.imm = fld->offset
-        dim as MirValue faddr = Emit( c, fa )
-        if faddr.kind = cast( uint8, MV_NONE ) then return false
-        StoreThrough( c, faddr, fv )
-    next
     return true
+end function
+
+'' A VALUE INTO A BITFIELD LEAF: 'off' is the field's place in the whole object, 'fi' its
+'' field record, and BitfieldFieldStore_ wants the address of the type that declares it.
+private function BitLeafStore_ _
+    ( byref c as Ctx, byref base_ as MirValue, byval off as uint32, byval fi as uint32, _
+      byref v as MirValue ) as boolean
+    dim as int32 owner_ = cast( int32, off ) - c.udts->fields[fi].offset
+    if owner_ = 0 then return BitfieldFieldStore_( c, base_, cast( int32, fi ), v )
+    dim as MirInst fa
+    fa.op = cast( uint16, M_FIELD_ADDR )
+    fa.ty = cast( uint8, MT_PTR )
+    fa.a = base_
+    fa.imm = owner_
+    dim as MirValue oaddr = Emit( c, fa )
+    if oaddr.kind = cast( uint8, MV_NONE ) then return false
+    return BitfieldFieldStore_( c, oaddr, cast( int32, fi ), v )
 end function
 
 '' The destination is a SLOT or, for an ARRAY ELEMENT, an ADDRESS -- selfv. An element
@@ -617,12 +602,15 @@ function LowerUdtParenInit_ _
     '' The FRONTEND type of each leaf, beside its MIR one: a var-length STRING leaf is
     '' written by a runtime call and not by a store, and only this tells one.
     dim as containers.Array( of uint32 ) fFt
-    '' ...A TYPE WITH BITFIELDS DOES NOT FLATTEN, and takes BitfieldParenInit_.
-    if FlattenUdtFields_( c, t, 0, fOff, fTy, 0, fFt ) = false then
-        return BitfieldParenInit_( c, self_, t, init )
-    end if
+    if FlattenUdtFields_( c, t, 0, fOff, fTy, 0, fFt ) = false then return false
     dim as int32 fCount = fOff.Count
     if fCount <= 0 then return false
+    '' A BITFIELD IS A LEAF THAT SHARES ITS BYTES, so a type holding one is zeroed before its
+    '' stores and not around them: a gap or a tail cut at a byte would take a neighbour's bits.
+    dim as boolean hasBits = false
+    for k as int32 = 0 to fCount - 1
+        if fTy[k] = cast( uint32, MT_VOID ) then hasBits = true
+    next
 
     dim as containers.Array( of uint32 ) vNode
     '' WHERE EACH VALUE STARTS -- see AlignInitValues_. Positional pairing when it declines.
@@ -672,6 +660,8 @@ function LowerUdtParenInit_ _
     dim as containers.Array( of uint32 ) lNode
     dim as containers.Array( of uint32 ) lOff
     dim as containers.Array( of uint32 ) lTy
+    '' ...AND A BITFIELD'S LEAF AND VALUE, and -- with bitfields -- the leaves no value reaches.
+    dim as containers.Array( of uint32 ) bLeaf, bVal, bitGap
     for i as int32 = 0 to vCount - 1
         dim as Tko.NodeId e = cast( Tko.NodeId, vNode[i] )
         '' THE BYTES WRITTEN SO FAR end at wroteEnd: the previous value's leaves, [segStart, cur).
@@ -679,12 +669,16 @@ function LowerUdtParenInit_ _
         '' at the very offset of the one just written -- zeroed it again (dim/union-init.bas).
         if segStart >= 0 then
             for k as int32 = segStart to cur - 1
-                dim as int32 kEnd = cast( int32, fOff[k] ) + SizeOfType( c, cast( Tko.TypeId, fFt[k] ) )
+                dim as int32 kEnd = LeafEnd_( c, fOff[k], fTy[k], fFt[k] )
                 if kEnd > wroteEnd then wroteEnd = kEnd
             next
         end if
         if aligned then
             if cast( int32, vStart[i] ) < cur then return false
+            if hasBits then
+                for k as int32 = cur to cast( int32, vStart[i] ) - 1 : bitGap.Push( cast( uint32, k ) ) : next
+                cur = cast( int32, vStart[i] )
+            end if
             '' A GAP -- the leaves a nested list left to their defaults -- is zeroed, as the
             '' tail is below: the bytes from the first skipped leaf to this value's.
             if (cast( int32, vStart[i] ) > cur) andalso (cast( int32, vStart[i] ) <= fCount) then
@@ -733,7 +727,18 @@ function LowerUdtParenInit_ _
                 continue for
             end if
         end if
-        if (wholeUdt = false) andalso IsStringType( c, cast( Tko.TypeId, fFt[cur] ) ) then
+        if (wholeUdt = false) andalso (fmt = MT_VOID) then
+            dim as MirValue bv = LowerNumArg_( c, e, MT_I64 )
+            if (bv.kind = cast( uint8, MV_NONE )) orelse (bv.ty = cast( uint8, MT_AGG )) then return false
+            bLeaf.Push( cast( uint32, cur ) )
+            bVal.Push( cast( uint32, bv.kind ) ) : bVal.Push( cast( uint32, bv.id ) ) : bVal.Push( cast( uint32, bv.ty ) )
+            cur += 1
+            continue for
+        end if
+        '' A FIXED-LENGTH STRING TOO: loaded as N bytes, a shorter literal was read past its end and
+        '' a string variable gave its DESCRIPTOR's bytes ('type<U>( 1, t )' over 'f as zstring * 6').
+        dim as int64 fsl
+        if (wholeUdt = false) andalso (fmt = MT_AGG) andalso (StrSwapKind_( c, cast( Tko.TypeId, fFt[cur] ), fsl ) >= 0) then
             sNode.Push( cast( uint32, e ) )
             sOff.Push( fOff[cur] )
             sFt.Push( fFt[cur] )
@@ -848,22 +853,41 @@ function LowerUdtParenInit_ _
         cur += span
     next
 
+    '' A STRING LEAF'S CALL MAY MOVE THE OBJECT (lowerlate.tiko), and it is made below, among the
+    '' stores: built apart then, and copied in whole.
+    dim as int32 sz = c.udts->udts[ui].size
+    dim as boolean apart = (self_.kind = cast( uint8, MV_LATE )) andalso (sNode.Count > 0) andalso (TypeNeedsInit_( c, t ) = false)
+    if apart then
+        base_.kind = cast( uint8, MV_LOCAL )
+        base_.id = NewTempLocal( c, MT_AGG, sz )
+    end if
+
+    '' WITH BITFIELDS, EVERYTHING NO VALUE REACHES IS ZEROED HERE: the whole object, padding
+    '' included (fbc's structs/bitfield_init.bas) -- or, over an object already constructed,
+    '' whose strings and nested objects must keep their state, leaf by leaf.
+    if hasBits then
+        if TypeNeedsInit_( c, t ) = false then
+            if ZeroAt_( c, base_, 0, sz ) = false then return false
+        else
+            for k as int32 = cur to fCount - 1 : bitGap.Push( cast( uint32, k ) ) : next
+            for i as int32 = 0 to cast( int32, bitGap.Count ) - 1
+                dim as int32 gk = cast( int32, bitGap[i] )
+                dim as int32 gn = LeafEnd_( c, fOff[gk], fTy[gk], fFt[gk] ) - cast( int32, fOff[gk] )
+                if fTy[gk] = cast( uint32, MT_VOID ) then
+                    dim as MirValue zv = ConstInt( c, 0, MT_I64 )
+                    if BitLeafStore_( c, base_, fOff[gk], fFt[gk], zv ) = false then return false
+                elseif ZeroAt_( c, base_, cast( int32, fOff[gk] ), gn ) = false then
+                    return false
+                end if
+            next
+        end if
+    end if
+
     '' THE GAPS a nested list left -- see the alignment above -- zeroed BEFORE the stores,
     '' because an anonymous union's skipped member lies under the one that was written.
     for i as int32 = 0 to cast( int32, gOff.Count ) - 1
         if cast( int32, gLen[i] ) <= 0 then continue for
-        dim as MirInst gfa
-        gfa.op = cast( uint16, M_FIELD_ADDR )
-        gfa.ty = cast( uint8, MT_PTR )
-        gfa.a = base_
-        gfa.imm = cast( int32, gOff[i] )
-        dim as MirValue gaddr = Emit( c, gfa )
-        if gaddr.kind = cast( uint8, MV_NONE ) then return false
-        dim as containers.Array( of uint32 ) gma
-        gma.Push( cast( uint32, gaddr.kind ) ) : gma.Push( cast( uint32, gaddr.id ) )
-        gma.Push( cast( uint32, MV_CONST_INT ) ) : gma.Push( 0 )
-        gma.Push( cast( uint32, MV_CONST_INT ) ) : gma.Push( gLen[i] )
-        EmitRtl( c, RTL_MEMSET, gma )
+        if ZeroAt_( c, base_, cast( int32, gOff[i] ), cast( int32, gLen[i] ) ) = false then return false
     next
 
     '' OVER THE VALUES ACTUALLY RECORDED, not over the value COUNT: a string leaf is
@@ -889,6 +913,15 @@ function LowerUdtParenInit_ _
         Emit( c, st )
     next
 
+    '' ...THE BITFIELDS, each by a read-modify-write of its unit, zeroed or constructed above.
+    for i as int32 = 0 to cast( int32, bLeaf.Count ) - 1
+        dim as MirValue bv
+        bv.kind = cast( uint8, bVal[i * 3] )
+        bv.id = cast( int32, bVal[i * 3 + 1] )
+        bv.ty = cast( uint8, bVal[i * 3 + 2] )
+        if BitLeafStore_( c, base_, fOff[bLeaf[i]], fFt[bLeaf[i]], bv ) = false then return false
+    next
+
     '' ...AND THE STRING LEAVES, after the scalar stores. Each is an fb_StrInit into a
     '' descriptor that has just been zeroed by the caller, which is what a declaration
     '' does. One that will not lower declines with the scalars already written -- the
@@ -902,6 +935,10 @@ function LowerUdtParenInit_ _
         sfa.imm = cast( int32, sOff[i] )
         dim as MirValue saddr = Emit( c, sfa )
         if saddr.kind = cast( uint8, MV_NONE ) then return false
+        if IsStringType( c, cast( Tko.TypeId, sFt[i] ) ) = false then
+            EmitFieldInit_( c, saddr, cast( Tko.TypeId, sFt[i] ), cast( Tko.NodeId, sNode[i] ) )
+            continue for
+        end if
         dim as int32 sflav = iif( IsUStringType( c, cast( Tko.TypeId, sFt[i] ) ), 1, 0 )
         if LowerStringAssignTo( c, saddr, Tko.NODE_NONE, _
                                 cast( Tko.NodeId, sNode[i] ), sflav ) = false then return false
@@ -979,33 +1016,19 @@ function LowerUdtParenInit_ _
     '' A UNION too: measured, '( 1 )' over 'union { a; type { b; c } }' memsets c --
     '' '+8, 8' (dim/union-init.bas toplevel7). It was skipped for unions because the
     '' tail began at an overlapping member's offset and wiped the value; wroteEnd fixes that.
-    if cur < fCount then
+    if (cur < fCount) andalso (hasBits = false) then
         dim as int32 tailOff = cast( int32, fOff[cur] )
         '' ...NOT INSIDE WHAT THE LAST VALUE WROTE -- see wroteEnd above.
         if segStart >= 0 then
             for k as int32 = segStart to cur - 1
-                dim as int32 kEnd = cast( int32, fOff[k] ) + SizeOfType( c, cast( Tko.TypeId, fFt[k] ) )
+                dim as int32 kEnd = LeafEnd_( c, fOff[k], fTy[k], fFt[k] )
                 if kEnd > wroteEnd then wroteEnd = kEnd
             next
         end if
         if wroteEnd > tailOff then tailOff = wroteEnd
-        dim as int32 tailLen = c.udts->udts[ui].size - tailOff
-        if tailLen > 0 then
-            dim as MirInst ta
-            ta.op = cast( uint16, M_FIELD_ADDR )
-            ta.ty = cast( uint8, MT_PTR )
-            ta.a = base_
-            ta.imm = tailOff
-            dim as MirValue taddr = Emit( c, ta )
-            if taddr.kind <> cast( uint8, MV_NONE ) then
-                dim as containers.Array( of uint32 ) ma
-                ma.Push( cast( uint32, taddr.kind ) ) : ma.Push( cast( uint32, taddr.id ) )
-                ma.Push( cast( uint32, MV_CONST_INT ) ) : ma.Push( 0 )
-                ma.Push( cast( uint32, MV_CONST_INT ) ) : ma.Push( cast( uint32, tailLen ) )
-                EmitRtl( c, RTL_MEMSET, ma )
-            end if
-        end if
+        if sz > tailOff then ZeroAt_( c, base_, tailOff, sz - tailOff )
     end if
+    if apart then StoreThrough( c, self_, LowerExprLoad( c, base_, MT_AGG, sz ) )
     return true
 end function
 
@@ -1015,9 +1038,11 @@ end function
 '' makes 'dim as Outer x = ( ( 1, 2 ), 3 )' three stores at 0, 4 and 8 -- fbc flattens
 '' the initialiser completely and the parens are decoration.
 ''
-'' Returns false rather than a partial list for anything that has no plain store: a
-'' BITFIELD, whose address would be the whole packed unit, or a field type that lowers
-'' to no MIR type at all.
+'' A BITFIELD is a leaf of MIR type MT_VOID, which no other leaf has: it has no plain store,
+'' its address being the whole packed unit. Its FTS entry is its FIELD INDEX in the UDT
+'' store, not a type -- the bit offset, the width and the declared type are all there.
+''
+'' Returns false rather than a partial list for a field type that lowers to no MIR type.
 function FlattenUdtFields_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byval base_ as int32, _
       byref offs as containers.Array( of uint32 ), byref tys as containers.Array( of uint32 ), _
@@ -1031,7 +1056,12 @@ function FlattenUdtFields_ _
     if n <= 0 then return false
     for i as int32 = 0 to n - 1
         dim as Tko.UdtField ptr fld = @c.udts->fields[f0 + i]
-        if fld->bitWidth <> 0 then return false
+        if fld->bitWidth <> 0 then
+            offs.Push( cast( uint32, base_ + fld->offset ) )
+            tys.Push( cast( uint32, MT_VOID ) )
+            fts.Push( cast( uint32, f0 + i ) )
+            continue for
+        end if
         dim as MirType fmt = LowerType( fld->type_, *c.types )
         '' A BUILTIN STRING BASE IS NO LEAF. 'type DVARIANT extends wstring' has a BASE of
         '' the unsized builtin 'wstring', which takes no room in the layout (--dump-udt puts
