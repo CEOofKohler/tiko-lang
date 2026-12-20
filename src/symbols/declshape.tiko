@@ -414,32 +414,53 @@ end sub
 '' extends OBJECT has a vtable, so it is constructed and never filled field by field. A type
 '' holding a string is TKO0757's where it is an initializer, and is not judged here.
 '' ExtendsObject_ is latechecks.tiko's.
-'' Does a field of this type, or of one it extends, have a default initializer -- so fbc
-'' writes the type a constructor? 'i as integer = 123' is one (structs/anon-access.bas).
-private function FieldHasInit_ ( byref c as Ctx, byval t as TypeId ) as boolean
-    for guard as int32 = 0 to 31
-        if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_UDT) then return false
-        dim as Symbol ptr us = UdtSymbolOf_( c, t )
-        if (us = nullptr) orelse (us->inner = SCOPE_NONE) then return false
-        dim as SymScope ptr sc = c.syms->ScopeAt( us->inner )
-        dim as SymbolId cur = iif( sc <> nullptr, sc->firstSym, SYMBOL_NONE )
-        for g2 as int32 = 0 to 9999
-            if cur = SYMBOL_NONE then exit for
-            dim as Symbol ptr f = c.syms->SymbolAt( cur )
-            if f = nullptr then exit for
-            if (f->kind = cast( uint8, SYM_FIELD )) andalso (f->payload <> 0) then
-                dim as NodeId fn = cast( NodeId, f->payload )
-                if c.ast->Kind( fn ) = N_FIELD then
-                    dim as StmtPayload ptr fp = c.ast->StmtOf( fn )
-                    if fp->c <> NODE_NONE then return true
-                    if (fp->b <> NODE_NONE) andalso ((f->flags and SYMF_BITFIELD) = 0) then return true
-                end if
-            end if
-            cur = f->nextInScope
-        next
-        t = BaseOf_( c, t )
-    next
-    return false
+'' ...AND 'SOMEWHERE IN IT' COUNTS: a member, a fixed array of them or a base with '= value', a
+'' bitfield's included, a fixed array of strings or of constructed members. Only the type's own
+'' fields and its bases were looked at. HasImplicitCtor_ (assigncheck.tiko) has the measurement.
+
+'' The name of a UDT these checks may judge, or 0: a tuple, a closure or a generic's instance is
+'' not one that was written.
+private function JudgedUdtName_ ( byref c as Ctx, byval t as TypeId ) as InternId
+    dim as InternId tn = c.types->NameOf( t )
+    if tn = 0 then return 0
+    dim as string h = left( c.names->Spelling( tn ), 1 )
+    if (h = "(") orelse (h = "$") orelse (h = "~") then return 0
+    if instr( c.names->Spelling( tn ), "<" ) > 0 then return 0
+    return tn
+end function
+
+'' 'type( )' OR 'type<T>( )', through redundant parentheses: the literal with no values.
+function EmptyTypeLit_ ( byref c as Ctx, byval n as NodeId ) as boolean
+    n = Unparen3_( c, n )
+    if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_TUPLE) then return false
+    return ((c.ast->Flags( n ) and NF_TYPE_LITERAL) <> 0) andalso (c.ast->ListOf( n )->count = 0)
+end function
+
+'' '(v)' OVER A VALUE OF 't' ITSELF IS THE VALUE, not a list of one field: fbc copies 'dim as T a =
+'' (b)' and '(mk( ))', and builds '(T( ))' (1.10.1, 2026-12-20).
+function SameUdtParen_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as boolean
+    if c.ast->Kind( n ) <> N_PAREN then return false
+    dim as TypeId vt = c.info->TypeOf_( Unparen3_( c, n ) )
+    if (t = TYPE_NONE) orelse (vt = TYPE_NONE) then return false
+    return (c.types->Unqualify( vt ) = c.types->Unqualify( t ))
+end function
+
+'' 'type( )' NAMES NO TYPE, so it is judged where the type it fills is known: an initializer, an
+'' assignment, an argument, a result, a default, an element. The same error 9 (fbc 1.10.1,
+'' 2026-12-20); tiko left 'dim as P a = type( )' holding the frame's garbage. True if reported.
+function EmptyTypeLitBad_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as boolean
+    if (t = TYPE_NONE) orelse (EmptyTypeLit_( c, n ) = false) then return false
+    n = Unparen3_( c, n )
+    if c.ast->ListOf( n )->target <> NODE_NONE then return false
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> TK_UDT then return false
+    dim as InternId tn = JudgedUdtName_( c, t )
+    if tn = 0 then return false
+    if StructorOf_( c, t, "__ctor" ) <> nullptr then return CheckCtorArity_( c, t, 0, 0, n )
+    if HasImplicitCtor_( c, t, 0 ) then return false
+    c.diags->Report( TKO0911, PointRange( c.ast->Loc( n ) ), c.names->Spelling( tn ) )
+    return true
 end function
 
 sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
@@ -452,14 +473,15 @@ sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
     t = c.types->Unqualify( t )
     if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
     if c.types->Kind( t ) <> TK_UDT then return
-    dim as InternId tn = c.types->NameOf( t )
+    dim as InternId tn = JudgedUdtName_( c, t )
     if tn = 0 then return
-    dim as string h = left( c.names->Spelling( tn ), 1 )
-    if (h = "(") orelse (h = "$") orelse (h = "~") then return
-    if instr( c.names->Spelling( tn ), "<" ) > 0 then return
-    if StructorOf_( c, t, "__ctor" ) <> nullptr then return
+    if StructorOf_( c, t, "__ctor" ) <> nullptr then
+        '' NONE THAT TAKES NO ARGUMENT -- fbc's error 1. 'dim as T a = type<T>( )' was left unbuilt.
+        if lp->count = 0 then CheckCtorArity_( c, t, 0, 0, id )
+        return
+    end if
     if lp->count = 0 then
-        if TcNeedsCtor_( c, t, 0 ) orelse FieldHasInit_( c, t ) then return
+        if HasImplicitCtor_( c, t, 0 ) then return
         c.diags->Report( TKO0911, PointRange( c.ast->Loc( id ) ), c.names->Spelling( tn ) )
     elseif ExtendsObject_( c, t ) then
         c.diags->Report( TKO0912, PointRange( c.ast->Loc( id ) ), c.names->Spelling( tn ) )
@@ -588,13 +610,9 @@ sub CheckUdtCallNoCtor_ ( byref c as Ctx, byval id as NodeId )
         return
     end select
     if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_UDT) then return
-    dim as InternId tn = c.types->NameOf( t )
+    dim as InternId tn = JudgedUdtName_( c, t )
     if tn = 0 then return
-    dim as string h = left( c.names->Spelling( tn ), 1 )
-    if (h = "(") orelse (h = "$") orelse (h = "~") then return
-    if instr( c.names->Spelling( tn ), "<" ) > 0 then return
-    if StructorOf_( c, t, "__ctor" ) <> nullptr then return
-    if TcNeedsCtor_( c, t, 0 ) orelse FieldHasInit_( c, t ) then return
+    if HasImplicitCtor_( c, t, 0 ) then return
     if Tko.Slices.SliceUnitOfType( *c.types, *c.names, t ) <> Tko.Slices.SU_NONE then return   '' slice( p [, n] ): semslice.tiko
     c.diags->Report( TKO0917, PointRange( c.ast->Loc( lp->target ) ), c.names->Spelling( tn ) )
 end sub

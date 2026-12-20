@@ -989,6 +989,12 @@ function LowerSretResult _
                 if LowerUdtParenInit_( c, -1, lt, valueE, @rdst ) then return true
             end if
         end if
+        if bareLit andalso (isReturn = false) andalso EmptyLitInit_( c, lt, valueE ) then
+            dim as MirValue esa
+            esa.kind = cast( uint8, MV_LOCAL ) : esa.ty = cast( uint8, MT_PTR ) : esa.id = c.sretParam
+            dim as MirValue edst = LowerExprLoad( c, esa, MT_PTR )
+            return AssignEmptyLit_( c, lt, edst, valueE )
+        end if
         if (bareLit orelse tupleLit) andalso (c.types->Kind( lt ) = Tko.TK_UDT) then
             dim as int32 lsz = SizeOfType( c, lt )
             if lsz > 0 then

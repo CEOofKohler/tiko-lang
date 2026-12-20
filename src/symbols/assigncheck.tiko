@@ -220,6 +220,7 @@ sub CheckPtrAssign_ _
     dim as TypeId rt = c.info->TypeOf_( sp->b )
     '' 'function = expr' -- Check leaves the result untyped; the walk carries its type.
     if (lt = TYPE_NONE) andalso (c.ast->Kind( sp->a ) = N_FUNCRESULT) then lt = resultType
+    if EmptyTypeLitBad_( c, lt, sp->b ) then return   '' declshape.tiko
     if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return
     '' '( i1, i2 ) = src' DESTRUCTURES: each target takes one element by its own rules (tuple/
     '' destructure.bas narrows a '(double, double)' into two longs), so a tuple VALUE there is
@@ -267,6 +268,7 @@ sub CheckPtrInit_ ( byref c as Ctx, byval id as NodeId )
     if (ip->a = NODE_NONE) orelse (ip->b = NODE_NONE) then return
     dim as TypeId lt = c.info->TypeOf_( ip->a )
     dim as TypeId rt = c.info->TypeOf_( ip->b )
+    if EmptyTypeLitBad_( c, lt, ip->b ) then return   '' declshape.tiko
     if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return
     if TypeLitTextBad_( c, lt, ip->b, true ) then return  '' tupleconv.tiko (T30)
     if TupleConvBad_( c, lt, ip->b, 0 ) then return  '' tupleconv.tiko
@@ -335,7 +337,7 @@ end function
 ''     a string, a dynamic array, a constructor, 'extends object'    accepted
 ''     plain fields, a fixed-length string, a pointer, a union, a static member,
 ''       only a destructor, only an 'operator let'                   error 9
-private function HasImplicitCtor_ ( byref c as Ctx, byval t as TypeId, byval depth as int32 ) as boolean
+function HasImplicitCtor_ ( byref c as Ctx, byval t as TypeId, byval depth as int32 ) as boolean
     if depth > 32 then return false
     t = c.types->Unqualify( t )
     if c.types->IsDynArray( t ) then return true
@@ -637,6 +639,7 @@ sub CheckArgConversions_ ( byref c as Ctx, byval id as NodeId )
                     c.diags->Report( TKO0810, PointRange( c.ast->Loc( arg ) ), c.types->Name( pu ) )
                     return
                 end if
+                if EmptyTypeLitBad_( c, pu, arg ) then return   '' declshape.tiko
             end if
         end if
         if (pt = TYPE_NONE) orelse (at = TYPE_NONE) then continue for

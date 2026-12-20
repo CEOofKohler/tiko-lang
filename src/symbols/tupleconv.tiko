@@ -293,6 +293,7 @@ end function
 '' braceinit.tiko. A 'type<T>( ... )' that names its type is declshape.tiko's.
 function ObjectListBad_ ( byref c as Ctx, byval t as TypeId, byval rn as NodeId ) as boolean
     if (rn = NODE_NONE) orelse (t = TYPE_NONE) then return false
+    if EmptyTypeLit_( c, rn ) then return EmptyTypeLitBad_( c, t, rn )   '' a constructor call, no list: declshape.tiko
     while c.ast->Kind( rn ) = N_PAREN
         dim as ListPayload ptr pl = c.ast->ListOf( rn )
         if pl->count <> 1 then exit while

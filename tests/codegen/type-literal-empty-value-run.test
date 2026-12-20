@@ -1,0 +1,40 @@
+'' 'type<T>( )', 'type( )' and 'T( )' over a type that declares no constructor: the one fbc writes for
+'' a '= value', a string or a constructed member anywhere in it. TKO0911, TKO0917 or TKO0985 where the
+'' reason was inside a member, an array or a bitfield; 'type( )' assigned, and 'T( )' at 'dim shared',
+'' were TKO0994. Expected output is fbc 1.10.1's.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/type-literal-empty-value.bas -o tests/codegen/typelitempty.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/typelitempty.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: TValue 0 42 0 |0 42 0 |0 42 0 |0 42 0 |0 42 0 |0 42 0 |0 42 0 |0 42 0 |0 42 0 |0 42 0
+'' EXPECT-RUN-OUT: 0 42 0 |0 42 0 |0 42 0 |0 42 0 |0 42 0 |0 42 0 | 0 | 0 |0 42 0 |0 42 0 |0 42 0 |0 42 0
+'' EXPECT-RUN-OUT: TValues 0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0
+'' EXPECT-RUN-OUT: 0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0 | 0 | 0 |0 42 42 0 |0 42 42 0 |0 42 42 0 |0 42 42 0
+'' EXPECT-RUN-OUT: TMades 0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0
+'' EXPECT-RUN-OUT: 0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0 | 0 | 0 |0 7 7 0 |0 7 7 0 |0 7 7 0 |0 7 7 0
+'' EXPECT-RUN-OUT: TTexts 0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0
+'' EXPECT-RUN-OUT: 0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 | 0 | 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0
+'' EXPECT-RUN-OUT: TNote 0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0
+'' EXPECT-RUN-OUT: 0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0 | 0 | 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |0 [a text] 0
+'' EXPECT-RUN-OUT: TDeep 0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0
+'' EXPECT-RUN-OUT: 0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0 | 0 | 0 |0 [] 0 |0 [] 0 |0 [] 0 |0 [] 0
+'' EXPECT-RUN-OUT: TBits 0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0
+'' EXPECT-RUN-OUT: 0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0 | 0 | 0 |0 0 6 0 |0 0 6 0 |0 0 6 0 |0 0 6 0
+'' EXPECT-RUN-OUT: TBitsIn 0 6 0 |0 6 0 |0 6 0 |0 6 0 |0 6 0 |0 6 0 |0 6 0 |0 6 0 |0 6 0 |0 6 0
+'' EXPECT-RUN-OUT: 0 6 0 |0 6 0 |0 6 0 |0 6 0 |0 6 0 |0 6 0 | 0 | 0 |0 6 0 |0 6 0 |0 6 0 |0 6 0
+'' EXPECT-RUN-OUT: TAny 0 0 |0 0 |0 0 |0 0 |0 0 |0 0 |0 0 |0 0 |0 0 |0 0
+'' EXPECT-RUN-OUT: 0 0 |0 0 |0 0 |0 0 |0 0 |0 0 | 0 | 0 |0 0 |0 0 |0 0 |0 0
+'' EXPECT-RUN-OUT: TBase 42 0 0 |42 0 0 |42 0 0 |42 0 0 |42 0 0 |42 0 0 |42 0 0 |42 0 0 |42 0 0 |42 0 0
+'' EXPECT-RUN-OUT: 42 0 0 |42 0 0 |42 0 0 |42 0 0 |42 0 0 |42 0 0 | 0 | 0 |42 0 0 |42 0 0 |42 0 0 |42 0 0
+'' EXPECT-RUN-OUT: TTable 0 0 |0 0 |0 0 |0 0 |0 0 |0 0 |0 0 |0 0 |0 0 |0 0
+'' EXPECT-RUN-OUT: 0 0 |0 0 |0 0 |0 0 |0 0 |0 0 | 0 | 0 |0 0 |0 0 |0 0 |0 0
+'' EXPECT-RUN-OUT: TCall 0 1 0 |0 1 0 |0 1 0 |0 1 0 |0 1 0 |0 1 0 |0 1 0 |0 1 0 |0 1 0 |0 1 0
+'' EXPECT-RUN-OUT: 0 1 0 |0 1 0 |0 1 0 |0 1 0 |0 1 0 |0 1 0 | 0 | 0 |0 1 0 |0 1 0 |0 1 0 |0 1 0
+'' EXPECT-RUN-OUT: 0 42 42 0
+'' EXPECT-RUN-OUT: 2 4 6 8
+'' EXPECT-RUN-OUT: 4 0 43 43
+'' EXPECT-RUN-OUT: 0 1 0 |0 [a text] 0 |0 [a text] 0 |0 1 0 4
+'' EXPECT-RUN-OUT: 0 [a text] 0 |0 [a text] 0 |0 [a text] 0 |3 [a text] 0 |3 [a text] 0
+'' EXPECT-RUN-OUT: 3 4 4 4 0 0 43 1
