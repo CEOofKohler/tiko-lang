@@ -28,15 +28,15 @@
 
 public const SET_MIN_CAPACITY as long = 8
 
-'' The largest power of two a long holds; past it Add fills the table and then
-'' returns FALSE without storing, as Map.Put does.
+'' The largest power of two a long holds; past it Add fills the table and then, when
+'' one slot is left, returns FALSE without storing, as Map.Put does.
 public const SET_MAX_CAPACITY as long = &h40000000
 
 '' control bytes, as Map's: EMPTY, or the USED bit with a fingerprint under it
 const SET_EMPTY    as ubyte = 0
 const SET_USED_BIT as ubyte = &h80
 
-'' Locate's "no EMPTY slot ended the probe", as MAP_NOSLOT
+'' Locate's "there is no table yet", as MAP_NOSLOT
 const SET_NOSLOT as long = -&h7FFFFFFF
 
 public type SetIterator( of T )
@@ -57,6 +57,7 @@ public type Set( of T )
     declare function Mix( byref v as T ) as ulongint
     declare function CtrlOf( byval h as ulongint ) as ubyte
     declare function Locate( byref v as T, byval h as ulongint ) as long
+    declare function InsertNew( byval v as T, byval h as ulongint, byval at as long ) as boolean
 
     public:
     declare function Count( ) as long
@@ -123,31 +124,29 @@ function Set( of T ).CtrlOf( byval h as ulongint ) as ubyte
 end function
 
 '' v's slot; on a miss 'not' the EMPTY slot that ended the probe; or SET_NOSLOT --
-'' as Map.Locate.
+'' as Map.Locate, whose loop has no other end either: a table always keeps an EMPTY slot.
 function Set( of T ).Locate( byref v as T, byval h as ulongint ) as long
     dim as long cap = this.cap_
     if( cap = 0 ) then
         return SET_NOSLOT
     end if
 
-    dim as long mask = cap - 1
-    dim as long i = cast( long, h shr this.shift_ )
+    dim as longint mask = cap - 1
+    dim as longint i = cast( longint, h shr this.shift_ )
     dim as ubyte c = this.CtrlOf( h )
 
-    for probe as long = 0 to cap-1
+    do
         dim as ubyte s = this.ctrl( i )
         if( s = c ) then
             if( this.elems( i ) = v ) then
-                return i
+                return cast( long, i )
             end if
         elseif( s = SET_EMPTY ) then
-            return not i
+            return not cast( long, i )
         end if
 
         i = (i + 1) and mask
-    next
-
-    return SET_NOSLOT
+    loop
 end function
 
 '' The slot holding v, or -1.
@@ -233,8 +232,7 @@ end sub
 '' "have I seen this before" idiom -- and also when the table is full at
 '' SET_MAX_CAPACITY.
 ''
-'' One probe, and v COPIED ONLY WHEN THE TABLE GROWS: v may point INTO this set
-'' and the rehash moves it -- as Map.InsertNew.
+'' One probe.
 function Set( of T ).Add( byref v as T ) as boolean
     dim as ulongint h = this.Mix( v )
     dim as long at = this.Locate( v, h )
@@ -242,21 +240,27 @@ function Set( of T ).Add( byref v as T ) as boolean
     if( at >= 0 ) then
         return false
     end if
+    return this.InsertNew( v, h, at )
+end function
 
+'' Add's miss path: stores v, whose Mix is h, in the EMPTY slot 'at' names ('not' the
+'' slot, as Locate returned it).  FALSE when the table is full at SET_MAX_CAPACITY, one
+'' slot short of it -- as Map.MakeRoom.
+''
+'' A function of its own, with v by value and swapped in, as Map.InsertNew: v may point
+'' INTO this set and the rehash moves it.  The copy was a 'dim as T' inside an IF of
+'' Add's, a dynamic stack allocation that every Add paid for, duplicates included.
+function Set( of T ).InsertNew( byval v as T, byval h as ulongint, byval at as long ) as boolean
     if( ( clngint( this.num ) + 1 ) * 4 > clngint( this.cap_ ) * 3 ) then
-        dim as T vv = v
         this.Reserve( this.num + 1 )
-        at = this.Locate( vv, h )
-        if( at = SET_NOSLOT ) then
+        if( this.num + 1 >= this.cap_ ) then
             return false
         end if
-        at = not at
-        swap this.elems( at ), vv
-    else
-        at = not at
-        this.elems( at ) = v
+        at = this.Locate( v, h )
     end if
 
+    at = not at
+    swap this.elems( at ), v
     this.ctrl( at ) = this.CtrlOf( h )
     this.num += 1
     return true
@@ -283,9 +287,6 @@ function Set( of T ).Remove( byref v as T ) as boolean
     do
         j = (j + 1) and mask
         if( this.ctrl( j ) = SET_EMPTY ) then
-            exit do
-        end if
-        if( j = i ) then                '' no EMPTY slot: full at SET_MAX_CAPACITY
             exit do
         end if
 
