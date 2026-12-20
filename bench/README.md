@@ -1,12 +1,12 @@
 # Benchmarks
 
 Two sets: the ten [Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/)
-programs in tiko, C, Rust, Go and Zig (`game/`), and two older micro-benchmarks in tiko and C
+programs in tiko, C, Rust, Go, Zig, FreeBASIC (fbc 1.10.1) and Nim (`game/`), and two older micro-benchmarks in tiko and C
 (`sieve`, `mandel`).
 
 ## The Benchmarks Game suite
 
-Each program is written to **one algorithm in all five languages**: idiomatic, single-threaded,
+Each program is written to **one algorithm in all seven languages**: idiomatic, single-threaded,
 with C as the reference the others follow, data structure for data structure and in the same
 arithmetic order. Every output is verified before it is timed, against a Python reference
 (`oracle.py`) and byte for byte against C's, so a fast wrong answer cannot appear in a table.
@@ -54,10 +54,17 @@ this page had before: those came from a laptop, and their Windows runs were not 
 | Rust | rustc 1.100.0 | `-C opt-level=3` |
 | Go | go 1.27.2 | defaults |
 | Zig | zig 0.17.0 | `-O ReleaseFast -mcpu baseline` |
+| FreeBASIC | fbc 1.10.1, gcc backend: the gcc 9.3.0 it ships with on Windows, the system gcc 11.4.0 on Linux | `-gen gcc -O 2` |
+| Nim | nim 2.4.4, its C compiled by the same clang as C | `-d:danger` |
+
+The fbc and Nim columns are not in the tables above yet: they were added after those were
+measured. fbc's own 64-bit backend (`gas64`) has no optimizer, so the gcc backend is the one
+timed. Nim's `-d:danger` turns off its runtime checks, as Zig's `ReleaseFast` does; its memory
+manager is the default, ORC.
 
 Nothing is built for the native CPU, so every language gets the same baseline x86-64. pidigits
-uses GMP from C, tiko, Rust and Zig (6.3.0 on Windows, 6.2.1 on Linux), and Go's `math/big`;
-regex-redux uses PCRE2 with its JIT from C, tiko and Zig (10.49 on Windows, 10.39 on Linux),
+uses GMP from C, tiko, Rust, Zig, fbc and Nim (6.3.0 on Windows, 6.2.1 on Linux), and Go's `math/big`;
+regex-redux uses PCRE2 with its JIT from C, tiko, Zig, fbc and Nim (10.49 on Windows, 10.39 on Linux),
 Rust's `regex` crate 1.13.1, and Go's `regexp`.
 
 ### Where tiko stands
@@ -158,8 +165,8 @@ python bench/run.py --only n-body,fasta --lang tiko,c --runs 5
 ```
 
 `run.py` finds each compiler through `BENCH_TIKO`, `BENCH_CC` (else the clang tiko uses),
-`BENCH_RUSTC`, `BENCH_CARGO`, `BENCH_GO` and `BENCH_ZIG`, then a `bench-tools` directory, then
-`PATH`. pidigits and regex-redux also need GMP and PCRE2: on Windows a MinGW prefix holding both
+`BENCH_RUSTC`, `BENCH_CARGO`, `BENCH_GO`, `BENCH_ZIG`, `BENCH_FBC` and `BENCH_NIM`, then a
+`bench-tools` directory (`fbc/fbc64.exe` or `fbc/bin/fbc`, `nim/bin/nim`), then `PATH`. pidigits and regex-redux also need GMP and PCRE2: on Windows a MinGW prefix holding both
 (`BENCH_LIBS`), on Linux their headers (`BENCH_INC`). Builds and the generated inputs go to
 `game/build/` (`~/.cache/tiko-bench` under WSL), which is not tracked.
 
