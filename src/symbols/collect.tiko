@@ -144,6 +144,17 @@ private function IsDynArrayItem_ _
     return true
 end function
 
+'' 'dim a( ... ) as T = any', over any array. A REDIM TARGET's 'b' is the target, not an initialiser.
+private function AnyInitItem_( byref w as Walker, byval item as Tko.NodeId ) as boolean
+    dim as Tko.StmtPayload ptr ip = StmtOf( w, item )
+    if ((w.ast->Flags( item ) and Tko.NF_ARRAY) = 0) orelse (ip->extra = cast( uint16, Tko.KW_REDIM )) then return false
+    if (ip->b = Tko.NODE_NONE) orelse (w.ast->Kind( ip->b ) <> Tko.N_IDENT) then return false
+    return (lcase( w.names->Spelling( w.ast->IdentOf( ip->b )->name ) ) = "any")
+end function
+
+private sub RefuseInit_( byref w as Walker, byval item as Tko.NodeId )
+    w.diags->Report( Tko.TKO0612, Tko.PointRange( w.ast->Loc( item ) ), w.names->Spelling( StmtOf( w, item )->name ) )
+end sub
 
 #include once "symbols/collectshape.tiko"
 #include once "symbols/collectproc.tiko"
@@ -276,6 +287,7 @@ sub WalkNode _
                 dim as Tko.NodeId it2 = w.ast->ChildAt( sp->first, i )
                 if w.ast->Kind( it2 ) <> Tko.N_VAR_ITEM then continue for
                 if StmtOf( w, it2 )->a <> Tko.NODE_NONE then declares = true
+                if (StmtOf( w, it2 )->a = Tko.NODE_NONE) andalso AnyInitItem_( w, it2 ) then RefuseInit_( w, it2 )
             next
             if declares = false then return
         end if
@@ -357,11 +369,12 @@ sub WalkNode _
             '' ...AND A REDIM TARGET IS NOT ONE. 'redim x.a(0 to 1) as integer' and
             '' 'redim (e)(0 to 0) as integer' keep the target in 'b', marked by 'extra'.
             if ip->extra = cast( uint16, Tko.KW_REDIM ) then itemHasInit = false
-            if itemDyn andalso itemHasInit then
-                w.diags->Report( Tko.TKO0612, _
-                                 Tko.PointRange( w.ast->Loc( item ) ), _
-                                 w.names->Spelling( ip->name ) )
-            end if
+            '' ...AND '= any' IS NOT AN INITIALISER: it says the elements are never cleared, at this
+            '' 'dim' or at any later REDIM of the array (ArrNoClear_, lowerfieldinit.tiko). fbc takes
+            '' it wherever the array is DECLARED, and refuses it on a REDIM of one that already is
+            '' (its 135, measured 2026-12-19), which is the two SameTypeRef_ answers below.
+            dim as boolean anyInit = AnyInitItem_( w, item )
+            if itemDyn andalso itemHasInit andalso (anyInit = false) then RefuseInit_( w, item )
 
             dim as boolean redimLike = (sp->op = cast( uint16, Tko.KW_REDIM ))
             if redimLike = false then
@@ -452,7 +465,10 @@ sub WalkNode _
                             '' only resizes.
                             dim as boolean extDefines = ModuleLevel_( w, scope_ ) andalso SameTypeRef_( w, pip->a, ip->a )   '' hoisted: warning 38
                             if extDefines andalso ((prs->flags and Tko.SYMF_EXTERN) <> 0) then prs->flags = (prs->flags and not Tko.SYMF_EXTERN) or Tko.SYMF_SHARED or Tko.SYMF_EXTERN_DEF
-                            if SameTypeRef_( w, pip->a, ip->a ) then continue for
+                            if SameTypeRef_( w, pip->a, ip->a ) then
+                                if anyInit then RefuseInit_( w, item )
+                                continue for
+                            end if
                         end if
                     end if
                     '' ...OR A FIELD OF THE METHOD'S OWN TYPE, which this lookup reaches through the
@@ -467,7 +483,10 @@ sub WalkNode _
                             (cast( int32, fld ) < w.ast->NodePoolCount( ))
                         if isFieldNode then isFieldNode = (w.ast->Kind( fld ) = Tko.N_FIELD)
                         if isFieldNode then
-                            if SameTypeRef_( w, StmtOf( w, fld )->a, ip->a ) then continue for
+                            if SameTypeRef_( w, StmtOf( w, fld )->a, ip->a ) then
+                                if anyInit then RefuseInit_( w, item )
+                                continue for
+                            end if
                         end if
                     end if
                     '' ...OR AN ARRAY PARAMETER -- see RedimRestatesParam_.

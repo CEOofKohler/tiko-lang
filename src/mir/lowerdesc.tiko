@@ -856,9 +856,10 @@ private function RedimOne_ _
         desc = AddrOfThisField( c, fsid )
         if desc.kind = cast( uint8, MV_NONE ) then return false
         aty = fs->type_
+        sid = fsid
     end if
-
-    return EmitArrayBounds( c, desc, aty, ip, presv )
+    if viaExpr then sid = c.info->RefOf( ip->b )
+    return EmitArrayBounds( c, desc, aty, ip, presv, ArrNoClear_( c, sid ) )
 end function
 
 '' THE fb_ArrayRedimEx CALL, and the bounds that go in it. Shared by REDIM and by a
@@ -903,7 +904,7 @@ end function
 private function EmitRedimCall_ _
     ( byref c as Ctx, byref desc as MirValue, byval et as Tko.TypeId, byval dims as int32, _
       byref bk as containers.Array( of uint32 ), byref bi as containers.Array( of uint32 ), _
-      byval presv as boolean, byval noCtor as boolean = false ) as boolean
+      byval presv as boolean, byval noCtor as boolean, byval noClear as boolean ) as boolean
 
     dim as containers.Array( of uint32 ) args
     args.Push( cast( uint32, desc.kind ) ) : args.Push( cast( uint32, desc.id ) )
@@ -949,10 +950,7 @@ private function EmitRedimCall_ _
         ''   ustring * 4   ( &D, 8,  -1, 0, ... )    long         ( &F, 4,  -1, 0, ... )
         ''
         '' -- so 32 is a TYPE TAG, not a length: it does not move with N.
-        ''
-        '' THIS USED TO DECLINE OUTRIGHT, on the grounds that 'string * N' and
-        '' 'zstring * N' could not be told apart. They can: the type system grew
-        '' TY_FIXSTR, and StrSwapKind_ answers 3 for the first and 1 for the second.
+        '' StrSwapKind_ answers 3 for 'string * N' (TY_FIXSTR) and 1 for 'zstring * N'.
         '' fbc-int/array-size.bas is written over every element type there is.
         dim as int64 a3 = -1
         dim as int64 a4 = 0
@@ -961,6 +959,7 @@ private function EmitRedimCall_ _
         else
             dim as int64 zn
             if StrSwapKind_( c, et, zn ) = 3 then a3 = 32
+            if noClear then a3 = 0   '' declared '= any' (ArrNoClear_)
         end if
         args.Push( cast( uint32, MV_CONST_INT ) ) : args.Push( cast( uint32, a3 ) )
         args.Push( cast( uint32, MV_CONST_INT ) ) : args.Push( cast( uint32, a4 ) )
@@ -997,13 +996,12 @@ function EmitRedimConst_ _
     dim as MirValue hv = ConstInt( c, n - 1, zt )
     bk.Push( cast( uint32, lv.kind ) ) : bi.Push( cast( uint32, lv.id ) )
     bk.Push( cast( uint32, hv.kind ) ) : bi.Push( cast( uint32, hv.id ) )
-    return EmitRedimCall_( c, desc, c.types->Inner( aty ), 1, bk, bi, false, true )
+    return EmitRedimCall_( c, desc, c.types->Inner( aty ), 1, bk, bi, false, true, false )
 end function
 
 function EmitArrayBounds _
     ( byref c as Ctx, byref desc as MirValue, byval aty as Tko.TypeId, _
-      byval ip as Tko.StmtPayload ptr, byval presv as boolean ) as boolean
-
+      byval ip as Tko.StmtPayload ptr, byval presv as boolean, byval noClear as boolean ) as boolean
     '' The bounds, one N_CASE_RANGE or bare upper bound per dimension.
     if ip->c = Tko.NODE_NONE then return false
     if c.ast->Kind( ip->c ) <> Tko.N_BLOCK then return false
@@ -1069,7 +1067,7 @@ function EmitArrayBounds _
         bk.Push( cast( uint32, hv.kind ) ) : bi.Push( cast( uint32, hv.id ) )
     next
 
-    return EmitRedimCall_( c, desc, et, cast( int32, lp->count ), bk, bi, presv )
+    return EmitRedimCall_( c, desc, et, cast( int32, lp->count ), bk, bi, presv, false, noClear )
 end function
 
 
@@ -1494,7 +1492,7 @@ sub RedimFieldInit_( byref c as Ctx, byref fa as MirValue, byval f as Tko.Symbol
         bv = CoerceTy( c, bv, zt, c.info->TypeOf_( bn ) )
         bk.Push( cast( uint32, bv.kind ) ) : bi.Push( cast( uint32, bv.id ) )
     next
-    if EmitRedimCall_( c, fa, c.types->Inner( f->type_ ), sp->count \ 2, bk, bi, false ) = false then SkipHere( c )
+    if EmitRedimCall_( c, fa, c.types->Inner( f->type_ ), sp->count \ 2, bk, bi, false, false, FieldInitIsAny_( c, FieldInitOf_( c, f ) ) ) = false then SkipHere( c )
 end sub
 
 end namespace

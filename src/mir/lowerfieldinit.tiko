@@ -100,6 +100,28 @@ function FieldInitIsAny_( byref c as Ctx, byval id as Tko.NodeId ) as boolean
     return (LowerSpelling_( c.ix, *c.names, ip->name ) = "any")
 end function
 
+'' A DYNAMIC ARRAY DECLARED '= any' IS NEVER CLEARED: not by the 'dim', and not by any later REDIM
+'' or REDIM PRESERVE of it, wherever that is written. It belongs to the DECLARATION -- measured on
+'' fbc 1.10.1, 2026-12-19: argument 3 of fb_ArrayRedimEx and fb_ArrayRedimPresvEx is 0 for
+''
+''     dim as ubyte a( 0 to n ) = any          and the 'redim a( 0 to 9 )' below it
+''     dim [shared|static] as ubyte a( any ) = any : redim preserve a( 0 to 9 )
+''     type C : as ubyte b( any ) = any : end type : redim v.b( 0 to 9 )
+''
+'' -- for a 'string * N' too, whose argument is otherwise 32, and -1 through an 'a( )' parameter,
+'' which does not know what it was passed. An element with a constructor is constructed all the
+'' same: the Obj routines have no such argument.
+function ArrNoClear_( byref c as Ctx, byval sid as Tko.SymbolId ) as boolean
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return false
+    if s->kind = cast( uint8, Tko.SYM_FIELD ) then return FieldInitIsAny_( c, FieldInitOf_( c, s ) )
+    if (s->kind <> cast( uint8, Tko.SYM_VARIABLE )) orelse (s->payload = 0) then return false
+    dim as Tko.NodeId item = cast( Tko.NodeId, s->payload )
+    if c.ast->Kind( item ) <> Tko.N_VAR_ITEM then return false
+    if StmtOf( c, item )->extra = cast( uint16, Tko.KW_REDIM ) then return false
+    return FieldInitIsAny_( c, StmtOf( c, item )->b )
+end function
+
 '' 'as A a = A( "456" )' -- A CONSTRUCTOR CALL AS A FIELD INITIALISER.
 ''
 '' Measured, and fbc calls the chosen constructor ON THE FIELD ITSELF, building no

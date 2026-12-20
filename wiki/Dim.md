@@ -114,7 +114,7 @@ Dim array(1 To 2, 6, 3 To 5) As Single
 
  If the values used with `Dim` to declare the dimensions of an array are all constants, the array will be created fixed length (of [`Static`](Option-Static) size, unless [`Option Dynamic`](Option-Dynamic) is specified), while using one or more variables to declare the dimensions of an array makes it variable length, even if [`Option Static`](Option-Static) is in effect.
 
- Arrays can be declared as variable length in several ways: Using `Dim` with an empty set of indexes (`Dim x()`), using `Dim` with indexes that are variables or using the keyword [`ReDim`](Redim), or using [`Any`](Any) in place of the array bounds, or declaring it past the metacommand [`$Dynamic`](Dynamic). Variable length arrays can't use initializers.
+ Arrays can be declared as variable length in several ways: Using `Dim` with an empty set of indexes (`Dim x()`), using `Dim` with indexes that are variables or using the keyword [`ReDim`](Redim), or using [`Any`](Any) in place of the array bounds, or declaring it past the metacommand [`$Dynamic`](Dynamic). Variable length arrays can't use initializers, except `= Any`, which leaves the elements uncleared here and at every later [`ReDim`](Redim) of the array.
 
  Arrays declared with `Dim` having constant indexes and not preceeded by [`Option Dynamic`](Option-Dynamic) are fixed length (not resizable at runtime) and can use initializers.
 

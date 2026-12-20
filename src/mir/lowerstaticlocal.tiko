@@ -152,7 +152,7 @@ function StaticDynBoundsOnce_( byref c as Ctx, byval sid as Tko.SymbolId, byval 
     '' THE BOUNDS' OWN TEMPORARIES DIE INSIDE THE GUARD: 'static a( 0 to f( T( 1 ) ) )' destroyed
     '' T( 1 ) again on every later call, where fbc does it once (structs/temp-var-dtors.bas).
     dim as int32 bmark = c.udtTemps.Count
-    if EmitArrayBounds( c, ga, s->type_, ip, false ) = false then SkipHere( c )
+    if EmitArrayBounds( c, ga, s->type_, ip, false, ArrNoClear_( c, sid ) ) = false then SkipHere( c )
     ReleaseUdtTemps_( c, bmark )
     StaticOnceEnd_( c, skipB )
     return true
@@ -173,7 +173,7 @@ function SharedDynBounds_( byref c as Ctx, byval sid as Tko.SymbolId, byval ip a
     dim as MirValue ga
     ga.kind = cast( uint8, MV_GLOBAL ) : ga.ty = cast( uint8, MT_PTR ) : ga.id = g
     dim as int32 bmark = c.udtTemps.Count
-    if EmitArrayBounds( c, ga, s->type_, ip, false ) = false then SkipHere( c )
+    if EmitArrayBounds( c, ga, s->type_, ip, false, ArrNoClear_( c, sid ) ) = false then SkipHere( c )
     ReleaseUdtTemps_( c, bmark )
     return true
 end function
