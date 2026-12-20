@@ -1437,8 +1437,9 @@ function LowerStringAssignTo_ _
     if numU then
         dim as boolean selfFirst = false
         if target <> Tko.NODE_NONE then selfFirst = SameLValue( c, target, cast( Tko.NodeId, terms[0] ) )
-        if selfFirst = false then return LowerUStrInPlaceWithNumbers_( c, dst, terms )
-        if terms.Count >= 3 then return LowerUStrChain( c, dst, true, terms, false )
+        dim as boolean moves = IsLate_( c, target )   '' a term's call may move it: built apart
+        if (selfFirst = false) andalso (moves = false) then return LowerUStrInPlaceWithNumbers_( c, dst, terms )
+        if moves orelse (terms.Count >= 3) then return LowerUStrChain( c, dst, true, terms, false )
     end if
     if StrChainNeedsConvert( c, isU0, terms ) then
         if terms.Count = 1 then
@@ -1457,6 +1458,7 @@ function LowerStringAssignTo_ _
             if TermReadsLValue_( c, target, cast( Tko.NodeId, terms[i] ) ) then needsTemp = true
         next
     end if
+    if (terms.Count > 1) andalso IsLate_( c, target ) then needsTemp = true
     if needsTemp then return LowerConcatViaTemp( c, dst, terms )
 
     '' THE FLAVOUR COMES FROM THE DESTINATION, and the SOURCE literals follow it: a

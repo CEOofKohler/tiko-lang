@@ -150,7 +150,10 @@ sub LowerStmtAt_( byref c as Ctx, byval id as Tko.NodeId )
     end if
     if (c.tikoChecks and 2) <> 0 then FrameLine_( c, id )   '' -etrace (lowerframe.tiko)
     if (c.tikoChecks and 4) <> 0 then CleanStmt_( c, id )   '' -fcleanup-on-error (lowercleanerr.tiko)
+    dim as int32 lateMark = c.lates.Count, pinMark = c.pinNode.Count   '' lowerlate.tiko: a statement's own
     if testDecline then SkipHere( c ) else LowerStmtInner( c, id )
+    DisarmTo_( c, lateMark )
+    UnpinTo_( c, pinMark )
 
     c.stmtStrMark = savedStrMark : c.stmtWstrMark = savedWstrMark
     c.stmtUdtMark = savedUdtMark
@@ -329,6 +332,7 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
             dim as int32 beforeAB = c.curBlock
             dim as int32 beforeA = c.f->blocks[c.curBlock].insts.Count
             dim as Tko.TokenKind aop = cast( Tko.TokenKind, sp->op )
+            ArmAssign_( c, sp->a, sp->b, aop )   '' a's address after b's calls: lowerlate.tiko
             '' '&=' WAS TREATED AS PLAIN, so 's &= "b"' lowered to fb_StrAssign -- an
             '' assignment where an append belongs. So is '+=' over a string.
             if aop = Tko.TK_EQ then

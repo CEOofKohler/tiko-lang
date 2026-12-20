@@ -113,6 +113,16 @@ function LowerCompoundAssign _
         if bop = Tko.TK_CARET then wt = MT_F64
     end if
 
+    '' A RIGHT-HAND SIDE WITH A CALL IN IT IS WORKED OUT BEFORE THE TARGET IS READ: 'n += f( )'
+    '' adds to the n that f left, and 'a( 1 ) += f( )' to the a( 1 ) it REDIMmed (lowerlate.tiko).
+    '' Measured against fbc, with the calls of the target's subscripts made ahead of it.
+    dim as MirValue rhs
+    dim as boolean rhsFirst = ValueFirst_( c, target, value )
+    if rhsFirst then
+        if UserConvToScalar_( c, value, rt, rhs ) = false then rhs = LowerExpr( c, value )
+        if rhs.kind = cast( uint8, MV_NONE ) then return false
+    end if
+
     dim as MirValue addr = LowerAddr( c, target )
     if addr.kind = cast( uint8, MV_NONE ) then return false
     '' THROUGH A CONVERSION-FREE CAST THE SLOT IS THE OPERAND'S. 'cast( integer, bp ) += 8' is
@@ -130,7 +140,9 @@ function LowerCompoundAssign _
     if cur.kind = cast( uint8, MV_NONE ) then return false
     if smt <> mt then cur = CoerceTy( c, cur, mt, sct, tt )
     cur = CoerceTy( c, cur, wt, tt)
-    dim as MirValue rhs : if UserConvToScalar_( c, value, rt, rhs ) = false then rhs = LowerExpr( c, value )
+    if rhsFirst = false then
+        if UserConvToScalar_( c, value, rt, rhs ) = false then rhs = LowerExpr( c, value )
+    end if
     if rhs.kind = cast( uint8, MV_NONE ) then return false
     '' A POINTER TARGET KEEPS ITS OFFSET AN INTEGER. Coercing the right-hand side to
     '' the TARGET's type makes it a POINTER, and the scale and the add then came out

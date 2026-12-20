@@ -50,3 +50,15 @@ dim ss as S
 ss = type<S>( k, "abc", 8 ) : print ss.b1; " ["; ss.f; "]"; ss.y
 ss = type<S>( k, t & "xyzw", 8 ) : print ss.b1; " ["; ss.f; "]"; ss.y
 ss = type<S>( k, t ) : print ss.b1; " ["; ss.f; "]"; ss.y
+
+'' ...and into an element that a value's call moves (src/mir/lowerlate.tiko).
+type Z : x as long : f as zstring * 6 : y as long : end type
+dim shared du( any ) as U, ds( any ) as S, dz( any ) as Z
+dim shared n as long
+sub Grow( ) : n += 5000 : redim preserve du( 0 to n ) : redim preserve ds( 0 to n ) : redim preserve dz( 0 to n ) : end sub
+function GrowN( ) as long : Grow( ) : return 9 : end function
+function GrowS( ) as string : Grow( ) : return "str" : end function
+redim du( 0 to 1 ) : redim ds( 0 to 1 ) : redim dz( 0 to 1 )
+du( 1 ) = type<U>( 5, GrowN( ), { 1, GrowN( ) }, 3 ) : PU( du( 1 ) )
+ds( 1 ) = type<S>( 5, GrowS( ), GrowN( ) ) : print ds( 1 ).b1; " ["; ds( 1 ).f; "]"; ds( 1 ).y
+dz( 1 ) = type<Z>( 5, GrowS( ) ) : print dz( 1 ).x; " ["; dz( 1 ).f; "]"; dz( 1 ).y

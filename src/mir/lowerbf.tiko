@@ -9,6 +9,7 @@
 #include once "mir/lowercall.ti"
 #include once "mir/lowerstruct.ti"
 #include once "mir/lowerexpr.ti"
+#include once "mir/lowerlate.ti"
 
 namespace Tko.Mir
 
@@ -60,6 +61,13 @@ private function BitfieldUnit_ _
     '' top bit is set drags ones down into the shift.
     unitUnsigned = IsUnsignedType( c, ftype )
     return true
+end function
+
+private function IsBitfieldMember_( byref c as Ctx, byval id as Tko.NodeId ) as boolean
+    if c.ast->Kind( id ) <> Tko.N_MEMBER then return false
+    dim as Tko.Symbol ptr fs = c.syms->SymbolAt( c.info->RefOf( id ) )
+    if fs = nullptr then return false
+    return ((fs->flags and Tko.SYMF_BITFIELD) <> 0)
 end function
 
 '' The unit is addressed at the field's byte offset and read at the field's DECLARED
@@ -230,6 +238,14 @@ function BitfieldCompound_ _
     dim as int32 bo, bw
     dim as MirType ut
     dim as boolean uu
+    if IsBitfieldMember_( c, target ) = false then return false
+    '' The value first, when a call in it may move the object -- lowercompound.tiko has the rule.
+    dim as MirValue rhs
+    dim as boolean rhsFirst = ValueFirst_( c, target, value )
+    if rhsFirst then
+        rhs = LowerExprN_( c, value )
+        if rhs.kind = cast( uint8, MV_NONE ) then return false
+    end if
     if BitfieldParts( c, target, probe, bo, bw, ut, uu ) = false then return false
 
     '' The READ is the ordinary one, and the arithmetic happens in it: a bitfield is
@@ -238,7 +254,7 @@ function BitfieldCompound_ _
     '' the probe, the read and the store each lowered the base (expressions/selfbops.bas); fbc once.
     dim as MirValue cur
     if BitfieldReadParts_( c, target, probe, bo, bw, ut, uu, cur ) = false then return false
-    dim as MirValue rhs = LowerExprN_( c, value )
+    if rhsFirst = false then rhs = LowerExprN_( c, value )
     if rhs.kind = cast( uint8, MV_NONE ) then return false
     dim as boolean uns = IsUnsignedType( c, c.info->TypeOf_( target ) )
     cur = Coerce( c, cur, MT_I64, uns )
@@ -268,11 +284,20 @@ function LowerBitfieldStore _
     dim as int32 bitOff, bitWidth
     dim as MirType unitTy
     dim as boolean unitUns
+    if IsBitfieldMember_( c, id ) = false then return false
+    '' The target's calls, the value, the unit's address: the value's calls may move the object.
+    dim as MirValue val
+    dim as boolean valFirst = ValueCalls_( c, id, value )
+    if valFirst then
+        PinAhead_( c, id )
+        val = LowerNumArg_( c, value, MT_I64 )
+        if val.kind = cast( uint8, MV_NONE ) then return false
+    end if
     if BitfieldParts( c, id, addr, bitOff, bitWidth, unitTy, unitUns ) = false then
         return false
     end if
 
-    dim as MirValue val = LowerNumArg_( c, value, MT_I64 )
+    if valFirst = false then val = LowerNumArg_( c, value, MT_I64 )
     if val.kind = cast( uint8, MV_NONE ) then return false
     return BitfieldStoreParts_( c, addr, bitOff, bitWidth, unitTy, unitUns, val )
 end function

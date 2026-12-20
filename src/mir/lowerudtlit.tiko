@@ -853,12 +853,21 @@ function LowerUdtParenInit_ _
         cur += span
     next
 
+    '' A STRING LEAF'S CALL MAY MOVE THE OBJECT (lowerlate.tiko), and it is made below, among the
+    '' stores: built apart then, and copied in whole.
+    dim as int32 sz = c.udts->udts[ui].size
+    dim as boolean apart = (self_.kind = cast( uint8, MV_LATE )) andalso (sNode.Count > 0) andalso (TypeNeedsInit_( c, t ) = false)
+    if apart then
+        base_.kind = cast( uint8, MV_LOCAL )
+        base_.id = NewTempLocal( c, MT_AGG, sz )
+    end if
+
     '' WITH BITFIELDS, EVERYTHING NO VALUE REACHES IS ZEROED HERE: the whole object, padding
     '' included (fbc's structs/bitfield_init.bas) -- or, over an object already constructed,
     '' whose strings and nested objects must keep their state, leaf by leaf.
     if hasBits then
         if TypeNeedsInit_( c, t ) = false then
-            if ZeroAt_( c, base_, 0, c.udts->udts[ui].size ) = false then return false
+            if ZeroAt_( c, base_, 0, sz ) = false then return false
         else
             for k as int32 = cur to fCount - 1 : bitGap.Push( cast( uint32, k ) ) : next
             for i as int32 = 0 to cast( int32, bitGap.Count ) - 1
@@ -1017,9 +1026,9 @@ function LowerUdtParenInit_ _
             next
         end if
         if wroteEnd > tailOff then tailOff = wroteEnd
-        dim as int32 tailLen = c.udts->udts[ui].size - tailOff
-        if tailLen > 0 then ZeroAt_( c, base_, tailOff, tailLen )
+        if sz > tailOff then ZeroAt_( c, base_, tailOff, sz - tailOff )
     end if
+    if apart then StoreThrough( c, self_, LowerExprLoad( c, base_, MT_AGG, sz ) )
     return true
 end function
 
