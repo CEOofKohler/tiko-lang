@@ -1,0 +1,51 @@
+'' RUN: a plain variable a SELECT CASE is over is read again at each CASE, so a CASE value's call
+'' shows in it; a field, an element, '*p' and a byref one are copied. It was the other way round for
+'' half of them. The high end of a range is worked out only where the low end passes, and a wide
+'' value that was never reached deletes no buffer. The output is fbc 1.10.1's, byte for byte.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/select-reread.bas -o tests/codegen/selectreread.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/selectreread.exe
+'' RUN: tests/codegen/selectreread.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: shared new
+'' EXPECT-RUN-OUT: parentheses new
+'' EXPECT-RUN-OUT: double new
+'' EXPECT-RUN-OUT: enum new
+'' EXPECT-RUN-OUT: boolean new
+'' EXPECT-RUN-OUT: pointer new
+'' EXPECT-RUN-OUT: namespace new
+'' EXPECT-RUN-OUT: same type new
+'' EXPECT-RUN-OUT: other type old
+'' EXPECT-RUN-OUT: *@ new
+'' EXPECT-RUN-OUT: type<long> old
+'' EXPECT-RUN-OUT: sum old
+'' EXPECT-RUN-OUT: element old
+'' EXPECT-RUN-OUT: deref old
+'' EXPECT-RUN-OUT: field old
+'' EXPECT-RUN-OUT: bitfield old
+'' EXPECT-RUN-OUT: string new
+'' EXPECT-RUN-OUT: str( string ) new
+'' EXPECT-RUN-OUT: zstring new
+'' EXPECT-RUN-OUT: wstring new
+'' EXPECT-RUN-OUT: string * 4 new
+'' EXPECT-RUN-OUT: string element old
+'' EXPECT-RUN-OUT: string field old
+'' EXPECT-RUN-OUT: wstring field old
+'' EXPECT-RUN-OUT: string chain old
+'' EXPECT-RUN-OUT: byval new
+'' EXPECT-RUN-OUT: byref old
+'' EXPECT-RUN-OUT: byref string old
+'' EXPECT-RUN-OUT: local new
+'' EXPECT-RUN-OUT: static new
+'' EXPECT-RUN-OUT: byref var old
+'' EXPECT-RUN-OUT: range new
+'' EXPECT-RUN-OUT: is new
+'' EXPECT-RUN-OUT: list new
+'' EXPECT-RUN-OUT: range end new
+'' EXPECT-RUN-OUT: 9 7 1 2 5 third
+'' EXPECT-RUN-OUT: 1 10 in
+'' EXPECT-RUN-OUT: x a z second
+'' EXPECT-RUN-OUT: m first
+'' EXPECT-RUN-OUT: x else

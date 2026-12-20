@@ -151,6 +151,11 @@ function LowerStrRvalueB_ _
     '' record their own evaluation: mid( s, a, b ) is 321 to fbc, left and right 21,
     '' trim( s, t ) and trim( s, any t ) 21, ucase( s, mode ) 01. tiko went left to
     '' right -- the rule LowerCallParts follows for an ordinary call applies here too.
+    '' ...and a number is read after the string's own call: 'left( Gst( ), k )' (lowerlate.tiko).
+    dim as MirValue s0
+    if secondIsStr = false then
+        if HoistArgs_( c, cp->first, cp->count ) andalso (StrDescriptorOf_( c, a0, s0 ) = false) then return false
+    end if
     dim as MirValue v2
     if (r = RTL_STR_MID) andalso (cp->count = 3) then
         dim as Tko.NodeId a2 = cast( Tko.NodeId, c.ast->ChildSlot( cp->first + 2 ) )
@@ -168,8 +173,9 @@ function LowerStrRvalueB_ _
             if v1.kind = cast( uint8, MV_NONE ) then return false
         end if
     end if
-    dim as MirValue s0
-    if StrDescriptorOf_( c, a0, s0 ) = false then return false
+    if s0.kind = cast( uint8, MV_NONE ) then
+        if StrDescriptorOf_( c, a0, s0 ) = false then return false
+    end if
 
     dim as containers.Array( of uint32 ) args
     args.Push( cast( uint32, s0.kind ) ) : args.Push( cast( uint32, s0.id ) )
@@ -225,6 +231,7 @@ function LowerStrOf_ _
         if cp->count < 1 then return false
         dim as containers.Array( of uint32 ) ca
         ca.Push( cast( uint32, MV_CONST_INT ) ) : ca.Push( cast( uint32, cp->count ) )
+        HoistArgs_( c, cp->first, cp->count )
         for i as int32 = 0 to cp->count - 1
             dim as Tko.NodeId ai = c.ast->ChildAt( cp->first, i )
             dim as MirValue av = LowerNumArg_( c, ai, MT_I64 )
@@ -688,6 +695,7 @@ function LowerStrNumCallB_ _
     dim as int64 sTag = -1, tTag = -1
     dim as boolean startFirst = isRev andalso (startE <> Tko.NODE_NONE)
     dim as boolean startLast = (isRev = false) andalso (startE <> Tko.NODE_NONE)
+    if startFirst andalso HoistArgs_( c, cp->first, cp->count ) then startFirst = false : startLast = true
     if startFirst then
         stv = LowerNumArg_( c, startE, MT_I64 )
         if stv.kind = cast( uint8, MV_NONE ) then return false
@@ -1027,6 +1035,7 @@ function UserCastToNum_ _
     dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( id ) )
     if t = Tko.TYPE_NONE then return false
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
+    if (c.pinNode.Count > 0) andalso PinnedConv_( c, id, outv ) then return true
     dim as Tko.SymbolId pick = UserCastNumOverload_( c, t, want, asArg )
     if pick = Tko.SYMBOL_NONE then
         '' NO NUMERIC CAST, BUT A 'byref as zstring|wstring' ONE, MEETING A NUMBER: the first character,

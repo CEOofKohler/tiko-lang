@@ -141,9 +141,10 @@ dim as zstring * 16 fbuf
 for i as integer = 0 to 15 : cptr( ubyte ptr, @fbuf )[i] = &hEE : next
 pToAEx( cptr( any ptr, @fbuf ), FIXED(8), @w1, 0, 0 )
 print "ToA STRING*8     ["; zshow( cptr( ubyte ptr, @fbuf ), 9 ); "]"
-for i as integer = 0 to 15 : cptr( ubyte ptr, @fbuf )[i] = &hEE : next
-pToAEx( cptr( any ptr, @fbuf ), FIXED(3), @w1, 0, 0 )
-print "ToA STRING*3     ["; zshow( cptr( ubyte ptr, @fbuf ), 5 ); "]"
+'' A TEXT LONGER THAN N IS NOT COMPARED: fbc writes its terminator at byte N, inside its own
+'' N + 1 byte STRING * N and past the end of tiko's, so tiko-rt writes exactly N bytes
+'' (tests/codegen/wide-to-fixed-string-run.test). fbc-modern's also puts a space over the last
+'' character, 'he ' for FIXED(3); fbc 1.10.1's program keeps it, and so does tiko-rt.
 
 '' ZSTRING * N: NUL-terminated, and fill_rem zeroes the tail BEHIND the
 '' terminator rather than over it.

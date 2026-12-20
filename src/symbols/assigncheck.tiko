@@ -420,6 +420,9 @@ sub CheckBaseInitCount_ _
         c.diags->Report( TKO0892, PointRange( c.ast->Loc( id ) ) )
         return
     end if
+    '' A FIELD LIST is matched value by value, braces and count together: braceinit.tiko BrBaseList_.
+    '' What is counted below is a base whose string field or vtable makes fbc write it a constructor.
+    if TcNeedsCtor_( c, base_, 0 ) = false then return
     dim as ScopeId bsc = cast( ScopeId, c.types->DeclScopeOf( base_ ) )
     dim as InternId bn = c.types->NameOf( base_ )
     dim as SymbolId bsid = c.syms->LookupLocalTyped( bsc, bn, true )

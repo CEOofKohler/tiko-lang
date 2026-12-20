@@ -147,6 +147,7 @@ func i32 main(i32 $0, ptr $1) {
   local agg b size 8
   local agg s size 24
   local agg $tmp4 size 24
+  local agg $tmp5 size 24
   entry0:
     %1 = alloca ptr $tmp0
     %2 = const i32 0
@@ -178,33 +179,40 @@ func i32 main(i32 $0, ptr $1) {
     store %18, 0
     %19 = field.addr @s, 16
     store %19, 0
-    %20 = call ptr _ZngR6MYTYPE(@a)
-    %21 = call.rtl ptr fb_StrAssign(@s, -1, %20, -1, 0)
-    %22 = call.rtl ptr fb_StrConcatAssign(@s, -1, @@$str5, 2, 0)
-    %23 = call ptr _ZplR6MYTYPES0_(@a, @b)
-    %24 = call.rtl ptr fb_StrConcatAssign(@s, -1, %23, -1, 0)
+    %20 = alloca ptr $tmp4
+    %21 = field.addr @$tmp4, 0
+    store %21, 0
+    %22 = field.addr @$tmp4, 8
+    store %22, 0
+    %23 = field.addr @$tmp4, 16
+    store %23, 0
+    %24 = call ptr _ZplR6MYTYPES0_(@a, @b)
+    %25 = call ptr _ZngR6MYTYPE(@a)
+    %26 = call.rtl ptr fb_StrConcat(@$tmp4, %25, -1, @@$str5, 2)
+    %27 = call.rtl ptr fb_StrConcatAssign(@$tmp4, -1, %24, -1, 0)
+    %28 = call.rtl ptr fb_StrAssign(@s, -1, @$tmp4, -1, 0)
     call.rtl void fb_PrintString(0, @s, 1)
-    %25 = call ptr _Zv13fixR6MYTYPE(@a)
-    call.rtl void fb_PrintString(0, %25, 2)
-    %26 = call ptr _Zv13sgnR6MYTYPE(@a)
-    call.rtl void fb_PrintString(0, %26, 1)
-    %27 = alloca ptr $tmp4
-    %28 = field.addr @$tmp4, 0
-    store %28, 0
-    %29 = field.addr @$tmp4, 8
-    store %29, 0
-    %30 = field.addr @$tmp4, 16
-    store %30, 0
-    %31 = field.addr @a, 0
-    %32 = load %31
-    %33 = call.rtl ptr fb_LongintToStr(%32)
-    %34 = call.rtl ptr fb_StrConcat(@$tmp4, @@$str6, 8, %33, -1)
-    call.rtl void fb_PrintString(0, @$tmp4, 1)
+    %29 = call ptr _Zv13fixR6MYTYPE(@a)
+    call.rtl void fb_PrintString(0, %29, 2)
+    %30 = call ptr _Zv13sgnR6MYTYPE(@a)
+    call.rtl void fb_PrintString(0, %30, 1)
+    %31 = alloca ptr $tmp5
+    %32 = field.addr @$tmp5, 0
+    store %32, 0
+    %33 = field.addr @$tmp5, 8
+    store %33, 0
+    %34 = field.addr @$tmp5, 16
+    store %34, 0
+    %35 = field.addr @a, 0
+    %36 = load %35
+    %37 = call.rtl ptr fb_LongintToStr(%36)
+    %38 = call.rtl ptr fb_StrConcat(@$tmp5, @@$str6, 8, %37, -1)
+    call.rtl void fb_PrintString(0, @$tmp5, 1)
     call.rtl void fb_StrDelete(@s)
-    %35 = const i32 0
-    call.rtl void fb_End(%35)
-    %36 = load @$tmp0
-    ret %36
+    %39 = const i32 0
+    call.rtl void fb_End(%39)
+    %40 = load @$tmp0
+    ret %40
 }
 declare void fb_Init(i32 $0, ptr $1, i32 $2)
 declare ptr memset(ptr $0, i32 $1, i64 $2)
@@ -214,4 +222,4 @@ declare ptr fb_StrConcat(ptr $0, ptr $1, i64 $2, ptr $3, i64 $4)
 declare void fb_StrDelete(ptr $0)
 declare void fb_End(i32 $0)
 verify: ok
-lowered: 7 functions, 7 blocks, 151 insts, 0 statements not lowered, 0 scope imbalance
+lowered: 7 functions, 7 blocks, 158 insts, 0 statements not lowered, 0 scope imbalance

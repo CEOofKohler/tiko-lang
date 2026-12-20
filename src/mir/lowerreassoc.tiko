@@ -23,6 +23,7 @@
 #import "std/containers"
 #include once "mir/lowerctx.ti"
 #include once "mir/lowerexpr.ti"
+#include once "mir/lowerlate.ti"
 
 namespace Tko.Mir
 
@@ -444,9 +445,13 @@ function LowerFloatChain _
     RaScan_( c, id, mt, nConst, nLeaf, bad )
     if bad orelse (nConst = 0) orelse (nLeaf = 0) then return false
 
+    '' The leaves are lowered here, so a call among them comes first: lowerlate.tiko.
+    dim as int32 pinMark = c.pinNode.Count
+    if HasCall_( c, id ) then HoistNumber_( c, id )
     dim as RaTree t
     t.ty = mt
     dim as int32 root = RaBuild_( c, t, id )
+    UnpinTo_( c, pinMark )
     if root < 0 then
         dim as MirValue none_
         outv = none_

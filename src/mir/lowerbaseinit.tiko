@@ -61,9 +61,12 @@ end function
 ''
 '' The base subobject sits at offset 0, which is the same fact single inheritance rests
 '' on everywhere else in this file.
+''
+'' 'new T( ... )' over a type with no constructor is the same thing (lowernew.tiko). 'init' is the
+'' node the arguments belong to, 'first_' the child slot of the first of them.
 function LowerBaseFieldInit_ _
     ( byref c as Ctx, byval selfAddr as MirValue, byval bt as Tko.TypeId, _
-      byval first_ as int32, byval count as int32 ) as boolean
+      byval init as Tko.NodeId, byval first_ as int32, byval count as int32 ) as boolean
 
     dim as int32 bsz = SizeOfType( c, bt )
     if bsz <= 0 then return false
@@ -99,20 +102,20 @@ function LowerBaseFieldInit_ _
         end if
     end if
 
-    '' THE LEADING FIELDS, one value each, in declaration order.
+    '' THE LEADING FIELDS, one value each, in declaration order -- each stored before the next is
+    '' read, as fbc does: 'new( p ) B( p->y, p->x )' gives y twice.
     dim as containers.Array( of uint32 ) lOff, lTy   '' a base subobject is entered -- lowernew.tiko BaseLeafSlots_
-    if BaseLeafSlots_( c, bt, first_, count, lOff, lTy ) = false then return false
+    if BaseLeafSlots_( c, bt, first_, count, lOff, lTy ) = false then
+        '' ...AND EVERY OTHER LIST -- a nested '( 2, k )' or '{ k, 4 }', a bitfield, a union, a
+        '' fixed-length string -- is 'type<T>( ... )'s field list. Plain data only, as in fbc.
+        if TypeNeedsInit_( c, bt ) then return false
+        return LowerFieldList_( c, selfAddr, c.types->Unqualify( bt ), init, first_ - c.ast->ListOf( init )->first )
+    end if
     dim as int32 tailOff = bsz
     for i as int32 = 0 to count - 1
         dim as Tko.TypeId fty = cast( Tko.TypeId, lTy[i] ) : dim as int32 foff = cast( int32, lOff[i] )
         dim as MirType fmt = LowerType( fty, *c.types )
-        if fmt = MT_VOID then return false
         dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( first_ + i ) )
-        '' A RECORD-TYPED FIELD takes a value of exactly its type, stored whole with its
-        '' size: 'new Line2( type<Point>( 1, 2 ), 9 )' (T32). Anything else is declined.
-        if fmt = MT_AGG then
-            if c.types->Unqualify( c.info->TypeOf_( a ) ) <> c.types->Unqualify( fty ) then return false
-        end if
         dim as MirValue av = LowerExpr( c, a )
         if av.kind = cast( uint8, MV_NONE ) then return false
         if fmt <> MT_AGG then av = CoerceTy( c, av, fmt, c.info->TypeOf_( a ))
