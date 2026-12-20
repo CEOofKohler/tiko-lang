@@ -1,0 +1,681 @@
+'' lowerlate.tiko -- WHEN an element's address is computed, around a call that may move it.
+''
+'' 'a( 1 ) = G( )', where G does 'redim preserve a( ... )', stored through the address a( 1 )
+'' had BEFORE the call: freed memory, and the write was lost. The same for 'a( 1 ) += G( )',
+'' 'tt( 0 ).f( G( ) )', 's( 1 ) = Gst( )' and 'swap a( 1 ), a( G( ) )'. Measured, fbc 1.10.1's C
+'' emits every CALL of a statement first, in tree order, and reads the array descriptors and
+'' the pointers last, in the expression that uses them:
+''
+''     a( I( ) ) = G( )        vr$1 = G( );  vr$2 = I( );  A.DATA[vr$2] = vr$1;
+''     a( 1 ) += G( )          vr$1 = G( );  A.DATA[1] += vr$1;
+''     tt( 0 ).f( G( ) )       vr$1 = G( );  ... TT.DATA[0].F[vr$1]
+''
+'' tiko lowers a tree as it walks it, so two things put those reads where fbc has them, both
+'' only where there IS a call to wait for:
+''
+''   A LATE ADDRESS. LowerAddr answers MV_LATE for the node ArmAssign_ named, and Emit computes
+''   the real address in front of the first instruction that takes it. A store's address, the
+''   fb_StrAssign of a string and the 'operator let' of a type all come after the value
+''   already, so no path of lowerassign.tiko has to know.
+''
+''   A PINNED INDEX. An index with a call in it is lowered before the base it is applied to,
+''   and LowerExpr hands the value back when the subscript asks for it.
+''
+'' AN ADDRESS IS COMPUTED AGAIN after a later call (Ctx.callSeq), since that one may move the
+'' object too. Its own calls are not made again: they are pinned, or the address is kept.
+''
+'' THREE EXCEPTIONS, fbc's: the target's own calls are made BEFORE the value's for a type with a
+'' constructor or a destructor, for 'type( ... )', and for 'x( I( ) ) += G( )'. The last one
+'' fbc gets wrong when G moves x -- it has taken the whole address, and writes freed memory --
+'' so only the order of the calls is followed there: I, G, and then x's address. Through a
+'' pointer, 'p->f( I( ) ) += G( )', the address is taken first here too: the old object lives.
+''
+'' UNDER -exx 'p[ G( ) ]' READS p BEFORE THE CALL and without it after, in fbc itself: the null
+'' check is a call too, and captures p where it stands. Followed in each mode.
+
+#import "std/containers"
+#include once "mir/lowerall.ti"
+
+namespace Tko.Mir
+
+private function SymOf_( byref c as Ctx, byval n as Tko.NodeId ) as Tko.Symbol ptr
+    dim as Tko.SymbolId s = c.info->RefOf( n )
+    if s = Tko.SYMBOL_NONE then return nullptr
+    return c.syms->SymbolAt( s )
+end function
+
+private function IsProcSym_( byval s as Tko.Symbol ptr ) as boolean
+    if s = nullptr then return false
+    return (s->kind = cast( uint8, Tko.SYM_PROC ))
+end function
+
+'' A procedure that returns BYREF: its result is an address.
+private function IsByrefProc_( byref c as Ctx, byval s as Tko.Symbol ptr ) as boolean
+    if IsProcSym_( s ) = false then return false
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if pn = Tko.NODE_NONE then return false
+    if c.ast->Kind( pn ) <> Tko.N_PROC then return false
+    return ((c.ast->Flags( pn ) and Tko.NF_BYREF) <> 0)
+end function
+
+'' An operand the operation may have to CONVERT through the type's 'operator cast', or a call.
+private function OperandCalls_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
+    if e = Tko.NODE_NONE then return false
+    if c.ast->Kind( e ) = Tko.N_TYPEREF then return false
+    return IsUdtValue_( c, e ) orelse HasCall_( c, e )
+end function
+
+function HasCall_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
+    if e = Tko.NODE_NONE then return false
+    select case c.ast->Kind( e )
+    case Tko.N_INT_LIT, Tko.N_FLOAT_LIT, Tko.N_STRING_LIT, Tko.N_STRCAT, Tko.N_TYPEREF, _
+         Tko.N_ELIDED, Tko.N_GLOBALSCOPE, Tko.N_SIZEOF, Tko.N_TYPEOF
+        return false
+    case Tko.N_IDENT
+        return IsProcSym_( SymOf_( c, e ) )
+    case Tko.N_UNARY
+        if c.info->RefOf( e ) <> Tko.SYMBOL_NONE then return true
+        return OperandCalls_( c, c.ast->UnaryOf( e )->operand )
+    case Tko.N_DEREF
+        if c.info->RefOf( e ) <> Tko.SYMBOL_NONE then return true
+        return OperandCalls_( c, c.ast->UnaryOf( e )->operand )
+    case Tko.N_ADDROF
+        dim as Tko.NodeId ao = c.ast->UnaryOf( e )->operand
+        if IsProcSym_( SymOf_( c, ao ) ) then
+            if (c.ast->Kind( ao ) = Tko.N_IDENT) orelse (c.ast->Kind( ao ) = Tko.N_MEMBER) then return false
+        end if
+        return HasCall_( c, ao )
+    case Tko.N_BINARY
+        if c.info->RefOf( e ) <> Tko.SYMBOL_NONE then return true
+        if OperandCalls_( c, c.ast->BinaryOf( e )->lhs ) then return true
+        return OperandCalls_( c, c.ast->BinaryOf( e )->rhs )
+    case Tko.N_MEMBER
+        if IsProcSym_( SymOf_( c, e ) ) then return true
+        dim as Tko.NodeId ml = c.ast->BinaryOf( e )->lhs
+        if ((c.ast->Flags( e ) and Tko.NF_ARROW) <> 0) andalso IsUdtValue_( c, ml ) then return true
+        return HasCall_( c, ml )
+    case Tko.N_INDEX
+        dim as Tko.ListPayload ptr ip = c.ast->ListOf( e )
+        if IsUdtValue_( c, ip->target ) then return true
+        if HasCall_( c, ip->target ) then return true
+        for i as int32 = 0 to ip->count - 1
+            if OperandCalls_( c, c.ast->ChildAt( ip->first, i ) ) then return true
+        next
+        return false
+    case Tko.N_PAREN, Tko.N_INITIALIZER
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( e )
+        for i as int32 = 0 to lp->count - 1
+            if HasCall_( c, c.ast->ChildAt( lp->first, i ) ) then return true
+        next
+        return false
+    case Tko.N_TUPLE
+        dim as Tko.ListPayload ptr tp = c.ast->ListOf( e )
+        dim as Tko.TypeId tt = c.types->Unqualify( c.info->TypeOf_( e ) )
+        if (tt <> Tko.TYPE_NONE) andalso (c.types->Kind( tt ) = Tko.TK_UDT) then
+            if StructorOf( c, tt, "__ctor" ) <> Tko.SYMBOL_NONE then return true
+        end if
+        for i as int32 = 0 to tp->count - 1
+            if HasCall_( c, c.ast->ChildAt( tp->first, i ) ) then return true
+        next
+        return false
+    case Tko.N_CALL
+        dim as Tko.ListPayload ptr cp = c.ast->ListOf( e )
+        '' A SUBSCRIPT, or an INTRINSIC -- a callee bound to nothing -- runs what its operands run.
+        dim as boolean sub_ = IsArrayIndex( c, e )
+        if sub_ = false then
+            if cp->target = Tko.NODE_NONE then return true
+            if c.ast->Kind( cp->target ) <> Tko.N_IDENT then return true
+            if c.info->RefOf( e ) <> Tko.SYMBOL_NONE then return true
+            if c.info->RefOf( cp->target ) <> Tko.SYMBOL_NONE then return true
+        elseif HasCall_( c, cp->target ) then
+            return true
+        end if
+        for i as int32 = 0 to cp->count - 1
+            if OperandCalls_( c, c.ast->ChildAt( cp->first, i ) ) then return true
+        next
+        return false
+    case else
+        return true
+    end select
+end function
+
+function ValueCalls_ _
+    ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId ) as boolean
+
+    if HasCall_( c, value ) then return true
+    dim as Tko.TypeId tt = c.types->Unqualify( c.info->TypeOf_( target ) )
+    dim as Tko.TypeId vt = c.types->Unqualify( c.info->TypeOf_( value ) )
+    '' A UDT OF ANOTHER TYPE is converted by its 'operator cast'...
+    if (vt <> tt) andalso IsUdtValue_( c, value ) then return true
+    '' ...and a list or a value into a UDT by one of its constructors.
+    if (vt <> tt) andalso (tt <> Tko.TYPE_NONE) andalso (c.types->Kind( tt ) = Tko.TK_UDT) then
+        return (StructorOf( c, tt, "__ctor" ) <> Tko.SYMBOL_NONE)
+    end if
+    return false
+end function
+
+'' WHAT n'S ADDRESS DEPENDS ON: 0 a fixed place (a variable, a field of one), 1 memory or an
+'' index a call may change, -1 a shape not known to have an address -- which is then lowered
+'' where it always was.
+private function AddrShape_( byref c as Ctx, byval n as Tko.NodeId ) as int32
+    if n = Tko.NODE_NONE then return -1
+    '' The open 'with' subject's address was taken when the block was entered.
+    for wi as int32 = 0 to c.withNode.Count - 1
+        if cast( Tko.NodeId, c.withNode[wi] ) = n then return 0
+    next
+    dim as Tko.Symbol ptr s = SymOf_( c, n )
+    select case c.ast->Kind( n )
+    case Tko.N_IDENT
+        if s = nullptr then return -1
+        select case s->kind
+        case cast( uint8, Tko.SYM_VARIABLE ), cast( uint8, Tko.SYM_PARAMETER )
+            return 0
+        case cast( uint8, Tko.SYM_FIELD )
+            return iif( (s->flags and Tko.SYMF_BITFIELD) = 0, 0, -1 )
+        end select
+        return -1
+    case Tko.N_PAREN
+        dim as Tko.ListPayload ptr pp = c.ast->ListOf( n )
+        if pp->count <> 1 then return -1
+        return AddrShape_( c, c.ast->ChildAt( pp->first, 0 ) )
+    case Tko.N_MEMBER
+        if s = nullptr then return -1
+        if s->kind = cast( uint8, Tko.SYM_VARIABLE ) then return 0
+        if s->kind <> cast( uint8, Tko.SYM_FIELD ) then return -1
+        if (s->flags and Tko.SYMF_BITFIELD) <> 0 then return -1
+        dim as Tko.NodeId ml = c.ast->BinaryOf( n )->lhs
+        if IsThisPointerIdent_( c, ml ) then return 0
+        dim as Tko.TypeId mt = c.types->Unqualify( c.info->TypeOf_( ml ) )
+        if c.types->Kind( mt ) = Tko.TK_POINTER then return 1
+        if (c.ast->Flags( n ) and Tko.NF_ARROW) <> 0 then return iif( AddrShape_( c, ml ) < 0, -1, 1 )   '' 'operator ->'
+        return AddrShape_( c, ml )
+    case Tko.N_DEREF
+        if s = nullptr then return 1
+        return iif( IsByrefProc_( c, s ), 1, -1 )          '' 'operator *'
+    case Tko.N_INDEX
+        dim as Tko.ListPayload ptr ip = c.ast->ListOf( n )
+        if ip->count <> 1 then return -1
+        dim as Tko.TypeId it = c.types->Unqualify( c.info->TypeOf_( ip->target ) )
+        if c.types->Kind( it ) = Tko.TK_POINTER then return 1
+        if AddrShape_( c, ip->target ) < 0 then return -1
+        if CharElemSize_( c, it ) > 0 then return 1
+        if c.types->Kind( it ) = Tko.TK_BUILTIN then
+            select case c.types->BuiltinOf( it )
+            case Tko.TY_STRING, Tko.TY_USTRING
+                return 1
+            end select
+        end if
+        if c.types->Kind( it ) = Tko.TK_UDT then
+            dim as Tko.SymbolId io = UdtMemberNamed_( c, it, "[]" )                  '' 'operator []'
+            if io <> Tko.SYMBOL_NONE then return iif( IsByrefProc_( c, c.syms->SymbolAt( io ) ), 1, -1 )
+        end if
+        return -1
+    case Tko.N_CALL
+        dim as Tko.ListPayload ptr cp = c.ast->ListOf( n )
+        if IsArrayIndex( c, n ) = false then
+            if s = nullptr then s = SymOf_( c, cp->target )
+            return iif( IsByrefProc_( c, s ), 1, -1 )
+        end if
+        dim as Tko.TypeId at = c.info->TypeOf_( cp->target )
+        if c.types->Kind( at ) <> Tko.TK_ARRAY then return -1        '' a slice: lowerslice.tiko
+        dim as int32 bs = AddrShape_( c, cp->target )
+        if bs < 0 then return -1
+        if c.types->IsDynArray( at ) then return 1
+        for i as int32 = 0 to cp->count - 1
+            if c.ast->Kind( c.ast->ChildAt( cp->first, i ) ) <> Tko.N_INT_LIT then return 1
+        next
+        return bs
+    end select
+    return -1
+end function
+
+'' CAN n'S CALLS BE MADE AHEAD OF IT? Only when each is in an array's subscript: a pointer a
+'' call gives, or one indexed by a call, is read where it stands.
+private function Pinnable_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    if HasCall_( c, n ) = false then return true
+    select case c.ast->Kind( n )
+    case Tko.N_PAREN
+        dim as Tko.ListPayload ptr pp = c.ast->ListOf( n )
+        if pp->count <> 1 then return false
+        return Pinnable_( c, c.ast->ChildAt( pp->first, 0 ) )
+    case Tko.N_MEMBER
+        if IsProcSym_( SymOf_( c, n ) ) then return false
+        dim as Tko.NodeId ml = c.ast->BinaryOf( n )->lhs
+        if ((c.ast->Flags( n ) and Tko.NF_ARROW) <> 0) andalso IsUdtValue_( c, ml ) then return false
+        return Pinnable_( c, ml )
+    case Tko.N_CALL
+        if IsArrayIndex( c, n ) = false then return false
+        dim as Tko.ListPayload ptr cp = c.ast->ListOf( n )
+        for i as int32 = 0 to cp->count - 1
+            if IsUdtValue_( c, c.ast->ChildAt( cp->first, i ) ) then return false
+        next
+        return Pinnable_( c, cp->target )
+    end select
+    return false
+end function
+
+private function IsPinned_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    for i as int32 = c.pinNode.Count - 1 to 0 step -1
+        if c.pinNode[i] = cast( uint32, n ) then return true
+    next
+    return false
+end function
+
+'' n's value, evaluated now and handed back when LowerExpr is next asked for n.
+private sub Pin_( byref c as Ctx, byval n as Tko.NodeId )
+    if IsPinned_( c, n ) then return
+    dim as MirValue v = LowerExpr( c, n )
+    if v.kind = cast( uint8, MV_NONE ) then return
+    c.pinNode.Push( cast( uint32, n ) )
+    c.pinVal.Push( v )
+end sub
+
+'' The calls in n, made now, in the order they are written. n is Pinnable_.
+private sub PinCalls_( byref c as Ctx, byval n as Tko.NodeId )
+    if HasCall_( c, n ) = false then return
+    select case c.ast->Kind( n )
+    case Tko.N_PAREN
+        PinCalls_( c, c.ast->ChildAt( c.ast->ListOf( n )->first, 0 ) )
+    case Tko.N_MEMBER
+        PinCalls_( c, c.ast->BinaryOf( n )->lhs )
+    case Tko.N_CALL
+        dim as Tko.ListPayload ptr cp = c.ast->ListOf( n )
+        PinCalls_( c, cp->target )
+        for i as int32 = 0 to cp->count - 1
+            dim as Tko.NodeId ix = c.ast->ChildAt( cp->first, i )
+            if HasCall_( c, ix ) then Pin_( c, ix )
+        next
+    end select
+end sub
+
+function PinnedExpr_( byref c as Ctx, byval n as Tko.NodeId, byref outv as MirValue ) as boolean
+    for i as int32 = c.pinNode.Count - 1 to 0 step -1
+        if c.pinNode[i] = cast( uint32, n ) then
+            outv = c.pinVal[i]
+            return true
+        end if
+    next
+    return false
+end function
+
+'' ---- late addresses
+
+private sub Arm_( byref c as Ctx, byval n as Tko.NodeId )
+    dim as LateAddr la
+    la.node = cast( uint32, n )
+    la.block = -1
+    if HasCall_( c, n ) then la.calls = iif( Pinnable_( c, n ), LATE_PINS, LATE_KEEPS )
+    c.lates.Push( la )
+end sub
+
+function IsLate_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    for i as int32 = c.lates.Count - 1 to 0 step -1
+        if c.lates[i].node = cast( uint32, n ) then return (c.lates[i].busy = false)
+    next
+    return false
+end function
+
+function LateAddr_( byref c as Ctx, byval n as Tko.NodeId, byref outv as MirValue ) as boolean
+    for i as int32 = c.lates.Count - 1 to 0 step -1
+        if c.lates[i].node = cast( uint32, n ) then
+            if c.lates[i].busy then return false        '' ...being computed, below
+            outv.kind = cast( uint8, MV_LATE )
+            outv.ty = cast( uint8, MT_PTR )
+            outv.id = cast( uint32, i )
+            return true
+        end if
+    next
+    return false
+end function
+
+'' THE REAL ADDRESS, computed here unless the one already computed still holds: in this block,
+'' with no call made since. One whose calls cannot be pinned is computed once.
+sub ResolveLate_( byref c as Ctx, byref v as MirValue )
+    if v.kind <> cast( uint8, MV_LATE ) then return
+    dim as int32 i = cast( int32, v.id )
+    dim as boolean have = (c.lates[i].addr.kind <> cast( uint8, MV_NONE ))
+    if have andalso (c.lates[i].calls <> LATE_KEEPS) then
+        have = (c.lates[i].block = c.curBlock) andalso (c.lates[i].seq = c.callSeq)
+    end if
+    if have = false then
+        dim as Tko.NodeId n = cast( Tko.NodeId, c.lates[i].node )
+        c.lates[i].busy = true
+        if c.lates[i].calls = LATE_PINS then PinCalls_( c, n )
+        dim as MirValue a = LowerAddr( c, n )
+        c.lates[i].busy = false
+        if a.kind = cast( uint8, MV_NONE ) then SkipHere( c )
+        c.lates[i].addr = a
+        c.lates[i].block = c.curBlock
+        c.lates[i].seq = c.callSeq
+    end if
+    v = c.lates[i].addr
+end sub
+
+private function TakesArgs_( byref ins as MirInst ) as boolean
+    select case cast( MirOp, ins.op )
+    case M_CALL, M_CALL_RTL, M_CALL_IND
+        return true
+    end select
+    return false
+end function
+
+function HasLate_( byref c as Ctx, byref ins as MirInst ) as boolean
+    if (ins.a.kind = cast( uint8, MV_LATE )) orelse (ins.b.kind = cast( uint8, MV_LATE )) then return true
+    if TakesArgs_( ins ) = false then return false
+    for i as int32 = 0 to ins.count - 1
+        if c.m->argPool[(ins.first + i) * 2] = cast( uint32, MV_LATE ) then return true
+    next
+    return false
+end function
+
+sub ResolveLateInst_( byref c as Ctx, byref ins as MirInst )
+    ResolveLate_( c, ins.a )
+    ResolveLate_( c, ins.b )
+    if TakesArgs_( ins ) = false then return
+    for i as int32 = 0 to ins.count - 1
+        dim as int32 at = (ins.first + i) * 2
+        if c.m->argPool[at] <> cast( uint32, MV_LATE ) then continue for
+        dim as MirValue v
+        v.kind = cast( uint8, MV_LATE )
+        v.id = c.m->argPool[at + 1]
+        ResolveLate_( c, v )
+        c.m->argPool[at] = cast( uint32, v.kind )
+        c.m->argPool[at + 1] = cast( uint32, v.id )
+    next
+end sub
+
+'' ---- the statements
+
+'' Are the target's own calls made BEFORE the value's? Measured: for a type with a
+'' written constructor or destructor, for 'type( ... )', and for the byref result of a
+'' function copied bit for bit.
+private function TargetCallsFirst_ _
+    ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId ) as boolean
+
+    dim as Tko.TypeId tt = c.types->Unqualify( c.info->TypeOf_( target ) )
+    if c.types->Kind( tt ) = Tko.TK_REFERENCE then tt = c.types->Unqualify( c.types->Inner( tt ) )
+    if c.types->Kind( tt ) <> Tko.TK_UDT then return false
+    dim as Tko.NodeId e = Unparen_( c, value )
+    if c.ast->Kind( e ) = Tko.N_TUPLE then return true
+    if (StructorOf( c, tt, "__ctor" ) <> Tko.SYMBOL_NONE) orelse (StructorOf( c, tt, "__dtor" ) <> Tko.SYMBOL_NONE) then return true
+    if (c.ast->Kind( e ) <> Tko.N_CALL) orelse NeedsLetBody_( c, tt ) then return false
+    return IsByrefProc_( c, SymOf_( c, c.ast->ListOf( e )->target ) )
+end function
+
+sub PinAhead_( byref c as Ctx, byval n as Tko.NodeId )
+    if Pinnable_( c, n ) then PinCalls_( c, n )
+end sub
+
+'' Can a compound assignment's target be addressed after the value, its own calls made first?
+'' Not where it has a call and goes through a pointer.
+private function TargetWaits_( byref c as Ctx, byval target as Tko.NodeId ) as boolean
+    if HasCall_( c, target ) = false then return true
+    if Pinnable_( c, target ) = false then return false
+    dim as Tko.NodeId n = target
+    while true
+        dim as Tko.NodeId under = Tko.NODE_NONE
+        select case c.ast->Kind( n )
+        case Tko.N_MEMBER
+            under = c.ast->BinaryOf( n )->lhs
+        case Tko.N_INDEX, Tko.N_CALL
+            under = c.ast->ListOf( n )->target
+        case Tko.N_PAREN
+            under = c.ast->ChildAt( c.ast->ListOf( n )->first, 0 )
+        case else
+            return (c.ast->Kind( n ) <> Tko.N_DEREF)
+        end select
+        if c.types->Kind( c.types->Unqualify( c.info->TypeOf_( under ) ) ) = Tko.TK_POINTER then return false
+        n = under
+    wend
+    return true
+end function
+
+function ValueFirst_( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId ) as boolean
+    if ValueCalls_( c, target, value ) = false then return false
+    if TargetWaits_( c, target ) = false then return false
+    PinAhead_( c, target )
+    return true
+end function
+
+sub ArmAssign_ _
+    ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId, byval op as Tko.TokenKind )
+
+    c.lateOpTarget = iif( op = Tko.TK_EQ, Tko.NODE_NONE, target )
+    c.lateOpOther = Tko.NODE_NONE
+    if ValueCalls_( c, target, value ) = false then return
+    dim as int32 sh = AddrShape_( c, target )
+    if sh < 0 then return
+    if HasCall_( c, target ) then
+        if op <> Tko.TK_EQ then
+            if TargetWaits_( c, target ) = false then return
+            PinAhead_( c, target )
+        elseif TargetCallsFirst_( c, target, value ) then
+            PinAhead_( c, target )
+        end if
+    elseif sh = 0 then
+        return
+    end if
+    Arm_( c, target )
+end sub
+
+sub ArmOver_( byref c as Ctx, byval n as Tko.NodeId, byval other as Tko.NodeId )
+    if HasCall_( c, other ) = false then return
+    if AddrShape_( c, n ) <= 0 then return
+    if HasCall_( c, n ) then return
+    Arm_( c, n )
+end sub
+
+'' THE STRINGS AND OBJECTS n READS WHERE THEY ARE: 's( 1 ) & Gst( )' handed fb_StrConcat the
+'' descriptor s( 1 ) had before Gst moved it. A number is loaded when it is lowered, not here.
+private sub ArmLeaves_( byref c as Ctx, byval n as Tko.NodeId )
+    n = Unparen_( c, n )
+    if n = Tko.NODE_NONE then return
+    if c.ast->Kind( n ) = Tko.N_BINARY then
+        ArmLeaves_( c, c.ast->BinaryOf( n )->lhs )
+        ArmLeaves_( c, c.ast->BinaryOf( n )->rhs )
+        return
+    end if
+    if c.ast->Kind( n ) = Tko.N_ADDROF then n = Unparen_( c, c.ast->UnaryOf( n )->operand )
+    if HasCall_( c, n ) then return
+    if AddrShape_( c, n ) <= 0 then return
+    for i as int32 = 0 to c.lates.Count - 1
+        if c.lates[i].node = cast( uint32, n ) then return
+    next
+    Arm_( c, n )
+end sub
+
+sub ArmArgs_( byref c as Ctx, byval first as int32, byval count as int32 )
+    dim as int32 calls = 0, at = -1
+    for i as int32 = 0 to count - 1
+        if HasCall_( c, c.ast->ChildAt( first, i ) ) then calls += 1 : at = i
+    next
+    if calls = 0 then return
+    for i as int32 = 0 to count - 1
+        if (calls > 1) orelse (i <> at) then ArmLeaves_( c, c.ast->ChildAt( first, i ) )
+    next
+end sub
+
+sub ArmOperands_( byref c as Ctx, byval n as Tko.NodeId )
+    select case c.ast->Kind( n )
+    case Tko.N_BINARY
+        dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( n )
+        '' ONCE FOR A WHOLE CHAIN: the node above armed every leaf under its left side.
+        if n = c.lateDone then
+            c.lateDone = Unparen_( c, bp->lhs )
+        elseif HasCall_( c, bp->rhs ) then
+            ArmLeaves_( c, bp->lhs )
+            c.lateDone = Unparen_( c, bp->lhs )
+        end if
+    case Tko.N_CALL
+        if IsArrayIndex( c, n ) then return
+        dim as Tko.ListPayload ptr cp = c.ast->ListOf( n )
+        if cp->count > 1 then ArmArgs_( c, cp->first, cp->count )
+    end select
+end sub
+
+sub ArmReceiver_( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId )
+    dim as Tko.NodeId m = target
+    dim as boolean calls = HasCall_( c, value )
+    if c.ast->Kind( m ) = Tko.N_CALL then
+        dim as Tko.ListPayload ptr cp = c.ast->ListOf( m )
+        for i as int32 = 0 to cp->count - 1
+            if HasCall_( c, c.ast->ChildAt( cp->first, i ) ) then calls = true
+        next
+        m = cp->target
+    end if
+    if (calls = false) orelse (m = Tko.NODE_NONE) then return
+    if c.ast->Kind( m ) <> Tko.N_MEMBER then return
+    if IsProcSym_( SymOf_( c, m ) ) = false then return
+    ArmLeaves_( c, c.ast->BinaryOf( m )->lhs )
+end sub
+
+sub ArmSwap_( byref c as Ctx, byval a as Tko.NodeId, byval b as Tko.NodeId )
+    dim as boolean ca = HasCall_( c, a ), cb = HasCall_( c, b )
+    if (ca orelse cb) = false then return
+    if (AddrShape_( c, a ) < 0) orelse (AddrShape_( c, b ) < 0) then return
+    c.lateOpTarget = a
+    c.lateOpOther = b
+    if Pinnable_( c, a ) andalso Pinnable_( c, b ) then
+        PinAhead_( c, a )
+        PinAhead_( c, b )
+        return
+    end if
+    ArmOver_( c, a, b )
+    ArmOver_( c, b, a )
+end sub
+
+'' ---- the subscripts
+
+'' 'base( i, j )': the calls in the base and then the calls in the indexes, in order, and the
+'' base's address after them -- when a call can move it, and when every one can be pinned.
+function LowerArrayIndex( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+    dim as Tko.ListPayload ptr sp = c.ast->ListOf( id )
+    dim as int32 mark = c.pinNode.Count
+    dim as boolean calls = false, udtIx = false
+    for i as int32 = 0 to sp->count - 1
+        dim as Tko.NodeId ix = c.ast->ChildAt( sp->first, i )
+        if IsUdtValue_( c, ix ) then udtIx = true
+        if HasCall_( c, ix ) andalso (IsPinned_( c, ix ) = false) then calls = true
+    next
+    if calls andalso (udtIx = false) then
+        dim as int32 sh = AddrShape_( c, sp->target )
+        '' 'a( k, G( ) )' reads k after G too, though a itself stays put. Under -exx k's own
+        '' bounds check has already captured it.
+        if (sh = 0) andalso (sp->count > 1) andalso ((c.errFlags and 8) = 0) then sh = 1
+        if (sh = 1) andalso Pinnable_( c, sp->target ) then
+            PinCalls_( c, sp->target )
+            for i as int32 = 0 to sp->count - 1
+                dim as Tko.NodeId ix = c.ast->ChildAt( sp->first, i )
+                if HasCall_( c, ix ) then Pin_( c, ix )
+            next
+        end if
+    end if
+    dim as MirValue v = LowerArrayIndexIn_( c, id )
+    UnpinTo_( c, mark )
+    return v
+end function
+
+'' Is n on the way from the target t down to its root?
+private function OnPath_( byref c as Ctx, byval n as Tko.NodeId, byval t as Tko.NodeId ) as boolean
+    while t <> Tko.NODE_NONE
+        if t = n then return true
+        select case c.ast->Kind( t )
+        case Tko.N_MEMBER
+            t = c.ast->BinaryOf( t )->lhs
+        case Tko.N_INDEX, Tko.N_CALL
+            t = c.ast->ListOf( t )->target
+        case Tko.N_PAREN
+            t = c.ast->ChildAt( c.ast->ListOf( t )->first, 0 )
+        case else
+            return false
+        end select
+    wend
+    return false
+end function
+
+'' ...the compound target's being lowered, or a swap's operands'?
+private function OnOpTarget_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    return OnPath_( c, n, c.lateOpTarget ) orelse OnPath_( c, n, c.lateOpOther )
+end function
+
+'' Does reading this pointer go through a '->', whose null check captures it under -exx?
+private function ThroughArrow_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    while n <> Tko.NODE_NONE
+        select case c.ast->Kind( n )
+        case Tko.N_MEMBER
+            if (c.ast->Flags( n ) and Tko.NF_ARROW) <> 0 then return true
+            n = c.ast->BinaryOf( n )->lhs
+        case Tko.N_INDEX, Tko.N_DEREF
+            return true
+        case Tko.N_CALL
+            n = c.ast->ListOf( n )->target
+        case Tko.N_PAREN
+            n = c.ast->ChildAt( c.ast->ListOf( n )->first, 0 )
+        case else
+            return false
+        end select
+    wend
+    return false
+end function
+
+'' A pointer to string DESCRIPTORS, which fbc hands on unread and so does not null-check.
+private function PointsAtString_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( n ) )
+    if c.types->Kind( t ) <> Tko.TK_POINTER then return false
+    t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> Tko.TK_BUILTIN then return false
+    return (c.types->BuiltinOf( t ) = Tko.TY_STRING) orelse (c.types->BuiltinOf( t ) = Tko.TY_USTRING)
+end function
+
+'' 'p[ i ]': the index first, then p -- except under -exx, as above, where only a compound
+'' assignment's target still reads p last, and not through a '->'.
+function LowerPtrIndex( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
+    if c.ast->Kind( id ) <> Tko.N_INDEX then return LowerPtrIndexIn_( c, id )
+    dim as Tko.ListPayload ptr sp = c.ast->ListOf( id )
+    dim as int32 mark = c.pinNode.Count
+    if (sp->count = 1) andalso (sp->target <> Tko.NODE_NONE) then
+        dim as Tko.NodeId ix = c.ast->ChildAt( sp->first, 0 )
+        if HasCall_( c, ix ) andalso (IsUdtValue_( c, ix ) = false) andalso (IsUdtValue_( c, sp->target ) = false) then
+            dim as boolean first = (HasCall_( c, sp->target ) = false)
+            if first andalso ((c.errFlags and 16) <> 0) andalso (PointsAtString_( c, sp->target ) = false) then
+                first = OnOpTarget_( c, id ) andalso (ThroughArrow_( c, sp->target ) = false)
+            end if
+            if first then Pin_( c, ix )
+        end if
+    end if
+    dim as MirValue v = LowerPtrIndexIn_( c, id )
+    UnpinTo_( c, mark )
+    return v
+end function
+
+'' '*( p + G( ) )' reads p after G, in both modes; '*( pp->q + G( ) )' only without -exx.
+function DerefPointer_( byref c as Ctx, byval operand as Tko.NodeId ) as MirValue
+    dim as int32 mark = c.pinNode.Count
+    dim as Tko.NodeId e = Unparen_( c, operand )
+    if (c.ast->Kind( e ) = Tko.N_BINARY) andalso (c.info->RefOf( e ) = Tko.SYMBOL_NONE) then
+        dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( e )
+        dim as Tko.TypeId lt = c.types->Unqualify( c.info->TypeOf_( bp->lhs ) )
+        if (c.types->Kind( lt ) = Tko.TK_POINTER) andalso HasCall_( c, bp->rhs ) andalso _
+           (IsUdtValue_( c, bp->rhs ) = false) andalso (HasCall_( c, bp->lhs ) = false) then
+            if ((c.errFlags and 16) = 0) orelse (ThroughArrow_( c, bp->lhs ) = false) then Pin_( c, bp->rhs )
+        end if
+    end if
+    dim as MirValue v = LowerExpr( c, operand )
+    UnpinTo_( c, mark )
+    return v
+end function
+
+sub UnpinTo_( byref c as Ctx, byval mark as int32 )
+    while c.pinNode.Count > mark
+        c.pinNode.Pop( )
+        c.pinVal.Pop( )
+    wend
+end sub
+
+sub DisarmTo_( byref c as Ctx, byval mark as int32 )
+    while c.lates.Count > mark
+        c.lates.Pop( )
+    wend
+end sub
+
+end namespace

@@ -139,6 +139,7 @@ function LowerExpr _
 
     dim as MirValue v
     if id = Tko.NODE_NONE then return v
+    if (c.pinNode.Count > 0) andalso PinnedExpr_( c, id, v ) then return v   '' evaluated already: lowerlate.tiko
 
     dim as Tko.TypeId ft = c.info->TypeOf_( id )
     dim as MirType mt = LowerType( ft, *c.types )
@@ -164,6 +165,7 @@ function LowerExpr _
         end if
     end if
 
+    ArmOperands_( c, id )   '' an operand's address after another's call: lowerlate.tiko
     select case c.ast->Kind( id )
     '' 'open( f for input as #1 )' IN EXPRESSION POSITION yields the error code. The
     '' parser builds the same N_INTRINSIC node either way, so the statement form's own
