@@ -35,6 +35,31 @@
 '' subscript is spelled the same way and IS an assignment -- and refused when any
 '' candidate of matching arity returns BYREF, because that one is a real
 '' assignment through the returned reference.
+'' A MEMBER OF A UDT BY NAME, for ReadCallAssignAsCall_: what matters there is only whether the
+'' name is a PROCEDURE, not which overload. A PROPERTY answers nullptr -- it is not folded:
+'' 'p.Item( 2 ) = 7' is a SETTER CALL, the one member shape where the '=' really is the value --
+'' measured, fbc prints 7 for it where it prints 0 for the ordinary byref member.
+private function UdtMemberByName_ _
+    ( byref c as Ctx, byval bt as Tko.TypeId, byval nm as Tko.InternId ) as Tko.Symbol ptr
+    if c.types->Kind( bt ) <> Tko.TK_UDT then return nullptr
+    dim as Tko.InternId tn = c.types->NameOf( bt )
+    if tn = 0 then return nullptr
+    dim as Tko.ScopeId ds = cast( Tko.ScopeId, c.types->DeclScopeOf( bt ) )
+    dim as Tko.SymbolId ts = c.syms->LookupLocalTyped( ds, tn, true )
+    if ts = Tko.SYMBOL_NONE then ts = c.syms->LookupTyped( ds, tn, true )
+    dim as Tko.Symbol ptr tsy = c.syms->SymbolAt( ts )
+    if (tsy = nullptr) orelse (tsy->inner = Tko.SCOPE_NONE) then return nullptr
+    dim as Tko.Symbol ptr msy = c.syms->SymbolAt( c.syms->LookupLocal( tsy->inner, nm ) )
+    if msy = nullptr then return nullptr
+    if msy->kind = cast( uint8, Tko.SYM_PROC ) then
+        dim as Tko.NodeId mpn = cast( Tko.NodeId, msy->payload )
+        if (mpn <> Tko.NODE_NONE) andalso (c.ast->Kind( mpn ) = Tko.N_PROC) then
+            if StmtOf( c, mpn )->op = cast( uint16, Tko.KW_PROPERTY ) then return nullptr
+        end if
+    end if
+    return msy
+end function
+
 private function ReadCallAssignAsCall_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval sp as Tko.StmtPayload ptr, _
       byval sid as Tko.SymbolId ) as boolean
@@ -46,6 +71,25 @@ private function ReadCallAssignAsCall_ _
     if cast( Tko.TokenKind, sp->op ) <> Tko.TK_EQ then return false
     if (c.ast->Flags( id ) and Tko.NF_FAT_ARROW) <> 0 then return false
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    '' ...AND OVER A CALL'S RESULT THE HEAD IS THAT FUNCTION, not the callee: for
+    '' 'Pf( )->f( 1 ) = 41' 'sid' is Pf, so a dynamic-array FIELD f was folded into a call
+    '' of Pf and refused (TKO0874), where fbc assigns (measured on 1.10.1: '41 0'). The
+    '' member is looked up in Pf's result type -- the procedure's own slot holds it.
+    if (s <> nullptr) andalso (s->kind = cast( uint8, Tko.SYM_PROC )) then
+        dim as Tko.NodeId cal3 = ListOf( c, sp->a )->target
+        if (c.ast->Kind( cal3 ) = Tko.N_MEMBER) andalso (c.info->RefOf( cal3 ) = Tko.SYMBOL_NONE) then
+            dim as Tko.BinaryPayload ptr mb3 = c.ast->BinaryOf( cal3 )
+            if c.ast->Kind( mb3->lhs ) = Tko.N_CALL then
+                dim as Tko.TypeId bt3 = c.types->Unqualify( s->type_ )
+                if ((c.ast->Flags( cal3 ) and Tko.NF_ARROW) <> 0) andalso (c.types->Kind( bt3 ) = Tko.TK_POINTER) then
+                    bt3 = c.types->Unqualify( c.types->Inner( bt3 ) )
+                end if
+                dim as Tko.Symbol ptr ms3 = UdtMemberByName_( c, bt3, IdentNameOf( c, mb3->rhs ) )
+                if (ms3 = nullptr) orelse (ms3->kind <> cast( uint8, Tko.SYM_PROC )) then return false
+                s = ms3
+            end if
+        end if
+    end if
     '' A MEMBER CALL HAS NOT BOUND YET. Resolve runs before Check, so
     '' 'a.At( 2 ) = 88' has no RefOf on its member node and 'sid' falls back to the
     '' BASE -- the variable 'a' -- which is not a procedure, and the whole rule
@@ -67,44 +111,9 @@ private function ReadCallAssignAsCall_ _
                 '' THE BASE VARIABLE'S DECLARED TYPE, not the expression's. Resolve
                 '' runs before Check, so TypeOf_ on the base is TYPE_NONE here --
                 '' measured -- while the symbol the base bound to already carries it.
-                dim as Tko.TypeId bt2 = c.types->Unqualify( s->type_ )
-                if c.types->Kind( bt2 ) = Tko.TK_UDT then
-                    dim as Tko.InternId tn2 = c.types->NameOf( bt2 )
-                    if tn2 <> 0 then
-                        dim as Tko.ScopeId ds2 = _
-                            cast( Tko.ScopeId, c.types->DeclScopeOf( bt2 ) )
-                        dim as Tko.SymbolId ts2 = _
-                            c.syms->LookupLocalTyped( ds2, tn2, true )
-                        if ts2 = Tko.SYMBOL_NONE then _
-                            ts2 = c.syms->LookupTyped( ds2, tn2, true )
-                        dim as Tko.Symbol ptr tsy2 = c.syms->SymbolAt( ts2 )
-                        if tsy2 <> nullptr then
-                            if tsy2->inner <> Tko.SCOPE_NONE then
-                                dim as Tko.SymbolId mm2 = c.syms->LookupLocal( _
-                                    tsy2->inner, IdentNameOf( c, mb2->rhs ) )
-                                dim as Tko.Symbol ptr msy2 = c.syms->SymbolAt( mm2 )
-                                if msy2 <> nullptr then
-                                    if msy2->kind = cast( uint8, Tko.SYM_PROC ) then
-                                        '' A PROPERTY IS NOT FOLDED. 'p.Item( 2 ) = 7'
-                                        '' is a SETTER CALL, which is the one member
-                                        '' shape where the '=' really is the value --
-                                        '' measured, fbc prints 7 for it where it
-                                        '' prints 0 for the ordinary byref member.
-                                        dim as Tko.NodeId mpn2 = _
-                                            cast( Tko.NodeId, msy2->payload )
-                                        dim as boolean isProp2 = false
-                                        if mpn2 <> Tko.NODE_NONE then
-                                            if c.ast->Kind( mpn2 ) = Tko.N_PROC then
-                                                isProp2 = (StmtOf( c, mpn2 )->op = _
-                                                    cast( uint16, Tko.KW_PROPERTY ))
-                                            end if
-                                        end if
-                                        if isProp2 = false then s = msy2
-                                    end if
-                                end if
-                            end if
-                        end if
-                    end if
+                dim as Tko.Symbol ptr msy2 = UdtMemberByName_( c, c.types->Unqualify( s->type_ ), IdentNameOf( c, mb2->rhs ) )
+                if msy2 <> nullptr then
+                    if msy2->kind = cast( uint8, Tko.SYM_PROC ) then s = msy2
                 end if
             end if
         end if
