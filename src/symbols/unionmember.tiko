@@ -79,6 +79,16 @@ private function FieldWrittenDynamic_ ( byref c as Ctx, byval f as Symbol ptr ) 
     return false
 end function
 
+'' Does the field declaration carry an initialiser ('i as long = 3')?
+private function UnionFieldHasInit_ ( byref c as Ctx, byval f as Symbol ptr ) as boolean
+    if f->payload = 0 then return false
+    dim as NodeId fn = cast( NodeId, f->payload )
+    if c.ast->Kind( fn ) <> N_FIELD then return false
+    dim as StmtPayload ptr fp = c.ast->StmtOf( fn )
+    if fp->c <> NODE_NONE then return true
+    return (fp->b <> NODE_NONE) andalso ((f->flags and SYMF_BITFIELD) = 0)
+end function
+
 '' What a type needs: 1 a constructor, written or one fbc writes for it; 2 only a
 '' destructor; 0 neither. A fixed array of the type needs what the type does; a dynamic one
 '' is judged where it is a field, by FieldWrittenDynamic_.
@@ -114,14 +124,7 @@ private function UnionStructorNeed_ ( byref c as Ctx, byval t as TypeId, byval d
         if FieldWrittenDynamic_( c, f ) then return 1
         if UnionVarLenString_( c, f->type_ ) then return 1
         '' A FIELD INITIALISER: 'i as long = 3' makes fbc write the type a constructor.
-        if f->payload <> 0 then
-            dim as NodeId fn = cast( NodeId, f->payload )
-            if c.ast->Kind( fn ) = N_FIELD then
-                dim as StmtPayload ptr fp = c.ast->StmtOf( fn )
-                if fp->c <> NODE_NONE then return 1
-                if (fp->b <> NODE_NONE) andalso ((f->flags and SYMF_BITFIELD) = 0) then return 1
-            end if
-        end if
+        if UnionFieldHasInit_( c, f ) then return 1
         '' A FIELD OF A TYPE THAT NEEDS ONE -- and the base, which is a field too.
         dim as int32 inner = UnionStructorNeed_( c, f->type_, depth + 1 )
         if inner = 1 then return 1
@@ -149,7 +152,12 @@ sub CheckUnionMembers_( byref c as Ctx )
             end if
         end if
         dim as string why = ""
-        if UnionVarLenString_( c, u ) then
+        '' ITS OWN INITIALISER is fbc's 163 too -- measured, 'a as long = 5' in a named union,
+        '' in an anonymous one, in a TYPE nested in one, and 'zstring * 8 = "abc"' alike.
+        '' tiko took it and left the member zero.
+        if UnionFieldHasInit_( c, s ) then
+            why = "a field initialiser has to be run by a constructor"
+        elseif UnionVarLenString_( c, u ) then
             why = "a variable-length string has to be constructed and destroyed"
         else
             select case UnionStructorNeed_( c, u, 0 )

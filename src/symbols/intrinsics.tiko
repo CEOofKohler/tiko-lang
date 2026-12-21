@@ -519,14 +519,13 @@ private function ExprIntrinsicType_ _
         if sk = false then return c.types->Builtin( Tko.TY_LONG )
         if (c.types->Kind( c.types->Unqualify( a0 ) ) = Tko.TK_BUILTIN) andalso IsFloat_( ab ) then return c.types->Unqualify( a0 )
         return c.types->Builtin( Tko.TY_INTEGER )
-    '' BIT / BITSET / BITRESET are LONGINT whatever they are given. Measured, over a
+    '' BIT / BITSET / BITRESET are 64-bit whatever they are given. Measured, over a
     '' LONG and over a UBYTE alike, fbc widens the operand and keeps the result wide:
-    ''
     ''   bit( l, j )       (int64)-(((int64)L$0 & (1ll << (J$0 & 63ll))) != 0ll)
     ''   bitset( l, j )    (int64)L$0 | (1ll << (J$0 & 63ll))
-    ''
     '' -- the narrowing back to LONG in 'l = bitset( l, j )' comes from the ASSIGNMENT,
-    '' not from the intrinsic. Untyped, every one of them declined.
+    '' not from the intrinsic. 'typeof' is INTEGER, UINTEGER for bitset/bitreset over a
+    '' UINTEGER or ULONGINT (typed LONGINT, 'print bitset( u, 1 )' had a sign space).
     '' DIR IS A STRING in every one of its spellings -- 'dir( )', 'dir( pattern )',
     '' 'dir( pattern, attrib )', 'dir( pattern, attrib, outAttrib )' and the bare
     '' continuation 'dir( outAttrib )'. It was not in this table at all, so every
@@ -552,7 +551,8 @@ private function ExprIntrinsicType_ _
     case "bit", "bitset", "bitreset"
         if isPtr then return Tko.TYPE_NONE
         if isNum = false then return Tko.TYPE_NONE
-        return c.types->Builtin( Tko.TY_LONGINT )
+        if (nm <> "bit") andalso ((ab = Tko.TY_UINTEGER) orelse (ab = Tko.TY_ULONGINT)) then return c.types->Builtin( Tko.TY_UINTEGER )
+        return c.types->Builtin( Tko.TY_INTEGER )
     '' WCHR is WIDE, and its length is the ARGUMENT COUNT PLUS ONE: measured with
     '' '#print typeof', 'wchr( 65 )' is 'WSTRING * 2' and 'wchr( 65, 66 )' is
     '' 'WSTRING * 3' -- the terminator counts. Untyped, every term built out of one

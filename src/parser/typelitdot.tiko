@@ -1,0 +1,32 @@
+'' typelitdot.tiko -- 'type<T>.x', the member of a default construction; called by expr.tiko's
+'' Primary for the 'type' keyword.
+''
+'' 'type<T>.x' IS A MEMBER OF THE DEFAULT CONSTRUCTION, not 'type<T>( .x )': measured on fbc
+'' 1.10.1, 'print type<T>.x' and 'print type<T>.M( )' over 'x as long = 5' print 5 and 6, inside
+'' a 'with' block too, where tiko read the paren-less operand '.x' and refused the print
+'' (TKO0871). Over a type with no constructor fbc does read the operand -- 'type<B>.v' is its
+'' error 8 -- so a builtin type name keeps that form; a UDT name takes the member here.
+'' Answers NODE_NONE, consuming nothing, when the shape is not this one.
+
+#import "std/containers"
+#include once "parser/expr.ti"
+
+namespace Tko.Parse
+
+function TypeLitDotMember _
+    ( byref p as Tko.ParserState, byval litType as Tko.NodeId, byval save_ as int32, _
+      byval loc as Tko.SourceLoc ) as Tko.NodeId
+    if (litType = Tko.NODE_NONE) orelse (Peek( p ) <> Tko.TK_DOT) then return Tko.NODE_NONE
+    if (HasTok( p, p.pos + 1 ) = false) orelse (HasTok( p, save_ + 2 ) = false) then return Tko.NODE_NONE
+    dim as Tko.TokenKind mk = cast( Tko.TokenKind, p.toks->At( p.pos + 1 ).kind )
+    if (mk <> Tko.TK_IDENT) andalso (Tko.IsKeywordKind( mk ) = false) then return Tko.NODE_NONE
+    '' The first token after 'type<': a name, or the '.' / '..' of a qualified one.
+    dim as Tko.TokenKind tk0 = cast( Tko.TokenKind, p.toks->At( save_ + 2 ).kind )
+    if (tk0 <> Tko.TK_IDENT) andalso (tk0 <> Tko.TK_DOT) then return Tko.NODE_NONE
+    dim as Tko.NodeIdVec noItems
+    dim as Tko.NodeId dn = MakeList( p, Tko.N_TUPLE, loc, litType, noItems )
+    p.ast->OrFlags( dn, Tko.NF_TYPE_LITERAL )
+    return PostfixChain( p, dn )
+end function
+
+end namespace

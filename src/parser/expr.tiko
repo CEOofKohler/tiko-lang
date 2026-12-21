@@ -1080,7 +1080,6 @@ function Primary( byref p as Tko.ParserState ) as Tko.NodeId
         '' it is fbc error 9, 'type<integer>()' is error 9 too, and 'type<integer>1, 2' is
         '' error 3 -- so exactly one, and it is not scalar-only: 'q = type<t1>z' over a
         '' UDT compiles clean.
-        ''
         '' It reported "expected a member name" at the token after the '>' and consumed
         '' nothing, so nine of structs/anon-param.bas's lines were a hard error rather
         '' than a decline.
@@ -1111,6 +1110,8 @@ function Primary( byref p as Tko.ParserState ) as Tko.NodeId
             p.ast->OrFlags( en, Tko.NF_TYPE_LITERAL )
             return en
         end if
+        dim as Tko.NodeId dn = TypeLitDotMember( p, litType, save_, t.loc )   '' 'type<T>.x' -- typelitdot.tiko
+        if dn <> Tko.NODE_NONE then return dn
         if (Peek( p ) <> Tko.TK_LPAREN) andalso (litType <> Tko.NODE_NONE) then
             dim as Tko.NodeIdVec oneItem
             '' PREC_SIGN, measured: 'type<integer>2^3' is 8 -- the POWER binds INTO

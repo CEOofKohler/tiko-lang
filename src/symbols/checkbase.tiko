@@ -563,6 +563,18 @@ private function ByrefPropOperand_ _
     if c.ast->Kind( operand ) <> Tko.N_MEMBER then return false
     dim as Tko.NodeId ppn = cast( Tko.NodeId, psym->payload )
     if (ppn = Tko.NODE_NONE) orelse (c.ast->Kind( ppn ) <> Tko.N_PROC) then return false
-    if c.ast->StmtOf( ppn )->op <> cast( uint16, Tko.KW_PROPERTY ) then return false
+    if c.ast->StmtOf( ppn )->op <> cast( uint16, Tko.KW_PROPERTY ) then
+        '' ...AND OVER A BYREF FUNCTION reached through an OBJECT, static or not: measured,
+        '' fbc's '#print typeof( @b.R )' is 'LONG PTR' and 'dim lp as long ptr = @b.R' is
+        '' silent, while '@Btn.R' through the TYPE stays 'FUNCTION(AS BTN) BYREF AS LONG'.
+        '' Typed as the procedure, tiko warned TKO0830 over a value it already got right.
+        if (c.ast->Flags( ppn ) and Tko.NF_BYREF) = 0 then return false
+        dim as Tko.NodeId bn = c.ast->BinaryOf( operand )->lhs
+        if c.ast->Kind( bn ) = Tko.N_IDENT then
+            dim as Tko.Symbol ptr bs = c.syms->SymbolAt( c.info->RefOf( bn ) )
+            if (bs <> nullptr) andalso (bs->kind = cast( uint8, Tko.SYM_UDT )) then return false
+        end if
+        return true
+    end if
     return ((c.ast->Flags( ppn ) and Tko.NF_BYREF) <> 0)
 end function

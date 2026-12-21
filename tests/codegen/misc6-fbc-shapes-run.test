@@ -1,0 +1,25 @@
+'' RUN: five shapes fbc 1.10.1 compiles, output identical to its. 'type<T>.x' is a member of
+'' the default construction (tiko read '.x' as the paren-less operand, TKO0871); a dynamic-array
+'' field through a function's pointer result is an assignment target, evaluated right side,
+'' function, index (tiko folded '( 1 ) = 41' into a call of the function, TKO0874); '@b.R' over
+'' a byref method is a 'long ptr' (tiko warned TKO0830); 'bitset'/'bitreset' over a UINTEGER
+'' are UINTEGER and print no sign space.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/misc6-fbc-shapes.bas -o tests/codegen/misc6fbcshapes.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-NOT: TKO0830
+'' EXPECT-FILE: tests/codegen/misc6fbcshapes.exe
+'' RUN: tests/codegen/misc6fbcshapes.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  5
+'' EXPECT-RUN-OUT:  6
+'' EXPECT-RUN-OUT:  5
+'' EXPECT-RUN-OUT: Pf
+'' EXPECT-RUN-OUT:  41 0
+'' EXPECT-RUN-OUT: Im 1PfI 1
+'' EXPECT-RUN-OUT:  0 41
+'' EXPECT-RUN-OUT:  5
+'' EXPECT-RUN-OUT: <2>
+'' EXPECT-RUN-OUT: <4>
+'' EXPECT-RUN-OUT: < 2>
