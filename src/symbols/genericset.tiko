@@ -239,6 +239,63 @@ private function SetCandidateCost_ _
     return total
 end function
 
+'' THE RESULT TYPE OF THE ORDINARY OVERLOAD A CALL PICKS, for inferring a type argument from it:
+'' 'Id( Ov( 1 ) )' over 'Ov( byval as int16 ) as int16' and 'Ov( byval as float64 ) as float64'.
+'' fbc-modern 1.20 binds T to the result of the overload plain resolution picks (measured
+'' 2026-12-20: int16 here, longint from '( byte, longint, single )'). Ranked by SetCandidateCost_,
+'' the cost a generic set already ranks its ordinary members by -- not a second ranking.
+'' TYPE_NONE, and the generic declines as before, for a tie (Check reports the inner call's
+'' ambiguity, TKO0660), a set with a generic in it, an argument this pass cannot type, and the
+'' shapes Check scores by more than ConversionCost: a non-numeric argument (strings, UDT
+'' conversions). A numeric byref is costed as Check costs it, as a byval (overload.tiko).
+function OrdinarySetResult_ _
+    ( byref c as Ctx, byval head as Tko.SymbolId, byval callId as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
+    dim as Tko.ListPayload ptr cp = ListOf( c, callId )
+    dim as int32 argc = cp->count
+    if argc < 1 then return Tko.TYPE_NONE
+    for k as int32 = 0 to argc - 1
+        dim as Tko.TypeId at = InferArgType_( c, c.ast->ChildAt( ListOf( c, callId )->first, k ), scope_ )
+        if at = Tko.TYPE_NONE then return Tko.TYPE_NONE
+        at = c.types->Unqualify( at )
+        if c.types->Kind( at ) <> Tko.TK_BUILTIN then return Tko.TYPE_NONE
+        select case c.types->BuiltinOf( at )
+        case Tko.TY_BYTE, Tko.TY_UBYTE, Tko.TY_SHORT, Tko.TY_USHORT, Tko.TY_LONG, Tko.TY_ULONG, _
+             Tko.TY_INTEGER, Tko.TY_UINTEGER, Tko.TY_LONGINT, Tko.TY_ULONGINT, Tko.TY_SINGLE, Tko.TY_DOUBLE
+        case else
+            return Tko.TYPE_NONE
+        end select
+    next
+    dim as Tko.SymbolId best = Tko.SYMBOL_NONE
+    dim as int32 bestCost = -1, ties = 0
+    dim as Tko.SymbolId cur = head
+    for guard as int32 = 0 to 4095
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( cur )
+        if s = nullptr then exit for
+        if s->kind <> cast( uint8, Tko.SYM_PROC ) then return Tko.TYPE_NONE
+        dim as Tko.SymbolId nxt = s->nextOverload
+        if IsGenericProcSym_( c, cur ) orelse ((s->flags and Tko.SYMF_GENERIC_INST) <> 0) then return Tko.TYPE_NONE
+        dim as int32 spec
+        dim as int32 cost = SetCandidateCost_( c, callId, scope_, cur, false, 0, 0, spec )
+        if cost >= 0 then
+            if (best = Tko.SYMBOL_NONE) orelse (cost < bestCost) then
+                best = cur : bestCost = cost : ties = 0
+            elseif cost = bestCost then
+                ties += 1
+            end if
+        end if
+        cur = nxt
+    next
+    if (best = Tko.SYMBOL_NONE) orelse (ties > 0) then return Tko.TYPE_NONE
+    dim as Tko.Symbol ptr bs = c.syms->SymbolAt( best )
+    dim as Tko.TypeId rt = bs->type_
+    dim as Tko.NodeId bn = cast( Tko.NodeId, bs->payload )
+    if (rt = Tko.TYPE_NONE) andalso (StmtOf( c, bn )->a <> Tko.NODE_NONE) then rt = ResolveTypeRef( c, StmtOf( c, bn )->a, bs->parent )
+    if rt = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    if c.types->Kind( rt ) = Tko.TK_REFERENCE then rt = c.types->Inner( rt )
+    if rt = c.types->Builtin( Tko.TY_VOID ) then return Tko.TYPE_NONE
+    return rt
+end function
+
 '' The set's pick for this call: a generic, or SYMBOL_NONE with an ordinary winner recorded in
 '' genSetOrd for FirstOrdinaryOf_.
 private function PickFromGenericSet_ _

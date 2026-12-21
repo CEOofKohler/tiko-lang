@@ -1,0 +1,11 @@
+'' A type argument inferred from an AMBIGUOUS overloaded call stays an error, and the one error
+'' is the call's own: TKO0660, fbc-modern 1.20's 98 (measured 2026-12-20, 'Id( Am( 1, 1 ) )'
+'' and the plain 'Am( 1, 1 )' alike). Not TKO0809, and once -- it was reported twice, the
+'' argument of the uninferred generic being retried (symbols/overload.tiko).
+'' TEST: cli
+'' ARGS: --dump-ir tests/diagnostics/src/generic-infer-overload-tie.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: generic-infer-overload-tie.bas(13,
+'' EXPECT-OUT: error TKO0660: the call to 'am' matches more than one overload
+'' EXPECT-NOT: TKO0809
+'' EXPECT-MAX-DIAG: 1

@@ -1307,6 +1307,10 @@ private function ResolveCall_ _
                 exit for
             end if
         next
+        '' ONCE PER CALL, as TKO0632 above: an argument of an uninferred generic is retried untyped.
+        for pi_ as int32 = 0 to c.diags->pending.Count - 1
+            if (c.diags->pending[pi_].id = Tko.TKO0660) andalso (c.diags->pending[pi_].range.first = c.ast->Loc( id )) then return Tko.TYPE_NONE
+        next
         if tieTyped orelse UdtCastTie_( c, argT ) then   '' two casts, two overloads: T42, checkbase.tiko
             c.diags->Report( Tko.TKO0660, Tko.PointRange( c.ast->Loc( id ) ), _
                              c.names->Spelling( c.syms->SymbolAt( callee )->name ) ) : NullptrTieNote_( c, argFirst, argCount )
