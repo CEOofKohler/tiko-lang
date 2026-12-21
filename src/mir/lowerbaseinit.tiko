@@ -123,6 +123,15 @@ function LowerBaseFieldInit_ _
         end if
     end if
 
+    '' A TYPE HOLDING A VAR-LEN STRING -- tiko's own list (discussion #9) -- IS CONSTRUCTED FIRST AND THEN FILLED, as 'dim as T x = ( ... )' is (lowerarrinit.tiko
+    '' LowerUdtElemInit_). The leaf stores below wrote a string's descriptor bitwise: 'base( 7, t, 8 )'
+    '' left the field sharing t's buffer, so it read t's later text and both freed it. 'new T( ... )'
+    '' and a nested 'base( ( 7, t, 8 ), 9 )' declined, TKO0994. LowerFieldList_ assigns a string leaf.
+    if TypeNeedsDtor_( c, bt ) then
+        CallImplicitCtor_( c, c.types->Unqualify( bt ), selfAddr )
+        return LowerFieldList_( c, selfAddr, c.types->Unqualify( bt ), init, first_ - c.ast->ListOf( init )->first )
+    end if
+
     '' THE LEADING FIELDS, one value each, in declaration order -- each stored before the next is
     '' read, as fbc does: 'new( p ) B( p->y, p->x )' gives y twice.
     dim as containers.Array( of uint32 ) lOff, lTy   '' a base subobject is entered -- lowernew.tiko BaseLeafSlots_

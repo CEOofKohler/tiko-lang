@@ -1,0 +1,19 @@
+'' A VAR-LEN STRING FIELD FILLED BY 'new T( ... )' AND 'base( ... )', tiko's own list (discussion #9; fbc
+'' 1.10.1 and 1.20 refuse every form, error 1 / 7). 'new' and a nested 'base( ( 9, t, 10 ), 11 )' stopped
+'' on TKO0994; a top-level 'base( 7, t, 8 )' copied t's descriptor bitwise, so the field read t's later
+'' text and the program died freeing it twice. Now constructed, then filled as 'dim' fills it:
+'' src/mir/lowerbaseinit.tiko LowerBaseFieldInit_, lowernew.tiko.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/new-base-str-field.bas -o tests/codegen/newbasestrfield.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/newbasestrfield.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: n 1 abcdef 2
+'' EXPECT-RUN-OUT: s 3 abcdef 0
+'' EXPECT-RUN-OUT: x 4 abcdef 5 uu 6
+'' EXPECT-RUN-OUT: p 12 abcdef 13
+'' EXPECT-RUN-OUT: b 7 xyz123 8
+'' EXPECT-RUN-OUT: e 9 xyz123 10 11
+'' EXPECT-RUN-OUT: l 2000 abcdef2000 2000
+'' EXPECT-RUN-OUT: done

@@ -323,6 +323,13 @@ private sub ObJudge_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, b
         c.diags->Report( TKO0965, PointRange( c.ast->Loc( ctorAt ) ), ctorName )
         return
     end if
+    '' ...AND A FIELD WITH A DEFAULT VALUE: TKO0985, as in 'dim' -- fbc's error 1 / 7. 'new' over a
+    '' plain such type stopped on TKO0994; over one holding a string it took the list and kept the
+    '' default only where no value reached it, which 'dim' refuses.
+    if (ctorAt <> NODE_NONE) andalso (UdtHasDefaultField_( c, t, 0 ) <> nullptr) then
+        c.diags->Report( TKO0985, PointRange( c.ast->Loc( ctorAt ) ), ctorName )
+        return
+    end if
     ObFill_( c, t, lst, 0 )
 end sub
 

@@ -601,12 +601,13 @@ function LowerNew_ _
     '' '3 4'. The field-by-field initialiser is the one 'base( ... )' uses for a base with
     '' no constructor, run inside the same null guard as every other initialiser here.
     dim as boolean fieldInit = false
-    '' PLAIN DATA ONLY: a type that needs construction -- a string field, say -- takes no
-    '' field list from 'new', and fbc refuses one (error 99).
+    '' PLAIN DATA, OR A TYPE HOLDING A VAR-LEN STRING: fbc refuses a list for the second (error 1),
+    '' and tiko fills it as 'dim as T x = ( ... )' does (discussion #9) -- LowerBaseFieldInit_
+    '' constructs it, then assigns the string. Declining it was TKO0994 for a list the checker took.
     dim as boolean fiCand = (ctor = Tko.SYMBOL_NONE) andalso (argCount >= 1)
     fiCand = fiCand andalso (implCopy = false) andalso (upCopy = false) andalso (scalarInit = false)
     if fiCand andalso (c.types->Kind( el ) = Tko.TK_UDT) then
-        fieldInit = (TypeNeedsInit_( c, el ) = false)
+        fieldInit = (TypeNeedsInit_( c, el ) = false) orelse TypeNeedsDtor_( c, el )
         '' ...and dropping the list would build an object without its values.
         if fieldInit = false then return false
     end if
