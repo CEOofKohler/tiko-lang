@@ -1,0 +1,18 @@
+'' A private or protected member of a GENERIC TYPE's instance, used from outside the type, is
+'' TKO0625 as an ordinary type's is (fbc-modern 1.20: error 202 for each line below). The
+'' instance's methods are declared off their re-parsed definitions, which carry no 'private:'
+'' -- that is written on the declarations inside the TYPE -- so every one of them was public.
+'' A private method, a private field, a private static through an alias and through an
+'' instance, a protected method, and the private overload of a public one; the type's own calls,
+'' a derived type's calls of the protected one and the public overload are not refused.
+'' A generic method of a generic type is not covered: neither tiko nor fbc-modern parses one.
+'' TEST: cli
+'' ARGS: check tests/diagnostics/src/generic-type-member-access.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: generic-type-member-access.bas(41,8): error TKO0625: 'm' is not accessible here
+'' EXPECT-OUT: generic-type-member-access.bas(42,8): error TKO0625: 'f' is not accessible here
+'' EXPECT-OUT: generic-type-member-access.bas(43,10): error TKO0625: 'sm' is not accessible here
+'' EXPECT-OUT: generic-type-member-access.bas(44,8): error TKO0625: 'sm' is not accessible here
+'' EXPECT-OUT: generic-type-member-access.bas(45,8): error TKO0625: 'pm' is not accessible here
+'' EXPECT-OUT: generic-type-member-access.bas(46,8): error TKO0625: 'bar' is not accessible here
+'' EXPECT-MAX-DIAG: 6

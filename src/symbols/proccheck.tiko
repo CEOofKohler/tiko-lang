@@ -859,10 +859,13 @@ private function OperandClass_( byref c as Ctx, byval t as TypeId ) as int32
 end function
 
 '' TKO0820 ONCE PER EXPRESSION: Check's binary case reports a declared operator no operand
-'' reaches (UnviableUserOp_, udtcastu.tiko) before these sweeps see the same node.
+'' reaches (UnviableUserOp_, udtcastu.tiko) before these sweeps see the same node. Once per
+'' expression IN ONE INSTANTIATION: another instance's report of it is the engine's to fold in,
+'' naming that instance too (DiagnosticEngine.Repeats_).
 private sub Report0820_( byref c as Ctx, byval id as NodeId, byref opText as string )
     for i as int32 = 0 to c.diags->pending.Count - 1
-        if (c.diags->pending[i].id = TKO0820) andalso (c.diags->pending[i].range.first = c.ast->Loc( id )) then return
+        if (c.diags->pending[i].id = TKO0820) andalso (c.diags->pending[i].range.first = c.ast->Loc( id )) andalso _
+           (c.diags->pending[i].instFrame = c.diags->ActiveInst( )) then return
     next
     c.diags->Report( TKO0820, PointRange( c.ast->Loc( id ) ), opText )
 end sub

@@ -132,6 +132,9 @@ sub DiagnosticEngine.Push _
     '' FROM INSIDE A REFUSED INSTANTIATION: its TKO1022 is the message (InstFrame.muted).
     if this.InstMuted( this.ActiveInst( ) ) then return
 
+    dim as string text = FormatDiag( *DiagInfoOf( id )->format, a0, a1, a2 )
+    if hasLoc andalso this.Repeats_( id, rng, text ) then return
+
     dim as Severity sev = this.EffectiveSeverity( id )
     if strictErr then sev = SEV_ERROR
 
@@ -159,12 +162,58 @@ sub DiagnosticEngine.Push _
     d.id = id
     d.sev = sev
     d.range = rng
-    d.text = FormatDiag( *DiagInfoOf( id )->format, a0, a1, a2 )
+    d.text = text
     d.hasLocation = hasLoc
     d.instFrame = this.ActiveInst( )
     this.pending.Push( d )
     this.lastDropped = false
 end sub
+
+'' ONE REPORT PER PLACE AND MESSAGE. A generic's body is checked as the template and again
+'' for every instantiation, at the same source position, so a mistake that does not depend on
+'' T -- a private member called, a name not declared, an initializer of the wrong kind -- came
+'' out once more for every instance: 'Q( 1 ), Q( 2.5 )' gave three TKO0625 for one line, and
+'' passes that check an instance outside its frame gave the same line with no note at all. A
+'' report whose id, position and text are already pending is that report again, whichever pass
+'' or instance makes it: nothing new is said and nothing more is counted.
+''
+'' WHAT DEPENDS ON T STILL SAYS SO. Its text usually names the type, and then it is another
+'' message; when it does not ('b += 1' over two UDTs, TKO0820 either way), the report gains the
+'' second instance's chain of notes, so every instance it fails for is still named. The
+'' TEMPLATE's report, when it comes second, takes the place of an instance's: the mistake is in
+'' the text as written, and no 'in instantiation of' belongs under it.
+function DiagnosticEngine.Repeats_ _
+    ( byval id as DiagId, byval rng as SourceRange, byref text as string ) as boolean
+
+    dim as string key = str( cast( int32, id ) ) & ":" & str( cast( uint32, rng.first ) ) & ":" & text
+    dim as int32 i = -1
+    '' A ROLLED-BACK REPORT leaves its key behind (RollBack pops only the list), so the entry is
+    '' believed only while it still names a pending report of this key.
+    if this.seenAt.TryGet( key, i ) then
+        if (i < 0) orelse (i >= this.pending.Count) then
+            i = -1
+        elseif (this.pending[i].id <> id) orelse (this.pending[i].hasLocation = false) orelse _
+               (this.pending[i].range.first <> rng.first) orelse (this.pending[i].text <> text) then
+            i = -1
+        end if
+    end if
+    if i < 0 then
+        this.seenAt.Put( key, this.pending.Count )      '' where Push is about to put it
+        return false
+    end if
+    dim as int32 fr = this.ActiveInst( ), had = this.pending[i].instFrame
+    if fr = 0 then
+        this.pending[i].instFrame = 0
+        this.pending[i].moreFrames.Clear( )
+    elseif (had <> 0) andalso (had <> fr) andalso (this.pending[i].moreFrames.Count < 8) then
+        dim as boolean known = false
+        for each k as int32 in this.pending[i].moreFrames
+            if k = fr then known = true
+        next
+        if known = false then this.pending[i].moreFrames.Push( fr )
+    end if
+    return true
+end function
 
 '' ------------------------------------------------------------ instantiations
 
@@ -226,10 +275,10 @@ end function
 '' then the one that asked for it, out to the line in the program. Capped, because a
 '' runaway instantiation is already its own error (TKO0829) and needs no 256 notes.
 private sub AppendInstNotes_ _
-    ( byref frames as InstFrameVec, byref d as Diagnostic )
+    ( byref frames as InstFrameVec, byref d as Diagnostic, byval f as int32 )
 
     const MAX_INST_NOTES = 16
-    dim as int32 f = d.instFrame, shown = 0
+    dim as int32 shown = 0
     while (f > 0) andalso (f <= frames.Count) andalso (shown < MAX_INST_NOTES)
         dim as DiagNote n
         n.id = TKO0903
@@ -319,7 +368,10 @@ sub DiagnosticEngine.Flush( )
     '' The instantiation chain goes on LAST, after every AddNote -- see Diagnostic.
     for i as int32 = 0 to this.pending.Count - 1
         AppendMacroNotes_( this, this.pending[i] )
-        if this.pending[i].instFrame > 0 then AppendInstNotes_( this.instFrames, this.pending[i] )
+        if this.pending[i].instFrame > 0 then AppendInstNotes_( this.instFrames, this.pending[i], this.pending[i].instFrame )
+        for k as int32 = 0 to this.pending[i].moreFrames.Count - 1
+            AppendInstNotes_( this.instFrames, this.pending[i], this.pending[i].moreFrames[k] )
+        next
     next
 
     for each d as Diagnostic in this.pending
@@ -333,6 +385,7 @@ sub DiagnosticEngine.Flush( )
     next
 
     this.pending.Clear( )
+    this.seenAt.Clear( )
 end sub
 
 sub DiagnosticEngine.Snapshot _

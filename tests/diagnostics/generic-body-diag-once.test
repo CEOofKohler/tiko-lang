@@ -1,0 +1,18 @@
+'' AN ERROR IN A GENERIC'S BODY IS REPORTED ONCE, whichever diagnostic it is: the body is checked
+'' as the template and again for every instantiation, at the same position, and each check
+'' reported it -- TKO0625 for a private call once per instance plus once for the template, and
+'' TKO0653 from a pass that checks instances outside their frame the same way with no note.
+'' A generic procedure with four instances and a generic type's method with two.
+'' AN ERROR THAT DEPENDS ON T is still reported for each instance it fails for: 'b += 1' over U1
+'' and over U2 is one TKO0820 naming both instantiations.
+'' TEST: cli
+'' ARGS: check tests/diagnostics/src/generic-body-diag-once.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: generic-body-diag-once.bas(16,7): error TKO0625: 'hid' is not accessible here
+'' EXPECT-OUT: generic-body-diag-once.bas(17,18): error TKO0653
+'' EXPECT-OUT: generic-body-diag-once.bas(19,5): error TKO0820
+'' EXPECT-OUT: generic-body-diag-once.bas(34,8): note: in instantiation of 'q( of u1 )'
+'' EXPECT-OUT: generic-body-diag-once.bas(35,8): note: in instantiation of 'q( of u2 )'
+'' EXPECT-OUT: generic-body-diag-once.bas(28,7): error TKO0625: 'hid' is not accessible here
+'' EXPECT-OUT: generic-body-diag-once.bas(29,5): error TKO0743
+'' EXPECT-MAX-DIAG: 5

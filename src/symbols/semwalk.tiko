@@ -790,10 +790,6 @@ private sub CheckParamDefault_ ( byref c as Ctx, byval id as NodeId )
     dim as InternId dnm = _
         c.ast->IdentOf( sp->b )->name
     if c.names->Fold( dnm ) = c.names->Fold( c.names->GetString( "any" ) ) then return
-    '' ONCE, FROM THE GENERIC'S OWN TEXT. An instantiation re-parses the same default in the same
-    '' scope, so a name its template could not find no instance finds either: reported per
-    '' instance as well, one mistake came out once more for every instantiation.
-    if c.diags->ActiveInst( ) <> 0 then return
     c.diags->Report( TKO0675, PointRange( c.ast->Loc( sp->b ) ), _
                      c.names->Spelling( dnm ) )
 end sub
