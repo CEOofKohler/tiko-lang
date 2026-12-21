@@ -401,19 +401,20 @@ sub CheckPtrReturn_ ( byref c as Ctx, byval id as NodeId, byval resultType as Ty
         c.diags->Report( TKO0738, PointRange( c.ast->Loc( e ) ) )
         return
     end if
-    PtrWarn_( c, id, resultType, c.info->TypeOf_( e ), e )
+    dim as TypeId et = ThisValueType_( c, e, c.info->TypeOf_( e ) )   '' 'this' with a cast: its object
+    PtrWarn_( c, id, resultType, et, e )
     '' 'return p' from a function 'as long' or 'as boolean' is fbc's 181, as 'l = p' is
     '' (TKO0910, declshape.tiko); tiko returned the pointer truncated.
     if byrefResult = false then
-        if PtrIntNarrow_( c, resultType, c.info->TypeOf_( e ), e ) then
+        if PtrIntNarrow_( c, resultType, et, e ) then
             c.diags->Report( TKO0910, PointRange( c.ast->Loc( id ) ), c.types->Name( c.types->Unqualify( resultType ) ) )
         else
-            IntFromPtrWarn_( c, id, resultType, c.info->TypeOf_( e ), e )
+            IntFromPtrWarn_( c, id, resultType, et, e )
         end if
     end if
     '' ...AND AS AN ASSIGNMENT'S VALUE IS: 'return 1.5' from a pointer function, 'return p'
     '' from a double one and 'return 5' from a UDT one are fbc's 181, as 'r = v' is.
-    PtrFloatPair_( c, e, resultType, c.info->TypeOf_( e ) )
+    PtrFloatPair_( c, e, resultType, et )
     '' 'return this' is the object, though tiko types the receiver as its pointer.
     '' ...which settles a value that is not a UDT: a 'let' takes one too, as Rescued_ does not know.
     '' A BYREF result is CheckByrefResultType_'s.

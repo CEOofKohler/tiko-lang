@@ -265,7 +265,7 @@ end function
 '' temporary, or one of its own when the aggregate comes back by value. A byref parameter is
 '' handed it as it is: fbc's 's2( v )' over 'TV.cast( ) as TU' is 'cast', the copy inside it,
 '' one destructor.
-private function CastResultAddr_ _
+function CastResultAddr_ _
     ( byref c as Ctx, byval cs as Tko.SymbolId, byval isRef as boolean, byref self_ as MirValue, _
       byval pt as Tko.TypeId ) as MirValue
 
@@ -342,6 +342,8 @@ function ByrefCastInit_ _
         dst.kind = cast( uint8, MV_LOCAL ) : dst.ty = cast( uint8, MT_PTR ) : dst.id = slot
     end if
     dim as Tko.TypeId au = ArgUdtType_( c, init_ )
+    dim as MirValue bself
+    dim as boolean viaThis = ThisObjectAddr_( c, init_, au, bself, true )   '' 'dim as S y = this': its object
     if (au = Tko.TYPE_NONE) orelse (c.types->Kind( au ) <> Tko.TK_UDT) then return false
     dim as Tko.TypeId pt = c.types->Unqualify( t )
     if au = pt then return false
@@ -351,7 +353,7 @@ function ByrefCastInit_ _
     if bcast = Tko.SYMBOL_NONE then return false
     if DirectUdtCtor_( c, pt, au ) then return false
     if UdtCastArgOk_( c, au, pt ) then return false
-    dim as MirValue bself = LowerAddr( c, init_ )
+    if viaThis then ThisObjectAddr_( c, init_, au, bself ) else bself = LowerAddr( c, init_ )
     if bself.kind = cast( uint8, MV_NONE ) then return false
     dim as MirValue bref = CastResultAddr_( c, bcast, bIsRef, bself, pt )
     if bref.kind = cast( uint8, MV_NONE ) then return false
@@ -1413,6 +1415,32 @@ function LetViaCast_ _
         end if
         cur = ls->nextOverload
     wend
+    '' ...ELSE THE TARGET'S OWN IMPLICIT 'let' OVER THE SOURCE'S CAST TO IT, when that type copies or
+    '' destroys (a trivial one is UdtCastValue_'s). Measured on fbc 1.10.1, 't = c' over 'C1.cast( )
+    '' as S', S owning a string and writing no 'let': the cast into a temporary, S's 'let' from it,
+    '' the temporary's destructor -- a local, shared, field, element or deref target alike, and
+    '' 'this' as the source. tiko bit-copied c's own four bytes into t, which printed '[]'.
+    dim as boolean iByref
+    dim as Tko.SymbolId ics = UdtPtrCast_( c, avt, atl, iByref )
+    if ics <> Tko.SYMBOL_NONE then
+        dim as MirValue iself
+        dim as Tko.TypeId itt
+        if ThisObjectAddr_( c, value, itt, iself ) = false then
+            if UdtSelfAddr_( c, value, iself ) = false then return false
+        end if
+        dim as MirValue iref = CastResultAddr_( c, ics, iByref, iself, atl )
+        if iref.kind = cast( uint8, MV_NONE ) then return false
+        dim as MirValue ida = DstAddr_( c, target, dstp )
+        if ida.kind = cast( uint8, MV_NONE ) then return false
+        if NeedsLetBody_( c, atl ) then
+            CallImplicitLet_( c, atl, ida, iref )
+        else
+            dim as MirValue iv = LowerExprLoad( c, iref, MT_AGG, SizeOfType( c, atl ) )
+            if iv.kind = cast( uint8, MV_NONE ) then return false
+            StoreThrough( c, ida, iv )
+        end if
+        return true
+    end if
     '' ...ELSE A TEMPORARY OF THE TARGET'S TYPE, built by its constructor from the source, and
     '' that type's own 'let'. Measured, no cast and 'TU( byref as TV )': 'ctor<-TV let<-TU'
     '' (ns34). tiko passed v itself to 'let( byref as TU )'.

@@ -1,0 +1,35 @@
+'' RUN: an object's 'operator cast' runs where fbc 1.10.1 runs it. 't = c' over 'C1.cast( ) as S', S
+'' owning a string, into a local, shared, field, byref and byval parameter, element, deref and
+'' function result, and 'cast( S, c )': the cast into a temporary, S's 'let', the temporary's
+'' destructor (mir/lowercallarg.tiko LetViaCast_, mir/lowerconv.tiko). tiko bit-copied c into t and
+'' printed '[]'. And 'this' through 'operator cast( ) as int32' in a dim, an assignment, an argument
+'' and a return, and through 'operator cast( ) as S' in a dim and an
+'' assignment (symbols/semwalk.tiko ThisValueType_, mir/lowersub.tiko CastSrcType_): tiko read the
+'' pointer, TKO0910. Output identical to fbc 1.10.1's.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/obj-cast-assign-run.bas -o tests/mir/objcastassignrun.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/objcastassignrun.exe
+'' RUN: tests/mir/objcastassignrun.exe
+'' EXPECT-RUN-OUT: local [hello1]
+'' EXPECT-RUN-OUT: again [hello2]
+'' EXPECT-RUN-OUT: shared [hello2]
+'' EXPECT-RUN-OUT: field [hello2]
+'' EXPECT-RUN-OUT: parm [hello2]
+'' EXPECT-RUN-OUT: after parm [hello2]
+'' EXPECT-RUN-OUT: parmv [hello2]
+'' EXPECT-RUN-OUT: arr [hello2]
+'' EXPECT-RUN-OUT: ptr [hello2]
+'' EXPECT-RUN-OUT: ret2 [hello2]
+'' EXPECT-RUN-OUT: cast [hello2]
+'' EXPECT-RUN-OUT: dim 5
+'' EXPECT-RUN-OUT: asg 5
+'' EXPECT-RUN-OUT: arg 5
+'' EXPECT-RUN-OUT: argd 5
+'' EXPECT-RUN-OUT: int 5
+'' EXPECT-RUN-OUT: dbl 5
+'' EXPECT-RUN-OUT: ret 5
+'' EXPECT-RUN-OUT: ret2 5
+'' EXPECT-RUN-OUT: this asg [obj7]
+'' EXPECT-RUN-OUT: this dim [obj7]
