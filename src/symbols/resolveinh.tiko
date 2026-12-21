@@ -142,6 +142,24 @@ private function BareRedimTarget_ _
     return seen
 end function
 
+'' A REFUSED BARE REDIM STILL DECLARES ITS NAME. fbc 1.10.1 reports its 147 on 'redim d( 2 )' --
+'' nothing to resize, or a field from a static method -- and NOTHING on the uses after it, which see
+'' a local d: 'print ubound( d )' and 'd( 1 ) = 3' add no error. Left undeclared, each use was a
+'' second error (TKO0743, or TKO0937 over the field). The item stays unbound: TKO0751 asks that.
+private sub DeclareRefusedRedim_ _
+    ( byref c as Ctx, byval item as Tko.NodeId, byval here as Tko.ScopeId, byval nm as Tko.InternId )
+    dim as boolean dup = false
+    dim as Tko.SymbolId nsid = c.syms->DeclareSym( here, nm, Tko.SYM_VARIABLE, c.ast->Loc( item ), dup )
+    dim as Tko.Symbol ptr ns = c.syms->SymbolAt( nsid )
+    if dup orelse (ns = nullptr) then exit sub
+    ns->flags or= Tko.SYMF_REDIM
+    ns->payload = cast( int32, item )
+    dim as Tko.NodeId bl = c.ast->StmtOf( item )->c
+    dim as int32 ndim = 0
+    if (bl <> Tko.NODE_NONE) andalso (c.ast->Kind( bl ) = Tko.N_BLOCK) then ndim = c.ast->ListOf( bl )->count
+    ns->type_ = c.types->DynArrayOf( c.types->Builtin( Tko.TY_INTEGER ), ndim )
+end sub
+
 '' 'redim d( ... ) as T' OVER AN INHERITED FIELD. Collect cannot reach a base -- no type is
 '' resolved yet -- so it declared a provisional local, or left the item to a SHARED array of the
 '' same type. fbc 1.10.1 resizes the field -- or a base's static array -- when its element type

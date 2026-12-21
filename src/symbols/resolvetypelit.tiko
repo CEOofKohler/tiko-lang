@@ -1,0 +1,142 @@
+'' resolvetypelit.tiko -- 'type<T>.x', decided now that T is known. The parser's half is
+'' parser/typelitdot.tiko, which reads the shape as a member of T's default value and marks it.
+''
+'' WHICH OF TWO READINGS DEPENDS ON T'S CONSTRUCTORS, which the parser cannot see. Measured on
+'' fbc 1.10.1 (fbc-modern 1.20 the same), 2026-12-21:
+''
+''     T with a constructor, declared or implicit     a member of T's default value:
+''         'with ww : print type<C>.x'                 prints C( )'s x, whatever ww.x is
+''     T with none                                     'type<T>( .x )', the operand read
+''         'with wp : dim q as P1 = type<P1>.x'        q is wp.x
+''         'print type<P1>.x', no WITH                 error 8, x undefined
+''
+'' An implicit constructor is HasImplicitCtor_'s (assigncheck.tiko): a field '= value' or
+'' '= any', a string, a dynamic array, a constructor or a vtable, anywhere in the type.
+''
+'' THE REWRITE IS IN PLACE, before anything below the chain is walked. The chain's top and the
+'' empty literal under it swap their node records, so the top's id -- which its parent holds --
+'' is now the literal, and its one item the chain; the innermost member loses its base and is a
+'' WITH member. No node is made: the side tables are sized already.
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+
+namespace Tko.Resolve
+
+'' A field's '= value': the N_FIELD its symbol points at (a bitfield's payload is its width).
+private function FieldHasInit_( byref c as Ctx, byval f as Tko.Symbol ptr ) as boolean
+    if (f->flags and Tko.SYMF_BITFIELD) <> 0 then return false
+    dim as Tko.NodeId fn = cast( Tko.NodeId, f->payload )
+    if (fn = Tko.NODE_NONE) orelse (c.ast->Kind( fn ) <> Tko.N_FIELD) then return false
+    return (c.ast->StmtOf( fn )->c <> Tko.NODE_NONE)
+end function
+
+'' Is there a default constructor to call, declared or written by fbc?
+private function TypeLitHasCtor_( byref c as Ctx, byval t as Tko.TypeId, byval depth as int32 ) as boolean
+    if (t = Tko.TYPE_NONE) orelse (depth > 32) then return false
+    t = c.types->Unqualify( t )
+    if c.types->IsDynArray( t ) then return true
+    select case c.types->Kind( t )
+    case Tko.TK_ARRAY
+        return TypeLitHasCtor_( c, c.types->Inner( t ), depth + 1 )
+    case Tko.TK_BUILTIN
+        select case c.types->BuiltinOf( t )
+        case Tko.TY_STRING, Tko.TY_USTRING : return true
+        end select
+        return false
+    case Tko.TK_UDT
+    case else
+        return false
+    end select
+    dim as Tko.InternId tn = c.types->NameOf( t )
+    if tn = 0 then return false
+    if lcase( c.names->Spelling( tn ) ) = "object" then return true
+    dim as Tko.ScopeId ds = cast( Tko.ScopeId, c.types->DeclScopeOf( t ) )
+    dim as Tko.SymbolId ts = c.syms->LookupLocalTyped( ds, tn, true )
+    if ts = Tko.SYMBOL_NONE then ts = c.syms->LookupTyped( ds, tn, true )
+    dim as Tko.Symbol ptr us = c.syms->SymbolAt( ts )
+    if (us = nullptr) orelse (us->inner = Tko.SCOPE_NONE) then return false
+    if c.syms->LookupLocal( us->inner, c.names->Fold( c.names->GetString( "__ctor" ) ) ) <> Tko.SYMBOL_NONE then return true
+    dim as Tko.SymScope ptr sc = c.syms->ScopeAt( us->inner )
+    dim as Tko.SymbolId cur = iif( sc <> nullptr, sc->firstSym, Tko.SYMBOL_NONE )
+    for guard as int32 = 0 to 99999
+        dim as Tko.Symbol ptr f = c.syms->SymbolAt( cur )
+        if f = nullptr then exit for
+        if (f->kind = cast( uint8, Tko.SYM_FIELD )) andalso ((f->flags and Tko.SYMF_STATIC) = 0) then
+            if FieldHasInit_( c, f ) then return true
+            if TypeLitHasCtor_( c, f->type_, depth + 1 ) then return true
+        end if
+        cur = f->nextInScope
+    next
+    return false
+end function
+
+'' The chain node directly over 'dn', walking down from 'top', or NODE_NONE when 'dn' is not
+'' at its bottom.
+private function OverLiteral_( byref c as Ctx, byval top as Tko.NodeId, byval dn as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.NodeId cur = top
+    for guard as int32 = 0 to 9999
+        dim as Tko.NodeId nx = Tko.NODE_NONE
+        select case c.ast->Kind( cur )
+        case Tko.N_MEMBER : nx = c.ast->BinaryOf( cur )->lhs
+        case Tko.N_CALL, Tko.N_INDEX : nx = c.ast->ListOf( cur )->target
+        case Tko.N_DEREF : nx = c.ast->UnaryOf( cur )->operand
+        end select
+        if nx = dn then return iif( c.ast->Kind( cur ) = Tko.N_MEMBER, cur, Tko.NODE_NONE )
+        if nx = Tko.NODE_NONE then return Tko.NODE_NONE
+        cur = nx
+    next
+    return Tko.NODE_NONE
+end function
+
+'' The marked literal at the bottom of the chain 'id' tops, or NODE_NONE.
+private function MarkedLiteral_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.NodeId cur = id
+    for guard as int32 = 0 to 9999
+        select case c.ast->Kind( cur )
+        case Tko.N_MEMBER : cur = c.ast->BinaryOf( cur )->lhs
+        case Tko.N_CALL, Tko.N_INDEX : cur = c.ast->ListOf( cur )->target
+        case Tko.N_DEREF : cur = c.ast->UnaryOf( cur )->operand
+        case Tko.N_TUPLE
+            if (c.ast->Flags( cur ) and Tko.NF_TYPELIT_DOT) = 0 then return Tko.NODE_NONE
+            dim as Tko.ListPayload ptr lp = c.ast->ListOf( cur )
+            if lp->count <> 0 then return Tko.NODE_NONE
+            '' The parser kept the chain's top in the empty item list's slot: only that top acts.
+            if cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) ) <> id then return Tko.NODE_NONE
+            return cur
+        case else
+            return Tko.NODE_NONE
+        end select
+        if cur = Tko.NODE_NONE then return Tko.NODE_NONE
+    next
+    return Tko.NODE_NONE
+end function
+
+'' True when 'id', a chain over a marked 'type<T>.x', is now 'type<T>( .x )'.
+function TypeLitDotOperand_( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId ) as boolean
+    select case c.ast->Kind( id )
+    case Tko.N_MEMBER, Tko.N_CALL, Tko.N_INDEX, Tko.N_DEREF
+    case else
+        return false
+    end select
+    dim as Tko.NodeId dn = MarkedLiteral_( c, id )
+    if dn = Tko.NODE_NONE then return false
+    c.ast->NodeAt( dn )->flags and= not Tko.NF_TYPELIT_DOT   '' decided once
+    dim as Tko.TypeId t = ResolveTypeRef( c, c.ast->ListOf( dn )->target, scope_ )
+    if (t = Tko.TYPE_NONE) orelse TypeLitHasCtor_( c, t, 0 ) then return false
+    dim as Tko.NodeId m1 = OverLiteral_( c, id, dn )
+    if m1 = Tko.NODE_NONE then return false
+    c.ast->BinaryOf( m1 )->lhs = Tko.NODE_NONE                '' '.x': a WITH member
+    dim as Tko.AstNode sw = *c.ast->NodeAt( id )
+    *c.ast->NodeAt( id ) = *c.ast->NodeAt( dn )
+    *c.ast->NodeAt( dn ) = sw
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( id )
+    lp->first = c.ast->ChildPoolCount( )
+    c.ast->PushChild( cast( uint32, dn ) )
+    lp = c.ast->ListOf( id )
+    lp->count = 1
+    c.ast->OrFlags( id, Tko.NF_TYPELIT_DOT )   '' ...a conversion, which declshape.tiko judges
+    return true
+end function
+
+end namespace
