@@ -1,0 +1,12 @@
+'' 'new Box( of T )( )' over an instance with nothing to construct, inside Box's own method, and 'new' /
+'' 'type<...>( )' naming such an instance: fbc-modern 1.20's error 9 (2026-12-21; it places the method's
+'' error at the procedure's first line, per instantiation). Box( of TS ) holds a string and is built.
+'' tiko judged no generic's instance (TKO1418, TKO0911), and judged 'new Box( of T )( )' in the generic's
+'' own text, refusing it for every T. src/symbols/declshape.tiko JudgedUdtName_.
+'' TEST: cli
+'' ARGS: --dump-ir tests/diagnostics/src/field-list-generic-new.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: field-list-generic-new.bas(11,32): error TKO1418: 'new box( of t0 )( )' needs values
+'' EXPECT-OUT: field-list-generic-new.bas(18,29): error TKO1418: 'new box( of t0 )( )' needs values
+'' EXPECT-OUT: field-list-generic-new.bas(20,25): error TKO0911: type<box( of t0 )>( ) needs values
+'' EXPECT-MAX-DIAG: 3

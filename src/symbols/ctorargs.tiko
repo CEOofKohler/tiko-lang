@@ -461,12 +461,12 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
         if (count = 0) andalso ((c.ast->Flags( id ) and (NF_NEW_PARENS or NF_NOINIT or NF_ARRAY)) = NF_NEW_PARENS) then
             dim as TypeId nt = c.types->Unqualify( c.info->TypeOf_( lp->target ) )
             if (nt <> TYPE_NONE) andalso (c.types->Kind( nt ) = TK_UDT) then
-                dim as InternId ntn = JudgedUdtName_( c, nt )
+                dim as InternId ntn = JudgedUdtName_( c, nt, true )
                 if ntn <> 0 then
                     if left( lcase( c.names->Spelling( ntn ) ), 6 ) = "__tko_" then ntn = 0
                 end if
                 if (ntn <> 0) andalso (StructorOf_( c, nt, "__ctor" ) = nullptr) andalso (HasImplicitCtor_( c, nt, 0 ) = false) then
-                    c.diags->Report( TKO1418, PointRange( c.ast->Loc( id ) ), c.names->Spelling( ntn ) )
+                    c.diags->Report( TKO1418, PointRange( c.ast->Loc( id ) ), c.types->Name( nt ) )
                     return
                 end if
             end if
