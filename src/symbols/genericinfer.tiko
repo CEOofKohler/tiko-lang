@@ -28,15 +28,91 @@ declare function TypeMemberNamed_ _
 declare function InheritedNamed_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byref nm as string ) as Tko.SymbolId
 
+private function TypeClassSym_( byref c as Ctx, byval sid as Tko.SymbolId ) as boolean
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return false
+    select case s->kind
+    case cast( uint8, Tko.SYM_UDT ), cast( uint8, Tko.SYM_TYPEDEF ), cast( uint8, Tko.SYM_ENUM )
+        return true
+    end select
+    return false
+end function
+
 '' WHAT A BARE NAME IS, as WalkExpr's N_IDENT arm binds it: a member the enclosing type inherits
 '' comes after the procedure's locals and the type's own members, and before a module's name.
 private function InferName_ _
     ( byref c as Ctx, byval scope_ as Tko.ScopeId, byval nm as Tko.InternId ) as Tko.SymbolId
 
     dim as Tko.SymbolId sid = c.syms->Lookup( scope_, nm )
+    '' THE VALUE CLASS, as WalkExpr reads a name: 'dim as H h' then 'Shape( h.x )' found the TYPE H.
+    if TypeClassSym_( c, sid ) then
+        dim as Tko.SymbolId vsid = c.syms->LookupTyped( scope_, nm, false )
+        if (vsid <> Tko.SYMBOL_NONE) andalso (TypeClassSym_( c, vsid ) = false) then sid = vsid
+    end if
     if (sid <> Tko.SYMBOL_NONE) andalso (SymbolIsOuterName_( c, sid ) = false) then return sid
     dim as Tko.SymbolId inh = Tko.SYMBOL_NONE
     return iif( InheritedMember_( c, scope_, nm, inh ), inh, sid )
+end function
+
+'' THE MEMBER AN N_MEMBER NAMES -- field, method or property -- through its base's type, by
+'' reference or by pointer ('pe->Plus'), and up the bases. SYMBOL_NONE when the base has no type here.
+private function MemberSymOf_ _
+    ( byref c as Ctx, byval m as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.SymbolId
+
+    dim as Tko.BinaryPayload ptr mbp = c.ast->BinaryOf( m )
+    if c.ast->Kind( mbp->rhs ) <> Tko.N_IDENT then return Tko.SYMBOL_NONE
+    dim as Tko.TypeId mbt = InferArgType_( c, mbp->lhs, scope_ )
+    if mbt = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
+    mbt = c.types->Unqualify( mbt )
+    if c.types->Kind( mbt ) = Tko.TK_REFERENCE then mbt = c.types->Unqualify( c.types->Inner( mbt ) )
+    if c.types->Kind( mbt ) = Tko.TK_POINTER then mbt = c.types->Unqualify( c.types->Inner( mbt ) )
+    return InheritedNamed_( c, mbt, c.names->Spelling( IdentNameOf( c, mbp->rhs ) ) )
+end function
+
+'' A PROCEDURE NAMED WITHOUT ARGUMENTS IS CALLED: 'Id( Q )', 'Id( this.Pr )', 'Id( F )' -- fbc-modern
+'' 1.20 binds T to the result, measured 2026-12-20. The result of the one member of the set that takes
+'' no argument: a property's getter beside its setter. TYPE_NONE when none does, or more than one.
+private function NoArgResult_( byref c as Ctx, byval sid as Tko.SymbolId ) as Tko.TypeId
+    dim as Tko.TypeId got = Tko.TYPE_NONE
+    dim as Tko.SymbolId cur = sid
+    for guard as int32 = 0 to 255
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( cur )
+        if s = nullptr then exit for
+        if s->kind <> cast( uint8, Tko.SYM_PROC ) then return Tko.TYPE_NONE
+        cur = s->nextOverload
+        if (s->flags and Tko.SYMF_GENERIC_INST) <> 0 then continue for
+        dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+        if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return Tko.TYPE_NONE
+        dim as Tko.StmtPayload ptr pp = StmtOf( c, pn )
+        if (pp->extra and Tko.PF_GENERIC_PROC) <> 0 then continue for
+        dim as boolean takesArg = false
+        for i as int32 = 0 to pp->count - 1
+            dim as Tko.NodeId prm = c.ast->ChildAt( pp->first, i )
+            if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
+            if StmtOf( c, prm )->b = Tko.NODE_NONE then takesArg = true
+        next
+        if takesArg then continue for
+        if got <> Tko.TYPE_NONE then return Tko.TYPE_NONE
+        dim as Tko.TypeId rt = s->type_
+        if (rt = Tko.TYPE_NONE) andalso (pp->a <> Tko.NODE_NONE) then rt = ResolveTypeRef( c, pp->a, s->parent )
+        if rt = Tko.TYPE_NONE then return Tko.TYPE_NONE
+        if c.types->Kind( rt ) = Tko.TK_REFERENCE then rt = c.types->Inner( rt )
+        if rt = c.types->Builtin( Tko.TY_VOID ) then return Tko.TYPE_NONE
+        got = rt
+    next
+    return got
+end function
+
+'' Does 'n' name a PROCEDURE -- '@F', '@obj.M' -- rather than a value? Read before '@' over it is
+'' taken as a pointer to its result, which is what naming it without the '@' would mean.
+private function NamesProc_( byref c as Ctx, byval n as Tko.NodeId, byval scope_ as Tko.ScopeId ) as boolean
+    dim as Tko.Symbol ptr s = nullptr
+    select case c.ast->Kind( n )
+    case Tko.N_IDENT  : s = c.syms->SymbolAt( InferName_( c, scope_, IdentNameOf( c, n ) ) )
+    case Tko.N_MEMBER : s = c.syms->SymbolAt( MemberSymOf_( c, n, scope_ ) )
+    end select
+    if s = nullptr then return false
+    return (s->kind = cast( uint8, Tko.SYM_PROC ))
 end function
 
 function ProcPtrTypeOfName_ _
@@ -202,9 +278,8 @@ function InferDelegateArg_ _
         elseif (op <> Tko.NODE_NONE) andalso (c.ast->Kind( op ) = Tko.N_MEMBER) then
             dim as Tko.BinaryPayload ptr mp = c.ast->BinaryOf( op )
             if (mp->rhs <> Tko.NODE_NONE) andalso (c.ast->Kind( mp->rhs ) = Tko.N_IDENT) then
-                dim as Tko.SymbolId msid = InheritedNamed_( c, InferArgType_( c, mp->lhs, scope_ ), _
-                    c.names->Spelling( IdentNameOf( c, mp->rhs ) ) )
-                dim as Tko.Symbol ptr sy = c.syms->SymbolAt( msid )
+                '' ...'@pe->Method' too, through the pointer: it was TKO1009 then TKO0809.
+                dim as Tko.Symbol ptr sy = c.syms->SymbolAt( MemberSymOf_( c, op, scope_ ) )
                 if sy <> nullptr then
                     if (sy->kind = cast( uint8, Tko.SYM_PROC )) andalso (sy->nextOverload = Tko.SYMBOL_NONE) then
                         ln = cast( Tko.NodeId, sy->payload )
@@ -435,8 +510,10 @@ function InferArgType_ _
     case Tko.N_IDENT
         dim as Tko.InternId nm = IdentNameOf( c, a )
         if nm = 0 then return Tko.TYPE_NONE
-        dim as Tko.Symbol ptr sy = c.syms->SymbolAt( InferName_( c, scope_, nm ) )
+        dim as Tko.SymbolId isid = InferName_( c, scope_, nm )
+        dim as Tko.Symbol ptr sy = c.syms->SymbolAt( isid )
         if sy = nullptr then return Tko.TYPE_NONE
+        if sy->kind = cast( uint8, Tko.SYM_PROC ) then return NoArgResult_( c, isid )   '' 'Id( Q )' calls Q
         '' A PARAMETER too. Inside a macro-expanded 'AbsChecked( byval a as T )' the
         '' argument to 'Some( a )' IS the parameter, which is most of what the checked
         '' arithmetic family passes.
@@ -578,8 +655,18 @@ function InferArgType_ _
                     mps = c.syms->SymbolAt( TypeMemberNamed_( c, mob, mnm ) )
                 wend
                 if mps = nullptr then return InstMethodResult_( c, mob, mnm )
+                '' 'this.arr( 1 )', 'h.arr( )' -- A FIELD ARRAY SUBSCRIPTED WITH PARENTHESES is its
+                '' element, as a local's is below: it inferred nothing (TKO0809).
+                if mps->kind = cast( uint8, Tko.SYM_FIELD ) then
+                    dim as Tko.TypeId fat = c.types->Unqualify( mps->type_ )
+                    if c.types->Kind( fat ) <> Tko.TK_ARRAY then return Tko.TYPE_NONE
+                    return c.types->Unqualify( c.types->Inner( fat ) )
+                end if
                 if mps->kind <> cast( uint8, Tko.SYM_PROC ) then return Tko.TYPE_NONE
-                if mps->nextOverload <> Tko.SYMBOL_NONE then return Tko.TYPE_NONE
+                if mps->nextOverload <> Tko.SYMBOL_NONE then
+                    if cp->count <> 0 then return Tko.TYPE_NONE
+                    return NoArgResult_( c, TypeMemberNamed_( c, mob, mnm ) )    '' 'gg.Pr( )'
+                end if
                 dim as Tko.TypeId mrt = mps->type_
                 if mrt = Tko.TYPE_NONE then return InstMethodResult_( c, mob, mnm )    '' declared, signature not yet resolved
                 if c.types->Kind( mrt ) = Tko.TK_REFERENCE then mrt = c.types->Inner( mrt )
@@ -604,7 +691,9 @@ function InferArgType_ _
                 if avVar = false then
                     avVar = (avs->kind = cast( uint8, Tko.SYM_PARAMETER ))
                 end if
-                if avVar andalso (avs->type_ <> Tko.TYPE_NONE) then
+                '' ...a FIELD's, inside a method: 'Id( arr( 1 ) )' was TKO0809.
+                dim as boolean avArr = avVar orelse (avs->kind = cast( uint8, Tko.SYM_FIELD ))
+                if avArr andalso (avs->type_ <> Tko.TYPE_NONE) then
                     dim as Tko.TypeId avu = c.types->Unqualify( avs->type_ )
                     if c.types->Kind( avu ) = Tko.TK_REFERENCE then
                         avu = c.types->Unqualify( c.types->Inner( avu ) )
@@ -715,7 +804,8 @@ function InferArgType_ _
                 '' Still refused where NO candidate matches exactly: picking the
                 '' cheapest conversion is overload resolution, which is Check's and
                 '' runs later.
-                if cp->count < 1 then return Tko.TYPE_NONE
+                if cp->count < 1 then return NoArgResult_( c, psid )    '' 'Pr( )': the getter
+
                 dim as Tko.TypeId a0t = InferArgType_( c, _
                     cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) ), scope_ )
                 if a0t = Tko.TYPE_NONE then return Tko.TYPE_NONE
@@ -823,17 +913,10 @@ function InferArgType_ _
         '' instantiated, and the call declined -- 'GenTake( b.m )' linked against a bare
         '' 'GENTAKE'. tracks sorts every grid through a SortVector's private field, so none of
         '' them was sorted. The base's type, through a reference or a pointer, names the UDT.
-        dim as Tko.BinaryPayload ptr mbp = _
-            c.ast->BinaryOf( a )
-        if c.ast->Kind( mbp->rhs ) <> Tko.N_IDENT then return Tko.TYPE_NONE
-        dim as Tko.TypeId mbt = InferArgType_( c, mbp->lhs, scope_ )
-        if mbt = Tko.TYPE_NONE then return Tko.TYPE_NONE
-        mbt = c.types->Unqualify( mbt )
-        if c.types->Kind( mbt ) = Tko.TK_REFERENCE then mbt = c.types->Unqualify( c.types->Inner( mbt ) )
-        if c.types->Kind( mbt ) = Tko.TK_POINTER then mbt = c.types->Unqualify( c.types->Inner( mbt ) )
-        dim as Tko.Symbol ptr mfs = c.syms->SymbolAt( _
-            InheritedNamed_( c, mbt, c.names->Spelling( IdentNameOf( c, mbp->rhs ) ) ) )
+        dim as Tko.SymbolId msid = MemberSymOf_( c, a, scope_ )
+        dim as Tko.Symbol ptr mfs = c.syms->SymbolAt( msid )
         if mfs = nullptr then return Tko.TYPE_NONE
+        if mfs->kind = cast( uint8, Tko.SYM_PROC ) then return NoArgResult_( c, msid )   '' 'Id( this.Q )' calls Q
         if mfs->kind <> cast( uint8, Tko.SYM_FIELD ) then return Tko.TYPE_NONE
         dim as Tko.TypeId mft = mfs->type_
         if mft = Tko.TYPE_NONE then return Tko.TYPE_NONE
@@ -947,6 +1030,7 @@ function InferArgType_ _
             c.ast->UnaryOf( a )
         dim as Tko.TypeId pp2 = ProcPtrTypeOfName_( c, aup->operand, scope_ )
         if pp2 <> Tko.TYPE_NONE then return pp2
+        if NamesProc_( c, aup->operand, scope_ ) then return Tko.TYPE_NONE   '' not a pointer to its result
         '' ...AND '@v' OVER A VARIABLE IS A POINTER TO ITS TYPE, which is how every
         '' 'T ptr' parameter is called: 'Deref( @v )' over
         '' 'function Deref( of T )( byval p as T ptr )'. Answered only for a

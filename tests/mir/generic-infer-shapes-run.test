@@ -1,0 +1,22 @@
+'' A type argument inferred from six shapes that were TKO0809: a field array subscripted with
+'' parentheses ('Id( arr( 1 ) )', 'Id( this.arr( 1 ) )'), a method or a module function read without
+'' parentheses ('Id( Q )', 'Id( F )'), a property ('Id( Pr )', getter beside a setter too), a generic
+'' set split by an array parameter over a FIELD array ('Shape( h.arr( ) )', with 'dim as H h' naming
+'' the variable as its type), '@pe->Plus' through a pointer into a generic's delegate (TKO1009 too),
+'' and '..H2( 1 )' from a method of a type with its own generic H2 (symbols/genericinfer.tiko,
+'' genericset.tiko, generic.tiko). Own, inherited and outside a method. The first four lines are
+'' fbc-modern 1.20's, measured 2026-12-20; it refuses the set, the delegate parameter and the
+'' generic method, so the last three are tiko's own rule for the nearest non-generic shape.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/generic-infer-shapes-run.bas -o tests/mir/generic-infer-shapes-run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/generic-infer-shapes-run.exe
+'' RUN: tests/mir/generic-infer-shapes-run.exe
+'' EXPECT-RUN-OUT: own 22 88 44
+'' EXPECT-RUN-OUT: inherited 22 88 44
+'' EXPECT-RUN-OUT: outside 284 284 48
+'' EXPECT-RUN-OUT: procs 288
+'' EXPECT-RUN-OUT: set array2 one one
+'' EXPECT-RUN-OUT: delegate 7 8
+'' EXPECT-RUN-OUT: dotdot member module

@@ -122,7 +122,7 @@ private function SetConstraintsHold_ _
 end function
 
 '' IS THIS ARGUMENT A WHOLE ARRAY? 1 for 'arr( )' or 'arr' naming an array, 0 for anything that
-'' is certainly not one, -1 when this pass cannot tell ('h.arr( )'). InferArgType_ answers an
+'' is certainly not one, -1 when this pass cannot tell ('f( )'). InferArgType_ answers an
 '' array with its ELEMENT, so 'S( arr( ) )' over 'byref a as T' and 'a( any ) as T' tied (TKO1385),
 '' and 'S( x )' fitted the array form as well as the other.
 private function SetArgArray_( byref c as Ctx, byval an as Tko.NodeId, byval scope_ as Tko.ScopeId ) as int32
@@ -131,11 +131,18 @@ private function SetArgArray_( byref c as Ctx, byval an as Tko.NodeId, byval sco
     if c.ast->Kind( an ) = Tko.N_CALL then
         if ListOf( c, an )->count <> 0 then return 0
         nm = ListOf( c, an )->target
-        if (nm = Tko.NODE_NONE) orelse (c.ast->Kind( nm ) <> Tko.N_IDENT) then return -1
-    elseif c.ast->Kind( an ) <> Tko.N_IDENT then
-        return iif( c.ast->Kind( an ) = Tko.N_MEMBER, -1, 0 )
+        if nm = Tko.NODE_NONE then return -1
+        if (c.ast->Kind( nm ) <> Tko.N_IDENT) andalso (c.ast->Kind( nm ) <> Tko.N_MEMBER) then return -1
+    elseif (c.ast->Kind( an ) <> Tko.N_IDENT) andalso (c.ast->Kind( an ) <> Tko.N_MEMBER) then
+        return 0
     end if
-    dim as Tko.Symbol ptr s = c.syms->SymbolAt( InferName_( c, scope_, IdentNameOf( c, nm ) ) )
+    '' 'h.arr( )' -- a FIELD array, through its base's type: -1 before, and the set tied.
+    dim as Tko.Symbol ptr s
+    if c.ast->Kind( nm ) = Tko.N_MEMBER then
+        s = c.syms->SymbolAt( MemberSymOf_( c, nm, scope_ ) )
+    else
+        s = c.syms->SymbolAt( InferName_( c, scope_, IdentNameOf( c, nm ) ) )
+    end if
     if s = nullptr then return -1
     if (s->kind <> cast( uint8, Tko.SYM_VARIABLE )) andalso (s->kind <> cast( uint8, Tko.SYM_PARAMETER )) andalso _
        (s->kind <> cast( uint8, Tko.SYM_FIELD )) then return -1     '' 'f( )' may return an array
