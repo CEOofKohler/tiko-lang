@@ -1,0 +1,34 @@
+'' AN UNQUALIFIED CALL TO A SIBLING DEFINED LATER, inside a generic type's out-of-line member, was
+'' TKO0743 '...' is not declared while 'this.M( )' worked: InstantiateMembers_ walked each body as
+'' it declared each member. Sub, function, mutually recursive, overloaded, static and private
+'' siblings, from a constructor and an operator. Expectations are fbc-modern 1.20's output.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/generic-sibling-later-run.bas -o tests/mir/generic-sibling-later-run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/generic-sibling-later-run.exe
+'' RUN: tests/mir/generic-sibling-later-run.exe
+'' EXPECT-RUN-OUT: ping 2
+'' EXPECT-RUN-OUT: pong 1
+'' EXPECT-RUN-OUT: ping 0
+'' EXPECT-RUN-OUT: show 6 7
+'' EXPECT-RUN-OUT: over1 5
+'' EXPECT-RUN-OUT: over2 6 7
+'' EXPECT-RUN-OUT: over2 1 2
+'' EXPECT-RUN-OUT: show 14 7
+'' EXPECT-RUN-OUT: over1 5
+'' EXPECT-RUN-OUT: over2 6 7
+'' EXPECT-RUN-OUT: ping 2
+'' EXPECT-RUN-OUT: pong 1
+'' EXPECT-RUN-OUT: ping 0
+'' EXPECT-RUN-OUT: show 3 7
+'' EXPECT-RUN-OUT: over1 5
+'' EXPECT-RUN-OUT: over2 6 7
+'' EXPECT-RUN-OUT: over2 1 2
+'' EXPECT-RUN-OUT: show 8 7
+'' EXPECT-RUN-OUT: over1 5
+'' EXPECT-RUN-OUT: over2 6 7
+'' EXPECT-RUN-OUT: swap 2 1
+'' EXPECT-RUN-OUT: both 5
+'' EXPECT-RUN-OUT: swap 4 0.5
+'' EXPECT-RUN-OUT: both 8.5

@@ -1336,6 +1336,7 @@ private sub InstantiateMembers_ _
         end if
     end scope
     dim as int32 n0 = c.ast->tokenRanges.Count
+    dim as containers.Array( of uint32 ) walkProc, walkLam, walkLamEnd
     for i as int32 = 0 to n0 - 3 step 3
         dim as Tko.NodeId dn = cast( Tko.NodeId, c.ast->tokenRanges[i] )
         if c.ast->Kind( dn ) <> Tko.N_PROC then continue for
@@ -1464,14 +1465,23 @@ private sub InstantiateMembers_ _
         c.info->Resize( c.ast->Count( ) )
         Tko.Collect.One( *c.ast, fresh, scope_, *c.syms, *c.names, *c.types, _
                          *c.diags, *c.info )
-        '' BODY FIRST, then its lambdas -- the same order and the same reason as in
-        '' InstantiatePendingProcs_ above: a capturing lambda's closure type is
-        '' synthesised by the walk of the N_CLOSURE node inside the body.
-        MarkInstBody_( c, fresh, q, c.curInstFrame ) : c.diags->EnterInst( c.curInstFrame ) : dim as int32 vfm = c.vfSites.Count
-        WalkStmt( c, fresh, scope_ )
-        for li as int32 = 0 to q.lambdas.Count - 1
-            WalkStmt( c, cast( Tko.NodeId, q.lambdas[li] ), scope_ )
-        next
+        MarkInstBody_( c, fresh, q, c.curInstFrame )
+        '' THE BODIES WAIT until every member is declared: an unqualified call to a sibling
+        '' defined LATER was TKO0743 while 'this.M( )' worked, as fbc-modern accepts both.
+        walkProc.Push( cast( uint32, fresh ) )
+        for li as int32 = 0 to q.lambdas.Count - 1 : walkLam.Push( q.lambdas[li] ) : next
+        walkLamEnd.Push( cast( uint32, walkLam.Count ) )
+    next
+    '' BODY FIRST, then its lambdas -- the same order and the same reason as in
+    '' InstantiatePendingProcs_ above: a capturing lambda's closure type is
+    '' synthesised by the walk of the N_CLOSURE node inside the body.
+    dim as int32 lj = 0
+    for wi as int32 = 0 to walkProc.Count - 1
+        c.diags->EnterInst( c.curInstFrame ) : dim as int32 vfm = c.vfSites.Count
+        WalkStmt( c, cast( Tko.NodeId, walkProc[wi] ), scope_ )
+        while lj < cast( int32, walkLamEnd[wi] )
+            WalkStmt( c, cast( Tko.NodeId, walkLam[lj] ), scope_ ) : lj += 1
+        wend
         VfExpandFrom_( c, vfm ) : c.diags->LeaveInst( c.curInstFrame )   '' visitfields.tiko
     next
     InstClassImplements_( c, gnode, iin )       '' its 'implements', per instance: genericiface.tiko
