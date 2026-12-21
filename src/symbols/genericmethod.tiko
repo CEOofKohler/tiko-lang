@@ -38,6 +38,22 @@ private function InheritedNamed_ _
     return Tko.SYMBOL_NONE
 end function
 
+'' THE UDT A TYPE'S NAME NAMES: its own symbol's, or through an ALIAS -- 'type GA as G' and
+'' 'type GAA as GA' -- the type the typedef resolved to. 'GA.ST( l )' over a static generic ST
+'' bound to the template, which has no code: TKO0994, while 'G.ST( l )' worked. A typedef still
+'' holding Collect's placeholder is chased (generictypedef.tiko); one naming no UDT answers none.
+private function TypeNameUdt_( byref c as Ctx, byval us as Tko.Symbol ptr ) as Tko.TypeId
+    if us = nullptr then return Tko.TYPE_NONE
+    if us->kind = cast( uint8, Tko.SYM_UDT ) then return us->type_
+    if us->kind <> cast( uint8, Tko.SYM_TYPEDEF ) then return Tko.TYPE_NONE
+    if (us->type_ = Tko.TYPE_NONE) orelse (c.types->Kind( us->type_ ) = Tko.TK_TYPEDEF) then
+        if ChaseTypedef_( c, us ) = false then return Tko.TYPE_NONE
+    end if
+    dim as Tko.TypeId t = c.types->Unqualify( us->type_ )
+    if c.types->Kind( t ) <> Tko.TK_UDT then return Tko.TYPE_NONE
+    return t
+end function
+
 '' THE METHOD A MEMBER CALL NAMES, when it is a generic one -- or SYMBOL_NONE, which is
 '' every ordinary member call and every 'NS.f( )'. The base's type is the same answer
 '' the inference pass already gives a method call's result (InferArgType_), so a
@@ -52,12 +68,7 @@ private function GenericMethodHead_ _
     dim as Tko.TypeId bt = InferArgType_( c, qbp->lhs, scope_ )
     '' ...or a TYPE, for a static one: 'NS.Box.Size( of short )( )'. Resolve has bound the
     '' base already, the type name and the qualified one alike.
-    if bt = Tko.TYPE_NONE then
-        dim as Tko.Symbol ptr us = c.syms->SymbolAt( c.info->RefOf( qbp->lhs ) )
-        if us = nullptr then return Tko.SYMBOL_NONE
-        if us->kind <> cast( uint8, Tko.SYM_UDT ) then return Tko.SYMBOL_NONE
-        bt = us->type_
-    end if
+    if bt = Tko.TYPE_NONE then bt = TypeNameUdt_( c, c.syms->SymbolAt( c.info->RefOf( qbp->lhs ) ) )
     if bt = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
     '' 'pb->Put_( of T )( r )' reaches through the pointer. 'this.Put_( ... )' needs nothing:
     '' InferArgType_ gives THIS as the object, though its slot holds the address.
