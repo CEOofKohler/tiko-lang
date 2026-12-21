@@ -1,0 +1,21 @@
+'' Field lists judged by the type they fill, where tiko judged none. Each line is refused alone by fbc
+'' 1.10.1, the error after it:
+''   a parameter default '( ... )'                     63, 67, 65 -- TKO0846, TKO0618 (tiko: TKO0994)
+''   'x = type( ... )' naming no type                  63, 67     -- TKO0846, TKO0618 (tiko took it)
+''   'new T0( )' over a type with nothing to build     9          -- TKO1418          (tiko took it)
+''   a value reaching a dynamic array field             99, 24     -- TKO1419          (tiko: TKO0994)
+'' src/symbols/braceinit.tiko, ctorargs.tiko, objlist.tiko. What is legal: field-list-judge-run.test.
+'' TEST: cli
+'' ARGS: --dump-ir tests/diagnostics/src/field-list-judge.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: field-list-judge.bas(10,29): error TKO0846
+'' EXPECT-OUT: field-list-judge.bas(11,24): error TKO0618
+'' EXPECT-OUT: field-list-judge.bas(12,39): error TKO0618
+'' EXPECT-OUT: field-list-judge.bas(15,18): error TKO0846
+'' EXPECT-OUT: field-list-judge.bas(16,9): error TKO0618
+'' EXPECT-OUT: field-list-judge.bas(17,24): error TKO1418: 'new t0( )' needs values
+'' EXPECT-OUT: field-list-judge.bas(18,32): error TKO1419: 'd' is a dynamic array
+'' EXPECT-OUT: field-list-judge.bas(19,37): error TKO1419
+'' EXPECT-OUT: field-list-judge.bas(20,30): error TKO1419
+'' EXPECT-OUT: field-list-judge.bas(21,22): error TKO1419
+'' EXPECT-MAX-DIAG: 10

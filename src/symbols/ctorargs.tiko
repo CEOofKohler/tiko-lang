@@ -454,6 +454,23 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
     if k = N_NEW then
         dim as int32 first, count
         NewCtorArgs_( c, id, first, count )
+        '' 'new T( )' OVER A TYPE WITH NOTHING TO CONSTRUCT is fbc 1.10.1's error 9, as 'type<T>( )' is
+        '' (TKO0911); 'new T' is fine, and so is 'new T( )' over one with a dynamic array, a string or
+        '' a '= value' (HasImplicitCtor_; 2026-12-21). tiko allocated it. Placement 'new( p ) T( )' is
+        '' the same 9 -- but not over a '__tko_' payload, which sumdecl.tiko's own text builds that way.
+        if (count = 0) andalso ((c.ast->Flags( id ) and (NF_NEW_PARENS or NF_NOINIT or NF_ARRAY)) = NF_NEW_PARENS) then
+            dim as TypeId nt = c.types->Unqualify( c.info->TypeOf_( lp->target ) )
+            if (nt <> TYPE_NONE) andalso (c.types->Kind( nt ) = TK_UDT) then
+                dim as InternId ntn = JudgedUdtName_( c, nt )
+                if ntn <> 0 then
+                    if left( lcase( c.names->Spelling( ntn ) ), 6 ) = "__tko_" then ntn = 0
+                end if
+                if (ntn <> 0) andalso (StructorOf_( c, nt, "__ctor" ) = nullptr) andalso (HasImplicitCtor_( c, nt, 0 ) = false) then
+                    c.diags->Report( TKO1418, PointRange( c.ast->Loc( id ) ), c.names->Spelling( ntn ) )
+                    return
+                end if
+            end if
+        end if
         '' 'new T' with no list is a default construction, judged elsewhere.
         if count > 0 then
             if CheckCtorArity_( c, c.info->TypeOf_( lp->target ), first, count, id ) then return

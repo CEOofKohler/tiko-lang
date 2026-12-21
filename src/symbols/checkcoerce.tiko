@@ -261,6 +261,25 @@ private function EnclosingResultType_( byref c as CoerCtx, byval n as Tko.NodeId
     return Tko.TYPE_NONE
 end function
 
+'' A PARAMETER DEFAULT '( ... )' OVER A UDT IS ITS FIELD LIST, as a declaration's is: 'byval z as V =
+'' ( 1, ( 2, 3 ), { 4, 5 }, 6 )' is 1 2 3 4 5 6 in fbc 1.10.1 (2026-12-21). Typed bottom-up as a tuple,
+'' it was built as one -- '( 1, 2, 3, 4, 5, 6 )' stored eight-byte integers, 1 0 2 0 3 0 -- or, with
+'' a '{ ... }' in it, not built at all (TKO0994). Typed as the parameter, it lowers as 'type<V>( ... )'
+'' does. Not over a type with a constructor of its own, whose default is a call to it.
+private sub RetypeDefaultList_ ( byref c as CoerCtx, byval dv as Tko.NodeId, byval pt as Tko.TypeId )
+    if (pt = Tko.TYPE_NONE) orelse (c.ast->Kind( dv ) <> Tko.N_TUPLE) then return
+    if c.ast->ListOf( dv )->target <> Tko.NODE_NONE then return
+    if c.types->Kind( pt ) = Tko.TK_REFERENCE then pt = c.types->Inner( pt )
+    pt = c.types->Unqualify( pt )
+    if c.types->Kind( pt ) <> Tko.TK_UDT then return
+    dim as Tko.InternId tn = c.types->NameOf( pt )
+    if tn = 0 then return
+    dim as string h = left( c.names->Spelling( tn ), 1 )
+    if (h = "(") orelse (h = "$") orelse (h = "~") then return          '' a tuple's own type
+    if Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, pt, "__ctor" ) <> Tko.SYMBOL_NONE then return
+    c.info->SetType( dv, pt )
+end sub
+
 '' EVERY VALUE GIVEN A UDT TARGET: a declarator's initialiser (the variable's type, found as
 '' DecideProcAddrs_ finds it) and a call's arguments, written with parentheses or without. Run
 '' once the whole unit is typed, after DecideProcAddrs_, whose '@f' records it leaves alone.
@@ -313,6 +332,7 @@ sub DecideCoercions _
             '' A DEFAULT ARGUMENT is converted where the call omits it (param-byval.bas 'x as UDT = 3344').
             dim as Tko.StmtPayload ptr pp = c.ast->StmtOf( n )
             if (pp->a <> Tko.NODE_NONE) andalso (pp->b <> Tko.NODE_NONE) then
+                RetypeDefaultList_( c, pp->b, c.info->TypeOf_( pp->a ) )
                 DecideUdtCoercion_( c, pp->b, c.info->TypeOf_( pp->a ), (c.ast->Flags( n ) and Tko.NF_BYREF) <> 0 )
             end if
         case Tko.N_BINARY
