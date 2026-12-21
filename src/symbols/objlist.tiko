@@ -23,9 +23,13 @@ namespace Tko.Sem
 #include once "symbols/visctx.ti"
 #include once "symbols/semcalls.ti"
 
-'' The values of one list, and the next of them.
+'' The values of one list, and the next of them. 'cover' while udtinitstr.tiko already pairs these
+'' values with their fields: a 'dim' variable's '( ... )' over a plain type, up to the first field or
+'' value that is a record, an array or a pointer. A string and a number disagreeing there is its
+'' TKO0653, and is not reported again here.
 type ObList
     as int32 first, count, ci
+    as boolean cover
 end type
 
 '' Each of these moves past the values its slot holds; FALSE ends the walk.
@@ -63,11 +67,13 @@ private function ObTypeOf_ ( byref c as Ctx, byval v as NodeId ) as TypeId
     return vt
 end function
 
-'' What object 'v' becomes over a 't', reported when that is nothing. 'byLet' false for a value that
-'' fills a field: a type no constructor builds takes nothing by its 'operator let' there.
-private function ObLand_ ( byref c as Ctx, byval t as TypeId, byval v as NodeId, byval vt as TypeId, byval byLet as boolean = true ) as TypeId
+'' What object 'v' becomes over a 't', reported when that is nothing. A type no constructor builds
+'' takes nothing by its 'operator let' in an initialiser -- a field, an element of an array, the whole
+'' list: fbc 1.10.1 over a VL with 'let( byval as K )', '1, k1, 2' for a field and '{ k1, 3 }' for a
+'' VL array are error 24, and '( k1 )' for the whole VL is its silent drop (ObJudge_).
+private function ObLand_ ( byref c as Ctx, byval t as TypeId, byval v as NodeId, byval vt as TypeId ) as TypeId
     dim as boolean unsure = false
-    dim as TypeId land = Tko.Check.FieldLanding( *c.ast, *c.syms, *c.types, *c.names, *c.info, t, vt, unsure, 0, byLet )
+    dim as TypeId land = Tko.Check.FieldLanding( *c.ast, *c.syms, *c.types, *c.names, *c.info, t, vt, unsure, 0, false )
     if (land = TYPE_NONE) andalso (unsure = false) then c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
     return land
 end function
@@ -91,21 +97,82 @@ enum ObPlace_
     OB_VAR_ELEM
 end enum
 
+'' A type's name, for a report.
+private function ObTypeName_ ( byref c as Ctx, byval t as TypeId ) as string
+    if t = TYPE_NONE then return ""
+    return c.types->Name( c.types->Unqualify( t ) )
+end function
+
+'' A record, an array, a pointer or a tuple: udtinitstr.tiko stops pairing at one, field or value.
+private function ObStopsPairing_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    if t = TYPE_NONE then return false
+    t = c.types->Unqualify( t )
+    if TcString_( c, t ) then return false
+    if c.types->IsDynArray( t ) then return true
+    select case c.types->Kind( t )
+    case TK_UDT, TK_ARRAY, TK_POINTER, TK_TUPLE : return true
+    end select
+    return false
+end function
+
+'' A string value over a number or an enum, or a number over a fixed-length string.
+private function ObStrNumBad_ ( byref c as Ctx, byval t as TypeId, byval v as NodeId ) as boolean
+    dim as TypeId vt = ValueType_( c, c.info->TypeOf_( v ) )
+    if vt = TYPE_NONE then return false
+    vt = c.types->Unqualify( vt )
+    dim as boolean tNum = (c.types->Kind( t ) = TK_ENUM) orelse (Tko.Check.NumericCastRank( *c.types, t ) <> 0)
+    dim as boolean vNum = (c.types->Kind( vt ) = TK_ENUM) orelse (Tko.Check.NumericCastRank( *c.types, vt ) <> 0)
+    if TcString_( c, vt ) andalso (TcString_( c, t ) = false) then return tNum
+    if vNum andalso TcString_( c, t ) andalso (TcString_( c, vt ) = false) then
+        if c.types->Kind( t ) <> TK_BUILTIN then return true            '' 'string * n', 'zstring * n'
+        select case c.types->BuiltinOf( t )
+        case TY_STRING, TY_USTRING : return false
+        end select
+        return true
+    end if
+    return false
+end function
+
+'' A type that holds a string -- needs a constructor fbc writes -- and has an 'operator let' but no
+'' constructor of its own (that is TKO0965's).
+private function ObLetHolds_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    if TcTuple_( c, t ) orelse (TcNeedsCtor_( c, t, 0 ) = false) then return false
+    if DeclaresAnywhere_( c, t, "__ctor" ) then return false
+    return DeclaresAnywhere_( c, t, "let" )
+end function
+
 '' One field or element that is no array.
 private function ObSlot_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval depth as int32, byval place as int32 = OB_FIELD ) as boolean
     dim as NodeId v = c.ast->ChildAt( lst.first, lst.ci )
     if c.ast->Kind( v ) = N_INITIALIZER then return false
     dim as boolean isUdt = (c.types->Kind( t ) = TK_UDT)
+    if lst.cover then lst.cover = (ObStopsPairing_( c, ValueType_( c, c.info->TypeOf_( v ) ) ) = false)
+    if isUdt andalso ObLetHolds_( c, t ) then
+        '' A FIELD WHOSE TYPE HOLDS A STRING AND HAS AN 'operator let' -- fbc 1.10.1 takes no list for
+        '' a type holding such a field (error 7 in 'dim' and a field default, 1 in 'type<T>( )', 'new'
+        '' and 'base( )'). tiko called the let in three of those and stopped on TKO0994 in the other
+        '' two. A whole object of the field's type, or one derived from it, is still a copy.
+        dim as NodeId w = v
+        if ObBare_( c, w ) then
+            if c.ast->ListOf( w )->count = 1 then w = c.ast->ChildAt( c.ast->ListOf( w )->first, 0 )
+        end if
+        dim as TypeId wt = ObTypeOf_( c, w )
+        if (wt = TYPE_NONE) orelse ((wt <> t) andalso (DerivesFrom_( c, wt, t ) = false)) then
+            c.diags->Report( TKO1417, PointRange( c.ast->Loc( v ) ), ObTypeName_( c, t ) )
+            return false
+        end if
+    end if
     if ObBare_( c, v ) then
         lst.ci += 1
         dim as ObList own = ObListOf_( c, v )
         if own.count = 1 then
             '' '( nn )' is nn.
             dim as NodeId only_ = c.ast->ChildAt( own.first, 0 )
+            own.cover = lst.cover
             if ObBare_( c, only_ ) orelse (isUdt = false) then return ObSlot_( c, t, own, depth + 1, iif( place = OB_FIELD, OB_FIELD, OB_FIELD_ELEM ) )
             dim as TypeId ot = ObTypeOf_( c, only_ )
             if ot <> TYPE_NONE then
-                if (place = OB_FIELD) orelse (DerivesFrom_( c, ot, t ) = false) then ObLand_( c, t, only_, ot, place = OB_VAR_ELEM )
+                if (place = OB_FIELD) orelse (DerivesFrom_( c, ot, t ) = false) then ObLand_( c, t, only_, ot )
                 return true
             end if
         end if
@@ -119,7 +186,7 @@ private function ObSlot_ ( byref c as Ctx, byval t as TypeId, byref lst as ObLis
             return true
         end if
         dim as TypeId land = t
-        if (place <> OB_VAR_ELEM) orelse (vt <> t) then land = ObLand_( c, t, v, vt, place = OB_VAR_ELEM )
+        if (place <> OB_VAR_ELEM) orelse (vt <> t) then land = ObLand_( c, t, v, vt )
         if isUdt andalso (place = OB_VAR_ELEM) then
             if (land <> t) andalso (land <> TYPE_NONE) then
                 if Tko.Check.UdtCastSymTo( *c.syms, *c.types, *c.names, vt, t ) = SYMBOL_NONE then c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
@@ -132,16 +199,14 @@ private function ObSlot_ ( byref c as Ctx, byval t as TypeId, byref lst as ObLis
             return true
         end if
     elseif isUdt = false then
-        '' A STRING FOR A NUMBER INSIDE A FIELD 'x as VL' (VL's long first, depth > 0): fbc's 24; tiko
-        '' stored garbage, or stopped on TKO0994. '*zp' is its first character to fbc, as it is for a
-        '' field of the list's own type -- and a string for that is TKO0653 (declshape.tiko).
-        dim as boolean str_ = (depth > 0) andalso (c.ast->Kind( v ) <> N_DEREF)
-        if str_ then str_ = TcString_( c, ValueType_( c, c.info->TypeOf_( v ) ) ) andalso (TcString_( c, t ) = false)
-        if str_ then
-            if (c.types->Kind( t ) = TK_ENUM) orelse (Tko.Check.NumericCastRank( *c.types, t ) <> 0) then
-                c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
-                return false
-            end if
+        '' A STRING FOR A NUMBER, or a number for a fixed-length string, in any field: fbc's 24 (or 7,
+        '' for the list's first value). tiko stored garbage -- the string's address -- or stopped on
+        '' TKO0994; only a 'dim' variable's own fields were refused (TKO0653, udtinitstr.tiko, and
+        '' 'cover' leaves those to it). '*zp' is its first character to fbc. A var-len string field is
+        '' tiko's to fill by code (discussion #9) and takes the number's text.
+        if (lst.cover = false) andalso (c.ast->Kind( v ) <> N_DEREF) andalso ObStrNumBad_( c, t, v ) then
+            c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
+            return false
         end if
         lst.ci += 1
         return true
@@ -201,6 +266,7 @@ function ObFill_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval
         if skipF then continue while
         dim as TypeId ft = c.types->Unqualify( fld->type_ )
         if ft = TYPE_NONE then return false
+        if lst.cover then lst.cover = (ObStopsPairing_( c, ft ) = false)
         if (c.types->Kind( ft ) <> TK_ARRAY) orelse TcString_( c, ft ) then
             if ObSlot_( c, ft, lst, depth ) = false then return false
             continue while
@@ -221,31 +287,59 @@ function ObFill_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval
     return true
 end function
 
-'' A whole list over a 't'.
-private sub ObJudge_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList )
+'' A whole list over a 't'. 'ctorAt' names the list, and is where a field with a constructor is
+'' reported (TKO0965) as a 'dim' variable's list already is (latesweeps3.tiko) -- NODE_NONE where
+'' that has been said: a 'dim' variable's, a type literal's (tupleconv.tiko).
+private sub ObJudge_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval ctorAt as NodeId = NODE_NONE, byref ctorName as string = "" )
     if (t = TYPE_NONE) orelse (lst.count < 1) then return
     t = c.types->Unqualify( t )
     if (c.types->Kind( t ) <> TK_UDT) orelse TcTuple_( c, t ) then return
     if c.types->IsInterface( t ) orelse c.types->IsDelegate( t ) orelse DeclaresAnywhere_( c, t, "__ctor" ) then return
     if lst.count = 1 then
-        '' ONE OBJECT may be the whole of it, sliced from a derived type too.
+        '' ONE OBJECT may be the whole of it, sliced from a derived type too. The type's 'operator
+        '' let' takes no part: fbc 1.10.1 never calls it for an initialiser, and over a type with a
+        '' 'let( byval as K )' gives '( k1 )' error 9 in 'type<T>( )' and 'new', and in 'dim', 'base( )'
+        '' and a field default drops it -- k1 not evaluated, the object left zero (its issue #519,
+        '' the drop udtinitstr.tiko refuses for a string). tiko copied k1's bytes.
         dim as NodeId only_ = c.ast->ChildAt( lst.first, 0 )
         dim as TypeId vt = ObTypeOf_( c, only_ )
-        if vt <> TYPE_NONE then
-            if (vt <> t) andalso (DerivesFrom_( c, vt, t ) = false) then ObLand_( c, t, only_, vt )
+        if (vt <> TYPE_NONE) andalso ((vt = t) orelse DerivesFrom_( c, vt, t )) then return
+        if (vt <> TYPE_NONE) andalso (ObLetHolds_( c, t ) = false) then
+            ObLand_( c, t, only_, vt )
             return
         end if
+    end if
+    '' THE TYPE ITSELF holding a string and with an 'operator let': TKO1417, as for a field (ObSlot_).
+    '' fbc 1.10.1 is error 24 in 'dim' and a field default, 99 in 'type<T>( )', 'new' and 'base( )'.
+    '' tiko filled it, called no let, and over an object stopped on TKO0994.
+    if ObLetHolds_( c, t ) then
+        c.diags->Report( TKO1417, PointRange( c.ast->Loc( c.ast->ChildAt( lst.first, 0 ) ) ), ObTypeName_( c, t ) )
+        return
+    end if
+    '' A FIELD WITH A CONSTRUCTOR in 'new', 'base( )' or a field default: TKO0965, as in 'dim' and
+    '' 'type<T>( )' -- fbc's error 1 / 7. 'new' and 'base( )' stopped on TKO0994, a field default
+    '' filled the field's own fields and called no constructor.
+    if (ctorAt <> NODE_NONE) andalso (UdtHasCtorField_( c, t, 0 ) <> nullptr) then
+        c.diags->Report( TKO0965, PointRange( c.ast->Loc( ctorAt ) ), ctorName )
+        return
     end if
     ObFill_( c, t, lst, 0 )
 end sub
 
-'' A variable's or a field's initializer.
-private sub ObDeclInit_ ( byref c as Ctx, byval t as TypeId, byval init as NodeId )
+'' A variable's or a field's initializer, 's' its symbol; 'fld' for a field's default.
+private sub ObDeclInit_ ( byref c as Ctx, byval t as TypeId, byval init as NodeId, byval s as Symbol ptr, byval fld as boolean )
     if (t = TYPE_NONE) orelse (init = NODE_NONE) then return
     t = c.types->Unqualify( t )
     if ObBare_( c, init ) then
         dim as ObList lst = ObListOf_( c, init )
-        ObJudge_( c, t, lst )
+        if fld then
+            ObJudge_( c, t, lst, init, c.names->Spelling( s->name ) )
+        else
+            '' udtinitstr.tiko's pairing: a plain type, a variable no reference.
+            lst.cover = ((s->flags and (SYMF_BUILTIN or SYMF_BYREF)) = 0) andalso (c.types->Kind( t ) = TK_UDT) andalso _
+                        (TcNeedsCtor_( c, t, 0 ) = false) andalso (TcTuple_( c, t ) = false)
+            ObJudge_( c, t, lst )
+        end if
     elseif (c.ast->Kind( init ) = N_INITIALIZER) andalso (c.types->Kind( t ) = TK_ARRAY) then
         if c.types->IsDynArray( t ) then return
         dim as TypeId et = c.types->Unqualify( c.types->Inner( t ) )
@@ -274,7 +368,7 @@ private sub ObBaseList_ ( byref c as Ctx, byval pn as NodeId )
         if c.ast->Kind( tgt ) <> N_IDENT then continue for
         if c.names->Fold( c.ast->IdentOf( tgt )->name ) <> c.names->Fold( c.baseName ) then continue for
         dim as ObList lst = ObListOf_( c, st )
-        ObJudge_( c, bt, lst )
+        ObJudge_( c, bt, lst, st, ObTypeName_( c, bt ) )
         return
     next
 end sub
@@ -287,9 +381,9 @@ sub CheckObjectLists_ ( byref c as Ctx )
         if s->kind = cast( uint8, SYM_VARIABLE ) then
             if c.ast->Kind( item ) <> N_VAR_ITEM then continue for
             if c.ast->StmtOf( item )->a = NODE_NONE then continue for      '' 'var': no type to fill
-            ObDeclInit_( c, s->type_, c.ast->StmtOf( item )->b )
+            ObDeclInit_( c, s->type_, c.ast->StmtOf( item )->b, s, false )
         elseif (s->kind = cast( uint8, SYM_FIELD )) andalso ((s->flags and SYMF_BITFIELD) = 0) then
-            if c.ast->Kind( item ) = N_FIELD then ObDeclInit_( c, s->type_, c.ast->StmtOf( item )->c )
+            if c.ast->Kind( item ) = N_FIELD then ObDeclInit_( c, s->type_, c.ast->StmtOf( item )->c, s, true )
         end if
     next
     for i as int32 = 1 to c.ast->Count( )
@@ -303,7 +397,8 @@ sub CheckObjectLists_ ( byref c as Ctx )
             if ((c.ast->Flags( n ) and NF_ARRAY) <> 0) orelse (c.ast->ListOf( n )->target = NODE_NONE) then continue for
             dim as ObList lst
             NewCtorArgs_( c, n, lst.first, lst.count )
-            ObJudge_( c, c.info->TypeOf_( c.ast->ListOf( n )->target ), lst )
+            dim as TypeId nt = c.info->TypeOf_( c.ast->ListOf( n )->target )
+            ObJudge_( c, nt, lst, n, ObTypeName_( c, nt ) )
         case N_PROC
             ObBaseList_( c, n )
         end select
