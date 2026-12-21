@@ -127,7 +127,11 @@ function LowerBaseFieldInit_ _
     '' LowerUdtElemInit_). The leaf stores below wrote a string's descriptor bitwise: 'base( 7, t, 8 )'
     '' left the field sharing t's buffer, so it read t's later text and both freed it. 'new T( ... )'
     '' and a nested 'base( ( 7, t, 8 ), 9 )' declined, TKO0994. LowerFieldList_ assigns a string leaf.
-    if TypeNeedsDtor_( c, bt ) then
+    '' ...AND A TYPE WHOSE CONSTRUCTOR IS ONLY fbc'S IMPLICIT ONE, a 'string * N' (space-filled):
+    '' fbc 1.10.1, 2026-12-21, 'base( "abc", { k, 4 } )' and 'new FS( "abc", { k, 4 } )' over 's as
+    '' string * 6 : fx( 0 to 1 ) as long' print "abc" 6 4; tiko declined (TKO0994). The checker
+    '' refuses a list for any type with a vtable, a constructed member or a field default.
+    if TypeNeedsDtor_( c, bt ) orelse TypeNeedsInit_( c, bt ) then
         CallImplicitCtor_( c, c.types->Unqualify( bt ), selfAddr )
         return LowerFieldList_( c, selfAddr, c.types->Unqualify( bt ), init, first_ - c.ast->ListOf( init )->first )
     end if
@@ -138,7 +142,6 @@ function LowerBaseFieldInit_ _
     if BaseLeafSlots_( c, bt, first_, count, lOff, lTy ) = false then
         '' ...AND EVERY OTHER LIST -- a nested '( 2, k )' or '{ k, 4 }', a bitfield, a union, a
         '' fixed-length string -- is 'type<T>( ... )'s field list. Plain data only, as in fbc.
-        if TypeNeedsInit_( c, bt ) then return false
         return LowerFieldList_( c, selfAddr, c.types->Unqualify( bt ), init, first_ - c.ast->ListOf( init )->first )
     end if
     dim as int32 tailOff = bsz

@@ -210,8 +210,8 @@ function AlignUdt_ _
             end if
             if AlignUdtSlot_( c, ft, leaf0 + a, lst, ci, vNode, vStart, depth ) = false then return false
         elseif (c.types->Kind( ft ) = Tko.TK_ARRAY) andalso (c.types->IsDynArray( ft ) = false) andalso _
-               (fsk <> 1) andalso (fsk <> 2) andalso (fsk <> 4) then
-            if fsk = 3 then return false   '' fbc refuses a 'string * N' field in a list
+               ((fsk < 1) orelse (fsk > 4)) then
+            '' ('string * N' is one leaf too: fbc 1.10.1 takes 'new FS( "abc", { k, 4 } )', s first.)
             dim as Tko.TypeId et = c.types->Unqualify( c.types->Inner( ft ) )
             dim as int32 ne = c.types->ElemCount( ft )
             if (ne <= 0) orelse (((b - a) mod ne) <> 0) then return false

@@ -1,0 +1,22 @@
+'' FIXED-LENGTH STRINGS IN FIELD LISTS, fbc 1.10.1's output (executed 2026-12-21). An array of 'zstring * N',
+'' 'string * N' or 'wstring * N' in 'dim', 'type<T>( )' and 'new' stopped on TKO0994, as did 'new FS( "abc",
+'' { k, 4 } )' and 'base( "abc", { k, 4 } )' over 's as string * 6' first: src/mir/lowerudtlit.tiko
+'' FlattenUdtFields_, lowerinitalign.tiko AlignUdt_, lowerbaseinit.tiko LowerBaseFieldInit_, lowernew.tiko.
+'' 'string * N' pads with spaces in tiko, NULs in fbc 1.10.1: the source prints it trimmed of both.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/fixstr-field-list.bas -o tests/codegen/fixstrfieldlist.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/fixstrfieldlist.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: dz ab|cd| 5
+'' EXPECT-RUN-OUT: tz ef|gh| 6
+'' EXPECT-RUN-OUT: nz ij|kl| 7
+'' EXPECT-RUN-OUT: ds [ab][cd] 5
+'' EXPECT-RUN-OUT: ns [mn][] 8
+'' EXPECT-RUN-OUT: tw w1|w2| 9
+'' EXPECT-RUN-OUT: nf [abc] 6 4
+'' EXPECT-RUN-OUT: df [xyz] 1 6
+'' EXPECT-RUN-OUT: bf [abc] 6 4 3
+'' EXPECT-RUN-OUT: bz p|qq| 9 2
+'' EXPECT-RUN-OUT: sz s1|s2| 4
