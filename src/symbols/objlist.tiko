@@ -234,12 +234,50 @@ private function ObArray_ ( byref c as Ctx, byval arrT as TypeId, byval lst as N
     return true
 end function
 
+'' The dynamic array a type holds -- its own field, its base's, or one a field's type holds, the
+'' element type of a fixed array field included -- nullptr for none.
+private function ObDynHeld_ ( byref c as Ctx, byval t as TypeId, byval depth as int32 ) as Symbol ptr
+    if depth > 8 then return nullptr
+    t = c.types->Unqualify( t )
+    if (c.types->Kind( t ) <> TK_UDT) orelse TcTuple_( c, t ) then return nullptr
+    dim as Symbol ptr ts = UdtSymbolOf_( c, t )
+    if ts = nullptr then return nullptr
+    if ts->inner <> SCOPE_NONE then
+        dim as Symbol ptr f = c.syms->SymbolAt( c.syms->ScopeAt( ts->inner )->firstSym )
+        while f <> nullptr
+            if (f->kind = cast( uint8, SYM_FIELD )) andalso ((f->flags and SYMF_STATIC) = 0) then
+                dim as TypeId ft = c.types->Unqualify( f->type_ )
+                if c.types->IsDynArray( ft ) then return f
+                if (c.types->Kind( ft ) = TK_ARRAY) andalso (TcString_( c, ft ) = false) then ft = c.types->Unqualify( c.types->Inner( ft ) )
+                if ft <> t then
+                    dim as Symbol ptr r = ObDynHeld_( c, ft, depth + 1 )
+                    if r <> nullptr then return r
+                end if
+            end if
+            f = c.syms->SymbolAt( f->nextInScope )
+        wend
+    end if
+    dim as TypeId bt = BaseOf_( c, t )
+    if bt = TYPE_NONE then return nullptr
+    return ObDynHeld_( c, bt, depth + 1 )
+end function
+
 '' The fields of 't' in order, from the next value on. A union, named or anonymous, takes one value,
 '' for its first member.
 function ObFill_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval depth as int32 ) as boolean
     dim as Symbol ptr ts = UdtSymbolOf_( c, t )
     if (ts = nullptr) orelse (depth > 16) then return false
     if (ts->inner = SCOPE_NONE) orelse IsSumUdt( *c.syms, *c.names, ts ) then return false
+    '' A TYPE HOLDING A DYNAMIC ARRAY takes no list at all, whichever fields the values reach: fbc
+    '' 1.10.1, 2026-12-21, over 'x as long : d( any ) as long', its base's, a field's type's or a
+    '' fixed array's element type holding one alike -- 99 in 'new T( 1 )', 'type<T>( 1 )', 'type( 1 )'
+    '' and 'base( 1 )', 24 in 'dim' and a parameter default, 7 in 'dim' with a second value. tiko
+    '' filled the fields before it. 'new T( )' and 'type<T>( )' have no list, and a copy is no fill.
+    dim as Symbol ptr dyn = ObDynHeld_( c, t, 0 )
+    if dyn <> nullptr then
+        if lst.ci < lst.count then c.diags->Report( TKO1419, PointRange( c.ast->Loc( c.ast->ChildAt( lst.first, lst.ci ) ) ), ObTypeName_( c, t ), c.names->Spelling( dyn->name ) )
+        return false
+    end if
     dim as NodeId decl = cast( NodeId, ts->payload )
     dim as boolean isU( 0 to 16 )
     dim as int32 alt( 0 to 16 )
@@ -272,13 +310,6 @@ function ObFill_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval
             continue while
         end if
         dim as NodeId v = c.ast->ChildAt( lst.first, lst.ci )
-        '' A VALUE FOR A DYNAMIC ARRAY: no list fills one. fbc 1.10.1 takes no list at all for a type
-        '' holding one -- 99 in 'new T( 0 )' and 'type<T>( 0 )', 24 in 'dim' (2026-12-21); tiko's own
-        '' list fills the fields before it (discussion #9), and stopped on TKO0994 reaching it.
-        if c.types->IsDynArray( ft ) then
-            c.diags->Report( TKO1419, PointRange( c.ast->Loc( v ) ), c.names->Spelling( fld->name ) )
-            return false
-        end if
         if c.ast->Kind( v ) = N_INITIALIZER then
             lst.ci += 1
             if ObArray_( c, ft, v, 0, depth + 1, OB_FIELD_ELEM ) = false then return false
@@ -339,6 +370,22 @@ private sub ObJudge_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, b
     ObFill_( c, t, lst, 0 )
 end sub
 
+'' The first bare '( ... )' element of an array's '{ ... }', rows walked into; NODE_NONE for none.
+private function ObFirstList_ ( byref c as Ctx, byval lst as NodeId, byval depth as int32 ) as NodeId
+    if depth > 16 then return NODE_NONE
+    dim as ObList own = ObListOf_( c, lst )
+    for i as int32 = 0 to own.count - 1
+        dim as NodeId v = c.ast->ChildAt( own.first, i )
+        if c.ast->Kind( v ) = N_INITIALIZER then
+            v = ObFirstList_( c, v, depth + 1 )
+            if v <> NODE_NONE then return v
+        elseif ObBare_( c, v ) then
+            return v
+        end if
+    next
+    return NODE_NONE
+end function
+
 '' A variable's or a field's initializer, 's' its symbol; 'fld' for a field's default.
 private sub ObDeclInit_ ( byref c as Ctx, byval t as TypeId, byval init as NodeId, byval s as Symbol ptr, byval fld as boolean )
     if (t = TYPE_NONE) orelse (init = NODE_NONE) then return
@@ -357,6 +404,16 @@ private sub ObDeclInit_ ( byref c as Ctx, byval t as TypeId, byval init as NodeI
         if c.types->IsDynArray( t ) then return
         dim as TypeId et = c.types->Unqualify( c.types->Inner( t ) )
         if (c.types->Kind( et ) <> TK_UDT) orelse TcTuple_( c, et ) orelse DeclaresAnywhere_( c, et, "__ctor" ) then return
+        '' ...ONE REPORT for an element type holding a dynamic array, at its first list, as fbc's one
+        '' 24 for the line (ObFill_ would say it of each element).
+        dim as Symbol ptr dyn = ObDynHeld_( c, et, 0 )
+        if dyn <> nullptr then
+            dim as NodeId v = ObFirstList_( c, init, 0 )
+            if v <> NODE_NONE then
+                c.diags->Report( TKO1419, PointRange( c.ast->Loc( v ) ), ObTypeName_( c, et ), c.names->Spelling( dyn->name ) )
+                return
+            end if
+        end if
         ObArray_( c, t, init, 0, 0, OB_VAR_ELEM )
     end if
 end sub
@@ -386,6 +443,53 @@ private sub ObBaseList_ ( byref c as Ctx, byval pn as NodeId )
     next
 end sub
 
+'' A LIST THE CHECK LEFT UNTYPED over a type holding a dynamic array -- 'type( 1 )' naming no type
+'' in a declaration, an assignment, 'return' or 'function =', and a parameter default '( 1 )': fbc
+'' 1.10.1's 99 and 24, as in ObFill_. Only that is judged here; one object of the type is a copy.
+private sub ObDynUntyped_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId )
+    if (t = TYPE_NONE) orelse (n = NODE_NONE) then return
+    select case c.ast->Kind( n )
+    case N_PAREN
+    case N_TUPLE
+        if c.ast->ListOf( n )->target <> NODE_NONE then return
+    case else
+        return
+    end select
+    dim as TypeId lt = c.info->TypeOf_( n )
+    if lt <> TYPE_NONE then
+        if (c.types->Kind( c.types->Unqualify( lt ) ) = TK_UDT) andalso (TcTuple_( c, lt ) = false) then return   '' typed: judged as one
+    end if
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if (c.types->Kind( t ) <> TK_UDT) orelse DeclaresAnywhere_( c, t, "__ctor" ) then return
+    dim as Symbol ptr dyn = ObDynHeld_( c, t, 0 )
+    if dyn = nullptr then return
+    dim as ObList lst = ObListOf_( c, n )
+    if lst.count < 1 then return
+    if lst.count = 1 then
+        dim as TypeId vt = ObTypeOf_( c, c.ast->ChildAt( lst.first, 0 ) )
+        if (vt <> TYPE_NONE) andalso ((vt = t) orelse DerivesFrom_( c, vt, t )) then return
+    end if
+    c.diags->Report( TKO1419, PointRange( c.ast->Loc( c.ast->ChildAt( lst.first, 0 ) ) ), ObTypeName_( c, t ), c.names->Spelling( dyn->name ) )
+end sub
+
+'' The result type of the procedure 'n' is in, through its scope chain; TYPE_NONE outside one.
+private function ObResultType_ ( byref c as Ctx, byval n as NodeId ) as TypeId
+    dim as ScopeId sc = c.info->ScopeOf( n )
+    for guard as int32 = 0 to 1023
+        if sc = SCOPE_NONE then exit for
+        dim as SymScope ptr sp = c.syms->ScopeAt( sc )
+        if sp = nullptr then exit for
+        if sp->kind = cast( uint8, SCOPEK_PROC ) then
+            dim as Symbol ptr ps = c.syms->SymbolAt( sp->owner )
+            if ps = nullptr then return TYPE_NONE
+            return ps->type_
+        end if
+        sc = sp->parent
+    next
+    return TYPE_NONE
+end function
+
 sub CheckObjectLists_ ( byref c as Ctx )
     for i as int32 = 0 to c.syms->symbols.Count - 1
         dim as Symbol ptr s = @c.syms->symbols[i]
@@ -395,6 +499,7 @@ sub CheckObjectLists_ ( byref c as Ctx )
             if c.ast->Kind( item ) <> N_VAR_ITEM then continue for
             if c.ast->StmtOf( item )->a = NODE_NONE then continue for      '' 'var': no type to fill
             ObDeclInit_( c, s->type_, c.ast->StmtOf( item )->b, s, false )
+            if c.ast->Kind( c.ast->StmtOf( item )->b ) = N_TUPLE then ObDynUntyped_( c, s->type_, c.ast->StmtOf( item )->b )
         elseif (s->kind = cast( uint8, SYM_FIELD )) andalso ((s->flags and SYMF_BITFIELD) = 0) then
             if c.ast->Kind( item ) = N_FIELD then ObDeclInit_( c, s->type_, c.ast->StmtOf( item )->c, s, true )
         end if
@@ -414,6 +519,21 @@ sub CheckObjectLists_ ( byref c as Ctx )
             ObJudge_( c, nt, lst, n, ObTypeName_( c, nt ) )
         case N_PROC
             ObBaseList_( c, n )
+        case N_PARAM
+            ObDynUntyped_( c, c.info->TypeOf_( c.ast->StmtOf( n )->a ), c.ast->StmtOf( n )->b )
+        case N_RETURN
+            if c.ast->Kind( c.ast->StmtOf( n )->a ) = N_TUPLE then ObDynUntyped_( c, ObResultType_( c, n ), c.ast->StmtOf( n )->a )
+        case N_AMBIGUOUS
+            dim as StmtPayload ptr ap = c.ast->StmtOf( n )
+            if (ap->op = cast( uint16, TK_EQ )) andalso (ap->a <> NODE_NONE) andalso (ap->b <> NODE_NONE) then
+                if c.ast->Kind( ap->b ) = N_TUPLE then
+                    if (c.ast->Kind( ap->a ) = N_FUNCRESULT) orelse (c.info->AmbiguousOf( n ) = AMB_RESULT) then
+                        ObDynUntyped_( c, ObResultType_( c, n ), ap->b )
+                    elseif c.info->AmbiguousOf( n ) = AMB_ASSIGN then
+                        ObDynUntyped_( c, c.info->TypeOf_( ap->a ), ap->b )
+                    end if
+                end if
+            end if
         end select
     next
 end sub

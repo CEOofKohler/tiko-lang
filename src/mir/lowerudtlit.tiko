@@ -815,6 +815,7 @@ function LowerFieldList_ _
     if hasBits then
         if TypeNeedsInit_( c, t ) = false then
             if ZeroAt_( c, base_, 0, sz ) = false then return false
+            if PadSpaceLeaves_( c, base_, fOff, fTy, fFt, 0, sz ) = false then return false
         else
             for k as int32 = cur to fCount - 1 : bitGap.Push( cast( uint32, k ) ) : next
             for i as int32 = 0 to cast( int32, bitGap.Count ) - 1
@@ -823,7 +824,7 @@ function LowerFieldList_ _
                 if fTy[gk] = cast( uint32, MT_VOID ) then
                     dim as MirValue zv = ConstInt( c, 0, MT_I64 )
                     if BitLeafStore_( c, base_, fOff[gk], fFt[gk], zv ) = false then return false
-                elseif ZeroAt_( c, base_, cast( int32, fOff[gk] ), gn ) = false then
+                elseif FillAt_( c, base_, cast( int32, fOff[gk] ), gn, iif( SpaceLeaf_( c, fTy[gk], fFt[gk] ), 32, 0 ) ) = false then
                     return false
                 end if
             next
@@ -835,6 +836,7 @@ function LowerFieldList_ _
     for i as int32 = 0 to cast( int32, gOff.Count ) - 1
         if cast( int32, gLen[i] ) <= 0 then continue for
         if ZeroAt_( c, base_, cast( int32, gOff[i] ), cast( int32, gLen[i] ) ) = false then return false
+        if PadSpaceLeaves_( c, base_, fOff, fTy, fFt, cast( int32, gOff[i] ), cast( int32, gOff[i] + gLen[i] ) ) = false then return false
     next
 
     '' OVER THE VALUES ACTUALLY RECORDED, not over the value COUNT: a string leaf is
@@ -973,7 +975,10 @@ function LowerFieldList_ _
             next
         end if
         if wroteEnd > tailOff then tailOff = wroteEnd
-        if sz > tailOff then ZeroAt_( c, base_, tailOff, sz - tailOff )
+        if sz > tailOff then
+            ZeroAt_( c, base_, tailOff, sz - tailOff )
+            if PadSpaceLeaves_( c, base_, fOff, fTy, fFt, tailOff, sz ) = false then return false
+        end if
     end if
     if apart then StoreThrough( c, self_, LowerExprLoad( c, base_, MT_AGG, sz ) )
     return true
@@ -1327,6 +1332,14 @@ function FoldAggInit_ _
     '' Zero first: fbc's initialiser list leaves every unwritten byte zero, padding
     '' included, and a static's storage starts that way in any case.
     dim as string img = string( size_, chr( 0 ) )
+    '' ...BUT A 'string * N' LEAF, spaces as in a plain 'dim' (PadSpaceLeaves_). A value overwrites it.
+    for k as int32 = 0 to cast( int32, fOff.Count ) - 1
+        if k >= cast( int32, fFt.Count ) then exit for
+        if SpaceLeaf_( c, fTy[k], fFt[k] ) = false then continue for
+        for w as int32 = cast( int32, fOff[k] ) to LeafEnd_( c, fOff[k], fTy[k], fFt[k] ) - 1
+            if (w >= 0) andalso (w < size_) then img[w] = 32
+        next
+    next
 
     for vi as int32 = 0 to vNode.Count - 1
         dim as Tko.NodeId e = cast( Tko.NodeId, vNode[vi] )

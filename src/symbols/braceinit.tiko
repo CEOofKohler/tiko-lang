@@ -123,7 +123,7 @@ end sub
 
 '' A paren list -- '( ... )' over a UDT, or one element of it -- and the type it fills.
 declare function BrListType_ ( byref c as Ctx, byval t as TypeId ) as TypeId
-declare function BrGenericText_ ( byref c as Ctx, byval t as TypeId ) as boolean
+'' BrGenericText_ is declared in declshape.tiko, which this unit includes first.
 declare sub BrJudge_ _
     ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval n as NodeId, _
       byref vals as NodeIdVec, byval t as TypeId, byval nm as InternId )
@@ -773,6 +773,24 @@ private function BrBaseList_ _
     return true
 end function
 
+'' 'type( ... )' naming no type.
+private function BrUntypedLiteral_ ( byref c as Ctx, byval n as NodeId ) as boolean
+    if n = NODE_NONE then return false
+    if c.ast->Kind( n ) <> N_TUPLE then return false
+    return ((c.ast->Flags( n ) and NF_TYPE_LITERAL) <> 0) andalso (c.ast->ListOf( n )->target = NODE_NONE)
+end function
+
+'' The result type of the procedure being walked, a byref result's referent; TYPE_NONE outside one.
+private function BrResultType_ ( byref c as Ctx ) as TypeId
+    if c.curProc = NODE_NONE then return TYPE_NONE
+    dim as NodeId rt = c.ast->StmtOf( c.curProc )->a
+    if rt = NODE_NONE then return TYPE_NONE
+    dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( rt ) )
+    if t = TYPE_NONE then return TYPE_NONE
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    return t
+end function
+
 sub BrWalk_ _
     ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval id as NodeId, _
       byval arrRes as boolean, byval isVar as boolean )
@@ -845,12 +863,26 @@ sub BrWalk_ _
         if (rv <> NODE_NONE) andalso arrRes then
             if c.ast->Kind( rv ) = N_INITIALIZER then return    '' an array result
         end if
+        '' 'return type( ... )' NAMES NO TYPE: it fills the result's, and is judged by it -- fbc
+        '' 1.10.1's 63 and 67 (2026-12-21), in a function, a method, a property and an operator alike.
+        if BrUntypedLiteral_( c, rv ) then
+            BrTuple_( c, map, rv, BrResultType_( c ) )
+            return
+        end if
     case N_AMBIGUOUS
         '' 'function = { ... }' and 'f = { ... }' in an array-result procedure.
         dim as StmtPayload ptr ap = c.ast->StmtOf( id )
         '' 'x = type( 1, { 2, k }, { k, 4 }, 9 )' NAMES NO TYPE: it fills x's, and is judged by it --
         '' fbc 1.10.1's 63 and 67, as for 'type<V>( ... )'. tiko took the braces as if they were not
         '' there, and stopped on the too long one with TKO0994.
+        '' ...AND 'function = type( ... )', 'f = type( ... )' inside f, 'property = ' and 'operator = ':
+        '' the result's type, as for 'return' (fbc 1.10.1's 63 and 67).
+        if (ap->op = cast( uint16, TK_EQ )) andalso (ap->a <> NODE_NONE) andalso BrUntypedLiteral_( c, ap->b ) then
+            if (c.ast->Kind( ap->a ) = N_FUNCRESULT) orelse (c.info->AmbiguousOf( id ) = AMB_RESULT) then
+                BrTuple_( c, map, ap->b, BrResultType_( c ) )
+                return
+            end if
+        end if
         if (ap->op = cast( uint16, TK_EQ )) andalso (ap->b <> NODE_NONE) andalso (ap->a <> NODE_NONE) andalso _
            (c.info->AmbiguousOf( id ) = AMB_ASSIGN) then
             if c.ast->Kind( ap->b ) = N_TUPLE then

@@ -419,14 +419,23 @@ end sub
 '' bitfield's included, a fixed array of strings or of constructed members. Only the type's own
 '' fields and its bases were looked at. HasImplicitCtor_ (assigncheck.tiko) has the measurement.
 
+declare function BrGenericText_ ( byref c as Ctx, byval t as TypeId ) as boolean
+
 '' The name of a UDT these checks may judge, or 0: a tuple, a closure or a generic's instance is
-'' not one that was written.
-private function JudgedUdtName_ ( byref c as Ctx, byval t as TypeId ) as InternId
+'' not one that was written. 'inst' judges a generic's instance too -- 'new Box( of T0 )( )' and
+'' 'type<Box( of T0 )>( )' are fbc-modern 1.20's error 9 written out and inside Box's own methods
+'' alike, per instance (2026-12-21) -- and then never the generic's own text, whose fields have no
+'' types until an instance gives them some: 'new Box( of T )( )' there is fine for a T with a string.
+private function JudgedUdtName_ ( byref c as Ctx, byval t as TypeId, byval inst as boolean = false ) as InternId
     dim as InternId tn = c.types->NameOf( t )
     if tn = 0 then return 0
     dim as string h = left( c.names->Spelling( tn ), 1 )
     if (h = "(") orelse (h = "$") orelse (h = "~") then return 0
-    if instr( c.names->Spelling( tn ), "<" ) > 0 then return 0
+    if instr( c.names->Spelling( tn ), "<" ) > 0 then
+        if inst = false then return 0
+    elseif inst andalso BrGenericText_( c, t ) then
+        return 0
+    end if
     return tn
 end function
 
@@ -456,11 +465,11 @@ function EmptyTypeLitBad_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId
     t = c.types->Unqualify( t )
     if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
     if c.types->Kind( t ) <> TK_UDT then return false
-    dim as InternId tn = JudgedUdtName_( c, t )
+    dim as InternId tn = JudgedUdtName_( c, t, true )
     if tn = 0 then return false
     if StructorOf_( c, t, "__ctor" ) <> nullptr then return CheckCtorArity_( c, t, 0, 0, n )
     if HasImplicitCtor_( c, t, 0 ) then return false
-    c.diags->Report( TKO0911, PointRange( c.ast->Loc( n ) ), c.names->Spelling( tn ) )
+    c.diags->Report( TKO0911, PointRange( c.ast->Loc( n ) ), c.types->Name( t ) )
     return true
 end function
 
@@ -474,7 +483,7 @@ sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
     t = c.types->Unqualify( t )
     if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
     if c.types->Kind( t ) <> TK_UDT then return
-    dim as InternId tn = JudgedUdtName_( c, t )
+    dim as InternId tn = JudgedUdtName_( c, t, true )
     if tn = 0 then return
     if StructorOf_( c, t, "__ctor" ) <> nullptr then
         '' NONE THAT TAKES NO ARGUMENT -- fbc's error 1. 'dim as T a = type<T>( )' was left unbuilt.
@@ -483,7 +492,7 @@ sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
     end if
     if lp->count = 0 then
         if HasImplicitCtor_( c, t, 0 ) then return
-        c.diags->Report( TKO0911, PointRange( c.ast->Loc( id ) ), c.names->Spelling( tn ) )
+        c.diags->Report( TKO0911, PointRange( c.ast->Loc( id ) ), c.types->Name( t ) )
     elseif ExtendsObject_( c, t ) then
         c.diags->Report( TKO0912, PointRange( c.ast->Loc( id ) ), c.names->Spelling( tn ) )
     end if

@@ -242,9 +242,9 @@ private function LeafEnd_ _
     return cast( int32, off ) + SizeOfType( c, lt )
 end function
 
-'' 'n' zero bytes at 'off' in the object at 'base_'.
-private function ZeroAt_ _
-    ( byref c as Ctx, byref base_ as MirValue, byval off as int32, byval n as int32 ) as boolean
+'' 'n' bytes of 'b' at 'off' in the object at 'base_'.
+private function FillAt_ _
+    ( byref c as Ctx, byref base_ as MirValue, byval off as int32, byval n as int32, byval b as int32 ) as boolean
     dim as MirInst fa
     fa.op = cast( uint16, M_FIELD_ADDR )
     fa.ty = cast( uint8, MT_PTR )
@@ -254,9 +254,43 @@ private function ZeroAt_ _
     if addr.kind = cast( uint8, MV_NONE ) then return false
     dim as containers.Array( of uint32 ) za
     za.Push( cast( uint32, addr.kind ) ) : za.Push( cast( uint32, addr.id ) )
-    za.Push( cast( uint32, MV_CONST_INT ) ) : za.Push( 0 )
+    za.Push( cast( uint32, MV_CONST_INT ) ) : za.Push( cast( uint32, b ) )
     za.Push( cast( uint32, MV_CONST_INT ) ) : za.Push( cast( uint32, n ) )
     EmitRtl( c, RTL_MEMSET, za )
+    return true
+end function
+
+'' 'n' zero bytes at 'off' in the object at 'base_'.
+private function ZeroAt_ _
+    ( byref c as Ctx, byref base_ as MirValue, byval off as int32, byval n as int32 ) as boolean
+    return FillAt_( c, base_, off, n, 0 )
+end function
+
+'' A 'string * N' leaf, which starts as spaces where every other leaf starts as zeros -- tiko pads
+'' one as fbc-modern 1.20 does (FlattenUdtFields_ keeps it one leaf).
+private function SpaceLeaf_ ( byref c as Ctx, byval ty as uint32, byval ft as uint32 ) as boolean
+    if ty = cast( uint32, MT_VOID ) then return false              '' a bitfield: 'ft' is no type
+    dim as int64 n
+    return (StrSwapKind_( c, cast( Tko.TypeId, ft ), n ) = 3)
+end function
+
+'' THE 'string * N' LEAVES STARTING IN [lo, hi), refilled with spaces after that range was zeroed: a
+'' list's gap and tail left one as NULs where a plain 'dim', 'new T' and 'type<T>( )' give spaces --
+'' 'dim x as FS2 = ( 7 )', 'new FS2( 7 )' and 'base( 7 )' alike. fbc-modern 1.20 takes no list for
+'' such a type at all (24 / 7, 2026-12-21) and 1.10.1 leaves NULs, with no space padding anywhere.
+private function PadSpaceLeaves_ _
+    ( byref c as Ctx, byref base_ as MirValue, byref fOff as containers.Array( of uint32 ), _
+      byref fTy as containers.Array( of uint32 ), byref fFt as containers.Array( of uint32 ), _
+      byval lo as int32, byval hi as int32 ) as boolean
+    for k as int32 = 0 to cast( int32, fOff.Count ) - 1
+        if k >= cast( int32, fFt.Count ) then exit for
+        if (cast( int32, fOff[k] ) < lo) orelse (cast( int32, fOff[k] ) >= hi) then continue for
+        if SpaceLeaf_( c, fTy[k], fFt[k] ) = false then continue for
+        dim as int32 n = LeafEnd_( c, fOff[k], fTy[k], fFt[k] ) - cast( int32, fOff[k] )
+        if n > 0 then
+            if FillAt_( c, base_, cast( int32, fOff[k] ), n, 32 ) = false then return false
+        end if
+    next
     return true
 end function
 

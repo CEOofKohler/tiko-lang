@@ -1,0 +1,22 @@
+'' A 'STRING * N' FIELD A FIELD LIST LEAVES UNSET comes out as spaces, as a plain 'dim', 'new T' and
+'' 'type<T>( )' give it: in 'dim', 'new', 'type<T>( )', 'base( )', a type with bitfields, a nested list's
+'' gap, and a shared and a static's image. tiko pads 'string * N' with spaces as fbc-modern 1.20 does; the
+'' list's zeroing of the remaining fields left NULs. NOT fbc's output: fbc-modern 1.20 takes no list
+'' for a type holding 'string * N' (24 / 7, 2026-12-21) and fbc 1.10.1 gives NULs throughout, a plain
+'' 'dim' too. src/mir/lowerleaf.tiko PadSpaceLeaves_, lowerudtlit.tiko LowerFieldList_.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/fixstr-list-space.bas -o tests/codegen/fixstrlistspace.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/fixstrlistspace.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: dim  32 32 32 32
+'' EXPECT-RUN-OUT: list 32 32 32 32 7 0
+'' EXPECT-RUN-OUT: val  97 98 32 32 0
+'' EXPECT-RUN-OUT: new  32 32 32 32 7 0
+'' EXPECT-RUN-OUT: lit  32 32 32 32
+'' EXPECT-RUN-OUT: base 32 32 32 32 9
+'' EXPECT-RUN-OUT: bits 32 32 32 1
+'' EXPECT-RUN-OUT: gap  32 32 32 32 2 3
+'' EXPECT-RUN-OUT: shr  32 32 32 32 7
+'' EXPECT-RUN-OUT: stat 32 32 32 32 8
