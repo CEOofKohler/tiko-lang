@@ -105,7 +105,7 @@ end function
 
 '' THE UDT ELEMENT a value of another type lands on, when that element converts through
 '' its own 'operator let' -- the OUTERMOST UDT starting at 'off' that declares one and is an
-'' element of a tuple, or TYPE_NONE. A tuple declares none, so '( ( k, 1 ), 2 )' finds the
+'' element of a tuple or a constructed type, or TYPE_NONE. A tuple declares none, so '( ( k, 1 ), 2 )' finds the
 '' element inside it.
 private function LetFieldAt_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byval off as int32, _
@@ -122,9 +122,14 @@ private function LetFieldAt_ _
         '' 1.10.1, 2026-12-20, 'type<VLt>( 1, 6, 2 )' with 'x as VL' second, VL a long 'n' and
         '' 'operator let( byval as long )', prints " 1 6 2" in every form ('dim', 'new', 'base( )',
         '' a field default); tiko called the let and stored 600. An element of a TUPLE converts by
-        '' it, and so, still, does an object or a string for a plain type's field (fbc's 24).
+        '' it. ...AND AN OBJECT OR A STRING alike: Sem refuses one that the field's leaves do not take
+        '' (fbc's 24, symbols/objlist.tiko), and over 'z as zstring * 8' first fbc fills z, where tiko
+        '' called the let. Only a constructed type -- tiko's own, fbc takes no list for it -- still lets.
         dim as Tko.TypeId uvt = c.types->Unqualify( vt )
-        dim as boolean byLet = IsTupleType_( c, t ) orelse (c.types->Kind( uvt ) = Tko.TK_UDT) orelse IsStringType( c, uvt )
+        dim as boolean byLet = IsTupleType_( c, t )
+        if (byLet = false) andalso ((c.types->Kind( uvt ) = Tko.TK_UDT) orelse IsStringType( c, uvt )) then
+            byLet = Tko.Check.LandBuiltType( *c.ast, *c.syms, *c.types, *c.names, ft )
+        end if
         if (fld->offset = off) andalso (ft <> uvt) andalso byLet then
             if StructorOf( c, ft, "let" ) <> Tko.SYMBOL_NONE then return ft
         end if
