@@ -1086,6 +1086,22 @@ function FlattenUdtFields_ _
                     next
                     continue for
                 end if
+                '' AN ARRAY OF FIXED-LENGTH STRINGS is one string leaf an element: fbc 1.10.1,
+                '' 2026-12-21, '( { "ab", "cd" }, 5 )' over 'z( 0 to 1 ) as zstring * 4' prints
+                '' "ab|cd| 5" in 'dim', 'type<T>( )' and 'new'; tiko declined (TKO0994).
+                dim as int64 een
+                dim as int32 eek = StrSwapKind_( c, eu, een )
+                if (eek >= 1) andalso (eek <= 4) then
+                    dim as int32 fesz = SizeOfType( c, eu )
+                    dim as int32 fen = c.types->ElemCount( fld->type_ )
+                    if (fesz <= 0) orelse (fen <= 0) then return false
+                    for k as int32 = 0 to fen - 1
+                        offs.Push( cast( uint32, base_ + fld->offset + k * fesz ) )
+                        tys.Push( cast( uint32, emt ) )
+                        fts.Push( cast( uint32, et ) )
+                    next
+                    continue for
+                end if
                 if (emt = MT_VOID) orelse (emt = MT_AGG) then return false
                 dim as int32 esz = c.types->Layout( et ).size
                 if esz <= 0 then return false

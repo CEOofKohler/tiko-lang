@@ -607,9 +607,8 @@ function LowerNew_ _
     dim as boolean fiCand = (ctor = Tko.SYMBOL_NONE) andalso (argCount >= 1)
     fiCand = fiCand andalso (implCopy = false) andalso (upCopy = false) andalso (scalarInit = false)
     if fiCand andalso (c.types->Kind( el ) = Tko.TK_UDT) then
-        fieldInit = (TypeNeedsInit_( c, el ) = false) orelse TypeNeedsDtor_( c, el )
-        '' ...and dropping the list would build an object without its values.
-        if fieldInit = false then return false
+        '' ...OR ONE WHOSE ONLY CONSTRUCTOR IS fbc's IMPLICIT ONE: a 'string * N' (lowerbaseinit.tiko).
+        fieldInit = true
     end if
 
     '' PLACEMENT NEW OVER A TYPE WITH NO CONSTRUCTOR ZEROES, because there is no
