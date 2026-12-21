@@ -1,0 +1,15 @@
+'' A generic member OPERATOR's type argument inferred from an expression intrinsic: 'gg += len( s )'
+'' was TKO0820 while 'k = len( s ) : gg += k' worked. fbc-modern 1.20 has no generic operators, so
+'' the ground truth is the free generic's (generic-infer-builtin-run): len INTEGER, asc ULONG, sqr
+'' and abs of a SINGLE SINGLE, left of a STRING STRING (symbols/genericinfer.tiko BuiltinCallResult_).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/generic-infer-builtin-op.tiko -o tests/mir/generic-infer-builtin-op-run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/generic-infer-builtin-op-run.exe
+'' RUN: tests/mir/generic-infer-builtin-op-run.exe
+'' EXPECT-RUN-OUT: op  8  3
+'' EXPECT-RUN-OUT: op  4 97
+'' EXPECT-RUN-OUT: op  4  1.5
+'' EXPECT-RUN-OUT: op  4  2.25
+'' EXPECT-RUN-OUT: op  24 ab

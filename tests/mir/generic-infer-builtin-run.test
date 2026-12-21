@@ -1,0 +1,23 @@
+'' A type argument inferred from an EXPRESSION INTRINSIC -- 'H( len( s ) )' -- was TKO0809: the
+'' inference pass runs before Check, which is what types len( ), asc( ), left( ) and the rest.
+'' fbc-modern 1.20 infers each; every line is its output, measured 2026-12-21 through 'byval a
+'' as T' and an exact typed overload of a 'dim as T', so the TYPE is compared, not the value.
+'' Not typeof's answer everywhere: 'chr( 65 )' and 'str( 5 )' are STRING, sgn of a constant folds
+'' (symbols/genericinfer.tiko BuiltinCallResult_).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/generic-infer-builtin-run.bas -o tests/mir/generic-infer-builtin-run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/generic-infer-builtin-run.exe
+'' RUN: tests/mir/generic-infer-builtin-run.exe
+'' EXPECT-RUN-OUT: len integer integer integer integer
+'' EXPECT-RUN-OUT: asc ulong ulong ulong long
+'' EXPECT-RUN-OUT: val double long longint ulong integer
+'' EXPECT-RUN-OUT: str string string string string ustring
+'' EXPECT-RUN-OUT: abs integer integer uinteger single double single
+'' EXPECT-RUN-OUT: sgn long long integer double
+'' EXPECT-RUN-OUT: sqr double single double single double
+'' EXPECT-RUN-OUT: pos integer integer integer integer integer
+'' EXPECT-RUN-OUT: sub string string string ustring ustring
+'' EXPECT-RUN-OUT: iif integer double string ulongint long
+'' EXPECT-RUN-OUT: bit integer uinteger longint ulong long ptr ubyte
