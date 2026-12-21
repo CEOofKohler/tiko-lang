@@ -2,7 +2,7 @@
 ''
 '' Included from generic.tiko, above InstantiateMembers_, in the same namespace and over
 '' the same Ctx. At the end, the two helpers InstantiateMembers_ picks and patches each member
-'' definition with: TypeBodyProcMods_ and DefHome_.
+'' definition with: TypeBodyProcMods_, DeclVisFlags_ and DefHome_.
 ''
 '' 'declare function Open( byref p as const ustring, byval n as long = 0 ) as long' inside
 '' 'type G( of T )', defined out of line as 'function G( of T ).Open( ..., byval n as long )'
@@ -284,6 +284,25 @@ private function TypeBodyProcMods_ _
     if seen andalso allConst then mods or= Tko.PF_CONST
     if seen andalso allStatic then mods or= Tko.PF_STATIC
     return mods
+end function
+
+'' THE VISIBILITY AN INSTANCE'S MEMBER TAKES from its declaration inside the generic's TYPE, as
+'' SYMF_ bits. 'private:' and 'protected:' are written there, and the instance's symbol is
+'' declared off the re-parsed DEFINITION, which has neither: 'g.M( 1 )' on a private M of
+'' 'GT( of int32 )' compiled from anywhere (fbc-modern 1.20: error 202). Per overload, so a
+'' private 'bar( )' beside a public 'bar( byval i as T )' keeps each its own (DeclFor_).
+private function DeclVisFlags_ _
+    ( byref c as Ctx, byval gnode as Tko.NodeId, byval def_ as Tko.NodeId, _
+      byval defName as Tko.InternId ) as uint32
+
+    if c.ast->Kind( gnode ) <> Tko.N_TYPE then return 0
+    dim as Tko.NodeId decl = DeclFor_( c, gnode, def_, defName )
+    if decl = Tko.NODE_NONE then return 0
+    dim as uint16 ex = StmtOf( c, decl )->extra
+    dim as uint32 f = 0
+    if (ex and Tko.PF_MEMB_PRIVATE) <> 0 then f or= Tko.SYMF_MEMB_PRIVATE
+    if (ex and Tko.PF_MEMB_PROTECTED) <> 0 then f or= Tko.SYMF_MEMB_PROTECTED
+    return f
 end function
 
 '' WHERE A MEMBER DEFINITION WAS WRITTEN: its scope, outward past procedure and type scopes,

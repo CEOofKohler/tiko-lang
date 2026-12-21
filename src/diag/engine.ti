@@ -65,6 +65,8 @@ namespace Tko
         '' report from inside an instantiation -- resolve, check, visibility -- shares this.
         as InstFrameVec instFrames
         as containers.Array( of int32 ) instActive
+        '' Repeats_: 'id:position:text' of each pending report, to its index in 'pending'.
+        as containers.Map( of string, int32 ) seenAt
         '' MACRO EXPANSIONS (tiko-editor TE-005). A token of a macro's body keeps its #define's
         '' location, so an error in an expansion named the definition and never the line that
         '' used it. The preprocessor records each expansion as the RANGE of its body's locations
@@ -136,6 +138,8 @@ namespace Tko
 
         private:
         declare function EffectiveSeverity( byval id as DiagId ) as Severity
+        declare function Repeats_ _
+            ( byval id as DiagId, byval rng as SourceRange, byref text as string ) as boolean
         declare sub Push _
             ( byval id as DiagId, byval rng as SourceRange, byval hasLoc as boolean, _
               byval a0 as string, byval a1 as string, byval a2 as string )
