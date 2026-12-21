@@ -1227,8 +1227,8 @@ end sub
 private sub UdtCastOperands_ ( byref c as Ctx, byval id as NodeId, byval bp as BinaryPayload ptr )
     if (bp->lhs = NODE_NONE) orelse (bp->rhs = NODE_NONE) then return
     if c.info->RefOf( id ) <> SYMBOL_NONE then return
-    dim as TypeId lt = c.types->Unqualify( c.info->TypeOf_( bp->lhs ) )
-    dim as TypeId rt = c.types->Unqualify( c.info->TypeOf_( bp->rhs ) )
+    dim as TypeId lt = c.types->Unqualify( ThisValueType_( c, bp->lhs, c.info->TypeOf_( bp->lhs ) ) )   '' 'this' with a cast: its object
+    dim as TypeId rt = c.types->Unqualify( ThisValueType_( c, bp->rhs, c.info->TypeOf_( bp->rhs ) ) )
     if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return
     if c.types->Kind( lt ) = TK_REFERENCE then lt = c.types->Unqualify( c.types->Inner( lt ) )
     if c.types->Kind( rt ) = TK_REFERENCE then rt = c.types->Unqualify( c.types->Inner( rt ) )

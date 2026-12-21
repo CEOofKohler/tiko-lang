@@ -817,6 +817,7 @@ private function TypeOfUncached_ _
             end if
         end if
 
+        inner = ThisCastOperand_( c, up->operand, inner )   '' '-this' over a cast: checkbase.tiko
         '' A UDT WITH NO UNARY OPERATOR BUT A NUMERIC 'operator cast' IS ITS CAST.
         '' Measured: '-v' emits '_ZN3UDTcvu7INTEGEREv( &V )' and negates the RESULT, and
         '' the type of the whole expression is the operator's return type. Without this,
@@ -899,13 +900,14 @@ private function TypeOfUncached_ _
             c.st->typed += 1
             return t
         end if
+        lt = ThisCastOperand_( c, bp->lhs, lt ) : rt = ThisCastOperand_( c, bp->rhs, rt )   '' checkbase.tiko
 
         '' A USER-DEFINED OPERATOR COMES FIRST WHEN AN OPERAND IS A UDT. Without it
         '' 'x - y' over two UDTs went down the builtin path -- and a UDT with an
         '' 'operator cast' to a number then SUBTRACTED THE RAW AGGREGATES as integers,
         '' emitting code, verifying, and never calling the operator that was written.
         dim as Tko.SymbolId uop = Tko.SYMBOL_NONE : dim as int32 uopSeen = 0
-        if IsUdtOperand_( c, lt ) orelse IsUdtOperand_( c, rt ) then
+        if IsUdtOperand_( c, ThisArgType_( c, bp->lhs, lt ) ) orelse IsUdtOperand_( c, ThisArgType_( c, bp->rhs, rt ) ) then   '' 'this + 1': fbc's object, cast or not
             uop = UserBinaryOp_( c, op, ThisArgType_( c, bp->lhs, lt ), ThisArgType_( c, bp->rhs, rt ), uopSeen )   '' 'this + o': the object
             if uop <> Tko.SYMBOL_NONE then
                 dim as Tko.Symbol ptr us = c.syms->SymbolAt( uop )

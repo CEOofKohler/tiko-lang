@@ -160,7 +160,7 @@ function EmitStrTerm _
     ''
     '' Tried before the string tests below rather than after: a number is not
     '' string-typed, so nothing else here would look at it.
-    dim as Tko.TypeId termT = c.info->TypeOf_( term )
+    dim as Tko.TypeId termT = ThisCastValueType_( c, term )   '' 'this' with a cast: its object
     if termT <> Tko.TYPE_NONE then
         if IsStringType( c, termT ) = false then
             dim as int64 tsk
@@ -448,7 +448,7 @@ function StrTermFlavour_( byref c as Ctx, byval term as Tko.NodeId ) as int32
     '' ...and so has 'right( "00" & wstr( i ), 2 )', whose type follows that chain's.
     if IntrinOverWideConcat_( c, t2 ) then return STF_WIDE
 
-    dim as Tko.TypeId tt = c.info->TypeOf_( t2 )
+    dim as Tko.TypeId tt = ThisCastValueType_( c, t2 )   '' 'this' with a cast: its object
     if tt = Tko.TYPE_NONE then return STF_NEUTRAL
     if IsUStringType( c, tt ) then return STF_UTF16
     if WideStringElems( c, tt ) > 0 then return STF_WIDE

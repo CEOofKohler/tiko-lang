@@ -1013,8 +1013,10 @@ function LowerExprIn_ _
         end if
         '' The operand type decides signed versus unsigned, and it is the OPERANDS'
         '' type, not the result's: a comparison yields an integer either way.
-        dim as Tko.TypeId lt = c.info->TypeOf_( bp->lhs )
-        dim as Tko.TypeId rt = c.info->TypeOf_( bp->rhs )
+        '' 'this' THROUGH ITS CAST IS ITS OBJECT, not a pointer to scale by: 'this + 10' over 'operator
+        '' cast( ) as long' added 10 * sizeof( T ) to the cast's 5 (fbc 1.10.1: 15). InitSourceType_.
+        dim as Tko.TypeId lt = iif( lCast, InitSourceType_( c, bp->lhs ), c.info->TypeOf_( bp->lhs ) )
+        dim as Tko.TypeId rt = iif( rCast, InitSourceType_( c, bp->rhs ), c.info->TypeOf_( bp->rhs ) )
         if lPtrT <> Tko.TYPE_NONE then lt = lPtrT
         if rPtrT <> Tko.TYPE_NONE then rt = rPtrT
         '' A UDT SIDE CAST TO BOOLEAN IS A BOOLEAN OPERAND, so the boolean rules below apply to

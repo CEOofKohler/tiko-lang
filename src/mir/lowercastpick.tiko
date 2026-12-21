@@ -55,7 +55,7 @@ function UserCastToStr_ _
       byref raw as boolean ) as boolean
 
     raw = false
-    dim as Tko.TypeId t = c.info->TypeOf_( id )
+    dim as Tko.TypeId t = ThisCastValueType_( c, id )   '' 'this' with a cast: its object
     if t = Tko.TYPE_NONE then return false
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
 
@@ -92,7 +92,7 @@ end function
 '' ustring' returning "(4, 6)" printed '(', NUL, '4', NUL, ',', NUL and stopped, where
 '' assigning it to a ustring first gave "(4, 6)". The same overload, chosen the same way.
 function UdtCastIsUStr_( byref c as Ctx, byval id as Tko.NodeId ) as boolean
-    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( id ) )
+    dim as Tko.TypeId t = c.types->Unqualify( ThisCastValueType_( c, id ) )
     if t = Tko.TYPE_NONE then return false
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
     dim as Tko.SymbolId scored
