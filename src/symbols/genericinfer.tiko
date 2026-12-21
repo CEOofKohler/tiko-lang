@@ -43,7 +43,7 @@ end function
 
 '' WHAT A BARE NAME IS, as WalkExpr's N_IDENT arm binds it: a member the enclosing type inherits
 '' comes after the procedure's locals and the type's own members, and before a module's name.
-private function InferName_ _
+function InferName_ _
     ( byref c as Ctx, byval scope_ as Tko.ScopeId, byval nm as Tko.InternId ) as Tko.SymbolId
 
     dim as Tko.SymbolId sid = c.syms->Lookup( scope_, nm )
@@ -501,144 +501,6 @@ private function UdtTypeOf_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.Typ
     return us->type_
 end function
 
-'' IS ANY LEAF OF 'n' A RUN-TIME VALUE? fbc FOLDS 'sgn' over a constant to the constant's
-'' own class (BuiltinCallResult_), so a literal, a CONST and arithmetic over them answer false.
-private function RuntimeArg_( byref c as Ctx, byval n as Tko.NodeId, byval scope_ as Tko.ScopeId ) as boolean
-    if n = Tko.NODE_NONE then return false
-    select case c.ast->Kind( n )
-    case Tko.N_INT_LIT, Tko.N_FLOAT_LIT : return false
-    case Tko.N_PAREN
-        dim as Tko.ListPayload ptr lp = ListOf( c, n )
-        if lp->count <> 1 then return true
-        return RuntimeArg_( c, cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) ), scope_ )
-    case Tko.N_UNARY : return RuntimeArg_( c, c.ast->UnaryOf( n )->operand, scope_ )
-    case Tko.N_BINARY
-        dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( n )
-        return RuntimeArg_( c, bp->lhs, scope_ ) orelse RuntimeArg_( c, bp->rhs, scope_ )
-    case Tko.N_IDENT
-        dim as Tko.Symbol ptr s = c.syms->SymbolAt( InferName_( c, scope_, IdentNameOf( c, n ) ) )
-        if s = nullptr then return true
-        return s->kind <> cast( uint8, Tko.SYM_CONSTANT )
-    end select
-    return true
-end function
-
-'' AN EXPRESSION INTRINSIC'S RESULT -- 'H( len( s ) )', 'gg += len( s )'. Check types these
-'' (intrinsics.tiko ExprIntrinsicType_) and Check has not run, so each was TKO0809 or TKO0820
-'' where fbc-modern 1.20 infers. Every row measured there through 'byval a as T' and an exact
-'' typed overload of a 'dim as T', 2026-12-21; this is the GENERIC answer, which is not always
-'' typeof's: 'chr( 65 )' and 'str( 5 )' are STRING here where typeof folds them. Declined
-'' (TYPE_NONE): what fbc-modern refuses -- 'ucase( w )' and the wide family, 'strptr( s )',
-'' 'abs( boolean )' -- and 'len' over a UDT, whose 'operator len' is Check's to find.
-private function BuiltinCallResult_ _
-    ( byref c as Ctx, byref nm as string, byval cp as Tko.ListPayload ptr, byval scope_ as Tko.ScopeId ) as Tko.TypeId
-
-    dim as Tko.NodeId n0 = Tko.NODE_NONE
-    dim as Tko.TypeId u0 = Tko.TYPE_NONE
-    dim as Tko.BuiltinType ab = Tko.TY_NONE
-    if cp->count > 0 then
-        n0 = cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) )
-        u0 = InferArgType_( c, n0, scope_ )
-    end if
-    if u0 <> Tko.TYPE_NONE then
-        u0 = c.types->Unqualify( u0 )
-        if c.types->Kind( u0 ) = Tko.TK_REFERENCE then u0 = c.types->Unqualify( c.types->Inner( u0 ) )
-        dim as Tko.TypeId fs = Tko.Check.FixedStringElem( u0, *c.types )
-        if fs <> Tko.TYPE_NONE then
-            ab = c.types->BuiltinOf( fs )
-        elseif c.types->Kind( u0 ) = Tko.TK_BUILTIN then
-            ab = c.types->BuiltinOf( u0 )
-        end if
-    end if
-    dim as boolean narrow = false, ustr = false, isInt = false, isFlt = false
-    select case ab
-    case Tko.TY_STRING, Tko.TY_ZSTRING, Tko.TY_FIXSTR : narrow = true
-    case Tko.TY_USTRING, Tko.TY_FIXUSTR : ustr = true
-    case Tko.TY_SINGLE, Tko.TY_DOUBLE : isFlt = true
-    case Tko.TY_BYTE, Tko.TY_UBYTE, Tko.TY_SHORT, Tko.TY_USHORT, Tko.TY_LONG, Tko.TY_ULONG, _
-         Tko.TY_INTEGER, Tko.TY_UINTEGER, Tko.TY_LONGINT, Tko.TY_ULONGINT : isInt = true
-    end select
-    if (ab = Tko.TY_NONE) andalso (u0 <> Tko.TYPE_NONE) then isInt = (c.types->Kind( u0 ) = Tko.TK_ENUM)
-    dim as boolean wide64 = (ab = Tko.TY_UINTEGER) orelse (ab = Tko.TY_ULONGINT)
-    dim as Tko.BuiltinType r = Tko.TY_NONE
-
-    select case nm
-    case "sizeof", "lbound", "ubound", "instr", "instrrev" : r = Tko.TY_INTEGER
-    case "len"
-        if (narrow orelse ustr orelse isInt orelse isFlt orelse (ab = Tko.TY_WSTRING) orelse (ab = Tko.TY_BOOLEAN)) _
-           orelse ((n0 <> Tko.NODE_NONE) andalso (c.ast->Kind( n0 ) = Tko.N_TYPEREF)) then r = Tko.TY_INTEGER
-    case "asc"
-        if narrow orelse (ab = Tko.TY_WSTRING) then r = Tko.TY_ULONG
-        if ustr then r = Tko.TY_LONG
-    case "val"       : r = Tko.TY_DOUBLE
-    case "valint"    : r = Tko.TY_LONG
-    case "vallng"    : r = Tko.TY_LONGINT
-    case "valuint"   : r = Tko.TY_ULONG
-    case "valulng"   : r = Tko.TY_ULONGINT
-    case "cvi"       : r = Tko.TY_INTEGER
-    case "cvl"       : r = Tko.TY_LONG
-    case "cvs"       : r = Tko.TY_SINGLE
-    case "cvd"       : r = Tko.TY_DOUBLE
-    case "cvshort"   : r = Tko.TY_SHORT
-    case "cvlongint" : r = Tko.TY_LONGINT
-    case "chr", "mki", "mkl", "mks", "mkd", "mkshort", "mklongint", "hex", "oct", "bin", "space", "string"
-        r = Tko.TY_STRING
-    case "str"
-        if narrow orelse isInt orelse isFlt orelse (ab = Tko.TY_BOOLEAN) then r = Tko.TY_STRING
-        if ustr then r = Tko.TY_USTRING
-    case "trim", "ltrim", "rtrim", "ucase", "lcase", "mid", "left", "right"
-        if narrow then r = Tko.TY_STRING
-        if ustr then r = Tko.TY_USTRING
-    case "peek" : if cp->count = 1 then r = Tko.TY_UBYTE   '' 'peek( integer, p )' declined: its keyword argument is Check's (PeekTypeArg_)
-    case "rgb", "rgba", "point" : r = Tko.TY_ULONG
-    '' INTEGER, or UINTEGER over a 64-bit unsigned operand -- measured on typeof too.
-    case "bit", "bitset", "bitreset"
-        if isInt then r = iif( wide64, Tko.TY_UINTEGER, Tko.TY_INTEGER )
-    '' LONG -- but a CONSTANT argument folds: an integer one INTEGER, a float one itself.
-    case "sgn"
-        if isInt orelse isFlt then
-            r = Tko.TY_LONG
-            if RuntimeArg_( c, n0, scope_ ) = false then r = iif( isFlt, ab, Tko.TY_INTEGER )
-        end if
-    case "sin", "cos", "tan", "atn", "asin", "acos", "exp", "log", "sqr", "atan2"
-        if isInt orelse isFlt then r = iif( ab = Tko.TY_SINGLE, Tko.TY_SINGLE, Tko.TY_DOUBLE )
-        if (nm = "atan2") andalso (r = Tko.TY_SINGLE) andalso (cp->count = 2) then
-            dim as Tko.TypeId t1 = InferArgType_( c, cast( Tko.NodeId, c.ast->ChildSlot( cp->first + 1 ) ), scope_ )
-            if t1 = Tko.TYPE_NONE then return Tko.TYPE_NONE
-            if c.types->Unqualify( t1 ) <> c.types->Builtin( Tko.TY_SINGLE ) then r = Tko.TY_DOUBLE
-        end if
-    case "abs", "int", "fix", "frac"
-        if isFlt then r = ab
-        if isInt then r = iif( wide64, Tko.TY_UINTEGER, Tko.TY_INTEGER )
-        if (ab = Tko.TY_INT128) orelse (ab = Tko.TY_UINT128) then r = ab
-    case "csign", "cunsg"
-        dim as boolean wantU = (nm = "cunsg")
-        select case ab
-        case Tko.TY_BYTE, Tko.TY_UBYTE         : r = iif( wantU, Tko.TY_UBYTE, Tko.TY_BYTE )
-        case Tko.TY_SHORT, Tko.TY_USHORT       : r = iif( wantU, Tko.TY_USHORT, Tko.TY_SHORT )
-        case Tko.TY_LONG, Tko.TY_ULONG         : r = iif( wantU, Tko.TY_ULONG, Tko.TY_LONG )
-        case Tko.TY_INTEGER, Tko.TY_UINTEGER   : r = iif( wantU, Tko.TY_UINTEGER, Tko.TY_INTEGER )
-        case Tko.TY_LONGINT, Tko.TY_ULONGINT   : r = iif( wantU, Tko.TY_ULONGINT, Tko.TY_LONGINT )
-        end select
-    case "varptr"
-        if u0 <> Tko.TYPE_NONE then return c.types->Pointer_( u0 )
-    '' Both arms known, or nothing: Check's own IifResult (binresult.tiko), after its boolean rule.
-    case "iif"
-        if cp->count <> 3 then return Tko.TYPE_NONE
-        dim as Tko.TypeId ta = InferArgType_( c, cast( Tko.NodeId, c.ast->ChildSlot( cp->first + 1 ) ), scope_ )
-        dim as Tko.TypeId tb = InferArgType_( c, cast( Tko.NodeId, c.ast->ChildSlot( cp->first + 2 ) ), scope_ )
-        if (ta = Tko.TYPE_NONE) orelse (tb = Tko.TYPE_NONE) then return Tko.TYPE_NONE
-        ta = c.types->Unqualify( ta ) : tb = c.types->Unqualify( tb )
-        if ta = tb then return ta
-        dim as Tko.TypeId tbool = c.types->Builtin( Tko.TY_BOOLEAN )
-        if (ta = tbool) andalso (c.types->Kind( tb ) = Tko.TK_BUILTIN) then return tb
-        if (tb = tbool) andalso (c.types->Kind( ta ) = Tko.TK_BUILTIN) then return ta
-        return Tko.Check.IifResult( ta, tb, *c.types )
-    end select
-    if r = Tko.TY_NONE then return Tko.TYPE_NONE
-    return c.types->Builtin( r )
-end function
-
 function InferArgType_ _
     ( byref c as Ctx, byval a as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
 
@@ -672,10 +534,24 @@ function InferArgType_ _
         if okKind = false then okKind = ((sy->flags and Tko.SYMF_BUILTIN) <> 0) andalso (sy->type_ = c.types->Builtin( Tko.TY_BOOLEAN ))
         '' A POINTER-TYPED CONSTANT infers as a variable of its type would: 'Echo( nullptr )'
         '' makes T 'any ptr', and 'const NP as zstring ptr = 0' then 'Echo( NP )' a 'zstring
-        '' ptr' -- both TKO0809 before (docs/tiko-nullptr RFC §5.4). Only a pointer: what an
-        '' integer constant should infer was not measured, and it is not changed here.
-        if (okKind = false) andalso (sy->kind = cast( uint8, Tko.SYM_CONSTANT )) andalso (sy->type_ <> Tko.TYPE_NONE) then
-            okKind = (c.types->Kind( c.types->Unqualify( sy->type_ ) ) = Tko.TK_POINTER)
+        '' ptr' -- both TKO0809 before (docs/tiko-nullptr RFC §5.4). ...AND ANY TYPED CONSTANT:
+        '' 'const as byte CB = 1' then 'H( CB )' is H( of byte ) to fbc-modern.
+        '' AN UNTYPED ONE IS ITS INITIALISER, as Check's TypeOf_ types it -- fbc-modern 1.20,
+        '' measured 2026-12-21: 'const CK = 4' INTEGER, '= 2.5' DOUBLE, '= "hi"' STRING,
+        '' '= 3000000000' UINTEGER, '= CK * 2' INTEGER, each what the literal itself infers.
+        '' TKO0809 before, and so was 'sgn( CK )'.
+        static as int32 varDepth = 0   '' a CONST's or a VAR's initialiser, asked in turn
+        if (okKind = false) andalso (sy->kind = cast( uint8, Tko.SYM_CONSTANT )) then
+            okKind = (sy->type_ <> Tko.TYPE_NONE)
+            dim as Tko.NodeId ci = cast( Tko.NodeId, sy->payload )
+            if (okKind = false) andalso (ci <> Tko.NODE_NONE) andalso (varDepth < 8) then
+                if c.ast->Kind( ci ) = Tko.N_VAR_ITEM then
+                    varDepth += 1
+                    dim as Tko.TypeId ct = InferArgType_( c, StmtOf( c, ci )->b, iif( sy->parent = Tko.SCOPE_NONE, scope_, sy->parent ) )
+                    varDepth -= 1
+                    return ct
+                end if
+            end if
         end if
         if okKind = false then return Tko.TYPE_NONE
         dim as Tko.TypeId t = sy->type_
@@ -689,7 +565,6 @@ function InferArgType_ _
         '' printed nothing at all.
         if (t = Tko.TYPE_NONE) andalso (sy->kind = cast( uint8, Tko.SYM_VARIABLE )) then
             dim as Tko.NodeId vi = cast( Tko.NodeId, sy->payload )
-            static as int32 varDepth = 0
             if (vi <> Tko.NODE_NONE) andalso (varDepth < 8) then
                 if c.ast->Kind( vi ) = Tko.N_VAR_ITEM then
                     dim as Tko.StmtPayload ptr vp = StmtOf( c, vi )
@@ -903,7 +778,7 @@ function InferArgType_ _
         end if
 
         '' ...AND SO IS AN EXPRESSION INTRINSIC -- 'len', 'asc', 'abs', 'left', 'iif' -- under a name
-        '' nothing declares: BuiltinCallResult_ above.
+        '' nothing declares: BuiltinCallResult_ (genericbuiltin.tiko).
         if (cqual = false) andalso (InferName_( c, scope_, cn ) = Tko.SYMBOL_NONE) then
             dim as Tko.TypeId bir = BuiltinCallResult_( c, cnm, cp, scope_ )
             if bir <> Tko.TYPE_NONE then return bir
