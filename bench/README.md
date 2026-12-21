@@ -1,51 +1,62 @@
 # Benchmarks
 
 Two sets: the ten [Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/)
-programs in tiko, C, Rust, Go and Zig (`game/`), and two older micro-benchmarks in tiko and C
+programs in tiko, C, Rust, Go, Zig, FreeBASIC (fbc 1.10.1) and Nim (`game/`), and two older micro-benchmarks in tiko and C
 (`sieve`, `mandel`).
 
 ## The Benchmarks Game suite
 
-Each program is written to **one algorithm in all five languages**: idiomatic, single-threaded,
+Each program is written to **one algorithm in all seven languages**: idiomatic, single-threaded,
 with C as the reference the others follow, data structure for data structure and in the same
 arithmetic order. Every output is verified before it is timed, against a Python reference
 (`oracle.py`) and byte for byte against C's, so a fast wrong answer cannot appear in a table.
 
 ### Windows 11 (windows-x86_64)
 
-| Program | tiko | C | Rust | Go | Zig |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `binary-trees` | 17.65 (1.06) | 16.60 | 17.43 (1.05) | 11.58 (0.70) | 5.99 (0.36) |
-| `fannkuch-redux` | 24.30 (1.04) | 23.33 | 17.62 (0.76) | 21.87 (0.94) | 24.25 (1.04) |
-| `fasta` | 2.37 (1.08) | 2.20 | 2.14 (0.97) | 2.32 (1.05) | 2.08 (0.94) |
-| `k-nucleotide` | 3.87 (1.04) | 3.73 | 3.01 (0.81) | 9.50 (2.55) | 5.51 (1.48) |
-| `mandelbrot` | 10.75 (1.01) | 10.64 | 11.00 (1.03) | 11.79 (1.11) | 10.98 (1.03) |
-| `n-body` | 2.06 (0.96) | 2.15 | 1.54 (0.72) | 2.57 (1.20) | 1.46 (0.68) |
-| `pidigits` | 0.40 (0.99) | 0.40 | 0.40 (0.98) | 0.99 (2.45) | 0.40 (0.99) |
-| `regex-redux` | 1.63 (1.00) | 1.62 | 0.66 (0.41) | 21.12 (13.01) | 1.59 (0.98) |
-| `reverse-complement` | 0.46 (1.02) | 0.45 | 0.69 (1.53) | 0.60 (1.32) | 0.44 (0.97) |
-| `spectral-norm` | 1.18 (1.03) | 1.14 | 1.15 (1.01) | 1.13 (0.98) | 1.17 (1.02) |
+| Program | tiko | C | Rust | Go | Zig | fbc | Nim |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `binary-trees` | 17.65 (1.06) | 16.60 | 17.43 (1.05) | 11.58 (0.70) | 5.99 (0.36) | 17.91 (1.08) | 6.03 (0.36) |
+| `fannkuch-redux` | 24.30 (1.04) | 23.33 | 17.62 (0.76) | 21.87 (0.94) | 24.25 (1.04) | 20.47 (0.88) | 23.61 (1.01) |
+| `fasta` | 2.37 (1.08) | 2.20 | 2.14 (0.97) | 2.32 (1.05) | 2.08 (0.94) | 2.62 (1.18) | 2.46 (1.11) |
+| `k-nucleotide` | 3.87 (1.04) | 3.73 | 3.01 (0.81) | 9.50 (2.55) | 5.51 (1.48) | 6.55 (1.75) | 7.09 (1.90) |
+| `mandelbrot` | 10.75 (1.01) | 10.64 | 11.00 (1.03) | 11.79 (1.11) | 10.98 (1.03) | 11.08 (1.04) | 11.30 (1.06) |
+| `n-body` | 2.06 (0.96) | 2.15 | 1.54 (0.72) | 2.57 (1.20) | 1.46 (0.68) | 2.30 (1.06) | 2.51 (1.16) |
+| `pidigits` | 0.40 (0.99) | 0.40 | 0.40 (0.98) | 0.99 (2.45) | 0.40 (0.99) | 0.40 (1.01) | 0.40 (0.99) |
+| `regex-redux` | 1.63 (1.00) | 1.62 | 0.66 (0.41) | 21.12 (13.01) | 1.59 (0.98) | 1.61 (0.99) | 1.63 (1.00) |
+| `reverse-complement` | 0.46 (1.02) | 0.45 | 0.69 (1.53) | 0.60 (1.32) | 0.44 (0.97) | 0.49 (1.10) | 0.88 (2.00) |
+| `spectral-norm` | 1.18 (1.03) | 1.14 | 1.15 (1.01) | 1.13 (0.98) | 1.17 (1.02) | 1.15 (1.01) | 1.12 (0.98) |
 
 ### Ubuntu 22.04 under WSL2 (linux-x86_64)
 
-| Program | tiko | C | Rust | Go | Zig |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `binary-trees` | 7.68 (0.93) | 8.24 | 6.73 (0.82) | 10.51 (1.28) | 5.28 (0.64) |
-| `fannkuch-redux` | 23.38 (0.95) | 24.55 | 18.13 (0.74) | 20.63 (0.84) | 25.19 (1.03) |
-| `fasta` | 2.14 (0.98) | 2.19 | 2.10 (0.96) | 2.26 (1.03) | 2.25 (1.03) |
-| `k-nucleotide` | 3.56 (1.04) | 3.43 | 2.76 (0.80) | 8.40 (2.45) | 5.20 (1.51) |
-| `mandelbrot` | 10.37 (1.00) | 10.38 | 10.62 (1.02) | 11.33 (1.09) | 10.66 (1.03) |
-| `n-body` | 1.97 (0.96) | 2.05 | 1.49 (0.72) | 2.47 (1.20) | 1.35 (0.66) |
-| `pidigits` | 0.42 (1.02) | 0.41 | 0.41 (1.01) | 0.93 (2.26) | 0.41 (1.01) |
-| `regex-redux` | 0.81 (0.96) | 0.84 | 0.57 (0.68) | 18.36 (21.83) | 0.80 (0.96) |
-| `reverse-complement` | 0.38 (1.13) | 0.34 | 0.55 (1.63) | 0.54 (1.60) | 0.36 (1.07) |
-| `spectral-norm` | 1.09 (1.04) | 1.05 | 1.07 (1.02) | 1.04 (1.00) | 1.05 (1.00) |
+| Program | tiko | C | Rust | Go | Zig | fbc | Nim |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `binary-trees` | 7.68 (0.93) | 8.24 | 6.73 (0.82) | 10.51 (1.28) | 5.28 (0.64) | 7.68 (0.91) | 4.62 (0.55) |
+| `fannkuch-redux` | 23.38 (0.95) | 24.55 | 18.13 (0.74) | 20.63 (0.84) | 25.19 (1.03) | 19.29 (0.79) | 24.36 (0.99) |
+| `fasta` | 2.14 (0.98) | 2.19 | 2.10 (0.96) | 2.26 (1.03) | 2.25 (1.03) | 2.58 (1.19) | 2.16 (1.00) |
+| `k-nucleotide` | 3.56 (1.04) | 3.43 | 2.76 (0.80) | 8.40 (2.45) | 5.20 (1.51) | 6.23 (1.82) | 6.36 (1.85) |
+| `mandelbrot` | 10.37 (1.00) | 10.38 | 10.62 (1.02) | 11.33 (1.09) | 10.66 (1.03) | 10.89 (1.05) | 10.90 (1.05) |
+| `n-body` | 1.97 (0.96) | 2.05 | 1.49 (0.72) | 2.47 (1.20) | 1.35 (0.66) | 2.20 (1.07) | 1.98 (0.96) |
+| `pidigits` | 0.42 (1.02) | 0.41 | 0.41 (1.01) | 0.93 (2.26) | 0.41 (1.01) | 0.41 (1.02) | 0.41 (1.01) |
+| `regex-redux` | 0.81 (0.96) | 0.84 | 0.57 (0.68) | 18.36 (21.83) | 0.80 (0.96) | 0.82 (0.95) | 0.85 (0.98) |
+| `reverse-complement` | 0.38 (1.13) | 0.34 | 0.55 (1.63) | 0.54 (1.60) | 0.36 (1.07) | 0.42 (1.26) | 0.72 (2.16) |
+| `spectral-norm` | 1.09 (1.04) | 1.05 | 1.07 (1.02) | 1.04 (1.00) | 1.05 (1.00) | 1.03 (0.97) | 1.01 (0.96) |
 
 Fastest of three runs, in seconds; the ratio to C is in brackets, so below 1.00 is faster than
 C. Measured 2026-12-19 on one desktop (AMD Ryzen 9 7950X3D, 64 GB), each process pinned to one
 CPU (under WSL2 the pin fixes a vCPU, not a core). Do not compare these times with the tables
 this page had before: those came from a laptop, and their Windows runs were not pinned, because
 `run.py`'s pin failed there without saying so.
+
+The fbc and Nim columns were measured a day later, 2026-12-20, on the same machine and the same
+way (`run.py` at `09f72f51c`), and their ratios are to the C time of that run, not the one in the
+table: C's times in the two runs differ by 0-4%.
+
+**fbc and Nim: what stands out, not yet investigated.** Nim ties Zig on binary-trees, and like
+Zig's its nodes do not come from the C runtime's `malloc`: ORC frees them through Nim's own
+allocator. fbc is 12-21% faster than C on fannkuch-redux, compiled by gcc where C goes through
+clang. Both are 1.75-1.9x C on k-nucleotide, fbc with C's own table, so that gap is not the
+table's design; Nim counts with `CountTable`. Nim's reverse-complement is 2.0-2.2x C. None of
+these causes has been traced.
 
 | Language | Compiler | Flags |
 | --- | --- | --- |
@@ -54,10 +65,16 @@ this page had before: those came from a laptop, and their Windows runs were not 
 | Rust | rustc 1.100.0 | `-C opt-level=3` |
 | Go | go 1.27.2 | defaults |
 | Zig | zig 0.17.0 | `-O ReleaseFast -mcpu baseline` |
+| FreeBASIC | fbc 1.10.1, gcc backend: the gcc 9.3.0 it ships with on Windows, the system gcc 11.4.0 on Linux | `-gen gcc -O 2` |
+| Nim | nim 2.4.4, its C compiled by the same clang as C | `-d:danger` |
+
+fbc's own 64-bit backend (`gas64`) has no optimizer, so the gcc backend is the one
+timed. Nim's `-d:danger` turns off its runtime checks, as Zig's `ReleaseFast` does; its memory
+manager is the default, ORC.
 
 Nothing is built for the native CPU, so every language gets the same baseline x86-64. pidigits
-uses GMP from C, tiko, Rust and Zig (6.3.0 on Windows, 6.2.1 on Linux), and Go's `math/big`;
-regex-redux uses PCRE2 with its JIT from C, tiko and Zig (10.49 on Windows, 10.39 on Linux),
+uses GMP from C, tiko, Rust, Zig, fbc and Nim (6.3.0 on Windows, 6.2.1 on Linux), and Go's `math/big`;
+regex-redux uses PCRE2 with its JIT from C, tiko, Zig, fbc and Nim (10.49 on Windows, 10.39 on Linux),
 Rust's `regex` crate 1.13.1, and Go's `regexp`.
 
 ### Where tiko stands
@@ -158,8 +175,8 @@ python bench/run.py --only n-body,fasta --lang tiko,c --runs 5
 ```
 
 `run.py` finds each compiler through `BENCH_TIKO`, `BENCH_CC` (else the clang tiko uses),
-`BENCH_RUSTC`, `BENCH_CARGO`, `BENCH_GO` and `BENCH_ZIG`, then a `bench-tools` directory, then
-`PATH`. pidigits and regex-redux also need GMP and PCRE2: on Windows a MinGW prefix holding both
+`BENCH_RUSTC`, `BENCH_CARGO`, `BENCH_GO`, `BENCH_ZIG`, `BENCH_FBC` and `BENCH_NIM`, then a
+`bench-tools` directory (`fbc/fbc64.exe` or `fbc/bin/fbc`, `nim/bin/nim`), then `PATH`. pidigits and regex-redux also need GMP and PCRE2: on Windows a MinGW prefix holding both
 (`BENCH_LIBS`), on Linux their headers (`BENCH_INC`). Builds and the generated inputs go to
 `game/build/` (`~/.cache/tiko-bench` under WSL), which is not tracked.
 

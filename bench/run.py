@@ -15,9 +15,10 @@ timed.
 Toolchains are found from environment variables, then a bench-tools directory
 ($BENCH_TOOLS, ~/bench-tools, or bench-tools beside the repository), then PATH.
 C is compiled by the clang tiko uses ($TIKO_CLANG, else tiko's default path), so
-both go through the same LLVM:
+both go through the same LLVM; Nim's generated C goes through it too. fbc uses
+its own gcc backend (-gen gcc), the gcc it ships with on Windows:
 
-    BENCH_TIKO  BENCH_CC  BENCH_RUSTC  BENCH_CARGO  BENCH_GO  BENCH_ZIG
+    BENCH_TIKO  BENCH_CC  BENCH_RUSTC  BENCH_CARGO  BENCH_GO  BENCH_ZIG  BENCH_FBC  BENCH_NIM
     BENCH_LIBS  (Windows: a MinGW prefix with include/, lib/, bin/ holding GMP and PCRE2)
     BENCH_INC   (Linux: extra include directories for gmp.h and pcre2.h, ':'-separated)
 """
@@ -42,8 +43,8 @@ WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 TARGET = "windows" if WINDOWS else "linux"
 
-LANGS = ["tiko", "c", "rust", "go", "zig"]
-EXT = {"tiko": "tiko", "c": "c", "rust": "rs", "go": "go", "zig": "zig"}
+LANGS = ["tiko", "c", "rust", "go", "zig", "fbc", "nim"]
+EXT = {"tiko": "tiko", "c": "c", "rust": "rs", "go": "go", "zig": "zig", "fbc": "bas", "nim": "nim"}
 
 # name: (full size, quick size, input file or None, C libraries used)
 PROGRAMS = {
@@ -61,7 +62,7 @@ PROGRAMS = {
 
 # Rust and Go do not use the C libraries: Go has math/big and regexp, and Rust
 # uses the regex crate for regex-redux (a cargo project in game/regex-redux/rust).
-C_LIB_LANGS = {"tiko", "c", "zig", "rust"}
+C_LIB_LANGS = {"tiko", "c", "zig", "rust", "fbc", "nim"}
 NO_C_LIBS = {("rust", "pcre2")}
 
 
@@ -101,6 +102,8 @@ class Toolchains:
         self.cargo = find_tool("BENCH_CARGO", ["cargo"], ["cargo/bin/cargo" + EXE])
         self.go = find_tool("BENCH_GO", ["go"], ["go/bin/go" + EXE])
         self.zig = find_tool("BENCH_ZIG", ["zig"], ["zig/zig" + EXE])
+        self.fbc = find_tool("BENCH_FBC", ["fbc64", "fbc"], ["fbc/fbc64.exe", "fbc/bin/fbc"])
+        self.nim = find_tool("BENCH_NIM", ["nim"], ["nim/bin/nim" + EXE])
         self.env = dict(os.environ)
         if not WINDOWS:
             for d in tools_dirs():
@@ -151,14 +154,15 @@ class Toolchains:
 
     def path(self, lang):
         return {"tiko": self.tiko, "c": self.cc, "rust": self.rustc,
-                "go": self.go, "zig": self.zig}[lang]
+                "go": self.go, "zig": self.zig, "fbc": self.fbc, "nim": self.nim}[lang]
 
     def version(self, lang):
         exe = self.path(lang)
         if not exe:
             return "missing"
         args = {"tiko": ["--version"], "c": ["--version"], "rust": ["--version"],
-                "go": ["version"], "zig": ["version"]}[lang]
+                "go": ["version"], "zig": ["version"], "fbc": ["-version"],
+                "nim": ["--version"]}[lang]
         try:
             out = subprocess.run([exe] + args, capture_output=True, text=True,
                                  env=self.env).stdout.strip().splitlines()[0]
@@ -175,6 +179,8 @@ FLAGS = {
     "rust": "-C opt-level=3",
     "go": "(defaults)",
     "zig": "-O ReleaseFast -mcpu baseline",
+    "fbc": "-gen gcc -O 2",
+    "nim": "-d:danger, C through clang",
 }
 
 
@@ -241,7 +247,43 @@ def build(lang, prog, tc, work):
             cmd += ["-lc"] + [tc.libfile[l] for l in libs]
         cmd += [zsrc, "-femit-bin=" + exe]
         run_cmd(cmd, tc, cwd=zdir)
+    elif lang == "fbc":
+        # fbc leaves its intermediate .c and .o beside the source: build a copy.
+        fdir = os.path.join(work, "fbc", prog)
+        os.makedirs(fdir, exist_ok=True)
+        fsrc = os.path.join(fdir, prog + ".bas")
+        shutil.copy2(src, fsrc)
+        cmd = [tool, "-gen", "gcc", "-O", "2", fsrc, "-x", exe]
+        if libs:
+            cmd += ["-p", stage_fbc_libs(tc, libs, work)]
+        run_cmd(cmd, tc, cwd=fdir)
+    elif lang == "nim":
+        # A Nim module name must be an identifier: build a copy without the hyphen.
+        ndir = os.path.join(work, "nim", prog)
+        os.makedirs(ndir, exist_ok=True)
+        nsrc = os.path.join(ndir, prog.replace("-", "_") + ".nim")
+        shutil.copy2(src, nsrc)
+        cmd = [tool, "c", "-d:danger", "--cc:clang", "--clang.exe:" + tc.cc,
+               "--clang.linkerexe:" + tc.cc, "--hints:off",
+               "--nimcache:" + os.path.join(ndir, "cache"), "-o:" + exe]
+        cmd += ["--passL:" + tc.libfile[l] for l in libs]
+        run_cmd(cmd + [nsrc], tc)
     return exe
+
+
+def stage_fbc_libs(tc, libs, work):
+    """fbc's gmp.bi and pcre2.bi say #inclib "gmp" / "pcre2-8": a directory for -p
+    where -lgmp and -lpcre2-8 find the same libraries C links."""
+    if WINDOWS:
+        return os.path.dirname(tc.libfile[libs[0]])
+    d = os.path.join(work, "fbc-libs")
+    os.makedirs(d, exist_ok=True)
+    for l in libs:
+        name = {"gmp": "libgmp.so", "pcre2": "libpcre2-8.so"}[l]
+        dst = os.path.join(d, name)
+        if not os.path.lexists(dst):
+            os.symlink(tc.libfile[l], dst)
+    return d
 
 
 def stage_tiko_libs(tc, libs):
