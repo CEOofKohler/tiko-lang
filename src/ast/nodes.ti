@@ -189,6 +189,12 @@ namespace Tko
     '' It has to be distinguishable: fbc ACCEPTS 'function = type( 5, 6 )' and REJECTS
     '' 'function = ( 5, 6 )' with error 7, and the two build the same node otherwise.
     const NF_TYPE_LITERAL as uint16 = &h0080
+    '' N_TUPLE: an empty type literal written 'type<T>.x', no parentheses, not decided yet: a
+    '' member of T's default value, or 'type<T>( .x )' when T has no constructor -- Resolve
+    '' says which (symbols/resolvetypelit.tiko). Its empty item list's slot holds the chain's
+    '' top. After the rewrite it marks the one-item literal, a CONVERSION of '.x' (only a T is one,
+    '' declshape.tiko). Shares NF_POST_COND's bit, which is N_DO's.
+    const NF_TYPELIT_DOT as uint16 = &h0100
 
     '' N_BINARY: the comparison ReadCallAssignAsCall_ builds when it re-reads 'f( x ) = v' as
     '' 'f( x = v )', as fbc does -- so Check can give fbc's warning 34 for the one it built and

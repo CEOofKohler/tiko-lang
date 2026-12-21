@@ -242,6 +242,7 @@ sub WalkExpr _
     if id = Tko.NODE_NONE then return
     dim as Tko.NodeKind k = c.ast->Kind( id )
     dim as Tko.AstNode ptr n = c.ast->NodeAt( id )
+    if TypeLitDotOperand_( c, id, scope_ ) then k = c.ast->Kind( id )   '' 'type<T>.x' as 'type<T>( .x )': resolvetypelit.tiko
 
     select case k
     case Tko.N_CLOSURE
@@ -1057,7 +1058,7 @@ sub WalkStmt _
                     '' the post-Check rank test then had no symbol to read the declared
                     '' rank from. Bound here, where the scope is at hand.
                     dim as Tko.SymbolId rsid = BareRedimTarget_( c, item, here, rp->name )   '' as seen ABOVE this line: resolveinh.tiko
-                    if rsid <> Tko.SYMBOL_NONE then c.info->SetRef( item, rsid )
+                    if rsid <> Tko.SYMBOL_NONE then c.info->SetRef( item, rsid ) else DeclareRefusedRedim_( c, item, here, rp->name )
                 end if
                 if rp->c = Tko.NODE_NONE then continue for
                 if c.ast->Kind( rp->c ) <> Tko.N_BLOCK then continue for

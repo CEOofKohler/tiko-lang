@@ -1018,59 +1018,6 @@ function ProcPtrPickOverload_ _
     return noMatch
 end function
 
-private function ProcTypeOfSymbol_ _
-    ( byref c as Ctx, byval sid as Tko.SymbolId ) as Tko.TypeId
-
-    if sid = Tko.SYMBOL_NONE then return Tko.TYPE_NONE
-    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
-    if s = nullptr then return Tko.TYPE_NONE
-    if s->kind <> cast( uint8, Tko.SYM_PROC ) then return Tko.TYPE_NONE
-    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
-    if pn = Tko.NODE_NONE then return Tko.TYPE_NONE
-    if c.ast->Kind( pn ) <> Tko.N_PROC then return Tko.TYPE_NONE
-
-    dim as Tko.StmtPayload ptr pp = StmtOf( c, pn )
-    dim as Tko.TypeId ret = s->type_
-    if ret = Tko.TYPE_NONE then ret = c.types->Builtin( Tko.TY_VOID )
-    dim as Tko.TypeIdVec2 ps
-
-    '' AN INSTANCE MEMBER'S SIGNATURE STARTS WITH ITS RECEIVER. Measured:
-    '' '#print typeof( procptr( T.proc1 ) )' over a member sub with no parameters of its
-    '' own is SUB(AS T), and fbc's C declares it 'void _ZN1T5PROC1Ev( struct $1T* )'.
-    '' Leaving the receiver out gave 'sub( ) ptr' -- a type of the wrong arity, which
-    '' every call through the pointer then disagreed with.
-    ''
-    '' A STATIC member has no receiver, which is what PF_STATIC says; a free procedure
-    '' has no owning TYPE scope to find one in.
-    if (pp->extra and Tko.PF_STATIC) = 0 then
-        dim as Tko.SymScope ptr osc = c.syms->ScopeAt( s->parent )
-        if osc <> nullptr then
-            if osc->kind = cast( uint8, Tko.SCOPEK_TYPE ) then
-                dim as Tko.Symbol ptr ow = c.syms->SymbolAt( osc->owner )
-                if ow <> nullptr then
-                    if ow->type_ <> Tko.TYPE_NONE then
-                        ps.Push( cast( uint32, c.types->Reference( ow->type_ ) ) )
-                    end if
-                end if
-            end if
-        end if
-    end if
-
-    dim as boolean typedVar = false
-    for i as int32 = 0 to pp->count - 1
-        dim as Tko.NodeId prm = c.ast->ChildAt( pp->first, i )
-        if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
-        dim as Tko.StmtPayload ptr sp2 = StmtOf( c, prm )
-        dim as Tko.TypeId pt = c.info->TypeOf_( sp2->a )
-        if pt = Tko.TYPE_NONE then return Tko.TYPE_NONE
-        dim as uint16 pfl = c.ast->Flags( prm )  '' an ARRAY parameter, as ProcTypeParamType_
-        typedVar = ((pfl and Tko.NF_VARIADIC) <> 0)
-        if (pfl and Tko.NF_ARRAY) <> 0 then pt = c.types->Reference( c.types->DynArrayOf( pt, cast( int32, sp2->extra ) ) ) else if (pfl and Tko.NF_BYREF) <> 0 then pt = c.types->Reference( pt )
-        ps.Push( cast( uint32, pt ) )
-    next
-    return c.types->Pointer_( c.types->ProcType( ret, ps, false, (pp->extra and Tko.PF_PASCAL) <> 0, typedVar ) )
-end function
-
 '' IS THIS NODE THE RECEIVER -- the implicit 'this' of a member body? It is declared
 '' by Collect and typed by Resolve as a POINTER to the owning type; nothing else in
 '' scope can carry that name, because THIS is a keyword everywhere else.

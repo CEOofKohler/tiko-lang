@@ -21,7 +21,8 @@
 ''         characters; fbc's own suite records it (warnings/r/win64/pp-print-typeof.txt), and on
 ''         Linux, where a wide character is 4 bytes, WSTRING * 2 PTR
 ''
-'' One difference: no CDECL, which tiko's procedure types do not record (x86-64 has one convention).
+'' One difference: no CDECL, which tiko's procedure types do not record (x86-64 has one convention);
+'' fbc writes 'FUNCTION CDECL(AS LONG) AS LONG' on Windows. PASCAL is recorded (TF_PASCAL) and printed.
 
 #import "std/containers"
 #include once "symbols/sem.ti"
@@ -72,11 +73,13 @@ private function FbProcText_( byref c as Ctx, byval pt as TypeId, byval depth as
         end if
         ps &= iif( i > 0, ", ", "" ) & mode & "AS " & FbTypeText_( c, a, depth + 1 )
     next
+    if c.types->IsVariadic( pt ) then ps &= iif( len( ps ) > 0, ", ...", "..." )   '' 'FUNCTION CDECL(AS LONG, ...) AS LONG'
+    dim as string cc = iif( c.types->IsPascal( pt ), " PASCAL", "" )   '' 'FUNCTION PASCAL(AS LONG) AS LONG'
     dim as TypeId rt = c.types->Unqualify( c.types->Inner( pt ) )
-    if (c.types->Kind( rt ) = TK_BUILTIN) andalso (c.types->BuiltinOf( rt ) = TY_VOID) then return "SUB(" & ps & ")"
+    if (c.types->Kind( rt ) = TK_BUILTIN) andalso (c.types->BuiltinOf( rt ) = TY_VOID) then return "SUB" & cc & "(" & ps & ")"
     '' A BYREF RESULT is a reference, and fbc says so: 'FUNCTION() BYREF AS BYTE'.
-    if c.types->Kind( c.types->Inner( pt ) ) = TK_REFERENCE then return "FUNCTION(" & ps & ") BYREF AS " & FbTypeText_( c, c.types->Inner( c.types->Inner( pt ) ), depth + 1 )
-    return "FUNCTION(" & ps & ") AS " & FbTypeText_( c, c.types->Inner( pt ), depth + 1 )
+    if c.types->Kind( c.types->Inner( pt ) ) = TK_REFERENCE then return "FUNCTION" & cc & "(" & ps & ") BYREF AS " & FbTypeText_( c, c.types->Inner( c.types->Inner( pt ) ), depth + 1 )
+    return "FUNCTION" & cc & "(" & ps & ") AS " & FbTypeText_( c, c.types->Inner( pt ), depth + 1 )
 end function
 
 private function IsProcPtr_( byref c as Ctx, byval t as TypeId ) as boolean

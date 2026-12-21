@@ -5,7 +5,8 @@
 '' 1.10.1, 'print type<T>.x' and 'print type<T>.M( )' over 'x as long = 5' print 5 and 6, inside
 '' a 'with' block too, where tiko read the paren-less operand '.x' and refused the print
 '' (TKO0871). Over a type with no constructor fbc does read the operand -- 'type<B>.v' is its
-'' error 8 -- so a builtin type name keeps that form; a UDT name takes the member here.
+'' error 8 -- so a builtin type name keeps that form; a UDT name is read as the member here and
+'' marked, and Resolve, which can see T's constructors, re-reads it (symbols/resolvetypelit.tiko).
 '' Answers NODE_NONE, consuming nothing, when the shape is not this one.
 
 #import "std/containers"
@@ -25,8 +26,13 @@ function TypeLitDotMember _
     if (tk0 <> Tko.TK_IDENT) andalso (tk0 <> Tko.TK_DOT) then return Tko.NODE_NONE
     dim as Tko.NodeIdVec noItems
     dim as Tko.NodeId dn = MakeList( p, Tko.N_TUPLE, loc, litType, noItems )
-    p.ast->OrFlags( dn, Tko.NF_TYPE_LITERAL )
-    return PostfixChain( p, dn )
+    p.ast->OrFlags( dn, Tko.NF_TYPE_LITERAL or Tko.NF_TYPELIT_DOT )
+    '' ...UNDECIDED: over a T with no constructor fbc reads 'type<T>( .x )'. Resolve knows T and
+    '' rewrites the chain (symbols/resolvetypelit.tiko); the empty item list's slot keeps its top.
+    dim as Tko.NodeId top = PostfixChain( p, dn )
+    p.ast->ListOf( dn )->first = p.ast->ChildPoolCount( )
+    p.ast->PushChild( cast( uint32, top ) )
+    return top
 end function
 
 end namespace

@@ -481,6 +481,14 @@ sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
         if lp->count = 0 then CheckCtorArity_( c, t, 0, 0, id )
         return
     end if
+    '' 'type<T>.x' OVER A T WITH NO CONSTRUCTOR CONVERTS '.x' (resolvetypelit.tiko), and only a T
+    '' is one: measured, 'dim q as P1 = type<P1>.x' over a LONG '.x' is fbc's error 24.
+    if ((c.ast->Flags( id ) and NF_TYPELIT_DOT) <> 0) andalso (lp->count = 1) then
+        dim as TypeId it = c.info->TypeOf_( c.ast->ChildAt( lp->first, 0 ) )
+        if c.types->Kind( it ) = TK_REFERENCE then it = c.types->Inner( it )
+        if (it <> TYPE_NONE) andalso (c.types->Unqualify( it ) <> t) then c.diags->Report( TKO0738, PointRange( c.ast->Loc( id ) ) )
+        return
+    end if
     if lp->count = 0 then
         if HasImplicitCtor_( c, t, 0 ) then return
         c.diags->Report( TKO0911, PointRange( c.ast->Loc( id ) ), c.names->Spelling( tn ) )
