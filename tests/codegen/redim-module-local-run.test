@@ -1,0 +1,18 @@
+'' A REDIM in a procedure over a module variable that is not shared declares a local (tiko declared
+'' nothing: TKO0743 on the next use); a method's own or inherited field still wins over such a
+'' variable; and 'redim e( ... ) as T' then 'dim e' over a base's field in one method (tiko:
+'' TKO0600). The output is fbc-modern 1.20's; 1.10.1 refuses 'own' and 'base' (its bug #985).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/redim-module-local.bas -o tests/codegen/redimmodulelocal.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/redimmodulelocal.exe
+'' RUN: tests/codegen/redimmodulelocal.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: plain 2 5
+'' EXPECT-RUN-OUT: plain 2 5
+'' EXPECT-RUN-OUT: module -1 1 -1
+'' EXPECT-RUN-OUT: own 3 3 1 1
+'' EXPECT-RUN-OUT: base 2 2
+'' EXPECT-RUN-OUT: twice 5 x 2 4
+'' EXPECT-RUN-OUT: after 2 4 3 -1

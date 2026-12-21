@@ -11,7 +11,6 @@ type TD extends TB
     declare sub R( )
     declare static sub S( )
 end type
-dim dm( any ) as string
 dim shared me( any ) as long
 sub TD.R( )
     redim fx( 0 to 2 )
@@ -25,9 +24,4 @@ sub TD.R( )
 end sub
 sub TD.S( )
     redim dy( 0 to 2 )
-end sub
-type TM : dm( any ) as long : end type
-type TN extends TM : declare sub R( ) : end type
-sub TN.R( )
-    redim dm( 0 to 2 )
 end sub

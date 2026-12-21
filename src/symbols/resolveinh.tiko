@@ -70,15 +70,44 @@ function InheritedMember_ _
     return false
 end function
 
+'' A REDIM'S PROVISIONAL LOCAL, RETIRED: the item is bound to an outer array or a base's field. A
+'' DIM that took the name after it in the same scope ended it there and owns the name from that
+'' line (collectdecl.tiko RedimLocalYields_), so only this generation is ended, from the start;
+'' '#undef'-style retirement would end the DIM's instead.
+private sub RetireRedimLocal_ _
+    ( byref c as Ctx, byval here as Tko.ScopeId, byval nm as Tko.InternId, byval lsid as Tko.SymbolId )
+    dim as Tko.Symbol ptr ls = c.syms->SymbolAt( lsid )
+    if (ls <> nullptr) andalso (ls->diedAt > 1) then
+        if c.ast->Kind( cast( Tko.NodeId, ls->diedAt ) ) <> Tko.N_VAR_ITEM then c.syms->UndefSym( here, nm, 1 ) : return
+        ls->diedAt = 1
+        return
+    end if
+    c.syms->UndefSym( here, nm, 1 )
+end sub
+
+'' ...AND NOT RETIRED: then the DIM that took the name after it is a duplicate after all -- fbc's
+'' error 4 in a plain SUB, or where the base's field has another element type.
+private sub RedimLocalKept_ _
+    ( byref c as Ctx, byval lsid as Tko.SymbolId, byval nm as Tko.InternId )
+    dim as Tko.Symbol ptr ls = c.syms->SymbolAt( lsid )
+    if ls = nullptr then return
+    if ls->diedAt <= 1 then return
+    dim as Tko.NodeId dimItem = cast( Tko.NodeId, ls->diedAt )
+    if c.ast->Kind( dimItem ) <> Tko.N_VAR_ITEM then return    '' an '#undef' ended it
+    c.diags->Report( Tko.TKO0600, Tko.PointRange( c.ast->Loc( dimItem ) ), c.names->Spelling( nm ) )
+    c.diags->AddNote( Tko.TKO0901, Tko.PointRange( ls->loc ) )
+end sub
+
 '' WHETHER A REDIM'S NAME IS LOOKED FOR IN THE BASES. SEEN is what the ordinary walk finds above
-'' the line: a local, a parameter and the type's own member all win, and a SHARED name outside
-'' the type loses to an inherited one, as in any other use of the name. A module variable that
-'' is not shared stops the search: fbc 1.10.1 refuses 'redim d( 0 to 2 )' there (its 147).
+'' the line: a local, a parameter and the type's own member all win, and a name outside the type
+'' loses to an inherited one, as in any other use of the name -- a module variable that is not
+'' shared as well. fbc 1.10.1 refused 'redim d( 0 to 2 )' there (147), and declared a local for
+'' 'redim d( 0 to 2 ) as long': its bug #985, which fbc-modern 1.20 fixed and fbc's own
+'' scopes/lookup-local-main-1.bas tests. 1.20 sizes the base's field, both ways.
 private function RedimAsksBases_ _
     ( byref c as Ctx, byval seen as Tko.SymbolId, byval here as Tko.ScopeId ) as boolean
     if seen = Tko.SYMBOL_NONE then return true
-    if SymbolIsOuterName_( c, seen ) = false then return false
-    return (ModuleLocalHidden_( c, seen, here ) = false)
+    return SymbolIsOuterName_( c, seen )
 end function
 
 '' THE ARRAY A BARE 'redim a( ... )' NAMES, as seen above the line -- a field of a base included:
@@ -105,7 +134,12 @@ private function BareRedimTarget_ _
             return Tko.SYMBOL_NONE
         end if
     end if
-    return VisibleToUse_( c, seen, here )
+    seen = VisibleToUse_( c, seen, here )
+    '' ...AND THE TYPE'S OWN FIELD FROM A STATIC METHOD, which has no object: 147 too.
+    if (seen <> Tko.SYMBOL_NONE) andalso IsStaticProc_( c, c.currentProc ) then
+        if c.syms->SymbolAt( seen )->kind = cast( uint8, Tko.SYM_FIELD ) then return Tko.SYMBOL_NONE
+    end if
+    return seen
 end function
 
 '' 'redim d( ... ) as T' OVER AN INHERITED FIELD. Collect cannot reach a base -- no type is
@@ -131,7 +165,7 @@ private function RedimReachesBase_ _
     '' ...AND A FIELD IN A STATIC METHOD, which has no object, is a local whatever its type.
     if (ft = c.types->Unqualify( et )) andalso ((isField = false) orelse (IsStaticProc_( c, c.currentProc ) = false)) then
         c.info->SetRef( item, inh )
-        if lsid <> Tko.SYMBOL_NONE then c.syms->UndefSym( here, nm, 1 )
+        if lsid <> Tko.SYMBOL_NONE then RetireRedimLocal_( c, here, nm, lsid )
         return true
     end if
     isLocal = true

@@ -351,6 +351,51 @@ sub DeclareLabel_( byref w as Walker, byval scope_ as Tko.ScopeId, byval id as T
     if prev <> nullptr then w.diags->AddNote( Tko.TKO0901, Tko.PointRange( prev->loc ) )
 end sub
 
+'' WHETHER A TYPED REDIM PASSES OVER PREV, the symbol its lookup found, and declares a local: PREV
+'' is a module variable that is not shared, which a procedure cannot see (fbc's 42 for any other
+'' use). Measured, fbc 1.10.1 and fbc-modern 1.20 alike: 'dim d( any ) as long' at module level,
+'' then 'redim d( 0 to 2 ) as long' in a SUB or a method, sizes a local d; the module's is untouched.
+private function HiddenFromRedim_ _
+    ( byref w as Walker, byval scope_ as Tko.ScopeId, byval nm as Tko.InternId, _
+      byval prev as Tko.SymbolId ) as boolean
+    dim as Tko.Symbol ptr ps = w.syms->SymbolAt( prev )
+    if ps = nullptr then return false
+    if ps->kind <> cast( uint8, Tko.SYM_VARIABLE ) then return false
+    if (ps->flags and (Tko.SYMF_SHARED or Tko.SYMF_EXTERN)) <> 0 then return false
+    dim as Tko.SymScope ptr ds = w.syms->ScopeAt( ps->parent )
+    if (ds = nullptr) orelse (ds->kind <> cast( uint8, Tko.SCOPEK_MODULE )) then return false
+    dim as Tko.ScopeId sc = scope_
+    for guard as int32 = 0 to 255                   '' a PROC on the way out: the use is inside one
+        dim as Tko.SymScope ptr ss = w.syms->ScopeAt( sc )
+        if (ss = nullptr) orelse (ss->kind = cast( uint8, Tko.SCOPEK_MODULE )) then return false
+        if ss->kind = cast( uint8, Tko.SCOPEK_PROC ) then return true
+        sc = ss->parent
+    next
+    return false
+end function
+
+'' A DIM AFTER 'redim d( ... ) as T' IN ONE SCOPE OF A METHOD. Collect cannot reach a base, so the
+'' REDIM declared a provisional local, which Resolve retires when a base has a field d of element
+'' type T (resolveinh.tiko RedimReachesBase_) -- and then the DIM is no duplicate: fbc 1.10.1 sizes
+'' the field and declares the local ('redim d( 2 ) as long : dim d( any ) as string'). So the
+'' provisional local is ended at the DIM, which starts a new generation of the name (see
+'' SymbolTable.UndefSym), and Resolve reports the duplicate when the local is kept after all
+'' (resolveinh.tiko RedimLocalKept_).
+private sub RedimLocalYields_ _
+    ( byref w as Walker, byval scope_ as Tko.ScopeId, byval nm as Tko.InternId, _
+      byval op as uint16, byval item as Tko.NodeId )
+    if op <> cast( uint16, Tko.KW_DIM ) then return
+    dim as Tko.Symbol ptr ps = w.syms->SymbolAt( w.syms->LookupLocalTyped( scope_, nm, false ) )
+    if ps = nullptr then return
+    if ps->kind <> cast( uint8, Tko.SYM_VARIABLE ) then return
+    if ((ps->flags and Tko.SYMF_REDIM) = 0) orelse (ps->diedAt <> 0) then return
+    dim as Tko.NodeId ri = cast( Tko.NodeId, ps->payload )
+    if (ri = Tko.NODE_NONE) orelse (w.ast->Kind( ri ) <> Tko.N_VAR_ITEM) then return
+    if StmtOf( w, ri )->a = Tko.NODE_NONE then return                    '' the REDIM wrote its type
+    if w.syms->LookupTyped( scope_, w.names->Fold( w.names->GetString( "this" ) ), false ) = Tko.SYMBOL_NONE then return
+    w.syms->UndefSym( scope_, nm, cast( uint32, item ) )
+end sub
+
 private function Declare_ _
     ( byref w as Walker, byval scope_ as Tko.ScopeId, byval nm as Tko.InternId, _
       byval k as Tko.SymbolKind, byval loc as Tko.SourceLoc ) as Tko.SymbolId
