@@ -1008,7 +1008,7 @@ function Primary( byref p as Tko.ParserState ) as Tko.NodeId
         dim as Tko.NodeId nty = TypeRef( p )
         dim as Tko.NodeIdVec nargs
         if nplace <> Tko.NODE_NONE then nargs.Push( cast( uint32, nplace ) )
-        dim as boolean nIsArray = false, nNoInit = false
+        dim as boolean nIsArray = false, nNoInit = false, nParens = false
         if Peek( p ) = Tko.TK_LBRACKET then
             Advance( p )
             nIsArray = true
@@ -1022,7 +1022,7 @@ function Primary( byref p as Tko.ParserState ) as Tko.NodeId
                 nNoInit = true
             end if
         elseif Peek( p ) = Tko.TK_LPAREN then
-            Advance( p )
+            Advance( p ) : nParens = true
             '' 'new T( any )' -- ONE OBJECT, UNINITIALISED: fbc mallocs it (or calls T's 'operator
             '' new') and runs nothing on it (overload/op_new_delete.bas). 'any' declined here.
             if Peek( p ) = Tko.KW_ANY then
@@ -1039,6 +1039,7 @@ function Primary( byref p as Tko.ParserState ) as Tko.NodeId
         dim as Tko.NodeId nn = MakeList( p, Tko.N_NEW, t.loc, nty, nargs )
         if nIsArray then p.ast->OrFlags( nn, Tko.NF_ARRAY )
         if nNoInit then p.ast->OrFlags( nn, Tko.NF_NOINIT )
+        if nParens then p.ast->OrFlags( nn, Tko.NF_NEW_PARENS )
         if nplace <> Tko.NODE_NONE then
             p.ast->OrFlags( nn, Tko.NF_PLACEMENT )
         end if

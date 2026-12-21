@@ -271,8 +271,14 @@ function ObFill_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval
             if ObSlot_( c, ft, lst, depth ) = false then return false
             continue while
         end if
-        if c.types->IsDynArray( ft ) then return false
         dim as NodeId v = c.ast->ChildAt( lst.first, lst.ci )
+        '' A VALUE FOR A DYNAMIC ARRAY: no list fills one. fbc 1.10.1 takes no list at all for a type
+        '' holding one -- 99 in 'new T( 0 )' and 'type<T>( 0 )', 24 in 'dim' (2026-12-21); tiko's own
+        '' list fills the fields before it (discussion #9), and stopped on TKO0994 reaching it.
+        if c.types->IsDynArray( ft ) then
+            c.diags->Report( TKO1419, PointRange( c.ast->Loc( v ) ), c.names->Spelling( fld->name ) )
+            return false
+        end if
         if c.ast->Kind( v ) = N_INITIALIZER then
             lst.ci += 1
             if ObArray_( c, ft, v, 0, depth + 1, OB_FIELD_ELEM ) = false then return false

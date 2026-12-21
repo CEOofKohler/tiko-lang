@@ -1,0 +1,24 @@
+'' Field lists fbc 1.10.1 takes, which tiko refused or built wrong. A '{ ... }' for an element of an
+'' array of a UDT whose first field is an array, elements unbracketed, fills that field and the element
+'' flows on: two TKO0846 in 'type<T>( )', 'new', 'base( )' and 'dim'. A parameter default '( ... )' over
+'' a UDT is its field list: TKO0994 with a '{ ... }' in it, and '( 1, 2, ... )' was built as a tuple of
+'' integers. And the legal lists of a generic type's methods, now judged per instance. Output is fbc
+'' 1.10.1's (generic lines fbc-modern 1.20's). src/symbols/braceinit.tiko, checkcoerce.tiko,
+'' src/mir/lowerinitalign.tiko.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/field-list-judge.bas -o tests/codegen/fieldlistjudge.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/fieldlistjudge.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  20 1 6 5 2 0 0 7
+'' EXPECT-RUN-OUT:  14 1 6 5 2 0 0 7
+'' EXPECT-RUN-OUT:  2 1 6 5 2 0 0 7 3
+'' EXPECT-RUN-OUT:  4 1 6 5 2 0 0 7
+'' EXPECT-RUN-OUT:  24 1 2 6 6 4 9
+'' EXPECT-RUN-OUT:  16 1 2 3 4 5 6
+'' EXPECT-RUN-OUT:  16 9 0 0 0 0 0
+'' EXPECT-RUN-OUT:  18 1 2 3 4 5 0
+'' EXPECT-RUN-OUT:  7 1 2 0 0 3
+'' EXPECT-RUN-OUT:  8 4 0 0 0 5
+'' EXPECT-RUN-OUT:  9 6 7 0 0 8

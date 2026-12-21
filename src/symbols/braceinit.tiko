@@ -375,15 +375,42 @@ private function BrLeadsWith_ ( byref c as Ctx, byval t as TypeId, byval want as
     return false
 end function
 
+'' Is a 't''s first field a fixed array? Not its first field's first field: fbc's 63 there.
+private function BrLeadsWithArray_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    dim as Symbol ptr ts = UdtSymbolOf_( c, t )
+    if ts = nullptr then return false
+    if ts->inner = SCOPE_NONE then return false
+    dim as SymScope ptr sc = c.syms->ScopeAt( ts->inner )
+    dim as Symbol ptr f = nullptr
+    if sc <> nullptr then f = c.syms->SymbolAt( sc->firstSym )
+    while f <> nullptr
+        if (f->kind = cast( uint8, SYM_FIELD )) andalso ((f->flags and SYMF_STATIC) = 0) then exit while
+        f = c.syms->SymbolAt( f->nextInScope )
+    wend
+    if f = nullptr then return false
+    t = c.types->Unqualify( f->type_ )
+    if (c.types->Kind( t ) <> TK_ARRAY) orelse c.types->IsDynArray( t ) then return false
+    return (TcString_( c, t ) = false)
+end function
+
 '' Each of these takes the values from 'ci' on that its slot holds, and moves past them. FALSE
 '' means a list too long, reported here, and the rest is not judged.
 
-'' A field or an element that is no array itself.
+'' A field or an element ('elem') that is no array itself.
 private function BrFillSlot_ _
     ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval t as TypeId, _
-      byref vals as NodeIdVec, byref ci as int32, byval depth as int32, byval nm as InternId ) as boolean
+      byref vals as NodeIdVec, byref ci as int32, byval depth as int32, byval nm as InternId, _
+      byval elem as boolean = false ) as boolean
     dim as NodeId v = cast( NodeId, vals[ci] )
     if c.ast->Kind( v ) = N_INITIALIZER then
+        '' ...UNLESS THE SLOT IS AN ELEMENT OF A UDT WHOSE FIRST FIELD IS AN ARRAY: the braces are that
+        '' field's, and the element flows on. '( { { 1, k }, 5, { 2 } }, 7 )' over 'a( 0 to 1 ) as UB :
+        '' z as long', UB starting with 'f( 0 to 1 ) as long', is a(0) = ( { 1, k }, 5 ), a(1) = ( { 2 } ):
+        '' fbc 1.10.1 stores 1 6 5 2 0 0 7 in 'type<T>( )', 'new', 'base( )' and 'dim' alike. A FIELD of
+        '' such a type, or an element whose first field only starts with one, is its 63 (2026-12-21).
+        if elem andalso (c.types->Kind( t ) = TK_UDT) andalso (TcString_( c, t ) = false) andalso (TcTuple_( c, t ) = false) then
+            if BrLeadsWithArray_( c, t ) then return BrFillUdt_( c, map, t, vals, ci, depth + 1 )
+        end if
         BrReportList_( c, v )
         ci += 1
         return true
@@ -494,12 +521,12 @@ private function BrFillArray_ _
                     BrNeedsBraces_( c, lst, nm )
                     return false
                 end if
-                if BrFillSlot_( c, map, et, vals, ci, depth, nm ) = false then return false
+                if BrFillSlot_( c, map, et, vals, ci, depth, nm, true ) = false then return false
             next
         elseif isRow then
             BrNeedsBraces_( c, v, nm )                     '' once: the rest is not judged
             return false
-        elseif BrFillSlot_( c, map, et, vals, ci, depth, nm ) = false then
+        elseif BrFillSlot_( c, map, et, vals, ci, depth, nm, true ) = false then
             return false
         end if
     next
@@ -797,6 +824,10 @@ sub BrWalk_ _
         if pp->b <> NODE_NONE then
             if c.ast->Kind( pp->b ) = N_INITIALIZER then
                 c.diags->Report( TKO0845, PointRange( c.ast->Loc( pp->b ) ), c.names->Spelling( pp->name ) )
+            elseif (c.ast->Kind( pp->b ) = N_TUPLE) orelse (c.ast->Kind( pp->b ) = N_PAREN) then
+                '' ...BUT A '( ... )' DEFAULT IS A FIELD LIST, judged as a declaration's: fbc 1.10.1's 63,
+                '' 65 and 67 for 'byval z as V = ( 1, { 2, k }, ... )' and the rest (2026-12-21).
+                BrDeclInit_( c, map, pp->b, c.info->TypeOf_( pp->a ), pp->name, false )
             else
                 BrWalk_( c, map, pp->b, false, false )
             end if
@@ -817,6 +848,19 @@ sub BrWalk_ _
     case N_AMBIGUOUS
         '' 'function = { ... }' and 'f = { ... }' in an array-result procedure.
         dim as StmtPayload ptr ap = c.ast->StmtOf( id )
+        '' 'x = type( 1, { 2, k }, { k, 4 }, 9 )' NAMES NO TYPE: it fills x's, and is judged by it --
+        '' fbc 1.10.1's 63 and 67, as for 'type<V>( ... )'. tiko took the braces as if they were not
+        '' there, and stopped on the too long one with TKO0994.
+        if (ap->op = cast( uint16, TK_EQ )) andalso (ap->b <> NODE_NONE) andalso (ap->a <> NODE_NONE) andalso _
+           (c.info->AmbiguousOf( id ) = AMB_ASSIGN) then
+            if c.ast->Kind( ap->b ) = N_TUPLE then
+                if ((c.ast->Flags( ap->b ) and NF_TYPE_LITERAL) <> 0) andalso (c.ast->ListOf( ap->b )->target = NODE_NONE) then
+                    BrWalk_( c, map, ap->a, arrRes, false )
+                    BrTuple_( c, map, ap->b, c.info->TypeOf_( ap->a ) )
+                    return
+                end if
+            end if
+        end if
         if (ap->op = cast( uint16, TK_EQ )) andalso (ap->b <> NODE_NONE) andalso (ap->a <> NODE_NONE) then
             if arrRes andalso (c.ast->Kind( ap->b ) = N_INITIALIZER) then
                 dim as boolean toResult = (c.ast->Kind( ap->a ) = N_FUNCRESULT)
@@ -870,7 +914,14 @@ sub BrWalk_ _
                 return
             elseif k = N_TUPLE then
                 dim as TypeId tt = TYPE_NONE
-                if tgt <> NODE_NONE then tt = c.info->TypeOf_( tgt )
+                if tgt <> NODE_NONE then
+                    tt = c.info->TypeOf_( tgt )
+                elseif (c.ast->Flags( id ) and NF_TYPE_LITERAL) <> 0 then
+                    '' 'x = type( 1, { 2, k }, ... )' NAMES NO TYPE: it fills its destination's, and
+                    '' is judged by it. fbc 1.10.1's 63 and 67, as with 'type<V>( ... )'; tiko took
+                    '' the braces as if they were not there, and stopped on the too long one (TKO0994).
+                    tt = c.info->TypeOf_( id )
+                end if
                 BrTuple_( c, map, id, tt )
             else
                 BrWalk_( c, map, tgt, arrRes, false )
@@ -931,25 +982,16 @@ sub CheckBraceLists_ ( byref c as Ctx )
         map[cast( int32, n )] = cast( uint32, i + 1 )
     next
     BrWalk_( c, map, c.root, false, false )
-    '' 'base( ... )' IN A GENERIC TYPE'S CONSTRUCTOR, whose instances are not under the root.
+    '' A GENERIC'S INSTANCES are not under the root: each is judged as plain code is. Only a
+    '' constructor's 'base( ... )' was, so 'dim z as T = ( { 1 }, 2 )', 'type<T>( { 1 }, 2 )' and
+    '' 'new T( { 1 }, 2 )' in 'Box( of P )' compiled -- fbc-modern 1.20's 63, as without generics.
     for i as int32 = 0 to c.ast->extraTopLevel.Count - 1
         dim as NodeId pn = cast( NodeId, c.ast->extraTopLevel[i] )
+        if pn = NODE_NONE then continue for
         if c.ast->Kind( pn ) <> N_PROC then continue for
-        dim as StmtPayload ptr pp = c.ast->StmtOf( pn )
-        if (pp->op <> cast( uint16, KW_CONSTRUCTOR )) orelse (pp->b = NODE_NONE) then continue for
-        if c.ast->Kind( pp->b ) <> N_BLOCK then continue for
-        dim as NodeId body = pp->b
-        dim as NodeId outerProc = c.curProc
         dim as int32 fr = c.info->InstFrameOf( pn )      '' the line that asked for it, as visinst.tiko does
-        c.curProc = pn
         c.diags->EnterInst( fr )
-        for k as int32 = 0 to c.ast->ListOf( body )->count - 1
-            dim as NodeId st = c.ast->ChildAt( c.ast->ListOf( body )->first, k )
-            if c.ast->Kind( st ) = N_AMBIGUOUS then st = c.ast->StmtOf( st )->a
-            if st = NODE_NONE then continue for
-            if c.ast->Kind( st ) = N_CALL then BrBaseList_( c, map, st )
-        next
+        BrWalk_( c, map, pn, false, false )
         c.diags->LeaveInst( fr )
-        c.curProc = outerProc
     next
 end sub

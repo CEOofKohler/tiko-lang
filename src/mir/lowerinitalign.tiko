@@ -54,14 +54,18 @@ private function ListAt_( byref c as Ctx, byval lst as Tko.NodeId, byval i as in
     return cast( Tko.NodeId, c.ast->ChildSlot( c.ast->ListOf( lst )->first + i ) )
 end function
 
-'' ONE UDT-TYPED SLOT -- a field or an element -- at leaf 'start', from list position ci.
+'' ONE UDT-TYPED SLOT -- a field or an element ('elem') -- at leaf 'start', from list position ci.
 private function AlignUdtSlot_ _
     ( byref c as Ctx, byval ut as Tko.TypeId, byval start as int32, byval lst as Tko.NodeId, _
       byref ci as int32, byref vNode as containers.Array( of uint32 ), byref vStart as containers.Array( of uint32 ), _
-      byval depth as int32 ) as boolean
+      byval depth as int32, byval elem as boolean = false ) as boolean
 
     dim as Tko.NodeId v = ListAt_( c, lst, ci )
-    if IsBracketed_( c, v ) andalso (IsObjLiteral_( c, v, ut ) = false) then
+    '' A '{ ... }' IS NO ELEMENT'S LIST but its first field's, and the element flows on: '{ { 1, k }, 5,
+    '' { 2 } }' over 'a( 0 to 1 ) as UB', UB starting with 'f( 0 to 1 ) as long', is a(0) = { 1, k }, 5
+    '' and a(1) = { 2 } (fbc 1.10.1: 1 6 5 2 0 0; braceinit.tiko BrFillSlot_ refuses any other).
+    if IsBracketed_( c, v ) andalso ((elem = false) orelse (c.ast->Kind( v ) <> Tko.N_INITIALIZER)) andalso _
+       (IsObjLiteral_( c, v, ut ) = false) then
         ci += 1
         dim as int32 sub_ = 0
         if AlignUdt_( c, ut, start, v, sub_, vNode, vStart, depth + 1 ) = false then return false
@@ -91,7 +95,7 @@ private function AlignElem_ _
       byval depth as int32 ) as boolean
 
     if (c.types->Kind( et ) = Tko.TK_UDT) andalso (IsStringType( c, et ) = false) then
-        return AlignUdtSlot_( c, et, start, lst, ci, vNode, vStart, depth )
+        return AlignUdtSlot_( c, et, start, lst, ci, vNode, vStart, depth, true )
     end if
     dim as Tko.NodeId v = ListAt_( c, lst, ci )
     select case c.ast->Kind( v )
