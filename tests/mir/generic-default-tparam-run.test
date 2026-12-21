@@ -1,0 +1,20 @@
+'' A GENERIC PROCEDURE'S PARAMETER DEFAULT THAT NAMES A TYPE PARAMETER -- 'byval n as int32 =
+'' sizeof( T )', 'byval b as T = cast( T, 2.75 )' -- was TKO0743 or TKO0808 on the template, called
+'' or not, written on the body or only on the declaration. A default is walked where the procedure
+'' is declared (ParamDefaultScope_, symbols/resolveunbound.tiko), outside the template's scopes, so
+'' InTemplate_ did not keep its type parameters unreported as it does in the body; a cast's type was
+'' also queued and retried after the walk (PendExprTypeRef_, generictypedef.tiko). Ctx's
+'' inTemplateDefault says it now; each instance walks the default with the parameters bound.
+'' fbc-modern 1.20, with the type arguments written (it infers none when an argument is left out),
+'' prints 829 for the first line's 'Z' calls and 89.53 for 'b as T = 7' over longint, double and
+'' '( 1, 2 )' (measured 2026-12-20). An undeclared name there is still refused at an instance:
+'' tests/diagnostics/generic-default-undeclared.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/generic-default-tparam-run.bas -o tests/mir/generic-default-tparam-run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/generic-default-tparam-run.exe
+'' RUN: tests/mir/generic-default-tparam-run.exe
+'' EXPECT-RUN-OUT: 829 82
+'' EXPECT-RUN-OUT: 884
+'' EXPECT-RUN-OUT: 16 3 3 2.75  2
