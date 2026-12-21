@@ -4,7 +4,11 @@
 '' line is its output, measured 2026-12-20 (the source with fbc's type names). Conversion, exact
 '' match beside a conversion, three ranks, nested, a byref parameter given a literal, two
 '' arguments, and a method: 'obj.Ov( 1 )', 'this.Ov( 1 )', the implicit 'Ov( 1 )', 'p->Ov( 1 )'
-'' (symbols/genericset.tiko OrdinarySetResult_).
+'' (symbols/genericset.tiko OrdinarySetResult_). STRING AND UDT ARGUMENTS, measured 2026-12-21: a
+'' literal, a string, a wstring pointer and a const string over { zstring ptr, byref string,
+'' wstring ptr }; numeric plus string; derived-to-base beside a converting constructor, nearest
+'' base, a base pointer over 'any ptr', an 'operator cast', a constructor from an integer; and
+'' methods -- each costed by Check's own per-argument rule (overloadstr.tiko ArgParamCost).
 '' TEST: cli
 '' ARGS: -target windows-x86_64 tests/mir/src/generic-infer-overload-run.bas -o tests/mir/generic-infer-overload-run.exe
 '' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
@@ -17,3 +21,7 @@
 '' EXPECT-RUN-OUT: nested 2:3
 '' EXPECT-RUN-OUT: byref 2:1 two 2:1 8:1.5
 '' EXPECT-RUN-OUT: method 2:4 2:4 2:4 2:4
+'' EXPECT-RUN-OUT: str 8:1 8:2 2:3 8:1
+'' EXPECT-RUN-OUT: mixed 4:1.5 4:1.5 8:7
+'' EXPECT-RUN-OUT: udt 2:5 8:8 2:9 1:8 8 24
+'' EXPECT-RUN-OUT: smethod 8:11 8:12 2:13

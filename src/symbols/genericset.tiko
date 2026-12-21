@@ -242,28 +242,61 @@ end function
 '' THE RESULT TYPE OF THE ORDINARY OVERLOAD A CALL PICKS, for inferring a type argument from it:
 '' 'Id( Ov( 1 ) )' over 'Ov( byval as int16 ) as int16' and 'Ov( byval as float64 ) as float64'.
 '' fbc-modern 1.20 binds T to the result of the overload plain resolution picks (measured
-'' 2026-12-20: int16 here, longint from '( byte, longint, single )'). Ranked by SetCandidateCost_,
-'' the cost a generic set already ranks its ordinary members by -- not a second ranking.
-'' TYPE_NONE, and the generic declines as before, for a tie (Check reports the inner call's
-'' ambiguity, TKO0660), a set with a generic in it, an argument this pass cannot type, and the
-'' shapes Check scores by more than ConversionCost: a non-numeric argument (strings, UDT
-'' conversions). A numeric byref is costed as Check costs it, as a byval (overload.tiko).
+'' 2026-12-20: int16 here, longint from '( byte, longint, single )'; 2026-12-21: a literal over
+'' { zstring ptr, byref string } takes the pointer, a string variable the string, a derived
+'' object its base over a converting constructor, a UDT casting to long a 'double' overload).
+'' Each argument is costed by Check's own rule, Tko.Check.ArgParamCost (overloadstr.tiko) --
+'' not a second ranking. TYPE_NONE, and the generic declines as before, for a tie (Check
+'' reports the inner call's ambiguity, TKO0660), a set with a generic in it, an argument this
+'' pass cannot type, and a candidate with a shape ResolveCall_ judges beyond the types: '...',
+'' a typed variadic, an array parameter.
+private function OrdinaryCandidateCost_ _
+    ( byref c as Ctx, byval sid as Tko.SymbolId, byval callId as Tko.NodeId, _
+      byref argT as containers.Array( of uint32 ) ) as int32         '' -1 not viable, -2 decline
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    dim as Tko.NodeId gn = cast( Tko.NodeId, s->payload )
+    if (gn = Tko.NODE_NONE) orelse (c.ast->Kind( gn ) <> Tko.N_PROC) then return -2
+    dim as Tko.ScopeId home = s->parent
+    if (StmtOf( c, gn )->op = cast( uint16, Tko.KW_PROPERTY )) andalso (StmtOf( c, gn )->a = Tko.NODE_NONE) then return -1   '' a setter
+    dim as int32 argc = argT.Count, pc = StmtOf( c, gn )->count, np = 0
+    for k as int32 = 0 to pc - 1
+        dim as Tko.NodeId prm = c.ast->ChildAt( StmtOf( c, gn )->first, k )
+        if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
+        if StmtOf( c, prm )->op = cast( uint16, Tko.TK_ELLIPSIS ) then return -2
+        if (c.ast->Flags( prm ) and (Tko.NF_VARIADIC or Tko.NF_ARRAY)) <> 0 then return -2
+        if (np >= argc) andalso (StmtOf( c, prm )->b = Tko.NODE_NONE) then return -1   '' unwritten, no default
+        np += 1
+    next
+    if argc > np then return -1
+    dim as int32 total = 0, ai = 0
+    for k as int32 = 0 to pc - 1
+        if ai >= argc then exit for
+        '' RE-FETCHED: resolving a parameter's type may instantiate a generic, which moves payloads.
+        dim as Tko.NodeId prm = c.ast->ChildAt( StmtOf( c, gn )->first, k )
+        if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
+        dim as Tko.TypeId pt = ResolveTypeRef( c, StmtOf( c, prm )->a, home )
+        if pt = Tko.TYPE_NONE then return -2
+        dim as Tko.NodeId an = c.ast->ChildAt( ListOf( c, callId )->first, ai )
+        dim as int32 ck = Tko.Check.ArgParamCost( *c.ast, *c.syms, *c.types, *c.names, *c.info, an, _
+                                                  cast( Tko.TypeId, argT[ai] ), prm, pt, true )
+        if ck >= Tko.Check.CONV_NONE then return -1
+        total += ck
+        ai += 1
+    next
+    return total
+end function
+
 function OrdinarySetResult_ _
     ( byref c as Ctx, byval head as Tko.SymbolId, byval callId as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
-    dim as Tko.ListPayload ptr cp = ListOf( c, callId )
-    dim as int32 argc = cp->count
+    dim as int32 argc = ListOf( c, callId )->count
     if argc < 1 then return Tko.TYPE_NONE
+    dim as containers.Array( of uint32 ) argT
     for k as int32 = 0 to argc - 1
-        dim as Tko.TypeId at = InferArgType_( c, c.ast->ChildAt( ListOf( c, callId )->first, k ), scope_ )
+        dim as Tko.NodeId an = c.ast->ChildAt( ListOf( c, callId )->first, k )
+        if c.ast->Kind( an ) = Tko.N_ELIDED then return Tko.TYPE_NONE
+        dim as Tko.TypeId at = InferArgType_( c, an, scope_ )
         if at = Tko.TYPE_NONE then return Tko.TYPE_NONE
-        at = c.types->Unqualify( at )
-        if c.types->Kind( at ) <> Tko.TK_BUILTIN then return Tko.TYPE_NONE
-        select case c.types->BuiltinOf( at )
-        case Tko.TY_BYTE, Tko.TY_UBYTE, Tko.TY_SHORT, Tko.TY_USHORT, Tko.TY_LONG, Tko.TY_ULONG, _
-             Tko.TY_INTEGER, Tko.TY_UINTEGER, Tko.TY_LONGINT, Tko.TY_ULONGINT, Tko.TY_SINGLE, Tko.TY_DOUBLE
-        case else
-            return Tko.TYPE_NONE
-        end select
+        argT.Push( cast( uint32, at ) )
     next
     dim as Tko.SymbolId best = Tko.SYMBOL_NONE
     dim as int32 bestCost = -1, ties = 0
@@ -274,8 +307,8 @@ function OrdinarySetResult_ _
         if s->kind <> cast( uint8, Tko.SYM_PROC ) then return Tko.TYPE_NONE
         dim as Tko.SymbolId nxt = s->nextOverload
         if IsGenericProcSym_( c, cur ) orelse ((s->flags and Tko.SYMF_GENERIC_INST) <> 0) then return Tko.TYPE_NONE
-        dim as int32 spec
-        dim as int32 cost = SetCandidateCost_( c, callId, scope_, cur, false, 0, 0, spec )
+        dim as int32 cost = OrdinaryCandidateCost_( c, cur, callId, argT )
+        if cost = -2 then return Tko.TYPE_NONE
         if cost >= 0 then
             if (best = Tko.SYMBOL_NONE) orelse (cost < bestCost) then
                 best = cur : bestCost = cost : ties = 0
