@@ -161,23 +161,17 @@ private sub CheckMemberSym_ _
     '' UNKNOWN CONTEXT IS NOT AN ERROR. If the enclosing procedure could not be resolved
     '' to a type, saying nothing is the honest answer: the alternative refuses legal code
     '' on a lookup this pass got wrong.
-    if here = TYPE_NONE then
-        c.diags->Report( TKO0625, PointRange( c.ast->Loc( id ) ), _
-                         c.names->Spelling( s->name ) )
-        return
+    dim as boolean refused = (here = TYPE_NONE)
+    if refused = false then
+        '' PROTECTED reaches down the derivation chain and no further.
+        refused = iif( isPriv, here <> owner, DerivesFrom_( c, here, owner ) = false )
     end if
-    if isPriv then
-        if here <> owner then
-            c.diags->Report( TKO0625, PointRange( c.ast->Loc( id ) ), _
-                             c.names->Spelling( s->name ) )
-        end if
-        return
-    end if
-    '' PROTECTED reaches down the derivation chain and no further.
-    if DerivesFrom_( c, here, owner ) = false then
-        c.diags->Report( TKO0625, PointRange( c.ast->Loc( id ) ), _
-                         c.names->Spelling( s->name ) )
-    end if
+    if refused = false then return
+    '' THE NAME AS WRITTEN: a generic method's instance is 's<8>' inside, and that is not
+    '' a name the program has. The method's, as a non-generic one's is.
+    dim as string nm = c.names->Spelling( s->name )
+    if ((s->flags and SYMF_GENERIC_INST) <> 0) andalso (instr( nm, "<" ) > 1) then nm = left( nm, instr( nm, "<" ) - 1 )
+    c.diags->Report( TKO0625, PointRange( c.ast->Loc( id ) ), nm )
 end sub
 
 '' The accessor a node calls, and for a COMPOUND store to a property the setter as well
@@ -796,6 +790,10 @@ private sub CheckParamDefault_ ( byref c as Ctx, byval id as NodeId )
     dim as InternId dnm = _
         c.ast->IdentOf( sp->b )->name
     if c.names->Fold( dnm ) = c.names->Fold( c.names->GetString( "any" ) ) then return
+    '' ONCE, FROM THE GENERIC'S OWN TEXT. An instantiation re-parses the same default in the same
+    '' scope, so a name its template could not find no instance finds either: reported per
+    '' instance as well, one mistake came out once more for every instantiation.
+    if c.diags->ActiveInst( ) <> 0 then return
     c.diags->Report( TKO0675, PointRange( c.ast->Loc( sp->b ) ), _
                      c.names->Spelling( dnm ) )
 end sub
