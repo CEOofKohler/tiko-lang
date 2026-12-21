@@ -27,6 +27,9 @@ declare function TypeMemberNamed_ _
 '' ...and up the bases: genericmethod.tiko. Not for an operator, which no type inherits.
 declare function InheritedNamed_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byref nm as string ) as Tko.SymbolId
+'' ...and an ordinary overload set's pick, costed: genericset.tiko.
+declare function OrdinarySetResult_ _
+    ( byref c as Ctx, byval head as Tko.SymbolId, byval callId as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
 
 private function TypeClassSym_( byref c as Ctx, byval sid as Tko.SymbolId ) as boolean
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
@@ -664,7 +667,7 @@ function InferArgType_ _
                 end if
                 if mps->kind <> cast( uint8, Tko.SYM_PROC ) then return Tko.TYPE_NONE
                 if mps->nextOverload <> Tko.SYMBOL_NONE then
-                    if cp->count <> 0 then return Tko.TYPE_NONE
+                    if cp->count <> 0 then return OrdinarySetResult_( c, TypeMemberNamed_( c, mob, mnm ), a, scope_ )   '' 'obj.Ov( 1 )'
                     return NoArgResult_( c, TypeMemberNamed_( c, mob, mnm ) )    '' 'gg.Pr( )'
                 end if
                 dim as Tko.TypeId mrt = mps->type_
@@ -801,9 +804,8 @@ function InferArgType_ _
                 '' rather than a generic -- which is what an earlier note here got
                 '' wrong.
                 ''
-                '' Still refused where NO candidate matches exactly: picking the
-                '' cheapest conversion is overload resolution, which is Check's and
-                '' runs later.
+                '' Where NO candidate matches exactly, OrdinarySetResult_ (genericset.tiko)
+                '' costs the set as a generic set's ordinary members are costed.
                 if cp->count < 1 then return NoArgResult_( c, psid )    '' 'Pr( )': the getter
 
                 dim as Tko.TypeId a0t = InferArgType_( c, _
@@ -846,7 +848,8 @@ function InferArgType_ _
                     end if
                     ocur = osy->nextOverload
                 wend
-                return Tko.TYPE_NONE
+                '' ...AND WITHOUT ONE, the overload the cost ranking picks: 'Id( Ov( 1 ) )'.
+                return OrdinarySetResult_( c, psid, a, scope_ )
             end if
             dim as Tko.TypeId rt = psy->type_
             if rt = Tko.TYPE_NONE then return Tko.TYPE_NONE

@@ -1,0 +1,19 @@
+'' A type argument inferred from a call to an OVERLOADED procedure whose overload is picked by
+'' converting the argument -- 'Id( Ov( 1 ) )' over 'Ov( int16 )' and 'Ov( float64 )' -- was
+'' TKO0809. fbc-modern 1.20 binds T to the result of the overload plain resolution picks; every
+'' line is its output, measured 2026-12-20 (the source with fbc's type names). Conversion, exact
+'' match beside a conversion, three ranks, nested, a byref parameter given a literal, two
+'' arguments, and a method: 'obj.Ov( 1 )', 'this.Ov( 1 )', the implicit 'Ov( 1 )', 'p->Ov( 1 )'
+'' (symbols/genericset.tiko OrdinarySetResult_).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/generic-infer-overload-run.bas -o tests/mir/generic-infer-overload-run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/generic-infer-overload-run.exe
+'' RUN: tests/mir/generic-infer-overload-run.exe
+'' EXPECT-RUN-OUT: conv 2:2 8:2 2:8
+'' EXPECT-RUN-OUT: exact 8:11 8:1.75
+'' EXPECT-RUN-OUT: ranks 8:101 8:107
+'' EXPECT-RUN-OUT: nested 2:3
+'' EXPECT-RUN-OUT: byref 2:1 two 2:1 8:1.5
+'' EXPECT-RUN-OUT: method 2:4 2:4 2:4 2:4
