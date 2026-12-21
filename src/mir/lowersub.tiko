@@ -838,6 +838,16 @@ end function
 '' Returns the character-data pointer in 'raw' when the operator's result was a bare
 '' char*, so a caller that wants (pointer, length) rather than a descriptor -- an
 '' assignment, where fbc passes length 0 -- can use it directly.
+'' THE TYPE AN 'operator cast' IS LOOKED FOR ON: 'this' is its OBJECT, though it is typed as the
+'' pointer the ABI passes (ThisObjectAddr_). Measured on fbc 1.10.1, 'dim as long a = this' in a
+'' method of a type with 'operator cast( ) as long' calls the cast; tiko stored the pointer.
+function CastSrcType_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.TypeId t
+    dim as MirValue unused
+    if ThisObjectAddr_( c, id, t, unused, true ) then return t
+    return c.types->Unqualify( c.info->TypeOf_( id ) )
+end function
+
 '' THE ADDRESS OF A UDT OPERAND, even when it has none.
 ''
 '' An 'operator cast' is a MEMBER call and needs a receiver, so every caller here
@@ -852,6 +862,9 @@ end function
 function UdtSelfAddr_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
 
+    '' 'this' IS ITS OBJECT, at the address its slot holds (CastSrcType_).
+    dim as Tko.TypeId tt
+    if ThisObjectAddr_( c, id, tt, outv ) then return true
     '' A PAREN-LESS CALL HAS NO ADDRESS: 'print x.conj' over a UDT-returning method gave
     '' the METHOD'S address as the object, and its string cast read the code. It is a
     '' value like any call's, and goes to the temporary below (rosetta Arithmetic_Complex).
@@ -859,7 +872,7 @@ function UdtSelfAddr_ _
         outv = LowerAddr( c, id )
         if outv.kind <> cast( uint8, MV_NONE ) then return true
     end if
-    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( id ) )
+    dim as Tko.TypeId t = CastSrcType_( c, id )
     if t = Tko.TYPE_NONE then return false
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
     dim as int32 sz = SizeOfType( c, t )
@@ -909,7 +922,7 @@ function UserCastToPtr_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue, _
       byval want as Tko.TypeId = Tko.TYPE_NONE ) as boolean
 
-    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( id ) )
+    dim as Tko.TypeId t = CastSrcType_( c, id )
     if t = Tko.TYPE_NONE then return false
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
     dim as Tko.SymbolId cur = Tko.Check.PtrCastPick( *c.syms, *c.types, *c.names, t, want )
@@ -944,7 +957,7 @@ function UserConvToScalar_ _
         d = c.types->Unqualify( c.types->Inner( d ) )
     end if
     if c.types->Kind( d ) = Tko.TK_UDT then return false
-    dim as Tko.TypeId st = c.types->Unqualify( c.info->TypeOf_( id ) )
+    dim as Tko.TypeId st = CastSrcType_( c, id )
     if c.types->Kind( st ) <> Tko.TK_UDT then return false
     dim as MirType dm = LowerType( d, *c.types )
     if (dm = MT_VOID) orelse (dm = MT_AGG) then return false
@@ -977,7 +990,7 @@ end function
 '' ARGUMENT takes (UserCastNumOverload_), which can differ from the one a value takes.
 function UserCastIsBool_( byref c as Ctx, byval id as Tko.NodeId, byval want as Tko.TypeId, _
                          byval asArg as boolean = false ) as boolean
-    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( id ) )
+    dim as Tko.TypeId t = CastSrcType_( c, id )
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
     dim as Tko.SymbolId pick = UserCastNumOverload_( c, t, want, asArg )
     if pick = Tko.SYMBOL_NONE then return false
@@ -1012,7 +1025,7 @@ end function
 '' A 'byref as zstring|wstring' CAST READ AS A NUMBER: its first character, zero-extended to a
 '' long (structpick.tiko CharRefCastPick picks it). False when the UDT has none.
 function UserCastCharRef_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
-    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( id ) )
+    dim as Tko.TypeId t = CastSrcType_( c, id )
     if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
     dim as Tko.TypeId chT
@@ -1032,7 +1045,7 @@ function UserCastToNum_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue, _
       byval want as Tko.TypeId = Tko.TYPE_NONE, byval asArg as boolean = false ) as boolean
 
-    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( id ) )
+    dim as Tko.TypeId t = CastSrcType_( c, id )
     if t = Tko.TYPE_NONE then return false
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
     if (c.pinNode.Count > 0) andalso PinnedConv_( c, id, outv ) then return true

@@ -282,6 +282,9 @@ function LowerConvIntrinsic _
         '' ...AND 'cast( <a UDT>, <another> )' IS THE SOURCE'S OWN 'operator cast',
         '' which is the one spelling that says so out loud. See UdtCastValue_.
         if UdtCastValue_( c, arg, c.info->TypeOf_( id ), uv, false ) then return uv
+        '' ...AND ONE TO A TYPE THAT COPIES OR DESTROYS is its temporary's ADDRESS, as any such UDT
+        '' rvalue is (UdtSelfAddr_) -- UdtCastTempAddr_.
+        if UdtCastTempAddr_( c, arg, c.types->Unqualify( c.info->TypeOf_( id ) ), uv ) then return uv
     end if
 
     '' A STRING OPERAND IS PARSED, NOT COERCED. There was no case for one at all, so
@@ -652,6 +655,33 @@ function LowerConvIntrinsic _
         return Coerce( c, x, want, false, dstU )
     end if
     return Coerce( c, x, want, IsUnsignedType( c, c.info->TypeOf_( arg ) ), dstU )
+end function
+
+'' 'cast( T, a )' OVER A's OWN 'operator cast( ) as T' -- WHERE ITS RESULT IS: a temporary of T.
+'' A trivial T holds the value UdtCastValue_ makes; a T that copies or destroys is the cast's own
+'' temporary, destroyed at the end of the statement (CastResultAddr_). Measured on fbc 1.10.1,
+'' 'cast( S, c ).s' over 'C1.cast( ) as S', S owning a string, is the cast's string; tiko read c's
+'' own bytes as an S and printed garbage. Not a base of a's type: that is a's own address.
+function UdtCastTempAddr_ _
+    ( byref c as Ctx, byval op as Tko.NodeId, byval dt as Tko.TypeId, byref outa as MirValue ) as boolean
+    dim as Tko.TypeId ot = CastSrcType_( c, op )
+    if (c.types->Kind( ot ) <> Tko.TK_UDT) orelse (c.types->Kind( dt ) <> Tko.TK_UDT) then return false
+    if c.types->BaseDistance( ot, dt ) >= 0 then return false
+    dim as MirValue cv
+    if UdtCastValue_( c, op, dt, cv, false ) then
+        dim as int32 slot = NewTempLocal( c, MT_AGG, SizeOfType( c, dt ) )
+        if slot < 0 then return false
+        outa.kind = cast( uint8, MV_LOCAL ) : outa.ty = cast( uint8, MT_PTR ) : outa.id = slot
+        StoreThrough( c, outa, cv )
+        return true
+    end if
+    dim as boolean byr
+    dim as Tko.SymbolId cs = UdtPtrCast_( c, ot, dt, byr )
+    if cs = Tko.SYMBOL_NONE then return false
+    dim as MirValue self_
+    if UdtSelfAddr_( c, op, self_ ) = false then return false
+    outa = CastResultAddr_( c, cs, byr, self_, dt )
+    return (outa.kind <> cast( uint8, MV_NONE ))
 end function
 
 end namespace

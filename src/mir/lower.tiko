@@ -293,7 +293,7 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
                 dim as MirValue rval
                 '' A UDT INTO A SCALAR RESULT through its 'operator cast' -- see N_RETURN.
                 dim as boolean rCast = false
-                if c.types->Kind( c.types->Unqualify( c.info->TypeOf_( resE ) ) ) = Tko.TK_UDT then
+                if c.types->Kind( CastSrcType_( c, resE ) ) = Tko.TK_UDT then   '' 'this' too: lowersub.tiko
                     rCast = UserConvToScalar_( c, resE, c.resultType, rval )
                 end if
                 if rCast = false then rval = LowerExpr( c, resE )
@@ -845,7 +845,7 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
             dim as boolean viaCast = false
             dim as MirType rmt0 = cast( MirType, c.resultTy )
             if (rmt0 <> MT_VOID) andalso (rmt0 <> MT_AGG) then
-                if c.types->Kind( c.types->Unqualify( c.info->TypeOf_( retE ) ) ) = Tko.TK_UDT then
+                if c.types->Kind( CastSrcType_( c, retE ) ) = Tko.TK_UDT then   '' 'this' too: lowersub.tiko
                     viaCast = UserConvToScalar_( c, retE, c.resultType, rv )
                 end if
             end if

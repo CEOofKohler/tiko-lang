@@ -125,6 +125,21 @@ private function ThisObjectTarget_( byref c as Ctx, byval n as NodeId ) as boole
     return c.types->Kind( c.types->Unqualify( c.types->Inner( t ) ) ) = TK_UDT
 end function
 
+'' 'this' AS A VALUE IS ITS OBJECT, though tiko types it as the pointer the ABI passes: T, for a
+'' value of type T ptr, when n is 'this' and T declares an 'operator cast'. Measured on fbc 1.10.1,
+'' 'dim as long a = this', 'b = this', 'TakeL( this )', 'TakeD( this )' and 'return this' inside a
+'' method of a type with 'operator cast( ) as long' all call the cast (' 5'); tiko read the
+'' pointer -- TKO0910 for a long, TKO0670 for a double, TKO0968/TKO0970 warnings for the rest.
+'' A type with no cast keeps the pointer's checks.
+function ThisValueType_ ( byref c as Ctx, byval n as NodeId, byval t as TypeId ) as TypeId
+    if (t = TYPE_NONE) orelse (IsThisBase_( c, n ) = false) then return t
+    dim as TypeId u = c.types->Unqualify( t )
+    if c.types->Kind( u ) <> TK_POINTER then return t
+    dim as TypeId o = c.types->Unqualify( c.types->Inner( u ) )
+    if StructorOf_( c, o, "cast" ) = nullptr then return t
+    return o
+end function
+
 '' A CONSTANT THAT DOES NOT FIT ITS INTEGER TARGET -- fbc's warning 25, "Overflow in constant
 '' conversion", at a 'dim', a 'const' and an '=' (fbc-modern 1.20, 2026-10-25). fbc's measure
 '' is the target's WIDTH, signed or not: 'byte = 128', 'short = 40000', 'ubyte = -1' and
@@ -217,7 +232,7 @@ sub CheckPtrAssign_ _
     if (sp->a = NODE_NONE) orelse (sp->b = NODE_NONE) then return
     if ThisObjectTarget_( c, sp->a ) then return
     dim as TypeId lt = c.info->TypeOf_( sp->a )
-    dim as TypeId rt = c.info->TypeOf_( sp->b )
+    dim as TypeId rt = ThisValueType_( c, sp->b, c.info->TypeOf_( sp->b ) )
     '' 'function = expr' -- Check leaves the result untyped; the walk carries its type.
     if (lt = TYPE_NONE) andalso (c.ast->Kind( sp->a ) = N_FUNCRESULT) then lt = resultType
     if EmptyTypeLitBad_( c, lt, sp->b ) then return   '' declshape.tiko
@@ -267,7 +282,7 @@ sub CheckPtrInit_ ( byref c as Ctx, byval id as NodeId )
         c.ast->StmtOf( id )
     if (ip->a = NODE_NONE) orelse (ip->b = NODE_NONE) then return
     dim as TypeId lt = c.info->TypeOf_( ip->a )
-    dim as TypeId rt = c.info->TypeOf_( ip->b )
+    dim as TypeId rt = ThisValueType_( c, ip->b, c.info->TypeOf_( ip->b ) )
     if EmptyTypeLitBad_( c, lt, ip->b ) then return   '' declshape.tiko
     if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return
     if TypeLitTextBad_( c, lt, ip->b, true ) then return  '' tupleconv.tiko (T30)
@@ -291,7 +306,7 @@ sub CheckPtrFloatAssign_ ( byref c as Ctx, byval id as NodeId )
     if sp->op = 0 then return
     if (sp->a = NODE_NONE) orelse (sp->b = NODE_NONE) then return
     if ThisObjectTarget_( c, sp->a ) then return
-    PtrFloatPair_( c, id, c.info->TypeOf_( sp->a ), c.info->TypeOf_( sp->b ) )
+    PtrFloatPair_( c, id, c.info->TypeOf_( sp->a ), ThisValueType_( c, sp->b, c.info->TypeOf_( sp->b ) ) )
 end sub
 
 '' ...AND AN INITIALISER, which is the same conversion written differently:
@@ -300,7 +315,7 @@ sub CheckPtrFloatInit_ ( byref c as Ctx, byval id as NodeId )
     dim as StmtPayload ptr ip = _
         c.ast->StmtOf( id )
     if (ip->a = NODE_NONE) orelse (ip->b = NODE_NONE) then return
-    PtrFloatPair_( c, id, c.info->TypeOf_( ip->a ), c.info->TypeOf_( ip->b ) )
+    PtrFloatPair_( c, id, c.info->TypeOf_( ip->a ), ThisValueType_( c, ip->b, c.info->TypeOf_( ip->b ) ) )
 end sub
 
 
@@ -710,7 +725,7 @@ sub CheckArgConversions_ ( byref c as Ctx, byval id as NodeId )
         dim as boolean ovl = ((callee->flags and SYMF_OVERLOAD) <> 0) orelse (callee->nextOverload <> SYMBOL_NONE)
         if (ovl = false) andalso (c.types->Kind( c.types->Unqualify( pt ) ) = TK_POINTER) then PtrArgWarn_( c, arg, pt, at )
         '' ...AND A POINTER FOR A NUMBER OR A BOOLEAN, fbc's warning 2 (ptrwarn.tiko ScalarArgWarn_).
-        if ovl = false then ScalarArgWarn_( c, arg, pt, at )
+        if ovl = false then ScalarArgWarn_( c, arg, pt, ThisValueType_( c, arg, at ) )
 
         '' A CONST VALUE CANNOT BIND TO A NON-CONST BYREF -- fbc error 181. Measured over
         '' a UDT and an integer: 'byref x as T' given a 'const T' is refused, while
