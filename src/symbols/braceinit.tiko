@@ -77,6 +77,18 @@ private function BrBareList_ ( byref c as Ctx, byval v as NodeId ) as boolean
     return false
 end function
 
+'' A LIST, however many parentheses round it -- '{ ... }', '( 1, 2 )', '( ( 1, 2 ) )' -- and so no
+'' object, though Check types it by its destination: '( ( 1, 2 ) )' over 'a( 0 to 1 )' was taken
+'' for a copy of the whole, TKO0994 in 'type<T>( )' and 'base( )', '1 0' in 'dim' (fbc's 64), and
+'' over a field 'n as N' the same (fbc's 7).
+private function BrIsList_ ( byref c as Ctx, byval v as NodeId ) as boolean
+    while BrBareList_( c, v ) andalso (c.ast->ListOf( v )->count = 1)
+        v = c.ast->ChildAt( c.ast->ListOf( v )->first, 0 )
+    wend
+    if c.ast->Kind( v ) = N_INITIALIZER then return true
+    return BrBareList_( c, v ) andalso (c.ast->ListOf( v )->count > 1)
+end function
+
 '' The values of a list, in order; 'flat' puts a bare '( ... )' inside it as its own values.
 private sub BrValues_ ( byref c as Ctx, byval lst as NodeId, byval flat as boolean, byref vals as NodeIdVec )
     dim as ListPayload ptr lp = c.ast->ListOf( lst )
@@ -97,6 +109,15 @@ private sub BrReportList_ ( byref c as Ctx, byval n as NodeId )
         return
     end if
     c.diags->Report( TKO0846, PointRange( c.ast->Loc( n ) ) )
+end sub
+
+'' AN ARRAY FIELD, OR A ROW OF ONE, WITHOUT ITS OWN '{ ... }': fbc's 64, "Expected '{'".
+private sub BrNeedsBraces_ ( byref c as Ctx, byval n as NodeId, byval nm as InternId )
+    if (c.brMode and BRM_TRIAL) <> 0 then
+        c.brBad = true
+        return
+    end if
+    c.diags->Report( TKO1416, PointRange( c.ast->Loc( n ) ), c.names->Spelling( nm ) )
 end sub
 
 '' A paren list -- '( ... )' over a UDT, or one element of it -- and the type it fills.
@@ -391,7 +412,7 @@ private function BrFillSlot_ _
         dim as int32 count_ = lp->count
         if count_ = 1 then
             dim as NodeId only_ = c.ast->ChildAt( lp->first, 0 )        '' '( nn )' is nn
-            if (c.ast->Kind( only_ ) <> N_INITIALIZER) andalso BrIsObject_( c, only_, t, other ) then
+            if (BrIsList_( c, only_ ) = false) andalso BrIsObject_( c, only_, t, other ) then
                 BrFillValue_( c, map, only_ )
                 return true
             end if
@@ -432,24 +453,40 @@ private function BrFillArray_ _
     for d as int32 = dimNo + 1 to c.types->types[cast( int32, arrT )].dims - 1
         rowLen *= c.types->ArrayBound( arrT, d, true, knownHi ) - c.types->ArrayBound( arrT, d, false, knownLo ) + 1
     next
+    '' A ROW WITHOUT ITS BRACES is fbc's 64 -- '{ 1, 2 }', '{ { 1, 2 }, 3 }', '{ 1, { 3, 4 } }' over
+    '' 'g( 0 to 1, 0 to 1 )', and '{ { 1, 2 }, { 3, 4 } }' over three dimensions, measured on fbc
+    '' 1.10.1, 2026-12-20, in 'dim', 'type<T>( )', 'new', 'base( )' and a field default alike. tiko
+    '' took each value for a whole row and stored them one element apart: ( { 1, 2 }, 5 ) was
+    '' g = 1 2 5 0, z = 0. One form stays tiko's, read without parentheses: EVERY row of the
+    '' dimension unbraced and full, '{ 1, 2, 3, 4 }'.
+    dim as boolean sawFlat = false, sawRow = false
     for j as int64 = lo to hi
-        if ci >= count_ then return true
+        if ci >= count_ then
+            if sawFlat = false then return true
+            BrNeedsBraces_( c, lst, nm )                   '' a flat dimension stops short
+            return false
+        end if
         dim as NodeId v = cast( NodeId, vals[ci] )
         if isRow andalso (c.ast->Kind( v ) = N_INITIALIZER) then
+            if sawFlat then
+                BrNeedsBraces_( c, lst, nm )
+                return false
+            end if
+            sawRow = true
             ci += 1
             if BrFillArray_( c, map, arrT, v, dimNo + 1, depth, nm ) = false then return false
-        elseif isRow andalso ((c.brMode and BRM_FLAT) <> 0) then
-            '' A ROW WITHOUT ITS BRACES, '{ 1, 2, 3, 4 }' over 'g( 0 to 1, 0 to 1 )': tiko's, when full.
+        elseif isRow andalso ((c.brMode and BRM_FLAT) <> 0) andalso (sawRow = false) then
+            sawFlat = true
             for e as int64 = 1 to rowLen
                 if ci >= count_ then
-                    BrTooMany_( c, lst, nm )
+                    BrNeedsBraces_( c, lst, nm )
                     return false
                 end if
                 if BrFillSlot_( c, map, et, vals, ci, depth, nm ) = false then return false
             next
         elseif isRow then
-            BrFillValue_( c, map, v )
-            ci += 1
+            BrNeedsBraces_( c, v, nm )                     '' once: the rest is not judged
+            return false
         elseif BrFillSlot_( c, map, et, vals, ci, depth, nm ) = false then
             return false
         end if
@@ -512,8 +549,10 @@ function BrFillUdt_ _
         end if
         dim as InternId nm = f->name
         '' 'base( ( 1, ( 2, k ), ... ) )' over a first field that is no object: fbc's 7, and tiko's
-        '' list for the whole base.
-        if (depth = 0) andalso (count_ = 1) andalso (c.types->Kind( ft ) <> TK_UDT) then
+        '' list for the whole base. ...AS WRITTEN: the retry without parentheses made one of
+        '' 'type<ONE>( ( ( 1, 2 ) ) )' over 'a( 0 to 1 )', which lowering does not, and it stopped on
+        '' TKO0994 (fbc's 64).
+        if (depth = 0) andalso (count_ = 1) andalso (c.types->Kind( ft ) <> TK_UDT) andalso ((c.brMode and BRM_FLAT) = 0) then
             dim as NodeId whole = cast( NodeId, vals[0] )
             if BrBareList_( c, whole ) andalso (c.ast->ListOf( whole )->count > 1) then
                 dim as int32 sub_ = 0
@@ -537,6 +576,15 @@ function BrFillUdt_ _
         if c.ast->Kind( v ) = N_INITIALIZER then
             ci += 1
             if BrFillArray_( c, map, ft, v, 0, depth + 1, nm ) = false then return false
+            continue while
+        end if
+        '' A PARENTHESISED LIST FOR IT is fbc's 64 too, and is not read as its values here: tiko
+        '' stopped on '( ( 1, 2 ) )' and '( { 1, 2 } )' with TKO0994, or stored '1 0'. Read away
+        '' once, the '( 1, 2 )' of 'type<T>( ( 1, 2 ), 5 )' reaches the list itself (BrJudge_).
+        if BrBareList_( c, v ) then
+            BrNeedsBraces_( c, v, nm )
+            if (c.brMode and BRM_TRIAL) <> 0 then return false
+            ci += 1
             continue while
         end if
         '' NO BRACES is fbc's 64; tiko fills the elements from the list itself.
@@ -574,10 +622,10 @@ private function BrFits_ _
     ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval n as NodeId, _
       byref vals as NodeIdVec, byval t as TypeId, byval nm as InternId ) as boolean
     if vals.Count = 1 then
-        '' ONE OBJECT OF THE TYPE, or of one derived from it, is a copy.
+        '' ONE OBJECT OF THE TYPE, or of one derived from it, is a copy -- and no list (BrIsList_).
         dim as NodeId only_ = cast( NodeId, vals[0] )
         dim as boolean other = false
-        if c.ast->Kind( only_ ) <> N_INITIALIZER then
+        if BrIsList_( c, only_ ) = false then
             if BrIsObject_( c, only_, t, other ) then
                 BrFillValue_( c, map, only_ )
                 return true
@@ -623,11 +671,16 @@ sub BrJudge_ _
     c.brMode = BRM_LIST or BRM_TRIAL
     dim as boolean keep = false
     if BrTrial_( c, map, n, vals, t, nm ) = false then
+        '' ONE LEVEL OF PARENTHESES, and never round a single value: '( ( 1, 2 ) )' and
+        '' '( { 1, 2 } )' for an array field are fbc's 64, not its values, and lowering does not
+        '' read them so either (TKO0994).
         dim as NodeIdVec flatVals
         for i as int32 = 0 to vals.Count - 1
             dim as NodeId v = cast( NodeId, vals[i] )
-            if BrBareList_( c, v ) then
-                BrValues_( c, v, true, flatVals )
+            dim as boolean lone = false
+            if BrBareList_( c, v ) then lone = (c.ast->ListOf( v )->count = 1)
+            if BrBareList_( c, v ) andalso (lone = false) then
+                BrValues_( c, v, false, flatVals )
             else
                 flatVals.Push( vals[i] )
             end if
@@ -664,10 +717,10 @@ private function BrBaseList_ _
     if TcNeedsCtor_( c, bt, 0 ) then return false             '' arguments, not a field list
     dim as int32 ci = 0
     if count_ = 1 then
-        '' ONE OBJECT OF THE BASE'S TYPE, or of one derived from it, is a copy.
+        '' ONE OBJECT OF THE BASE'S TYPE, or of one derived from it, is a copy -- and no list.
         dim as NodeId only_ = c.ast->ChildAt( first_, 0 )
         dim as boolean other = false
-        if c.ast->Kind( only_ ) <> N_INITIALIZER then
+        if BrIsList_( c, only_ ) = false then
             if BrIsObject_( c, only_, bt, other ) then
                 BrWalk_( c, map, only_, false, false )
                 return true

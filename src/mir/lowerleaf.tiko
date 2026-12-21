@@ -104,8 +104,9 @@ function UdtFieldAt_ _
 end function
 
 '' THE UDT ELEMENT a value of another type lands on, when that element converts through
-'' its own 'operator let' -- the OUTERMOST UDT starting at 'off' that declares one, or
-'' TYPE_NONE. A tuple declares none, so '( ( k, 1 ), 2 )' finds the element inside it.
+'' its own 'operator let' -- the OUTERMOST UDT starting at 'off' that declares one and is an
+'' element of a tuple, or TYPE_NONE. A tuple declares none, so '( ( k, 1 ), 2 )' finds the
+'' element inside it.
 private function LetFieldAt_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byval off as int32, _
       byval vt as Tko.TypeId, byval depth as int32 ) as Tko.TypeId
@@ -117,7 +118,14 @@ private function LetFieldAt_ _
         if (fld->offset > off) orelse (c.types->Kind( fld->type_ ) <> Tko.TK_UDT) then continue for
         dim as Tko.TypeId ft = c.types->Unqualify( fld->type_ )
         if off >= fld->offset + SizeOfType( c, ft ) then continue for
-        if (fld->offset = off) andalso (ft <> c.types->Unqualify( vt )) then
+        '' ...A NUMBER FOR A FIELD OF A PLAIN TYPE fills its leaves, the 'let' never called: fbc
+        '' 1.10.1, 2026-12-20, 'type<VLt>( 1, 6, 2 )' with 'x as VL' second, VL a long 'n' and
+        '' 'operator let( byval as long )', prints " 1 6 2" in every form ('dim', 'new', 'base( )',
+        '' a field default); tiko called the let and stored 600. An element of a TUPLE converts by
+        '' it, and so, still, does an object or a string for a plain type's field (fbc's 24).
+        dim as Tko.TypeId uvt = c.types->Unqualify( vt )
+        dim as boolean byLet = IsTupleType_( c, t ) orelse (c.types->Kind( uvt ) = Tko.TK_UDT) orelse IsStringType( c, uvt )
+        if (fld->offset = off) andalso (ft <> uvt) andalso byLet then
             if StructorOf( c, ft, "let" ) <> Tko.SYMBOL_NONE then return ft
         end if
         return LetFieldAt_( c, ft, off - fld->offset, vt, depth + 1 )
