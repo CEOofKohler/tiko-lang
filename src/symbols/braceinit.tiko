@@ -30,6 +30,7 @@ const BRM_LIST  as uint32 = 1      '' 'type<T>( ... )', a declaration's '( ... )
 const BRM_TRIAL as uint32 = 2      '' only to see if it fits: Ctx.brBad says no, nothing is reported
 const BRM_FLAT  as uint32 = 4      '' the parentheses inside it read away
 const BRM_KEEP  as uint32 = 8      '' values whose fields are not known: a brace list among them stands
+const BRM_SUB   as uint32 = 16     '' the values of a list inside it: none of their parentheses is read away
 
 '' Does a UDT hold an array anywhere -- a field, or a field of a field? Then a brace list
 '' inside its paren initializer may be filling it. Not mapped to the exact field: the flat
@@ -388,12 +389,16 @@ private function BrFillSlot_ _
         return true
     end if
     if c.types->Kind( t ) <> TK_UDT then
-        '' '( 2, 3 )' FOR ONE NUMBER is fbc's 7.
+        '' '( 2, 3 )' FOR ONE NUMBER is fbc's 7. 'base( 1, ( 2, 3 ) )' is tiko's, as 'type<T>( ... )'
+        '' reads one level of parentheses away (BrJudge_) -- but not inside a list of its own (BRM_SUB),
+        '' nor round a single value: 'base( ( ( 1, 2 ) ) )' over a first field 'n as N', and
+        '' 'base( ( ( 1, 2, 3 ) ) )' over three longs, reached lowering and stopped on TKO0994.
         dim as NodeId inner_ = v
         while BrBareList_( c, inner_ ) andalso (c.ast->ListOf( inner_ )->count = 1)
             inner_ = c.ast->ChildAt( c.ast->ListOf( inner_ )->first, 0 )
         wend
-        if ((c.brMode and BRM_LIST) <> 0) andalso BrBareList_( c, inner_ ) andalso (c.ast->ListOf( inner_ )->count > 1) then
+        dim as boolean counted = ((c.brMode and (BRM_LIST or BRM_SUB)) <> 0) orelse (inner_ <> v)
+        if counted andalso BrBareList_( c, inner_ ) andalso (c.ast->ListOf( inner_ )->count > 1) then
             select case c.types->Kind( t )
             case TK_BUILTIN, TK_POINTER, TK_ENUM
                 BrTooMany_( c, inner_, nm )
@@ -420,7 +425,14 @@ private function BrFillSlot_ _
         dim as int32 sub_ = 0
         dim as NodeIdVec own
         BrValues_( c, v, false, own )
-        if BrFillUdt_( c, map, t, own, sub_, depth + 1 ) = false then return false
+        '' ...ONE LIST, NOT IN PARENTHESES OF ITS OWN, as the only value of 'base( )' may be the whole
+        '' list: 'base( ( ( 1, 2 ), 5 ) )' over 'n as N : z as long' is tiko's, as in 'type<T>( )'.
+        dim as uint32 outer = c.brMode
+        dim as boolean whole = ((c.brMode and BRM_LIST) = 0) andalso (depth = 0) andalso (vals.Count = 1) andalso (count_ > 1)
+        if whole = false then c.brMode = c.brMode or BRM_SUB
+        dim as boolean fits = BrFillUdt_( c, map, t, own, sub_, depth + 1 )
+        c.brMode = outer
+        if fits = false then return false
         if sub_ >= count_ then return true
         BrTooMany_( c, v, nm )
         return false

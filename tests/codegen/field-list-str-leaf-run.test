@@ -1,0 +1,17 @@
+'' A STRING FILLING A FIELD WHOSE TYPE HAS 'operator let( byval as string )', in a field list, goes to the
+'' field's first leaf, a 'zstring * 8', and the 'let' never runs: fbc 1.10.1 prints these lines, in
+'' 'type<T>( )', 'dim', 'new', 'base( )' and a field default alike. tiko called the 'let' and printed
+'' garbage. src/mir/lowerleaf.tiko LetFieldAt_; a long first leaf is TKO0738 (field-list-let-refused).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/field-list-str-leaf.bas -o tests/codegen/fieldliststrleaf.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/fieldliststrleaf.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: t 1 abc 2
+'' EXPECT-RUN-OUT: d 1 abc 2
+'' EXPECT-RUN-OUT: n 1 abc 2
+'' EXPECT-RUN-OUT: b 1 abc 2
+'' EXPECT-RUN-OUT: f 1 abc 2
+'' EXPECT-RUN-OUT: l 1 xyz 2
+'' EXPECT-RUN-OUT: w 1 5 abc 2

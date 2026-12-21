@@ -63,10 +63,11 @@ private function ObTypeOf_ ( byref c as Ctx, byval v as NodeId ) as TypeId
     return vt
 end function
 
-'' What object 'v' becomes over a 't', reported when that is nothing.
-private function ObLand_ ( byref c as Ctx, byval t as TypeId, byval v as NodeId, byval vt as TypeId ) as TypeId
+'' What object 'v' becomes over a 't', reported when that is nothing. 'byLet' false for a value that
+'' fills a field: a type no constructor builds takes nothing by its 'operator let' there.
+private function ObLand_ ( byref c as Ctx, byval t as TypeId, byval v as NodeId, byval vt as TypeId, byval byLet as boolean = true ) as TypeId
     dim as boolean unsure = false
-    dim as TypeId land = Tko.Check.FieldLanding( *c.ast, *c.syms, *c.types, *c.names, *c.info, t, vt, unsure )
+    dim as TypeId land = Tko.Check.FieldLanding( *c.ast, *c.syms, *c.types, *c.names, *c.info, t, vt, unsure, 0, byLet )
     if (land = TYPE_NONE) andalso (unsure = false) then c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
     return land
 end function
@@ -77,6 +78,13 @@ end function
 ''     a field                             '1, dn' is 24          '1, cs, 2' fills a, then b
 ''     an element of a field's array       '{ dn }' is its N      '{ cs, 2 }' fills a, then b
 ''     an element of a variable's array    '{ dn }' is its N      '{ cs }' is 24, '{ cb }' the N
+''
+'' A FIELD'S 'operator let' takes no part, for a field or an element of a field's array: fbc 1.10.1,
+'' 2026-12-20, over 'type VLt : a as long : x as VL : b as long', VL's long 'n' first, in 'dim',
+'' 'type<VLt>( )', 'new', 'base( )' and a field default alike -- '1, k1, 2' with 'let( byval as K )'
+'' and '1, s1, 2' / '1, "abc", 2' with 'let( byval as string )' are 24, as they are with no 'let';
+'' '1, 6, 2' fills n; over a VL whose first field is 'zstring * 8', '1, s1, 2' fills it. tiko
+'' called the let.
 enum ObPlace_
     OB_FIELD
     OB_FIELD_ELEM
@@ -97,7 +105,7 @@ private function ObSlot_ ( byref c as Ctx, byval t as TypeId, byref lst as ObLis
             if ObBare_( c, only_ ) orelse (isUdt = false) then return ObSlot_( c, t, own, depth + 1, iif( place = OB_FIELD, OB_FIELD, OB_FIELD_ELEM ) )
             dim as TypeId ot = ObTypeOf_( c, only_ )
             if ot <> TYPE_NONE then
-                if (place = OB_FIELD) orelse (DerivesFrom_( c, ot, t ) = false) then ObLand_( c, t, only_, ot )
+                if (place = OB_FIELD) orelse (DerivesFrom_( c, ot, t ) = false) then ObLand_( c, t, only_, ot, place = OB_VAR_ELEM )
                 return true
             end if
         end if
@@ -111,7 +119,7 @@ private function ObSlot_ ( byref c as Ctx, byval t as TypeId, byref lst as ObLis
             return true
         end if
         dim as TypeId land = t
-        if (place <> OB_VAR_ELEM) orelse (vt <> t) then land = ObLand_( c, t, v, vt )
+        if (place <> OB_VAR_ELEM) orelse (vt <> t) then land = ObLand_( c, t, v, vt, place = OB_VAR_ELEM )
         if isUdt andalso (place = OB_VAR_ELEM) then
             if (land <> t) andalso (land <> TYPE_NONE) then
                 if Tko.Check.UdtCastSymTo( *c.syms, *c.types, *c.names, vt, t ) = SYMBOL_NONE then c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
@@ -124,9 +132,20 @@ private function ObSlot_ ( byref c as Ctx, byval t as TypeId, byref lst as ObLis
             return true
         end if
     elseif isUdt = false then
+        '' A STRING FOR A NUMBER INSIDE A FIELD 'x as VL' (VL's long first, depth > 0): fbc's 24; tiko
+        '' stored garbage, or stopped on TKO0994. '*zp' is its first character to fbc, as it is for a
+        '' field of the list's own type -- and a string for that is TKO0653 (declshape.tiko).
+        dim as boolean str_ = (depth > 0) andalso (c.ast->Kind( v ) <> N_DEREF)
+        if str_ then str_ = TcString_( c, ValueType_( c, c.info->TypeOf_( v ) ) ) andalso (TcString_( c, t ) = false)
+        if str_ then
+            if (c.types->Kind( t ) = TK_ENUM) orelse (Tko.Check.NumericCastRank( *c.types, t ) <> 0) then
+                c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
+                return false
+            end if
+        end if
         lst.ci += 1
         return true
-    elseif (c.info->TypeOf_( v ) = TYPE_NONE) orelse TcNeedsCtor_( c, t, 0 ) orelse (StructorOf_( c, t, "let" ) <> nullptr) then
+    elseif (c.info->TypeOf_( v ) = TYPE_NONE) orelse TcNeedsCtor_( c, t, 0 ) then
         return false                                      '' one value, or the first of several
     end if
     return ObFill_( c, t, lst, depth + 1 )                '' unbracketed: flows on

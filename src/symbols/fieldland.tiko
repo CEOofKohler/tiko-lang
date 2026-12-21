@@ -13,6 +13,9 @@
 ''                                 that long
 ''     v is neither, or extends N, or inherits its cast, or casts to a type extending N
 ''                                 error 24
+''     N has 'operator let( byval as K )', v a K -- or a string, and 'let( byval as string )'
+''                                 error 24 when a's type does not take it: the let is not asked
+''                                 (byLet false). A zstring * 8 'a' takes the string.
 ''
 '' A TYPE THAT IS CONSTRUCTED -- a constructor, a string or a dynamic array in it -- is not entered
 '' by fbc: the object converts to it or is refused. tiko also enters it, after that, since it fills
@@ -81,6 +84,12 @@ private function LandBuilt_ _
     return false
 end function
 
+function LandBuiltType _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byval t as Tko.TypeId ) as boolean
+    return LandBuilt_( ast, syms, types, names, t, 0 )
+end function
+
 '' Does one of t's own 'which' take an 'st'?
 private function LandTakes_ _
     ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
@@ -96,12 +105,13 @@ end function
 '' WHAT AN OBJECT OF TYPE 'st' BECOMES where a field of type 'ft' is next: 'ft' itself -- it is, or
 '' converts to, the whole field -- or the type of the field inside it that takes it, the rest of
 '' 'ft' being left for the next values. TYPE_NONE: nothing takes it. 'unsure' is set where a field
-'' is of a kind this does not judge, and then TYPE_NONE is no refusal.
+'' is of a kind this does not judge, and then TYPE_NONE is no refusal. 'byLet' false: a type that is
+'' not constructed takes nothing by its 'operator let' -- a value for a field, as fbc has it.
 function FieldLanding _
     ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
       byref names as Tko.Interner, byref info as Tko.SemanticInfo, _
       byval ft as Tko.TypeId, byval st as Tko.TypeId, byref unsure as boolean, _
-      byval depth as int32 = 0 ) as Tko.TypeId
+      byval depth as int32 = 0, byval byLet as boolean = true ) as Tko.TypeId
 
     if (ft = Tko.TYPE_NONE) orelse (st = Tko.TYPE_NONE) orelse (depth > 8) then
         unsure = true
@@ -113,7 +123,7 @@ function FieldLanding _
     end if
     select case types.Kind( ft )
     case Tko.TK_ARRAY
-        if types.IsDynArray( ft ) = false then return FieldLanding( ast, syms, types, names, info, types.Inner( ft ), st, unsure, depth + 1 )
+        if types.IsDynArray( ft ) = false then return FieldLanding( ast, syms, types, names, info, types.Inner( ft ), st, unsure, depth + 1, byLet )
     case Tko.TK_POINTER
         dim as int32 fit = PtrCastFit( ast, syms, types, names, st, ft )
         return iif( (fit = 0) orelse (fit = 2), ft, Tko.TYPE_NONE )
@@ -150,12 +160,12 @@ function FieldLanding _
             f = syms.SymbolAt( f->nextInScope )
         wend
         if f <> nullptr then
-            dim as Tko.TypeId inner = FieldLanding( ast, syms, types, names, info, f->type_, st, unsure, depth + 1 )
+            dim as Tko.TypeId inner = FieldLanding( ast, syms, types, names, info, f->type_, st, unsure, depth + 1, byLet )
             if inner <> Tko.TYPE_NONE then return inner
         end if
         if ft = st then return ft
         if UdtCastSymTo( syms, types, names, st, ft ) <> Tko.SYMBOL_NONE then return ft
-        if LandTakes_( ast, syms, types, names, info, ft, st, "let" ) then return ft
+        if byLet andalso LandTakes_( ast, syms, types, names, info, ft, st, "let" ) then return ft
         return Tko.TYPE_NONE
     end select
     unsure = true
