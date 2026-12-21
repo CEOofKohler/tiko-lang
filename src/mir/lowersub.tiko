@@ -339,7 +339,7 @@ function NumberToStrDesc_ _
     ( byref c as Ctx, byval a0 as Tko.NodeId, byref outv as MirValue ) as boolean
 
     if a0 = Tko.NODE_NONE then return false
-    dim as Tko.TypeId at = c.info->TypeOf_( a0 )
+    dim as Tko.TypeId at = ThisCastValueType_( c, a0 )   '' 'this' with a cast is no pointer to render
     if at = Tko.TYPE_NONE then return false
 
     '' A STRING ARGUMENT is the identity and fbc emits no call for it at all.
@@ -846,6 +846,20 @@ function CastSrcType_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.TypeId
     dim as MirValue unused
     if ThisObjectAddr_( c, id, t, unused, true ) then return t
     return c.types->Unqualify( c.info->TypeOf_( id ) )
+end function
+
+'' ...AND THE TYPE A VALUE IS READ AS WHERE THE TYPE DECIDES THE PATH: 'this' is its object when
+'' that type declares an 'operator cast' -- the Sem rule (assigncheck.tiko ThisValueType_) --
+'' else E's own type. Measured on fbc 1.10.1, 'z = this' and 'dim as string z = this' over
+'' 'operator cast( ) as string' are the cast's text; tiko rendered the pointer as a number.
+'' A type with no cast keeps the pointer.
+function ThisCastValueType_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.TypeId t
+    dim as MirValue unused
+    if ThisObjectAddr_( c, id, t, unused, true ) then
+        if UdtMemberNamed_( c, t, "cast" ) <> Tko.SYMBOL_NONE then return t
+    end if
+    return c.info->TypeOf_( id )
 end function
 
 '' THE ADDRESS OF A UDT OPERAND, even when it has none.

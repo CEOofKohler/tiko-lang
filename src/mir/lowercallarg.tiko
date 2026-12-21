@@ -293,9 +293,9 @@ function CastResultAddr_ _
 end function
 
 '' The argument's type, as the conversion picks see it: a reference is the thing it
-'' refers to, and a qualifier is not part of the question.
+'' refers to, 'this' its object, and a qualifier is not part of the question.
 function ArgUdtType_( byref c as Ctx, byval argNode as Tko.NodeId ) as Tko.TypeId
-    dim as Tko.TypeId at = c.info->TypeOf_( argNode )
+    dim as Tko.TypeId at = InitSourceType_( c, argNode )   '' 'this': its object (lowerarr.tiko)
     if at = Tko.TYPE_NONE then return Tko.TYPE_NONE
     if c.types->Kind( at ) = Tko.TK_REFERENCE then at = c.types->Inner( at )
     return c.types->Unqualify( at )
@@ -453,7 +453,7 @@ private function UdtConvTemp_ _
     dim as boolean bTake = (preferCast orelse (DirectUdtCtor_( c, pt, aut ) = false)) andalso (preferCast orelse (UdtCastArgOk_( c, aut, pt ) = false))
     if bcast = Tko.SYMBOL_NONE then bTake = false   '' hoisted: warning 38
     if bTake then
-        dim as MirValue bself = LowerAddr( c, argNode )
+        dim as MirValue bself = InitSourceAddr_( c, argNode )
         if bself.kind = cast( uint8, MV_NONE ) then return false
         dim as MirValue bref = CastResultAddr_( c, bcast, bIsRef, bself, pt )
         if bref.kind = cast( uint8, MV_NONE ) then return false
@@ -486,7 +486,7 @@ private function UdtConvTemp_ _
             else
                 AuditCoercion( c, argNode, "arg-cast", Tko.COER_CAST, dcast, pt )
             end if
-            dim as MirValue dself = LowerAddr( c, argNode )
+            dim as MirValue dself = InitSourceAddr_( c, argNode )
             if dself.kind = cast( uint8, MV_NONE ) then return false
             dim as int32 dslot = NewTempLocal( c, MT_AGG, sz )
             if dslot < 0 then return false
@@ -566,7 +566,7 @@ private function UdtConvTemp_ _
     if c.types->Kind( cpu ) = Tko.TK_REFERENCE then
         cpu = c.types->Unqualify( c.types->Inner( cpu ) )
     end if
-    dim as Tko.TypeId au = c.types->Unqualify( c.info->TypeOf_( argNode ) )
+    dim as Tko.TypeId au = c.types->Unqualify( InitSourceType_( c, argNode ) )   '' 'this': its object
     if c.types->Kind( au ) = Tko.TK_REFERENCE then
         au = c.types->Unqualify( c.types->Inner( au ) )
     end if
@@ -611,7 +611,7 @@ private function UdtConvTemp_ _
         if ParamIsIndirectUdt_( c, cv, 0 ) then
             if ByvalUdtCopyArg_( c, argNode, cpu, av, copySlot, copyType ) = false then return false
         else
-            dim as MirValue srcA = LowerAddr( c, argNode )
+            dim as MirValue srcA = InitSourceAddr_( c, argNode )
             if srcA.kind = cast( uint8, MV_NONE ) then return false
             av = LowerExprLoad( c, srcA, MT_AGG, SizeOfType( c, cpu ) )
         end if
@@ -634,7 +634,7 @@ private function UdtConvTemp_ _
             end if
         end if
     elseif chainCast <> Tko.SYMBOL_NONE then
-        dim as MirValue cself = LowerAddr( c, argNode )
+        dim as MirValue cself = InitSourceAddr_( c, argNode )
         if cself.kind = cast( uint8, MV_NONE ) then return false
         av = EmitMemberCall( c, chainCast, cself, MT_PTR )
     elseif byrefP andalso (c.types->Kind( au ) = Tko.TK_UDT) andalso IsZStrBuiltin_( c, cpu ) then

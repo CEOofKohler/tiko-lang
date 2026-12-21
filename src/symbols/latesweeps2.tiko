@@ -206,7 +206,7 @@ end sub
 private function EitherIsThis_ _
     ( byref c as Ctx, byval a as NodeId, byval b as NodeId ) as boolean
     if IsThisBase_( c, a ) then return true
-    if IsThisBase_( c, b ) then return true
+    if IsThisBase_( c, b ) then return (ThisValueType_( c, b, c.info->TypeOf_( b ) ) = c.info->TypeOf_( b ))   '' with a cast: its object, judged
     return false
 end function
 
@@ -350,7 +350,7 @@ private sub CheckUdtAssign_ ( byref c as Ctx, byval id as NodeId )
             c.ast->ListOf( sp->b )
         if c.info->RefOf( rl->target ) = SYMBOL_NONE then return
     end if
-    JudgeConversion_( c, id, c.info->TypeOf_( sp->a ), c.info->TypeOf_( sp->b ), _
+    JudgeConversion_( c, id, c.info->TypeOf_( sp->a ), ThisValueType_( c, sp->b, c.info->TypeOf_( sp->b ) ), _
                       IsSpawnFrameField_( c, sp->a ) = false )
 end sub
 
@@ -369,7 +369,11 @@ private sub CheckUdtInits_ ( byref c as Ctx )
         if ip->b = NODE_NONE then continue for
         '' A DECLARED TYPE ONLY: 'var x = y' takes y's type and converts nothing.
         if ip->a = NODE_NONE then continue for
-        if IsThisBase_( c, ip->b ) then continue for
+        if IsThisBase_( c, ip->b ) then   '' 'this' with a cast is its object, judged as one (assigncheck.tiko ThisValueType_)
+            dim as TypeId thv = ThisValueType_( c, ip->b, c.info->TypeOf_( ip->b ) )
+            if thv <> c.info->TypeOf_( ip->b ) then JudgeConversion_( c, item, s->type_, thv, false )
+            continue for
+        end if
         select case c.ast->Kind( ip->b )
         case N_TUPLE, N_PAREN
             if (c.ast->Flags( ip->b ) and NF_TYPE_LITERAL) = 0 then continue for

@@ -1,0 +1,16 @@
+'' 'this' WITH AN 'operator cast' IS ITS OBJECT, AND WHERE ITS CASTS DO NOT REACH IT IS REFUSED, as
+'' a plain object is. Reading 'this' as its object (tests/mir/this-cast-ops-run.test) took these
+'' past the checks that skip 'this', and lowering stopped on TKO0994: a string from a type casting
+'' only to int32 -- assigned, initialised, concatenated, printed -- and '*' over one casting only
+'' to string. symbols/latesweeps2.tiko, proccheck.tiko, latesweeps4.tiko, strcastcheck.tiko.
+''
+'' MEASURED, fbc 1.10.1 with -maxerr inf over the source, 2026-12-20: errors on exactly lines 16
+'' (181), 17 (24), 18 (20), 19 (24) and 33 (20).
+'' TEST: cli
+'' ARGS: -fmax-errors=50 --dump-ir tests/diagnostics/src/this-cast-refused.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: this-cast-refused.bas(16,5): error TKO0738: no conversion between these two types
+'' EXPECT-OUT: this-cast-refused.bas(18,15): error TKO0820: no operator '&' takes these operand types
+'' EXPECT-OUT: this-cast-refused.bas(19,11): error TKO0871: a 'l' has no printable form; 'print' cannot take it
+'' EXPECT-OUT: this-cast-refused.bas(33,16): error TKO0820: no operator '*' takes these operand types
+'' EXPECT-OUT: this-cast-refused.bas(17,19): error TKO0738: no conversion between these two types

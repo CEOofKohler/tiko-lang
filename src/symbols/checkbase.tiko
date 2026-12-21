@@ -181,6 +181,18 @@ private function ThisArgType_ _
     return c.types->Inner( u )
 end function
 
+'' 'this' AS AN OPERAND IS ITS OBJECT when the object's type declares an 'operator cast': fbc's
+'' 'this' is a reference, so 'this + 10' over 'operator cast( ) as long' is the cast's result
+'' plus ten (fbc 1.10.1: 15 for 5). Typed as the pointer it was pointer arithmetic, and '-this'
+'' or 'this * 2' TKO0820. A type with no cast keeps the pointer's own arithmetic.
+private function ThisCastOperand_ _
+    ( byref c as Ctx, byval a as Tko.NodeId, byval at as Tko.TypeId ) as Tko.TypeId
+    dim as Tko.TypeId o = ThisArgType_( c, a, at )
+    if o = at then return at
+    if UdtMemberSym_( c, c.types->Unqualify( o ), "cast" ) = Tko.SYMBOL_NONE then return at
+    return o
+end function
+
 '' A MEMBER ACCESS RESOLVE ALREADY BOUND TO AN INSTANTIATED GENERIC METHOD --
 '' 'b.Put_( of Person )' (genericmethod.tiko). The member is not looked up again by name:
 '' the name finds the TEMPLATE, which has no code, and the call then reached lowering
