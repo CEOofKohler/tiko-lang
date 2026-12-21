@@ -881,9 +881,10 @@ private sub CheckRedimDeclShape_( byref c as Ctx )
                 end if
             end if
             if ip->a <> NODE_NONE then continue for
-            '' A QUALIFIED or object-target redim names something declared elsewhere.
-            if (c.ast->Flags( item ) and NF_QUALIFIED) <> 0 then continue for
-            if (ip->b <> NODE_NONE) andalso (ip->extra = cast( uint16, KW_REDIM )) then continue for
+            if ((c.ast->Flags( item ) and NF_QUALIFIED) <> 0) orelse ((ip->b <> NODE_NONE) andalso (ip->extra = cast( uint16, KW_REDIM ))) then   '' A QUALIFIED or object-target redim names something declared elsewhere -- with bounds: 'redim this.d( any )', 'redim ns.a( )', 'redim px->a( )' are 147.
+                if bounds = 0 then c.diags->Report( TKO0751, PointRange( c.ast->Loc( item ) ), c.names->Spelling( ip->name ) )
+                continue for
+            end if
             '' WITHOUT A TYPE the redim must be RE-dimensioning something already declared,
             '' and it must actually write bounds. Measured, and both halves are needed:
             ''

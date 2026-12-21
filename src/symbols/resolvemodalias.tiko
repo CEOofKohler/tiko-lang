@@ -98,7 +98,7 @@ end sub
 '' usings in effect now, an outer dynamic array of the same element type wins: the redim is
 '' bound to it -- lowering takes that binding first -- and the local is retired, so every later
 '' use finds the outer array through the ordinary lookup.
-function RedimReachesOuter_ _
+private function RedimOuterAt_ _
     ( byref c as Ctx, byval here as Tko.ScopeId, byval item as Tko.NodeId, _
       byval nm as Tko.InternId, byval et as Tko.TypeId ) as boolean
     dim as Tko.SymbolId lsid = c.syms->LookupLocal( here, nm )
@@ -117,12 +117,27 @@ function RedimReachesOuter_ _
     dim as Tko.Symbol ptr os = c.syms->SymbolAt( osid )
     if (os = nullptr) orelse (osid = lsid) then return false
     if (os->kind <> cast( uint8, Tko.SYM_VARIABLE )) orelse (os->type_ = Tko.TYPE_NONE) then return false
+    if ModuleLocalHidden_( c, osid, here ) then return false    '' a module variable a procedure cannot see
     dim as Tko.TypeId ot = c.types->Unqualify( os->type_ )
     if c.types->IsDynArray( ot ) = false then return false
     if c.types->Unqualify( c.types->Inner( ot ) ) <> c.types->Unqualify( et ) then return false
     c.info->SetRef( item, osid )
-    c.syms->UndefSym( here, nm, 1 )   '' retired as an #undef retires a name, so every lookup honours it
+    RetireRedimLocal_( c, here, nm, lsid )   '' retired as an #undef retires a name, so every lookup honours it
     return true
+end function
+
+'' ...AND A LOCAL IT LEAVES IN PLACE, the first time: a DIM of the name after it in the same scope is
+'' then a duplicate (resolveinh.tiko RedimLocalKept_).
+function RedimReachesOuter_ _
+    ( byref c as Ctx, byval here as Tko.ScopeId, byval item as Tko.NodeId, _
+      byval nm as Tko.InternId, byval et as Tko.TypeId ) as boolean
+    dim as Tko.SymbolId lsid = c.syms->LookupLocal( here, nm )
+    dim as Tko.Symbol ptr ls = c.syms->SymbolAt( lsid )
+    dim as boolean fresh = (ls <> nullptr)
+    if fresh then fresh = (ls->type_ = Tko.TYPE_NONE) andalso (ls->payload = cast( int32, item ))
+    if RedimOuterAt_( c, here, item, nm, et ) then return true
+    if fresh then RedimLocalKept_( c, lsid, nm )
+    return false
 end function
 
 '' The written parameter types of procedure symbol sid, or false when one is not known.

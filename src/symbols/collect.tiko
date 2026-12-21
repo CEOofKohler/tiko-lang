@@ -442,6 +442,8 @@ sub WalkNode _
                 '' is a duplicate to fbc.
                 dim as Tko.SymbolId prevR = _
                     w.syms->LookupTyped( scope_, ip->name, false )
+                '' ...NOT A MODULE VARIABLE A PROCEDURE CANNOT SEE: fbc declares a local there.
+                if HiddenFromRedim_( w, scope_, ip->name, prevR ) then prevR = Tko.SYMBOL_NONE
                 dim as Tko.Symbol ptr prs = w.syms->SymbolAt( prevR )
                 if prs <> nullptr then
                     if prs->kind = cast( uint8, Tko.SYM_VARIABLE ) then
@@ -551,6 +553,7 @@ sub WalkNode _
                                      w.names->Spelling( ip->name ) )
                 end if
             end if
+            if sk = Tko.SYM_VARIABLE then RedimLocalYields_( w, scope_, ip->name, sp->op, item )   '' collectdecl.tiko
             dim as Tko.SymbolId sid = Declare_( w, scope_, ip->name, sk, _
                                                 w.ast->Loc( item ) )
             '' Not visible to the statements ABOVE it, when it shadows an outer
