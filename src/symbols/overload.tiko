@@ -982,45 +982,10 @@ private function ResolveCall_ _
                         end if
                     end if
 
-                    if (prm <> Tko.NODE_NONE) andalso (pt <> Tko.TYPE_NONE) then
-                        if (c.ast->Flags( prm ) and Tko.NF_BYREF) <> 0 then
-                            '' A CONST ARGUMENT DOES NOT REACH A NON-CONST BYREF
-                            '' PARAMETER. Measured, and the same for a UDT and a plain
-                            '' integer: fbc error 181, "Invalid assignment/conversion".
-                            '' BYVAL is exempt -- that is a copy, and fbc takes a const
-                            '' argument for one without a word -- and so is a non-lvalue,
-                            '' which has no address to protect and gets a temporary.
-                            ''
-                            '' It decides an OVERLOAD, not just a diagnostic: with both
-                            '' 'const T1' and 'T1' offered the two cost identically
-                            '' without this, the call binds to neither, and the whole
-                            '' statement declines with nothing said.
-                            dim as boolean argConst = c.types->IsConst( at2 )
-                            dim as boolean prmConst = c.types->IsConst( pt )
-                            if argConst andalso (prmConst = false) then
-                                dim as Tko.NodeId an3 = Tko.NODE_NONE
-                                if ai < argCount then
-                                    an3 = cast( Tko.NodeId, c.ast->ChildSlot( argFirst + ai ) )
-                                end if
-                                '' ...EXCEPT A CONST STRING TO 'byref as zstring': fbc asks CONST
-                                '' only of a SAME-type match, so it scores this one, chooses it
-                                '' -- over byval string, zstring ptr and wstring ptr, measured --
-                                '' and then refuses it (181). CheckArgConversions_ reports that
-                                '' (TKO0699) against the overload chosen here.
-                                dim as boolean strToZ = IsVarStrType_( c, at2 )
-                                if strToZ then
-                                    dim as Tko.TypeId pz = c.types->Unqualify( pt )
-                                    strToZ = (c.types->Kind( pz ) = Tko.TK_BUILTIN)
-                                    if strToZ then strToZ = (c.types->BuiltinOf( pz ) = Tko.TY_ZSTRING)
-                                end if
-                                if IsLvalueShape_( c, an3 ) andalso (strToZ = false) then
-                                    viable = false
-                                    exit for
-                                end if
-                            end if
-                            '' A NUMERIC LVALUE OF ANOTHER TYPE stays viable: fbc scores it, chooses it and
-                            '' then refuses it (58) -- DecideByrefNumArgs_, checkdecide.tiko.
-                        end if
+                    '' A CONST ARGUMENT DOES NOT REACH A NON-CONST BYREF PARAMETER -- ByrefConstRefused_,
+                    '' overloadstr.tiko.
+                    if ai < argCount then
+                        if ByrefConstRefused_( c, at2, pt, prm, cast( Tko.NodeId, c.ast->ChildSlot( argFirst + ai ) ) ) then viable = false : exit for
                     end if
 
                     '' 'a( ) as ANY' TAKES AN ARRAY OF ANY ELEMENT TYPE. That is what
@@ -1115,50 +1080,11 @@ private function ResolveCall_ _
                         end if
                     end if
 
-                    '' A CONSTANT STRING IS COSTED AS THE LITERAL IT IS -- ConstStrArgWidth_ --
-                    '' against the string parameters it was measured against.
-                    dim as Tko.TypeId costFrom = at2
+                    '' THE ARGUMENT'S TYPE AGAINST THE PARAMETER'S: string tiers, user conversions --
+                    '' ArgTypeCost_, overloadstr.tiko, which Resolve ranks an ordinary set by too.
                     dim as Tko.NodeId an6 = Tko.NODE_NONE
                     if ai < argCount then an6 = cast( Tko.NodeId, c.ast->ChildSlot( argFirst + ai ) )
-                    dim as int32 sw = ConstStrArgWidth_( c, an6 )
-                    dim as boolean constStr = (sw = 1) orelse (sw = 2)
-                    if constStr andalso StrFamilyParam_( c, pt ) then
-                        if sw = 2 then
-                            costFrom = c.types->Builtin( Tko.TY_WSTRING )
-                        else
-                            costFrom = c.types->Builtin( Tko.TY_ZSTRING )
-                        end if
-                    end if
-                    dim as int32 cost = ConversionCost( costFrom, pt, *c.types, overloaded )
-                    '' ...and a NAMED CONST STRING to a byval non-const string is one tier down.
-                    dim as boolean constCopy = (cost = CONV_EXACT)
-                    if constCopy then constCopy = IsVarStrType_( c, at2 )
-                    if constCopy then constCopy = IsVarStrType_( c, pt )
-                    if constCopy then
-                        constCopy = ((c.ast->Flags( prm ) and Tko.NF_BYREF) = 0)
-                    end if
-                    if constCopy then constCopy = c.types->IsConst( at2 )
-                    if constCopy then constCopy = (c.types->IsConst( pt ) = false)
-                    if constCopy then constCopy = IsLvalueShape_( c, an6 )
-                    if constCopy then cost = CONV_STR_CONST_COPY
-                    '' ...AND A NON-CONST STRING TO A CONST ONE, the same tier: measured, a
-                    '' string offered { byref const string, const zstring ptr } takes the
-                    '' pointer -- fb/hash.bi's 'HashOf( s )' is _ZN2FB6HASHOFEPKc under fbc --
-                    '' and { byref const string, byref const zstring } takes the zstring.
-                    '' Either mode, and any shape: 'sv & "x"' and 'ucase( sv )' too. Not a
-                    '' constant (costed as the literal it is, above) and not 'string * n',
-                    '' which fbc does not count as the same type.
-                    dim as boolean addConst = (cost = CONV_CONST_ADD)
-                    if addConst then addConst = (costFrom = at2)
-                    if addConst then addConst = IsVarStrType_( c, at2 )
-                    if addConst then addConst = IsVarStrType_( c, pt )
-                    if addConst then addConst = (c.types->IsConst( at2 ) = false)
-                    if addConst then addConst = c.types->IsConst( pt )
-                    if addConst then cost = CONV_STR_CONST_COPY
-                    '' ...AND THE USER-DEFINED CONVERSIONS, which ConversionCost cannot
-                    '' see: it takes only a TypeContext, so it can look up neither a
-                    '' conversion constructor nor an 'operator cast'. See UserConvCost_.
-                    if cost >= CONV_NONE then cost = ArgShapeCost_( c, an6, prm, at2, pt, UserConvCost_( c, at2, pt, 0, overloaded ) )
+                    dim as int32 cost = ArgTypeCost_( c, at2, pt, prm, an6, overloaded )
                     ai += 1
                     if cost >= CONV_NONE then
                         viable = false

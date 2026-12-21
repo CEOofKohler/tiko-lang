@@ -3,7 +3,8 @@
 '' Included from overload.tiko, just above ResolveCall_, for the 1500-line lint cap: whether
 '' a concatenation is a ustring or a wide one (moved here unchanged), the width of a constant
 '' string argument, which string parameters that width is asked of,
-'' and what a CONST string costs against a byval one.
+'' and what a CONST string costs against a byval one; and one argument's whole type-to-type cost,
+'' which Resolve asks too (ArgParamCost).
 
 '' Whether a string concatenation has a USTRING term anywhere in it -- see ResolveCall_.
 '' A '+' counts only where it is itself a string operation; 'u & (n + 1)' has none.
@@ -250,4 +251,132 @@ private function ArrayConstMismatch_( byref c as Ctx, byval e as Tko.NodeId, byv
     dim as Tko.TypeId pa = c.types->Unqualify( pa0 )
     if c.types->Kind( pa ) = Tko.TK_ARRAY then return (c.types->IsConst( pa0 ) = false) andalso (c.types->IsConst( c.types->Inner( pa ) ) = false)
     return (c.types->IsConst( pa0 ) = false)
+end function
+
+'' WHAT ONE ARGUMENT COSTS AGAINST ONE PARAMETER, from its type on -- split out of ResolveCall_
+'' so that Resolve ranks an ordinary overload set by the SAME rules Check binds it by: 'Id( Ov(
+'' "a" ) )' infers T from the overload plain resolution picks (genericset.tiko
+'' OrdinarySetResult_, through ArgParamCost below). Only the rules that need the argument's type
+'' and its node's SHAPE -- the constant-string width, the string tiers, the user conversions --
+'' and not the shapes ResolveCall_ judges around them (spans, arrays, 'byval p', 'type( ... )').
+
+'' A CONST ARGUMENT DOES NOT REACH A NON-CONST BYREF PARAMETER. Measured, and the same for a
+'' UDT and a plain integer: fbc error 181, "Invalid assignment/conversion". BYVAL is exempt --
+'' that is a copy, and fbc takes a const argument for one without a word -- and so is a
+'' non-lvalue, which has no address to protect and gets a temporary.
+''
+'' It decides an OVERLOAD, not just a diagnostic: with both 'const T1' and 'T1' offered the
+'' two cost identically without this, the call binds to neither, and the whole statement
+'' declines with nothing said.
+private function ByrefConstRefused_ _
+    ( byref c as Ctx, byval at2 as Tko.TypeId, byval pt as Tko.TypeId, _
+      byval prm as Tko.NodeId, byval an3 as Tko.NodeId ) as boolean
+
+    if (prm = Tko.NODE_NONE) orelse (pt = Tko.TYPE_NONE) then return false
+    if (c.ast->Flags( prm ) and Tko.NF_BYREF) = 0 then return false
+    if c.types->IsConst( at2 ) = false then return false
+    if c.types->IsConst( pt ) then return false
+    '' ...EXCEPT A CONST STRING TO 'byref as zstring': fbc asks CONST only of a SAME-type
+    '' match, so it scores this one, chooses it -- over byval string, zstring ptr and wstring
+    '' ptr, measured -- and then refuses it (181). CheckArgConversions_ reports that (TKO0699)
+    '' against the overload chosen here.
+    dim as boolean strToZ = IsVarStrType_( c, at2 )
+    if strToZ then
+        dim as Tko.TypeId pz = c.types->Unqualify( pt )
+        strToZ = (c.types->Kind( pz ) = Tko.TK_BUILTIN)
+        if strToZ then strToZ = (c.types->BuiltinOf( pz ) = Tko.TY_ZSTRING)
+    end if
+    '' A NUMERIC LVALUE OF ANOTHER TYPE stays viable: fbc scores it, chooses it and then
+    '' refuses it (58) -- DecideByrefNumArgs_, checkdecide.tiko.
+    return IsLvalueShape_( c, an3 ) andalso (strToZ = false)
+end function
+
+'' The cost of argument 'an6' of type 'at2' at parameter 'prm' of type 'pt', or CONV_NONE.
+private function ArgTypeCost_ _
+    ( byref c as Ctx, byval at2 as Tko.TypeId, byval pt as Tko.TypeId, byval prm as Tko.NodeId, _
+      byval an6 as Tko.NodeId, byval overloaded as boolean ) as int32
+
+    '' A CONSTANT STRING IS COSTED AS THE LITERAL IT IS -- ConstStrArgWidth_ -- against the
+    '' string parameters it was measured against.
+    dim as Tko.TypeId costFrom = at2
+    dim as int32 sw = ConstStrArgWidth_( c, an6 )
+    dim as boolean constStr = (sw = 1) orelse (sw = 2)
+    if constStr andalso StrFamilyParam_( c, pt ) then
+        if sw = 2 then
+            costFrom = c.types->Builtin( Tko.TY_WSTRING )
+        else
+            costFrom = c.types->Builtin( Tko.TY_ZSTRING )
+        end if
+    end if
+    dim as int32 cost = ConversionCost( costFrom, pt, *c.types, overloaded )
+    '' ...and a NAMED CONST STRING to a byval non-const string is one tier down.
+    dim as boolean constCopy = (cost = CONV_EXACT)
+    if constCopy then constCopy = IsVarStrType_( c, at2 )
+    if constCopy then constCopy = IsVarStrType_( c, pt )
+    if constCopy then
+        constCopy = ((c.ast->Flags( prm ) and Tko.NF_BYREF) = 0)
+    end if
+    if constCopy then constCopy = c.types->IsConst( at2 )
+    if constCopy then constCopy = (c.types->IsConst( pt ) = false)
+    if constCopy then constCopy = IsLvalueShape_( c, an6 )
+    if constCopy then cost = CONV_STR_CONST_COPY
+    '' ...AND A NON-CONST STRING TO A CONST ONE, the same tier: measured, a string offered
+    '' { byref const string, const zstring ptr } takes the pointer -- fb/hash.bi's 'HashOf( s )'
+    '' is _ZN2FB6HASHOFEPKc under fbc -- and { byref const string, byref const zstring } takes
+    '' the zstring. Either mode, and any shape: 'sv & "x"' and 'ucase( sv )' too. Not a
+    '' constant (costed as the literal it is, above) and not 'string * n', which fbc does not
+    '' count as the same type.
+    dim as boolean addConst = (cost = CONV_CONST_ADD)
+    if addConst then addConst = (costFrom = at2)
+    if addConst then addConst = IsVarStrType_( c, at2 )
+    if addConst then addConst = IsVarStrType_( c, pt )
+    if addConst then addConst = (c.types->IsConst( at2 ) = false)
+    if addConst then addConst = c.types->IsConst( pt )
+    if addConst then cost = CONV_STR_CONST_COPY
+    '' ...AND THE USER-DEFINED CONVERSIONS, which ConversionCost cannot see: it takes only a
+    '' TypeContext, so it can look up neither a conversion constructor nor an 'operator cast'.
+    '' See UserConvCost_.
+    if cost >= CONV_NONE then cost = ArgShapeCost_( c, an6, prm, at2, pt, UserConvCost_( c, at2, pt, 0, overloaded ) )
+    return cost
+end function
+
+'' THE ARGUMENT'S 'extends' CHAIN, INTO THE TYPE TABLE, for a caller that runs before Check has
+'' copied every UDT's base there (RecordUdtBases_, checkbase.tiko): ConversionCost's
+'' derived-to-base tier reads only the table. The same fact, the same way; Check's later copy
+'' writes the same values.
+private sub RecordArgBaseChain_( byref c as Ctx, byval t as Tko.TypeId )
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) = Tko.TK_POINTER then t = c.types->Unqualify( c.types->Inner( t ) )
+    for d as int32 = 1 to 31
+        if c.types->Kind( t ) <> Tko.TK_UDT then exit for
+        dim as Tko.Symbol ptr b = c.syms->SymbolAt( UdtMemberSym_( c, t, "base" ) )
+        if (b = nullptr) orelse (b->kind <> cast( uint8, Tko.SYM_FIELD )) orelse (b->type_ = Tko.TYPE_NONE) then exit for
+        dim as Tko.TypeId bt = c.types->Unqualify( b->type_ )
+        if bt = t then exit for
+        if c.types->BaseOf( t ) = Tko.TYPE_NONE then c.types->SetBase( t, bt )
+        t = bt
+    next
+end sub
+
+'' THE TWO ABOVE FOR A CALLER WITHOUT A CHECK CONTEXT -- Resolve, ranking an ordinary overload
+'' set to infer a type argument from the call's result. CONV_NONE when 'prm' cannot take the
+'' argument. Nothing here reports or memoizes, so a context of the tables alone serves; the one
+'' write is the argument's base chain, RecordArgBaseChain_.
+function ArgParamCost _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byref info as Tko.SemanticInfo, byval arg as Tko.NodeId, _
+      byval at as Tko.TypeId, byval prm as Tko.NodeId, byval pt as Tko.TypeId, _
+      byval overloaded as boolean ) as int32
+
+    if (at = Tko.TYPE_NONE) orelse (pt = Tko.TYPE_NONE) then return CONV_NONE
+    dim as Ctx c
+    c.ast = @ast
+    c.syms = @syms
+    c.types = @types
+    c.names = @names
+    c.info = @info
+    RecordArgBaseChain_( c, at )
+    if ByrefConstRefused_( c, at, pt, prm, arg ) then return CONV_NONE
+    return ArgTypeCost_( c, at, pt, prm, arg, overloaded )
 end function
