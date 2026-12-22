@@ -24,9 +24,6 @@
 '' TypeMemberNamed_ is written, and the N_INDEX arm below needs it.
 declare function TypeMemberNamed_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byref nm as string ) as Tko.SymbolId
-'' ...and up the bases: genericmethod.tiko. Not for an operator, which no type inherits.
-declare function InheritedNamed_ _
-    ( byref c as Ctx, byval t as Tko.TypeId, byref nm as string ) as Tko.SymbolId
 '' ...and an ordinary overload set's pick, costed: genericset.tiko.
 declare function OrdinarySetResult_ _
     ( byref c as Ctx, byval head as Tko.SymbolId, byval callId as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.TypeId
@@ -144,6 +141,10 @@ function ProcPtrTypeOfName_ _
     if pp->a <> Tko.NODE_NONE then
         ret = ResolveTypeRef( c, pp->a, psc )
         if ret = Tko.TYPE_NONE then return Tko.TYPE_NONE
+        '' ...AND ITS BYREF, as a written 'function( ) byref as long' has it: dropped, 'ga( @GR )' over
+        '' 'sub ga( of T )( f as T )' made T a pointer to a byval function, which GR is not (TKO0632).
+        pp = StmtOf( c, pn )
+        if ((c.ast->Flags( pn ) and Tko.NF_BYREF) <> 0) orelse ((pp->extra and Tko.PF_BYREF_RESULT) <> 0) then ret = c.types->Reference( ret )
     end if
     '' AN ASYNC LAMBDA (or generator) IS CALLED FOR ITS Task( of T ), not the T its body returns
     '' (resolveasync.tiko): 'var t = f( 1 )' over it then fed WhenAll's 'Task( of A )' an int32.

@@ -466,7 +466,10 @@ sub WalkNode _
                             '' the descriptor beside the 'extern' (dim/extern-array-1.bas). Inside a procedure it
                             '' only resizes.
                             dim as boolean extDefines = ModuleLevel_( w, scope_ ) andalso SameTypeRef_( w, pip->a, ip->a )   '' hoisted: warning 38
-                            if extDefines andalso ((prs->flags and Tko.SYMF_EXTERN) <> 0) then prs->flags = (prs->flags and not Tko.SYMF_EXTERN) or Tko.SYMF_SHARED or Tko.SYMF_EXTERN_DEF
+                            if extDefines andalso ((prs->flags and Tko.SYMF_EXTERN) <> 0) then
+                                prs->flags = (prs->flags and not Tko.SYMF_EXTERN) or Tko.SYMF_SHARED or Tko.SYMF_EXTERN_DEF
+                                w.info->externPairs.Push( cast( uint32, prevIt ) ) : w.info->externPairs.Push( cast( uint32, item ) )
+                            end if
                             if SameTypeRef_( w, pip->a, ip->a ) then
                                 if anyInit then RefuseInit_( w, item )
                                 continue for
@@ -519,6 +522,7 @@ sub WalkNode _
                     if prevByref <> thisByref then mergeable = false
                     if mergeable then
                         if SameDeclShape_( w, cast( Tko.NodeId, ps->payload ), item ) then
+                            w.info->externPairs.Push( cast( uint32, ps->payload ) ) : w.info->externPairs.Push( cast( uint32, item ) )
                             if (n->flags and Tko.NF_SHARED) <> 0 then
                                 ps->flags or= Tko.SYMF_SHARED
                             end if

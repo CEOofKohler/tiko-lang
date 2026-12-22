@@ -28,6 +28,14 @@ declare sub CheckPtrAssign_ _
 declare sub CheckPtrFloatAssign_ ( byref c as Ctx, byval id as NodeId )
 declare sub CheckPtrFloatInit_ ( byref c as Ctx, byval id as NodeId )
 declare sub CheckPtrInit_ ( byref c as Ctx, byval id as NodeId )
+declare sub PtrWarn_ ( byref c as Ctx, byval at_ as NodeId, byval lt as TypeId, byval rt as TypeId, byval rn as NodeId )   '' ptrwarn.tiko
+declare sub IntFromPtrWarn_ ( byref c as Ctx, byval at_ as NodeId, byval lt as TypeId, byval rt as TypeId, byval rn as NodeId = NODE_NONE )
+declare sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as NodeId = NODE_NONE )
+declare sub SlotWarn_ ( byref c as Ctx, byval v as NodeId, byval t as TypeId )   '' initwarn.tiko
+declare sub ListSlotWarns_ ( byref c as Ctx, byval lst as NodeId, byval t as TypeId )
+declare sub TypeParamWarns_ ( byref c as Ctx, byval tr as NodeId )
+declare sub CheckDefaultArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+declare sub CtorArgWarns_ ( byref c as Ctx, byval at_ as NodeId, byval t as TypeId, byval first as int32, byval count as int32 )
 declare sub CheckStringNumberAssign_ _
     ( byref c as Ctx, byval id as NodeId, byval resultType as TypeId = TYPE_NONE )
 declare sub RetypeBareTypeLit_ _
@@ -135,6 +143,7 @@ declare sub CheckSetterOnlyReads_ ( byref c as Ctx )
 declare sub CheckMethodAssigns_ ( byref c as Ctx )
 declare sub CheckMethodAddrs_ ( byref c as Ctx )
 declare sub CheckCallAddrs_ ( byref c as Ctx )
+declare function NonStaticTypeCallee_ ( byref c as Ctx, byval callN as NodeId, byval tgt as NodeId ) as SymbolId   '' staticcall.tiko
 declare sub CheckSliceCall_ ( byref c as Ctx, byval id as NodeId )
 '' semint128.tiko: int128 where Phase 1 has no path for it (TKO1100).
 declare sub CheckInt128Node_ ( byref c as Ctx, byval id as NodeId )
@@ -267,6 +276,11 @@ declare sub CheckConstDeclTypes_( byref c as Ctx )
 declare sub CheckUdtInitStrings_( byref c as Ctx )
 declare sub ReportPpTypeof_ ( byref c as Ctx, byval id as NodeId )   '' pptypeof.tiko
 declare function PpConvType_ ( byref c as Ctx, byval tr as NodeId, byval t as TypeId ) as TypeId   '' pptypeconv.tiko
+declare function PcvHasProc_ ( byref c as Ctx, byval t as TypeId ) as boolean
+declare function PcvRef_ ( byref c as Ctx, byval tr as NodeId, byval t as TypeId, byval depth as int32 ) as TypeId
+declare function SameTypeConv_ ( byref c as Ctx, byval a as NodeId, byval b as NodeId ) as boolean   '' procconv.tiko
+declare function SameOwnConv_ ( byref c as Ctx, byval decl as NodeId, byval body as NodeId ) as boolean
+declare sub CheckProcConvs_ ( byref c as Ctx )
 declare sub CheckCopyStructor_ _
     ( byref c as Ctx, byval udt as TypeId, byval here as TypeId, _
       byval at as SourceLoc, byval vnm as InternId )

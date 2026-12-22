@@ -277,7 +277,7 @@ private function PtrSuspicious_ _
     return (PwMatch_( c, lu, ru, 0 ) = false)
 end function
 
-private sub PtrWarn_ _
+sub PtrWarn_ _
     ( byref c as Ctx, byval at_ as NodeId, byval lt as TypeId, byval rt as TypeId, byval rn as NodeId )
     if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return
     if PtrSuspicious_( c, lt, rt, rn ) = false then return
@@ -302,9 +302,9 @@ end sub
 '' a pointer CONSTANT: 'by = NP', 'bo = nullptr' (2026-10-13). So those warn when 'rn' is
 '' not refused. tiko said nothing about any of it.
 
-private sub IntFromPtrWarn_ _
+sub IntFromPtrWarn_ _
     ( byref c as Ctx, byval at_ as NodeId, byval lt as TypeId, byval rt as TypeId, _
-      byval rn as NodeId = NODE_NONE )
+      byval rn as NodeId )
     if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return
     dim as TypeId lu = c.types->Unqualify( lt ), ru = c.types->Unqualify( rt )
     if c.types->Kind( lu ) = TK_REFERENCE then return
@@ -338,7 +338,9 @@ end sub
 ''
 '' tiko warned about none of them. An INTEGER for a pointer parameter is fbc's warning 1,
 '' "Passing scalar as pointer", a different warning, and is not judged here.
-private sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId )
+''
+'' A DEFAULT is judged the same way and reported at the call that takes it, 'where' (initwarn.tiko).
+sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as NodeId )
     if (pt = TYPE_NONE) orelse (at = TYPE_NONE) then return
     '' An explicit 'byval' on the argument hands the value over as the address, and fbc says
     '' nothing: 'f2( byval p )' in its own warnings/param-byref-as-any-suspicious-temp-var.bas.
@@ -350,7 +352,7 @@ private sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeI
     if c.types->Kind( au ) <> TK_POINTER then return
     if PtrSuspicious_( c, pt, au, arg ) = false then return
     if PwOverloadedAddr_( c, arg ) then return
-    c.diags->Report( TKO0833, PointRange( c.ast->Loc( arg ) ), c.types->Name( pt ), c.types->Name( au ) )
+    c.diags->Report( TKO0833, PointRange( c.ast->Loc( iif( where <> NODE_NONE, where, arg ) ) ), c.types->Name( pt ), c.types->Name( au ) )
 end sub
 
 '' ...AND A POINTER FOR A NUMBER OR A BOOLEAN is fbc's WARNING 2, "Passing pointer to scalar".

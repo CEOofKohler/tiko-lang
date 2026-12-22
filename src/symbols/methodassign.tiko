@@ -185,12 +185,49 @@ end sub
 ''
 ''   REFUSED                                       ACCEPTED
 ''   @b.F( )  @p->F( )  @.F( )  @b.F1( 1 )         @b.R( )  @b.R2( 1 ), a BYREF function: LONG PTR
-''   @b.SF( ), a static one through the object     @GF( )  @GR( ), a plain name: the PROCEDURE
+''   @b.SF( ), a static one through the object     @GF( )  @GR( ), a plain name: the PROCEDURE,
+''                                                   as addrcall.tiko has already made them
 ''   @( b.F( ) )  @( GF( ) )                       @( GR( ) )
 ''   varptr( b.F( ) )  varptr( GF( ) )             @Btn.SF( )  procptr( GF( ) ): the procedure
 ''   procptr( b.F( ) )                             @b.U( ).x, a field of the answer
 ''
 '' tiko took the function's code address, typed as a procedure pointer.
+''
+'' THROUGH A POINTER there is no procedure to name, so every form is the answer's address: '@fp( )',
+'' '@o.fp( )', '@a( 0 )( )', '@fp( 1 )', 'varptr( fp( ) )', 'procptr( fp( ) )' are 24 unless the pointer's
+'' type answers BYREF, and tiko stopped on TKO0994. A SUB's is TKO0873. An instance method called
+'' through its type is TKO0999's, fbc's 214.
+private function CallAddrName_ ( byref c as Ctx, byval n as NodeId ) as string
+    for guard as int32 = 0 to 31
+        if n = NODE_NONE then exit for
+        select case c.ast->Kind( n )
+        case N_IDENT  : return c.names->Spelling( c.ast->IdentOf( n )->name )
+        case N_MEMBER : n = c.ast->BinaryOf( n )->rhs
+        case N_DEREF  : n = c.ast->UnaryOf( n )->operand
+        case N_CALL, N_INDEX : n = c.ast->ListOf( n )->target
+        case N_PAREN
+            if c.ast->ListOf( n )->count <> 1 then exit for
+            n = cast( NodeId, c.ast->ChildSlot( c.ast->ListOf( n )->first ) )
+        case else     : exit for
+        end select
+    next
+    return "the call"
+end function
+
+'' Does 'tgt', the target of a call, hold a pointer to a function that answers by value?
+private function ByvalProcPtr_ ( byref c as Ctx, byval tgt as NodeId ) as boolean
+    dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( tgt ) )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> TK_POINTER then return false
+    t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> TK_PROC then return false
+    dim as TypeId rt = c.types->Inner( t )
+    if (rt = TYPE_NONE) orelse (c.types->Kind( rt ) = TK_REFERENCE) then return false
+    rt = c.types->Unqualify( rt )
+    if c.types->Kind( rt ) = TK_BUILTIN then return (c.types->BuiltinOf( rt ) <> TY_VOID)
+    return true
+end function
+
 sub CheckCallAddrs_ ( byref c as Ctx )
     dim as int32 total = c.ast->Count( )
     for i as int32 = 1 to total - 1
@@ -227,6 +264,13 @@ sub CheckCallAddrs_ ( byref c as Ctx )
         dim as NodeId tgt = c.ast->ListOf( n )->target
         if tgt = NODE_NONE then continue for
         dim as NodeId at_ = tgt
+        dim as Symbol ptr ts = c.syms->SymbolAt( c.info->RefOf( tgt ) )
+        dim as boolean named = false              '' a procedure's name, whose TypeOf_ is its result
+        if ts <> nullptr then named = (ts->kind = cast( uint8, SYM_PROC ))
+        if (named = false) andalso ByvalProcPtr_( c, tgt ) then
+            c.diags->Report( TKO1420, PointRange( c.ast->Loc( tgt ) ), CallAddrName_( c, tgt ) )
+            continue for
+        end if
         if c.ast->Kind( tgt ) = N_MEMBER then
             dim as NodeId lhs = c.ast->BinaryOf( tgt )->lhs
             dim as Symbol ptr ls = c.syms->SymbolAt( c.info->RefOf( lhs ) )
@@ -236,7 +280,11 @@ sub CheckCallAddrs_ ( byref c as Ctx )
                 case SYM_UDT, SYM_NAMESPACE, SYM_TYPEDEF, SYM_ENUM : qualifier = true
                 end select
             end if
-            if qualifier = false then value = true
+            if qualifier = false then
+                value = true
+            elseif NonStaticTypeCallee_( c, n, tgt ) <> SYMBOL_NONE then
+                continue for
+            end if
             if c.ast->BinaryOf( tgt )->rhs <> NODE_NONE then at_ = c.ast->BinaryOf( tgt )->rhs
         elseif c.ast->Kind( tgt ) <> N_IDENT then
             continue for

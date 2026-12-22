@@ -1,0 +1,91 @@
+'' addrcall.tiko -- '@F( )' IS '@F': the address of a PROCEDURE named with empty parentheses. Its own
+'' unit (build/sources.txt), called from resolve.tiko.
+''
+'' Measured on fbc 1.10.1 and 1.20, 2026-12-22, each against the same name without '( )':
+''
+''   THE PROCEDURE                                        NOT IT
+''   @GF( )  @GR( ), a byref function too                 varptr( GR( ) )  @( GR( ) ): the answer's
+''   @T.F( )  @T.R( )  @T.S( )  @N.T.F( ), an instance      address, and error 24 over a byval one
+''     method through its type, a typedef or a base       varptr( T.F( ) )  @( T.F( ) ): error 214
+''   @T.SF( ), a static one; @F( ) inside a method        @o.F( ): error 24
+''   procptr( F( ) )  procptr( T.F( ) )                   @F( 1 ): error 7
+''
+'' and the parameters are not asked for: '@F( )' over 'F( byval a as long )' is '@F'. tiko judged the
+'' call -- TKO0999 for an instance method, TKO0776 for the argument left out -- and took '@GR( )' for
+'' the address of what GR returns.
+''
+'' The call node becomes the name it calls, before Check types it: no node is made, so the side
+'' tables need no resizing.
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+
+namespace Tko.Resolve
+
+'' The SUB or FUNCTION 'tgt' names: bare, or through a type or a namespace. SYMBOL_NONE for a value,
+'' a property, a generic, or a method through an object.
+private function NamedProc_( byref c as Ctx, byval tgt as Tko.NodeId ) as Tko.SymbolId
+    dim as Tko.SymbolId sid = Tko.SYMBOL_NONE
+    select case c.ast->Kind( tgt )
+    case Tko.N_IDENT
+        sid = c.info->RefOf( tgt )
+    case Tko.N_MEMBER
+        dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( tgt )
+        if (bp->lhs = Tko.NODE_NONE) orelse (bp->rhs = Tko.NODE_NONE) then return Tko.SYMBOL_NONE
+        if c.ast->Kind( bp->rhs ) <> Tko.N_IDENT then return Tko.SYMBOL_NONE
+        '' 'T( 1 ).F( )' constructs a T, and its base binds to the type all the same (staticcall.tiko).
+        if (c.ast->Kind( bp->lhs ) <> Tko.N_IDENT) andalso (c.ast->Kind( bp->lhs ) <> Tko.N_MEMBER) then return Tko.SYMBOL_NONE
+        dim as Tko.InternId nm = IdentNameOf( c, bp->rhs )
+        dim as Tko.Symbol ptr bs = c.syms->SymbolAt( c.info->RefOf( bp->lhs ) )
+        if bs = nullptr then return Tko.SYMBOL_NONE
+        if bs->kind = cast( uint8, Tko.SYM_NAMESPACE ) then
+            sid = c.syms->LookupLocal( bs->inner, nm )
+        else
+            dim as Tko.TypeId t = TypeNameUdt_( c, bs )
+            if t = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
+            sid = InheritedNamed_( c, t, c.names->Spelling( nm ) )
+        end if
+    end select
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return Tko.SYMBOL_NONE
+    if s->kind <> cast( uint8, Tko.SYM_PROC ) then return Tko.SYMBOL_NONE
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return Tko.SYMBOL_NONE
+    dim as Tko.StmtPayload ptr pp = StmtOf( c, pn )
+    if (pp->extra and Tko.PF_GENERIC_PROC) <> 0 then return Tko.SYMBOL_NONE
+    select case cast( Tko.TokenKind, pp->op )
+    case Tko.KW_SUB, Tko.KW_FUNCTION : return sid
+    end select
+    return Tko.SYMBOL_NONE
+end function
+
+'' 'id' is an '@' over a call, or a call of 'procptr' over one.
+sub AddrOfNamedCall_( byref c as Ctx, byval id as Tko.NodeId )
+    dim as Tko.NodeId o = Tko.NODE_NONE
+    if c.ast->Kind( id ) = Tko.N_ADDROF then
+        dim as Tko.UnaryPayload ptr up = c.ast->UnaryOf( id )
+        if up->op <> cast( uint16, Tko.TK_AT ) then exit sub        '' 'varptr( F( ) )' is F's answer
+        o = up->operand
+    elseif c.ast->Kind( id ) = Tko.N_CALL then
+        dim as Tko.ListPayload ptr cp = c.ast->ListOf( id )
+        if (cp->target = Tko.NODE_NONE) orelse (cp->count <> 1) then exit sub
+        if (c.ast->Kind( cp->target ) <> Tko.N_IDENT) orelse (c.info->RefOf( cp->target ) <> Tko.SYMBOL_NONE) then exit sub
+        o = cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) )
+        if (o = Tko.NODE_NONE) orelse (c.ast->Kind( o ) <> Tko.N_CALL) then exit sub
+        if lcase( c.names->Spelling( IdentNameOf( c, cp->target ) ) ) <> "procptr" then exit sub
+    end if
+    if (o = Tko.NODE_NONE) orelse (c.ast->Kind( o ) <> Tko.N_CALL) then exit sub
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( o )
+    dim as Tko.NodeId tgt = lp->target
+    if (tgt = Tko.NODE_NONE) orelse (lp->count <> 0) then exit sub
+    dim as int32 taFirst, taCount
+    if c.ast->CallTypeArgsOf( o, taFirst, taCount ) then exit sub
+    if NamedProc_( c, tgt ) = Tko.SYMBOL_NONE then exit sub
+    c.ast->SetKind( o, cast( uint16, c.ast->Kind( tgt ) ) )
+    c.ast->SetData( o, c.ast->DataOf( tgt ) )
+    c.ast->SetLoc( o, c.ast->Loc( tgt ) )
+    c.ast->OrFlags( o, c.ast->Flags( tgt ) or Tko.NF_CALL_TARGET )
+    c.info->SetRef( o, c.info->RefOf( tgt ) )
+end sub
+
+end namespace

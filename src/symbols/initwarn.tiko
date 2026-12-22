@@ -1,0 +1,181 @@
+'' initwarn.tiko -- fbc's POINTER WARNINGS WHERE A VALUE IS NEITHER ASSIGNED NOR PASSED IN PLAIN
+'' SIGHT: in an initializer list, a default value, and a default value's use. Its own unit
+'' (build/sources.txt), called from braceinit.tiko, tupleconv.tiko, ctorargs.tiko and semwalk.tiko;
+'' the rule itself is ptrwarn.tiko's.
+''
+'' Measured on fbc 1.10.1 and 1.20, 2026-12-22, alike, with 'd' a double; tiko said nothing:
+''
+''   WARNING 4 (TKO0830), once a value, on the value's own line
+''     dim a( 1 ) as long ptr = { @d, @d }     nested, shared, static, a static member's, '( @d )'
+''     dim u as U = ( @d, 5 )                  a nested type's, an array field's, a base's; 'type( )',
+''                                             'type<U>( )', 'new U( )', 'return type( )'
+''     dim t as (long ptr, long) = ( @d, 1 )   1.20 only
+''     new long ptr( @d )
+''     p as long ptr = @d                      a field's default, on its line and not where it is used
+''     sub f( p as long ptr = @d )             a parameter's, at the declaration and at the body
+''   WARNING 5 (TKO0968) for a pointer in an 'integer' slot of any of them
+''   WARNING 3 (TKO0833), on the line of the call
+''     f( ), f, t.f( ), f( , 2 )               a default used: a call leaves its argument out
+''     dim u as U, U( ), new U                 ...or a constructor's; an array warns once
+''     U( @d ), type( @d ), new U( @d )        an argument of a type's ONLY constructor
+''
+'' and nothing for 0, for 'any ptr', or -- at a call -- for a default that is a number.
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "symbols/check.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+'' The value 'v' stored into a field, an element or a parameter of type 't'. A list, and a slot
+'' that holds no pointer and no number, are not this question.
+sub SlotWarn_ ( byref c as Ctx, byval v as NodeId, byval t as TypeId )
+    if (v = NODE_NONE) orelse (t = TYPE_NONE) orelse c.inGenText then return
+    while c.ast->Kind( v ) = N_PAREN
+        dim as ListPayload ptr pl = c.ast->ListOf( v )
+        if pl->count <> 1 then return
+        v = cast( NodeId, c.ast->ChildSlot( pl->first ) )
+    wend
+    if (c.ast->Kind( v ) = N_INITIALIZER) orelse (c.ast->Kind( v ) = N_TUPLE) then return
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    dim as TypeId vt = ThisValueType_( c, v, c.info->TypeOf_( v ) )
+    select case c.types->Kind( t )
+    case TK_POINTER : PtrWarn_( c, v, t, vt, v )
+    case TK_BUILTIN : IntFromPtrWarn_( c, v, t, vt, v )
+    end select
+end sub
+
+'' Every value of an array's '{ ... }', rows and all, for the element type 't'.
+sub ListSlotWarns_ ( byref c as Ctx, byval lst as NodeId, byval t as TypeId )
+    if c.ast->Kind( lst ) <> N_INITIALIZER then return
+    dim as ListPayload ptr lp = c.ast->ListOf( lst )
+    for i as int32 = 0 to lp->count - 1
+        dim as NodeId v = cast( NodeId, c.ast->ChildSlot( lp->first + i ) )
+        if c.ast->Kind( v ) = N_INITIALIZER then ListSlotWarns_( c, v, t ) else SlotWarn_( c, v, t )
+    next
+end sub
+
+'' THE DEFAULTS A PROCEDURE POINTER'S TYPE WRITES: 'dim fp as sub( p as long ptr = @d )'. Once for
+'' 'dim as sub( ... ) fp, fq', whose items share the TYPEREF.
+sub TypeParamWarns_ ( byref c as Ctx, byval tr as NodeId )
+    for guard as int32 = 0 to 63
+        if (tr = NODE_NONE) orelse (c.ast->Kind( tr ) <> N_TYPEREF) then return
+        if (c.ast->Flags( tr ) and NF_PTR) = 0 then exit for
+        tr = c.ast->StmtOf( tr )->a
+    next
+    if (c.ast->Flags( tr ) and NF_PROC_TYPE) = 0 then return
+    dim as StmtPayload ptr sp = c.ast->StmtOf( tr )
+    for i as int32 = 0 to sp->count - 1
+        dim as NodeId prm = c.ast->ChildAt( sp->first, i )
+        if c.ast->Kind( prm ) <> N_PARAM then continue for
+        dim as StmtPayload ptr pp = c.ast->StmtOf( prm )
+        TypeParamWarns_( c, pp->a )
+        if pp->b = NODE_NONE then continue for
+        dim as boolean said = false
+        for j as int32 = 0 to c.diags->pending.Count - 1
+            if c.diags->pending[j].id <> TKO0830 then continue for
+            if c.diags->pending[j].range.first = c.ast->Loc( pp->b ) then said = true : exit for
+        next
+        if said = false then SlotWarn_( c, pp->b, c.info->TypeOf_( pp->a ) )
+    next
+end sub
+
+'' THE DEFAULTS A CALL TAKES from the declaration 'decl', its first 'count' arguments written.
+private sub DefaultWarns_ _
+    ( byref c as Ctx, byval at_ as NodeId, byval decl as NodeId, byval first as int32, byval count as int32 )
+    if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return
+    dim as StmtPayload ptr pp = c.ast->StmtOf( decl )
+    if (pp->extra and PF_GENERIC_PROC) <> 0 then return
+    dim as int32 n = -1
+    for i as int32 = 0 to pp->count - 1
+        dim as NodeId prm = c.ast->ChildAt( pp->first, i )
+        if c.ast->Kind( prm ) <> N_PARAM then continue for
+        n += 1
+        if n < count then
+            if c.ast->Kind( cast( NodeId, c.ast->ChildSlot( first + n ) ) ) <> N_ELIDED then continue for
+        end if
+        dim as StmtPayload ptr qp = c.ast->StmtOf( prm )
+        if (qp->a = NODE_NONE) orelse (qp->b = NODE_NONE) then continue for
+        PtrArgWarn_( c, qp->b, c.info->TypeOf_( qp->a ), c.info->TypeOf_( qp->b ), at_ )
+    next
+end sub
+
+'' A call of a named SUB or FUNCTION: 'f( )' and 't.f( )', the statement 'f 1', a bare 'f' read.
+sub CheckDefaultArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+    if c.inGenText then return
+    dim as NodeId tgt = id
+    dim as int32 first = 0, count = 0
+    dim as SymbolId sid = c.info->RefOf( id )
+    select case k
+    case N_CALL
+        dim as ListPayload ptr lp = c.ast->ListOf( id )
+        tgt = lp->target : first = lp->first : count = lp->count
+    case N_AMBIGUOUS
+        dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+        if sp->op <> 0 then return
+        tgt = sp->a : first = sp->first : count = sp->count
+        if tgt = NODE_NONE then return
+        if (c.ast->Kind( tgt ) <> N_IDENT) andalso (c.ast->Kind( tgt ) <> N_MEMBER) then return   '' an N_CALL is judged itself
+        sid = SYMBOL_NONE
+    case N_IDENT, N_MEMBER
+        if (c.ast->Flags( id ) and NF_CALL_TARGET) <> 0 then return
+    case else
+        return
+    end select
+    if tgt = NODE_NONE then return
+    if sid = SYMBOL_NONE then sid = c.info->RefOf( tgt )
+    if (sid = SYMBOL_NONE) andalso (c.ast->Kind( tgt ) = N_MEMBER) then sid = c.info->RefOf( c.ast->BinaryOf( tgt )->rhs )
+    dim as Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return
+    dim as NodeId decl = cast( NodeId, s->payload )
+    if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return
+    select case cast( TokenKind, c.ast->StmtOf( decl )->op )
+    case KW_SUB, KW_FUNCTION : DefaultWarns_( c, id, decl, first, count )
+    end select
+end sub
+
+'' A 't' BUILT FROM THESE ARGUMENTS, none for 'dim u as U'. With several constructors fbc takes an
+'' argument that fits or none (its 99), so only the defaults of the one called with nothing count.
+sub CtorArgWarns_ ( byref c as Ctx, byval at_ as NodeId, byval t as TypeId, byval first as int32, byval count as int32 )
+    if c.inGenText then return
+    t = c.types->Unqualify( t )
+    if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_UDT) orelse TcTuple_( c, t ) then return
+    dim as Symbol ptr s = StructorOf_( c, t, "__ctor" )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return
+    if s->nextOverload <> SYMBOL_NONE then
+        if count > 0 then return
+        for guard as int32 = 0 to 255
+            if s = nullptr then return
+            dim as boolean needs = false
+            dim as StmtPayload ptr dp = c.ast->StmtOf( cast( NodeId, s->payload ) )
+            for i as int32 = 0 to dp->count - 1
+                dim as NodeId prm = c.ast->ChildAt( dp->first, i )
+                if (c.ast->Kind( prm ) = N_PARAM) andalso (c.ast->StmtOf( prm )->b = NODE_NONE) then needs = true : exit for
+            next
+            if needs = false then exit for
+            s = c.syms->SymbolAt( s->nextOverload )
+        next
+        if s = nullptr then return
+    end if
+    dim as NodeId decl = cast( NodeId, s->payload )
+    if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return
+    for i as int32 = 0 to count - 1
+        dim as NodeId arg = cast( NodeId, c.ast->ChildSlot( first + i ) )
+        if c.ast->Kind( arg ) = N_ELIDED then continue for
+        dim as TypeId av = c.types->Unqualify( c.info->TypeOf_( arg ) )
+        if c.types->Kind( av ) = TK_REFERENCE then av = c.types->Unqualify( c.types->Inner( av ) )
+        if (count = 1) andalso (c.types->Kind( av ) = TK_UDT) then return        '' a copy
+        dim as NodeId prm = ProcDeclParam_( c.ast, decl, i )
+        if prm = NODE_NONE then exit for
+        if ((c.ast->Flags( prm ) and NF_ARRAY) <> 0) orelse (c.ast->StmtOf( prm )->a = NODE_NONE) then continue for
+        PtrArgWarn_( c, arg, c.info->TypeOf_( c.ast->StmtOf( prm )->a ), c.info->TypeOf_( arg ) )
+    next
+    DefaultWarns_( c, at_, decl, first, count )
+end sub
+
+end namespace
