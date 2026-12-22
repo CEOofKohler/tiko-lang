@@ -147,7 +147,7 @@ end function
 '' sub because it has no result type bound the ZERO-argument 'f.bar' to the one-argument
 '' function, which then had no argument to pass. fbc calls '_ZN3FOO3BAREv( &F$0 )'.
 private function PropertyReadAccessor_ _
-    ( byref c as Ctx, byval fs as Tko.SymbolId ) as Tko.SymbolId
+    ( byref c as Ctx, byval fs as Tko.SymbolId, byval id as Tko.NodeId ) as Tko.SymbolId
 
     dim as Tko.Symbol ptr f0 = c.syms->SymbolAt( fs )
     if f0 = nullptr then return fs
@@ -156,6 +156,8 @@ private function PropertyReadAccessor_ _
     if f0n = Tko.NODE_NONE then return fs
     if c.ast->Kind( f0n ) <> Tko.N_PROC then return fs
     if StmtOf( c, f0n )->op <> cast( uint16, Tko.KW_PROPERTY ) then return fs
+    '' '@T.V' is not a read: Resolve decided on the accessor declared first (addrcall.tiko).
+    if c.info->DecisionOf( id ) <> Tko.SYMBOL_NONE then return c.info->DecisionOf( id )
 
     '' THE GETTER WITH NO INDEX, from the chain's HEAD: a bare 'o.P' passes no argument, so
     '' 'property P( byval i as long ) as long' declared before 'property P( ) as long' is not

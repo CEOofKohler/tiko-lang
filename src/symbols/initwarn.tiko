@@ -16,8 +16,12 @@
 ''   WARNING 5 (TKO0968) for a pointer in an 'integer' slot of any of them
 ''   WARNING 3 (TKO0833), on the line of the call
 ''     f( ), f, t.f( ), f( , 2 )               a default used: a call leaves its argument out
-''     dim u as U, U( ), new U                 ...or a constructor's; an array warns once
+''     fp( ), u.f( ), a( 0 )( ), g( )( )       ...through a pointer whose type writes the default
+''     dim u as U, U( ), new U, base( )        ...or a constructor's; an array warns once
 ''     U( @d ), type( @d ), new U( @d )        an argument of a type's ONLY constructor
+''     a field or base of type U               a constructor of the type that holds it, which calls
+''                                             U( ): CheckFieldCtorWarns_
+''   WARNING 2 (TKO0970) for a pointer such a default hands to an 'integer' parameter
 ''
 '' and nothing for 0, for 'any ptr', or -- at a call -- for a default that is a number.
 
@@ -87,8 +91,9 @@ end sub
 
 '' THE DEFAULTS A CALL TAKES from the declaration 'decl', its first 'count' arguments written.
 private sub DefaultWarns_ _
-    ( byref c as Ctx, byval at_ as NodeId, byval decl as NodeId, byval first as int32, byval count as int32 )
-    if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return
+    ( byref c as Ctx, byval at_ as SourceLoc, byval decl as NodeId, byval first as int32, byval count as int32 )
+    if decl = NODE_NONE then return
+    if (c.ast->Kind( decl ) <> N_PROC) andalso (c.ast->Kind( decl ) <> N_TYPEREF) then return
     dim as StmtPayload ptr pp = c.ast->StmtOf( decl )
     if (pp->extra and PF_GENERIC_PROC) <> 0 then return
     dim as int32 n = -1
@@ -102,10 +107,12 @@ private sub DefaultWarns_ _
         dim as StmtPayload ptr qp = c.ast->StmtOf( prm )
         if (qp->a = NODE_NONE) orelse (qp->b = NODE_NONE) then continue for
         PtrArgWarn_( c, qp->b, c.info->TypeOf_( qp->a ), c.info->TypeOf_( qp->b ), at_ )
+        ScalarArgWarn_( c, qp->b, c.info->TypeOf_( qp->a ), c.info->TypeOf_( qp->b ), at_ )
     next
 end sub
 
-'' A call of a named SUB or FUNCTION: 'f( )' and 't.f( )', the statement 'f 1', a bare 'f' read.
+'' A call of a named SUB or FUNCTION: 'f( )' and 't.f( )', the statement 'f 1', a bare 'f' read -- or
+'' through a procedure pointer, whose DECLARATION has the defaults (procptrdecl.tiko).
 sub CheckDefaultArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
     if c.inGenText then return
     dim as NodeId tgt = id
@@ -131,13 +138,32 @@ sub CheckDefaultArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind 
     if sid = SYMBOL_NONE then sid = c.info->RefOf( tgt )
     if (sid = SYMBOL_NONE) andalso (c.ast->Kind( tgt ) = N_MEMBER) then sid = c.info->RefOf( c.ast->BinaryOf( tgt )->rhs )
     dim as Symbol ptr s = c.syms->SymbolAt( sid )
-    if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return
+    if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then
+        if k <> N_CALL then return
+        dim as TypeId ct = c.types->Unqualify( c.info->TypeOf_( tgt ) )
+        if c.types->Kind( ct ) = TK_REFERENCE then ct = c.types->Unqualify( c.types->Inner( ct ) )
+        if c.types->Kind( ct ) <> TK_POINTER then return
+        if c.types->Kind( c.types->Unqualify( c.types->Inner( ct ) ) ) <> TK_PROC then return
+        DefaultWarns_( c, c.ast->Loc( id ), ProcPtrDeclOf_( c.ast, c.syms, c.types, c.info, c.names, tgt ), first, count )
+        return
+    end if
     dim as NodeId decl = cast( NodeId, s->payload )
     if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return
     select case cast( TokenKind, c.ast->StmtOf( decl )->op )
-    case KW_SUB, KW_FUNCTION : DefaultWarns_( c, id, decl, first, count )
+    case KW_SUB, KW_FUNCTION : DefaultWarns_( c, c.ast->Loc( id ), decl, first, count )
     end select
 end sub
+
+'' The constructor of 't' that a call with nothing takes, or NODE_NONE.
+private function EmptyCtorOf_ ( byref c as Ctx, byval t as TypeId ) as NodeId
+    dim as Symbol ptr s = StructorOf_( c, t, "__ctor" )
+    for guard as int32 = 0 to 255
+        if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return NODE_NONE
+        if RequiredParams_( c, cast( NodeId, s->payload ) ) = 0 then return cast( NodeId, s->payload )
+        s = c.syms->SymbolAt( s->nextOverload )
+    next
+    return NODE_NONE
+end function
 
 '' A 't' BUILT FROM THESE ARGUMENTS, none for 'dim u as U'. With several constructors fbc takes an
 '' argument that fits or none (its 99), so only the defaults of the one called with nothing count.
@@ -147,22 +173,8 @@ sub CtorArgWarns_ ( byref c as Ctx, byval at_ as NodeId, byval t as TypeId, byva
     if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_UDT) orelse TcTuple_( c, t ) then return
     dim as Symbol ptr s = StructorOf_( c, t, "__ctor" )
     if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return
-    if s->nextOverload <> SYMBOL_NONE then
-        if count > 0 then return
-        for guard as int32 = 0 to 255
-            if s = nullptr then return
-            dim as boolean needs = false
-            dim as StmtPayload ptr dp = c.ast->StmtOf( cast( NodeId, s->payload ) )
-            for i as int32 = 0 to dp->count - 1
-                dim as NodeId prm = c.ast->ChildAt( dp->first, i )
-                if (c.ast->Kind( prm ) = N_PARAM) andalso (c.ast->StmtOf( prm )->b = NODE_NONE) then needs = true : exit for
-            next
-            if needs = false then exit for
-            s = c.syms->SymbolAt( s->nextOverload )
-        next
-        if s = nullptr then return
-    end if
-    dim as NodeId decl = cast( NodeId, s->payload )
+    if (s->nextOverload <> SYMBOL_NONE) andalso (count > 0) then return
+    dim as NodeId decl = iif( s->nextOverload <> SYMBOL_NONE, EmptyCtorOf_( c, t ), cast( NodeId, s->payload ) )
     if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return
     for i as int32 = 0 to count - 1
         dim as NodeId arg = cast( NodeId, c.ast->ChildSlot( first + i ) )
@@ -175,7 +187,84 @@ sub CtorArgWarns_ ( byref c as Ctx, byval at_ as NodeId, byval t as TypeId, byva
         if ((c.ast->Flags( prm ) and NF_ARRAY) <> 0) orelse (c.ast->StmtOf( prm )->a = NODE_NONE) then continue for
         PtrArgWarn_( c, arg, c.info->TypeOf_( c.ast->StmtOf( prm )->a ), c.info->TypeOf_( arg ) )
     next
-    DefaultWarns_( c, at_, decl, first, count )
+    DefaultWarns_( c, c.ast->Loc( at_ ), decl, first, count )
+end sub
+
+'' Does a constructor's body open with 'constructor( ... )', which does the constructing?
+private function OpensWithCtor_ ( byref c as Ctx, byval body as NodeId, byval ctorNm as InternId ) as boolean
+    if (body = NODE_NONE) orelse (c.ast->Kind( body ) <> N_BLOCK) then return false
+    dim as ListPayload ptr bp = c.ast->ListOf( body )
+    for i as int32 = 0 to bp->count - 1
+        dim as NodeId st = c.ast->ChildAt( bp->first, i )
+        if st = NODE_NONE then continue for
+        if c.ast->Kind( st ) = N_AMBIGUOUS then st = c.ast->StmtOf( st )->a
+        if (st = NODE_NONE) orelse (c.ast->Kind( st ) <> N_CALL) then return false
+        dim as NodeId tg = c.ast->ListOf( st )->target
+        if (tg = NODE_NONE) orelse (c.ast->Kind( tg ) <> N_IDENT) then return false
+        return (c.names->Fold( c.ast->IdentOf( tg )->name ) = ctorNm)
+    next
+    return false
+end function
+
+'' THE FIELDS AND THE BASE A CONSTRUCTOR OF 'us' CONSTRUCTS WITH NOTHING, each with its defaults, at
+'' 'loc'. A field with a value of its own ('= M( )', '= any') is not constructed so, nor is a static
+'' one or a dynamic array; a fixed array warns once.
+private sub PartWarns_ ( byref c as Ctx, byval us as Symbol ptr, byval withBase as boolean, byval loc as SourceLoc )
+    dim as SymScope ptr sc = c.syms->ScopeAt( us->inner )
+    dim as SymbolId cur = iif( sc <> nullptr, sc->firstSym, SYMBOL_NONE )
+    for guard as int32 = 0 to 99999
+        dim as Symbol ptr f = c.syms->SymbolAt( cur )
+        if f = nullptr then exit for
+        cur = f->nextInScope
+        if (f->kind <> cast( uint8, SYM_FIELD )) orelse ((f->flags and (SYMF_STATIC or SYMF_BITFIELD)) <> 0) then continue for
+        dim as boolean isBase = (f->name = c.names->Fold( c.baseName )) orelse (f->name = c.baseName)
+        if isBase andalso (withBase = false) then continue for
+        dim as TypeId t = c.types->Unqualify( f->type_ )
+        if c.types->IsDynArray( t ) then continue for
+        if c.types->Kind( t ) = TK_ARRAY then t = c.types->Unqualify( c.types->Inner( t ) )
+        if (c.types->Kind( t ) <> TK_UDT) orelse TcTuple_( c, t ) then continue for
+        dim as NodeId fn = cast( NodeId, f->payload )
+        if (isBase = false) andalso (fn <> NODE_NONE) andalso (c.ast->Kind( fn ) = N_FIELD) then
+            if (c.ast->StmtOf( fn )->c <> NODE_NONE) orelse ((c.ast->Flags( fn ) and NF_NOINIT) <> 0) then continue for
+        end if
+        DefaultWarns_( c, loc, EmptyCtorOf_( c, t ), 0, 0 )
+    next
+end sub
+
+'' A TYPE WHOSE CONSTRUCTORS CALL ANOTHER'S, WITH ITS DEFAULTS. Measured on fbc 1.10.1 and 1.20,
+'' 2026-12-22, alike, over 'v as M', M's 'constructor( p as long ptr = @d )':
+''
+''   at 'end type'          once for the default constructor fbc writes -- when the type declares none
+''                          -- and once for each copy constructor: always 'byref as const T', and
+''                          'byref as T' beside an 'operator let( byref as T )', where not declared
+''   at 'end constructor'   once for each one defined; not for one that opens with 'constructor( ... )',
+''                          and the base is left out where it writes 'base( ... )'
+''
+'' 1.20 warns at a generic's 'end type' as well; tiko does not.
+sub CheckFieldCtorWarns_ ( byref c as Ctx )
+    dim as InternId ctorNm = c.names->Fold( c.names->GetString( "constructor" ) )
+    for i as int32 = 0 to c.ast->procEnds.Count - 2 step 2
+        dim as NodeId n = cast( NodeId, c.ast->procEnds[i] )
+        dim as SourceLoc loc = cast( SourceLoc, c.ast->procEnds[i + 1] )
+        dim as StmtPayload ptr sp = c.ast->StmtOf( n )
+        dim as Symbol ptr us = nullptr
+        if c.ast->Kind( n ) = N_TYPE then
+            if (c.ast->Flags( n ) and NF_IS_UNION) <> 0 then continue for
+            us = c.syms->SymbolAt( c.info->RefOf( n ) )
+        elseif (c.ast->Kind( n ) = N_PROC) andalso (sp->op = cast( uint16, KW_CONSTRUCTOR )) then
+            us = c.syms->SymbolAt( c.syms->LookupTyped( c.info->ScopeOf( n ), sp->name, true ) )
+        end if
+        if (us = nullptr) orelse (us->kind <> cast( uint8, SYM_UDT )) orelse (us->type_ = TYPE_NONE) then continue for
+        if us->inner = SCOPE_NONE then continue for
+        if c.ast->Kind( n ) = N_TYPE then
+            if StructorOf_( c, us->type_, "__ctor" ) = nullptr then PartWarns_( c, us, true, loc )
+            if HasCopyCtor_( c, us->type_ ) = false then PartWarns_( c, us, true, loc )
+            if HasCopyCtor_( c, us->type_, false, "let" ) andalso (HasCopyCtor_( c, us->type_, false ) = false) then PartWarns_( c, us, true, loc )
+            continue for
+        end if
+        if OpensWithCtor_( c, sp->b, ctorNm ) then continue for
+        PartWarns_( c, us, CtorCallsBase_( c, sp->b ) = false, loc )
+    next
 end sub
 
 end namespace

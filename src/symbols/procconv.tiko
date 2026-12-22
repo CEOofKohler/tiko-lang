@@ -15,6 +15,7 @@
 ''                                                       by 1.10.1 (225) and not by 1.20
 ''   an 'extern' and its 'dim', two externs, a static    error 20, TKO1421, at the second one
 ''     member and its definition
+''   ...and one whose SIGNATURES differ, as CheckExternConvs_ lists
 ''   the convention of a method and of its body          error 41, TKO0603
 ''
 '' 'pascal' is a third one. Only the OUTERMOST counts: a 'sub( p as sub cdecl( ) )' is a
@@ -90,12 +91,74 @@ function SameOwnConv_ ( byref c as Ctx, byval decl as NodeId, byval body as Node
     return (had = here)
 end function
 
+'' Two procedure types that are one to fbc: a BYVAL parameter's own const does not count.
+private function SameProcType_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId ) as boolean
+    for guard as int32 = 0 to 63
+        a = c.types->Unqualify( a ) : b = c.types->Unqualify( b )
+        if a = b then return true
+        if (a = TYPE_NONE) orelse (b = TYPE_NONE) then return true        '' an earlier error's
+        if c.types->Kind( a ) <> c.types->Kind( b ) then return false
+        select case c.types->Kind( a )
+        case TK_POINTER, TK_REFERENCE, TK_ARRAY
+            a = c.types->Inner( a ) : b = c.types->Inner( b )
+        case TK_PROC
+            if c.types->IsPascal( a ) <> c.types->IsPascal( b ) then return false
+            if c.types->IsVariadic( a ) <> c.types->IsVariadic( b ) then return false
+            if c.types->IsTypedVariadic( a ) <> c.types->IsTypedVariadic( b ) then return false
+            if c.types->ProcParamCount( a ) <> c.types->ProcParamCount( b ) then return false
+            if c.types->Inner( a ) <> c.types->Inner( b ) then return false
+            for i as int32 = 0 to c.types->ProcParamCount( a ) - 1
+                if c.types->Unqualify( c.types->ProcParam( a, i ) ) <> c.types->Unqualify( c.types->ProcParam( b, i ) ) then return false
+            next
+            return true
+        case else
+            return false
+        end select
+    next
+    return true
+end function
+
+'' DO TWO DECLARATIONS' TYPEREFs WRITE ONE PROCEDURE TYPE? True where either reaches none. Measured on
+'' fbc 1.10.1 and 1.20, 2026-12-22, alike, for an 'extern' and its 'dim', two externs, and a static
+'' member and its definition; each of these is error 20:
+''
+''   another count or type of parameters, 'integer' against 'uinteger' or 'longint' too
+''   byval against byref; 'zstring ptr' against 'const zstring ptr'; 'a( )' against 'a'
+''   'a( )' against 'a( any )'
+''   a default on one side only, or another value
+''   a byref result against a byval one
+''
+'' and these are not: a parameter's name, 'a as integer' against 'a as const integer', a typedef and
+'' what it names, and a default or a convention BELOW the outermost procedure type.
+function SameProcDecl_ ( byref c as Ctx, byval a as NodeId, byval b as NodeId ) as boolean
+    if (a = NODE_NONE) orelse (b = NODE_NONE) then return true
+    if (PcvHasProc_( c, c.info->TypeOf_( a ) ) = false) orelse (PcvHasProc_( c, c.info->TypeOf_( b ) ) = false) then return true
+    if SameTypeConv_( c, a, b ) = false then return false
+    if SameProcType_( c, c.info->TypeOf_( a ), c.info->TypeOf_( b ) ) = false then return false
+    dim as NodeId pa = ProcPtrDeclOf_( c.ast, c.syms, c.types, c.info, c.names, a )
+    dim as NodeId pb = ProcPtrDeclOf_( c.ast, c.syms, c.types, c.info, c.names, b )
+    if (pa = NODE_NONE) orelse (pb = NODE_NONE) then return true
+    for i as int32 = 0 to 255
+        dim as NodeId na = ProcDeclParam_( c.ast, pa, i ), nb = ProcDeclParam_( c.ast, pb, i )
+        if (na = NODE_NONE) orelse (nb = NODE_NONE) then exit for
+        if ((c.ast->Flags( na ) xor c.ast->Flags( nb )) and NF_ARRAY) <> 0 then return false
+        dim as StmtPayload ptr sa = c.ast->StmtOf( na ), sb = c.ast->StmtOf( nb )
+        if ((c.ast->Flags( na ) and NF_ARRAY) <> 0) andalso (sa->extra <> sb->extra) then return false
+        if (sa->b = NODE_NONE) <> (sb->b = NODE_NONE) then return false
+        if sa->b = NODE_NONE then continue for
+        dim as Check.ConstVal va = Check.ConstOf( *c.ast, sa->b, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, SCOPE_GLOBAL )
+        dim as Check.ConstVal vb = Check.ConstOf( *c.ast, sb->b, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, SCOPE_GLOBAL )
+        if va.known andalso vb.known andalso (va.value <> vb.value) then return false
+    next
+    return true
+end function
+
 '' EVERY EXTERN AND THE LATER DECLARATION Collect merged into it.
 private sub CheckExternConvs_ ( byref c as Ctx )
     for i as int32 = 0 to c.info->externPairs.Count - 2 step 2
         dim as NodeId a = cast( NodeId, c.info->externPairs[i] )
         dim as NodeId b = cast( NodeId, c.info->externPairs[i + 1] )
-        if SameTypeConv_( c, c.ast->StmtOf( a )->a, c.ast->StmtOf( b )->a ) then continue for
+        if SameProcDecl_( c, c.ast->StmtOf( a )->a, c.ast->StmtOf( b )->a ) then continue for
         c.diags->Report( TKO1421, PointRange( c.ast->Loc( b ) ), c.names->Spelling( c.ast->StmtOf( b )->name ) )
         c.diags->AddNote( TKO0901, PointRange( c.ast->Loc( a ) ) )
     next

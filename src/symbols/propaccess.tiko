@@ -247,6 +247,59 @@ private function SwapKindWord_( byref c as Ctx, byval t as TypeId ) as string
     return "UDT"
 end function
 
+'' Does 'n' name a property's ACCESSOR, for '@' to take: 'T.V' through a type or a namespace, or a bare
+'' 'V' inside its type? fbc 1.10.1 and 1.20, 2026-12-22, alike: '@T.V', '@V' and 'procptr( T.V )' are
+'' the accessor declared first (resolve's addrcall.tiko), '@o.V' the address of what a byref getter
+'' answers, and '@( T.V )' and 'varptr( T.V )' error 214, a byref getter's too.
+function NamesAccessor_( byref c as Ctx, byval n as NodeId, byref viaType as boolean ) as boolean
+    viaType = false
+    if n = NODE_NONE then return false
+    if (c.ast->Kind( n ) <> N_IDENT) andalso (c.ast->Kind( n ) <> N_MEMBER) then return false
+    dim as SymbolId sid = c.info->RefOf( n )
+    if (sid = SYMBOL_NONE) andalso (c.ast->Kind( n ) = N_MEMBER) then sid = c.info->RefOf( c.ast->BinaryOf( n )->rhs )
+    if PropProcNode_( c, sid ) = NODE_NONE then return false
+    dim as SymScope ptr sc = c.syms->ScopeAt( c.syms->SymbolAt( sid )->parent )
+    dim as boolean member = (sc <> nullptr) andalso (sc->kind = cast( uint8, SCOPEK_TYPE ))
+    if c.ast->Kind( n ) = N_IDENT then return member
+    dim as NodeId l = c.ast->BinaryOf( n )->lhs
+    if l = NODE_NONE then return false
+    if (c.ast->Kind( l ) <> N_IDENT) andalso (c.ast->Kind( l ) <> N_MEMBER) then return false
+    dim as SymbolId ls = c.info->RefOf( l )
+    if (ls = SYMBOL_NONE) andalso (c.ast->Kind( l ) = N_MEMBER) then ls = c.info->RefOf( c.ast->BinaryOf( l )->rhs )
+    dim as Symbol ptr s = c.syms->SymbolAt( ls )
+    if s = nullptr then return false
+    select case cast( SymbolKind, s->kind )
+    case SYM_UDT, SYM_TYPEDEF : viaType = true : return true
+    case SYM_NAMESPACE : return true
+    end select
+    return false
+end function
+
+'' D2, over the operand 'o' of the '@', 'varptr' or 'procptr' at 'n'; 'value' for a 'varptr'.
+private sub JudgeAddrOfProp_( byref c as Ctx, byval n as NodeId, byval o as NodeId, byval value as boolean )
+    for guard as int32 = 0 to 15
+        if (o = NODE_NONE) orelse (c.ast->Kind( o ) <> N_PAREN) then exit for
+        if c.ast->ListOf( o )->count <> 1 then exit for
+        o = cast( NodeId, c.ast->ChildSlot( c.ast->ListOf( o )->first ) )
+        value = true
+    next
+    dim as int32 nIdx
+    dim as boolean hasGet, byrefGet, hasSet, viaType
+    dim as SymbolId ps = PropOperand_( c, o, nIdx )
+    if ps = SYMBOL_NONE then return
+    dim as string nm = c.names->Spelling( c.syms->SymbolAt( ps )->name )
+    if NamesAccessor_( c, o, viaType ) then
+        if value = false then return
+        if viaType andalso ((c.ast->StmtOf( PropProcNode_( c, ps ) )->extra and PF_STATIC) = 0) then
+            c.diags->Report( TKO0999, PointRange( c.ast->Loc( c.ast->BinaryOf( o )->rhs ) ), nm )
+            return
+        end if
+    end if
+    PropAccessors_( c, ps, nIdx, hasGet, byrefGet, hasSet )
+    if (hasGet = false) orelse byrefGet then return
+    c.diags->Report( TKO0599, PointRange( c.ast->Loc( n ) ), nm )
+end sub
+
 '' THREE USES OF A PROPERTY THAT HAVE NO STORAGE BEHIND THEM (docs/tiko-properties):
 ''
 ''   D1  'swap a.P, b.P'. A scalar property is lowered get, get, set, set (lowerpropset.tiko);
@@ -303,12 +356,7 @@ sub CheckPropertyUses_( byref c as Ctx )
         case N_ADDROF
             dim as UnaryPayload ptr up = c.ast->UnaryOf( n )
             if (up->op <> cast( uint16, TK_AT )) andalso (up->op <> cast( uint16, KW_VARPTR )) then continue for
-            dim as SymbolId ps = PropOperand_( c, up->operand, nIdx )
-            if ps = SYMBOL_NONE then continue for
-            PropAccessors_( c, ps, nIdx, hasGet, byrefGet, hasSet )
-            if (hasGet = false) orelse byrefGet then continue for
-            c.diags->Report( TKO0599, PointRange( c.ast->Loc( n ) ), _
-                             c.names->Spelling( c.syms->SymbolAt( ps )->name ) )
+            JudgeAddrOfProp_( c, n, up->operand, up->op = cast( uint16, KW_VARPTR ) )
         case N_CALL
             dim as ListPayload ptr lp = c.ast->ListOf( n )
             '' 'varptr( o.P )' IS '@o.P': a builtin call with no symbol, not an N_ADDROF.
@@ -316,12 +364,7 @@ sub CheckPropertyUses_( byref c as Ctx )
                 if c.ast->Kind( lp->target ) <> N_IDENT then continue for
                 if c.syms->SymbolAt( c.info->RefOf( lp->target ) ) <> nullptr then continue for
                 if Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) ) <> "varptr" then continue for
-                dim as SymbolId vps = PropOperand_( c, cast( NodeId, c.ast->ChildSlot( lp->first ) ), nIdx )
-                if vps = SYMBOL_NONE then continue for
-                PropAccessors_( c, vps, nIdx, hasGet, byrefGet, hasSet )
-                if (hasGet = false) orelse byrefGet then continue for
-                c.diags->Report( TKO0599, PointRange( c.ast->Loc( n ) ), _
-                                 c.names->Spelling( c.syms->SymbolAt( vps )->name ) )
+                JudgeAddrOfProp_( c, n, cast( NodeId, c.ast->ChildSlot( lp->first ) ), true )
                 continue for
             end if
             if lp->count <> 0 then continue for

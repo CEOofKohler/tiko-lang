@@ -8,7 +8,10 @@
 ''   @T.F( )  @T.R( )  @T.S( )  @N.T.F( ), an instance      address, and error 24 over a byval one
 ''     method through its type, a typedef or a base       varptr( T.F( ) )  @( T.F( ) ): error 214
 ''   @T.SF( ), a static one; @F( ) inside a method        @o.F( ): error 24
-''   procptr( F( ) )  procptr( T.F( ) )                   @F( 1 ): error 7
+''   procptr( F( ) )  procptr( T.F( ) )                   @F( 1 )  procptr( F( 1 ) )  @T.F( 1 ): error 7,
+''   @T.V  @T.V( ), a PROPERTY, and @V, @V( ) inside      a byref function's too (TKO1424)
+''     its type's methods: the accessor DECLARED FIRST,
+''     getter or setter, whatever type is wanted
 ''
 '' and the parameters are not asked for: '@F( )' over 'F( byval a as long )' is '@F'. tiko judged the
 '' call -- TKO0999 for an instance method, TKO0776 for the argument left out -- and took '@GR( )' for
@@ -22,8 +25,8 @@
 
 namespace Tko.Resolve
 
-'' The SUB or FUNCTION 'tgt' names: bare, or through a type or a namespace. SYMBOL_NONE for a value,
-'' a property, a generic, or a method through an object.
+'' The SUB, FUNCTION or PROPERTY 'tgt' names: bare, or through a type or a namespace. SYMBOL_NONE for
+'' a value, a generic, a module's property named bare, or a method through an object.
 private function NamedProc_( byref c as Ctx, byval tgt as Tko.NodeId ) as Tko.SymbolId
     dim as Tko.SymbolId sid = Tko.SYMBOL_NONE
     select case c.ast->Kind( tgt )
@@ -55,11 +58,22 @@ private function NamedProc_( byref c as Ctx, byval tgt as Tko.NodeId ) as Tko.Sy
     if (pp->extra and Tko.PF_GENERIC_PROC) <> 0 then return Tko.SYMBOL_NONE
     select case cast( Tko.TokenKind, pp->op )
     case Tko.KW_SUB, Tko.KW_FUNCTION : return sid
+    case Tko.KW_PROPERTY
+        dim as Tko.SymScope ptr sc = c.syms->ScopeAt( s->parent )
+        if (sc = nullptr) orelse (sc->kind <> cast( uint8, Tko.SCOPEK_TYPE )) then return Tko.SYMBOL_NONE
+        dim as Tko.SymbolId head = c.syms->LookupLocal( s->parent, s->name )
+        return iif( head <> Tko.SYMBOL_NONE, head, sid )
     end select
     return Tko.SYMBOL_NONE
 end function
 
-'' 'id' is an '@' over a call, or a call of 'procptr' over one.
+'' The decision keeps Check, which types a property's name as a read, from taking the getter.
+private sub NameAccessor_( byref c as Ctx, byval o as Tko.NodeId, byval sid as Tko.SymbolId )
+    c.info->SetRef( o, sid )
+    c.info->SetDecision( o, sid )
+end sub
+
+'' 'id' is an '@' over a call or a property's name, or a call of 'procptr' over one.
 sub AddrOfNamedCall_( byref c as Ctx, byval id as Tko.NodeId )
     dim as Tko.NodeId o = Tko.NODE_NONE
     if c.ast->Kind( id ) = Tko.N_ADDROF then
@@ -71,21 +85,36 @@ sub AddrOfNamedCall_( byref c as Ctx, byval id as Tko.NodeId )
         if (cp->target = Tko.NODE_NONE) orelse (cp->count <> 1) then exit sub
         if (c.ast->Kind( cp->target ) <> Tko.N_IDENT) orelse (c.info->RefOf( cp->target ) <> Tko.SYMBOL_NONE) then exit sub
         o = cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) )
-        if (o = Tko.NODE_NONE) orelse (c.ast->Kind( o ) <> Tko.N_CALL) then exit sub
+        if o = Tko.NODE_NONE then exit sub
         if lcase( c.names->Spelling( IdentNameOf( c, cp->target ) ) ) <> "procptr" then exit sub
     end if
-    if (o = Tko.NODE_NONE) orelse (c.ast->Kind( o ) <> Tko.N_CALL) then exit sub
+    if o = Tko.NODE_NONE then exit sub
+    if (c.ast->Kind( o ) = Tko.N_IDENT) orelse (c.ast->Kind( o ) = Tko.N_MEMBER) then
+        '' '@T.V' NAMES THE ACCESSOR DECLARED FIRST, where a read's symbol is the getter.
+        dim as Tko.Symbol ptr os = c.syms->SymbolAt( NamedProc_( c, o ) )
+        if os = nullptr then exit sub
+        if c.ast->StmtOf( cast( Tko.NodeId, os->payload ) )->op = cast( uint16, Tko.KW_PROPERTY ) then NameAccessor_( c, o, NamedProc_( c, o ) )
+        exit sub
+    end if
+    if c.ast->Kind( o ) <> Tko.N_CALL then exit sub
     dim as Tko.ListPayload ptr lp = c.ast->ListOf( o )
     dim as Tko.NodeId tgt = lp->target
-    if (tgt = Tko.NODE_NONE) orelse (lp->count <> 0) then exit sub
+    if tgt = Tko.NODE_NONE then exit sub
     dim as int32 taFirst, taCount
     if c.ast->CallTypeArgsOf( o, taFirst, taCount ) then exit sub
-    if NamedProc_( c, tgt ) = Tko.SYMBOL_NONE then exit sub
+    dim as Tko.SymbolId sid = NamedProc_( c, tgt )
+    if sid = Tko.SYMBOL_NONE then exit sub
+    if lp->count <> 0 then
+        '' A builtin's call is its value: 'str( 5 )' has no name to take.
+        if c.srcMgr->IsBuiltin( c.syms->SymbolAt( sid )->loc ) then exit sub
+        c.diags->Report( Tko.TKO1424, Tko.PointRange( c.ast->Loc( o ) ), c.names->Spelling( c.syms->SymbolAt( sid )->name ) )
+    end if
     c.ast->SetKind( o, cast( uint16, c.ast->Kind( tgt ) ) )
     c.ast->SetData( o, c.ast->DataOf( tgt ) )
     c.ast->SetLoc( o, c.ast->Loc( tgt ) )
     c.ast->OrFlags( o, c.ast->Flags( tgt ) or Tko.NF_CALL_TARGET )
     c.info->SetRef( o, c.info->RefOf( tgt ) )
+    if c.ast->StmtOf( cast( Tko.NodeId, c.syms->SymbolAt( sid )->payload ) )->op = cast( uint16, Tko.KW_PROPERTY ) then NameAccessor_( c, o, sid )
 end sub
 
 end namespace

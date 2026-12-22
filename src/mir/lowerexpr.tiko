@@ -375,29 +375,11 @@ function LowerExprIn_ _
             dim as MirValue pwv
             if ProcAddrForWanted_( c, id, pwv ) then return pwv
         end scope
-        '' '@B.R' AND '@N.R' OVER A BYREF FUNCTION NAMED THROUGH ITS TYPE OR NAMESPACE are the
-        '' function's address, as '@R' is; through an object, '@o.R', the answer's. The paren-less
-        '' call lowered below ran it and stored what it returned (fbc 1.10.1 and 1.20, 2026-12-22).
-        dim as Tko.NodeId qm = c.ast->UnaryOf( id )->operand
-        if c.ast->Kind( qm ) = Tko.N_MEMBER then
-            dim as Tko.BinaryPayload ptr qb = c.ast->BinaryOf( qm )
-            dim as Tko.SymbolId qs = c.info->RefOf( qm ), ql = c.info->RefOf( qb->lhs )
-            if qs = Tko.SYMBOL_NONE then qs = c.info->RefOf( qb->rhs )
-            if (ql = Tko.SYMBOL_NONE) andalso (c.ast->Kind( qb->lhs ) = Tko.N_MEMBER) then ql = c.info->RefOf( c.ast->BinaryOf( qb->lhs )->rhs )
-            dim as Tko.Symbol ptr qp = c.syms->SymbolAt( qs ), qo = c.syms->SymbolAt( ql )
-            if (qp <> nullptr) andalso (qo <> nullptr) andalso (qp->kind = cast( uint8, Tko.SYM_PROC )) then
-                select case cast( Tko.SymbolKind, qo->kind )
-                case Tko.SYM_UDT, Tko.SYM_TYPEDEF, Tko.SYM_NAMESPACE
-                    dim as Tko.NodeId qn = cast( Tko.NodeId, qp->payload )
-                    if (qn <> Tko.NODE_NONE) andalso (c.ast->Kind( qn ) = Tko.N_PROC) then
-                        if ((c.ast->Flags( qn ) and Tko.NF_BYREF) <> 0) andalso (c.ast->StmtOf( qn )->op = cast( uint16, Tko.KW_FUNCTION )) then
-                            dim as MirValue qv = FuncAddrOf( c, qs )
-                            if qv.kind <> cast( uint8, MV_NONE ) then return qv
-                        end if
-                    end if
-                end select
-            end if
-        end if
+        scope                                    '' '@B.R', '@B.V': lowerprocptr.tiko
+            dim as MirValue qv
+            if QualifiedProcAddr_( c, c.ast->UnaryOf( id )->operand, qv ) then return qv
+            if (c.ast->Kind( c.ast->UnaryOf( id )->operand ) = Tko.N_PAREN) andalso BareAnswerAddr_( c, c.ast->UnaryOf( id )->operand, qv ) then return qv
+        end scope
         '' '@x' IS THE ADDRESS, which is what LowerAddr already computes for every
         '' lvalue -- a local, a global, a field, an array element, a byref parameter.
         '' There was no case for it at all, so every '@' in the tree produced NOTHING:

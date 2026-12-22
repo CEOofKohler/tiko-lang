@@ -39,7 +39,7 @@ end function
 '' 'constructor(byref as const UDT)' (structs/base-init-missing-1.bas). And a non-const
 '' 'operator let( byref as Child )' asks for 'constructor( byref as Child )' as well: fbc's
 '' 187 (structs/implicit-copyctor-impossible.bas), fine once both are written.
-private function HasCopyCtor_ ( byref c as Ctx, byval t as TypeId, byval wantConst as boolean = true, byref nm as string = "__ctor" ) as boolean
+function HasCopyCtor_ ( byref c as Ctx, byval t as TypeId, byval wantConst as boolean, byref nm as string ) as boolean
     dim as Symbol ptr ct = StructorOf_( c, t, nm )
     for guard as int32 = 0 to 999
         if ct = nullptr then exit for
@@ -67,7 +67,7 @@ end function
 '' Only its first statement initializes the base; a later 'base( 2 )' is fbc's 170, which
 '' CheckProcShape_ reports as TKO0982 -- so a constructor that has one anywhere at its top
 '' level is answered there, and not a second time here as a missing initializer.
-private function CtorCallsBase_ ( byref c as Ctx, byval body as NodeId ) as boolean
+function CtorCallsBase_ ( byref c as Ctx, byval body as NodeId ) as boolean
     if (body = NODE_NONE) orelse (c.ast->Kind( body ) <> N_BLOCK) then return true
     dim as InternId ctorNm = c.names->Fold( c.names->GetString( "constructor" ) )
     dim as ListPayload ptr bp = c.ast->ListOf( body )

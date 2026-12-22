@@ -153,6 +153,9 @@ private sub DecideProcAddr_( byref c as Ctx, byval v as Tko.NodeId, byval wantT 
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( first_ )
     if s = nullptr then return
     if (s->kind <> cast( uint8, Tko.SYM_PROC )) orelse (s->nextOverload = Tko.SYMBOL_NONE) then return
+    '' '@T.V', A PROPERTY, is the accessor declared first whatever is wanted (addrcall.tiko).
+    dim as Tko.NodeId sn = cast( Tko.NodeId, s->payload )
+    if (sn <> Tko.NODE_NONE) andalso (c.ast->Kind( sn ) = Tko.N_PROC) andalso (StmtOf( c, sn )->op = cast( uint16, Tko.KW_PROPERTY )) then return
     dim as Tko.TypeId st = c.types->Unqualify( wantT )
     if c.types->Kind( st ) = Tko.TK_POINTER then st = c.types->Unqualify( c.types->Inner( st ) )
     if c.types->Kind( st ) <> Tko.TK_PROC then return
