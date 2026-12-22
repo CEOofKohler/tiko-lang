@@ -62,9 +62,10 @@ private function Enter_ _
     end if
     if (f->isDefinition = false) orelse (f->blocks.Count = 0) then
         '' A MODULE'S PROCEDURE NOT MARKED '#ctfe' (stage 5) says what would make it available.
-        dim as Tko.Symbol ptr ps = it.syms->SymbolAt( cast( Tko.SymbolId, f->procSym ) )
-        if (ps <> nullptr) andalso (f->procSym <> 0) then
-            if (ps->flags and Tko.SYMF_IMPORTED) <> 0 then
+        '' Without a symbol table (Interp.syms is optional) there is no module to name.
+        if (it.syms <> nullptr) andalso (f->procSym <> 0) then
+            dim as Tko.Symbol ptr ps = it.syms->SymbolAt( cast( Tko.SymbolId, f->procSym ) )
+            if (ps <> nullptr) andalso ((ps->flags and Tko.SYMF_IMPORTED) <> 0) then
                 return Fail_( it, CF_REFUSED, "a call to '" & FnName_( it, fidx ) & _
                               "', whose module does not mark it '#ctfe', so its body is not in the module's interface" )
             end if

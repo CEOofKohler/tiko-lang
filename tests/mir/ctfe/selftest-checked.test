@@ -1,0 +1,14 @@
+'' THE INTERPRETER'S FIXTURES AGAIN, IN CODE THIS TIKO COMPILED. '--ctfe-selftest'
+'' (selftest.test) runs what the SEED compiled, and an older seed's '-exx' does not stop
+'' at a method called through a null pointer: Interp.syms, null here, was used unchecked for
+'' the call to a declaration and only a tiko built by a current tiko stopped (runtime error 7).
+'' '-exx' because default checks cover only the main module's own directory. A unit the
+'' interpreter newly needs is added to ARGS.
+'' TEST: cli
+'' ARGS: -exx -target windows-x86_64 -i src -m selftest-main tests/mir/ctfe/src/selftest-main.tiko src/ctfe/interp.tiko src/ctfe/interpops.tiko src/ctfe/interpstr.tiko src/ctfe/interptest.tiko src/ctfe/memory.tiko src/mir/mir.tiko src/support/arena.tiko src/support/dec128.tiko src/support/intern.tiko src/support/stablevec.tiko src/support/text.tiko src/symbols/fold128.tiko src/symbols/resolveinfo.tiko src/symbols/symbol.tiko src/types/type.tiko -o tests/mir/ctfe/selftestchecked.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/ctfe/selftestchecked.exe
+'' RUN: tests/mir/ctfe/selftestchecked.exe
+'' EXPECT-RUN-OUT: ctfe-selftest: a call to a declaration: refused: a call to 'nobody', whose body is not available here
+'' EXPECT-RUN-OUT: ctfe-selftest: all as expected
