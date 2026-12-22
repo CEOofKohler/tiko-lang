@@ -452,7 +452,6 @@ declare function TypeRef( byref p as Tko.ParserState ) as Tko.NodeId
 '' expression -- 'len( s )' is the common case -- so the type is taken only when the
 '' argument unambiguously opens one: a type keyword, a name followed by PTR, a generic,
 '' a tuple type (TypeArgIsTupleType, in typeref.tiko). No symbol table is consulted.
-declare function IsGenericArgs( byref p as Tko.ParserState ) as boolean
 declare function TypeArgIsTupleType( byref p as Tko.ParserState, byval k as Tko.TokenKind ) as boolean
 
 private function TypeArgCall _
@@ -651,7 +650,7 @@ private function IsProcPtrCallee_ _
 end function
 
 '' Is the '(' at the cursor the start of '( of T, U )'?
-private function IsGenericArgs( byref p as Tko.ParserState ) as boolean
+function IsGenericArgs( byref p as Tko.ParserState ) as boolean
     if Peek( p ) <> Tko.TK_LPAREN then return false
     if HasTok( p, p.pos + 1 ) = false then return false
     dim as Tko.Token nx = p.toks->At( p.pos + 1 )
@@ -1328,7 +1327,7 @@ function Primary( byref p as Tko.ParserState ) as Tko.NodeId
         end if
     end if
 
-    '' A keyword in primary position is usually an intrinsic call -- see TypeKeywordCalled.
+    dim as Tko.NodeId pkn = PeekTyped( p, t, k ) : if pkn <> Tko.NODE_NONE then return PostfixChain( p, pkn )   '' peektype.tiko
     if TypeKeywordCalled( p, k ) then return ErrorNode( p, Tko.TKO0400 )
     if Tko.IsKeywordKind( k ) then
         '' A BARE 'base' IN AN EXPRESSION -- 'print base' -- is fbc error 120, the same

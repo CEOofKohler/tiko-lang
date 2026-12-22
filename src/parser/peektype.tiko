@@ -1,0 +1,186 @@
+'' peektype.tiko -- the TYPE that 'peek( T, p )' and 'poke T, p, v' name first, when it is more
+'' than a scalar keyword. Called by expr.tiko's Primary and intrinsics.tiko's statement form.
+''
+'' Measured on fbc 1.10.1 and fbc-modern 1.20, the same on both, 2026-12-22: ANY type is taken --
+'' boolean, 'long ptr', 'const long', 'P1 ptr ptr', 'typeof( v ) ptr', 'function( ... ) as long',
+'' 'zstring * 6', a string, an enum, a UDT, 'NS.T' -- and the result is '*cptr( T ptr, p )': an
+'' lvalue, whose store runs a UDT's 'operator let' and a string's assignment. So that is what is
+'' built, and nothing below the parser learns a new shape.
+''
+'' A SCALAR KEYWORD ALONE keeps the old node (Check's PeekTypeArg_, mir/lowerpeekpoke.tiko).
+'' A TYPE NO EXPRESSION CAN SPELL is rewritten here. A NAME, 'typeof( x )' or 'Box( of T )' may
+'' instead be an argument of the program's own 'peek' or 'poke', which only the symbol table
+'' knows: the ordinary node is made, and the other reading is kept beside it for Resolve to swap
+'' in (symbols/resolvepeek.tiko).
+
+#import "std/containers"
+#include once "parser/expr.ti"
+#include once "parser/parser.ti"
+
+namespace Tko.Parse
+
+private enum PeekShape_
+    PKS_NONE = 0      '' not this file's: a scalar keyword, an expression, the wrong count
+    PKS_TYPE          '' certainly a type
+    PKS_NAME          '' a type, unless 'peek' is a procedure here
+end enum
+
+private function KindAt_( byref p as Tko.ParserState, byval i as int32 ) as Tko.TokenKind
+    if HasTok( p, i ) = false then return Tko.TK_EOF
+    return cast( Tko.TokenKind, p.toks->At( i ).kind )
+end function
+
+'' The index of the ',' at depth 0 at or after 'i', or -1 when the list or the line ends first.
+private function NextComma_( byref p as Tko.ParserState, byval i as int32 ) as int32
+    dim as int32 depth = 0
+    do
+        select case KindAt_( p, i )
+        case Tko.TK_EOF, Tko.TK_EOL, Tko.TK_COLON, Tko.KW_ELSE, Tko.KW_ELSEIF, Tko.KW_END, Tko.KW_ENDIF : return -1
+        case Tko.TK_LPAREN, Tko.TK_LBRACKET, Tko.TK_LBRACE : depth += 1
+        case Tko.TK_RPAREN, Tko.TK_RBRACKET, Tko.TK_RBRACE
+            if depth = 0 then return -1
+            depth -= 1
+        case Tko.TK_COMMA
+            if depth = 0 then return i
+        end select
+        i += 1
+    loop
+end function
+
+'' The first argument, tokens [i, comma).
+private function ShapeOf_( byref p as Tko.ParserState, byval i as int32, byval comma as int32 ) as PeekShape_
+    if comma <= i then return PKS_NONE
+    dim as Tko.TokenKind k = KindAt_( p, i )
+    if (k = Tko.KW_STRING) orelse (k = Tko.KW_WSTRING) then
+        return iif( KindAt_( p, i + 1 ) = Tko.TK_LPAREN, PKS_NONE, PKS_TYPE )   '' 'string( n, c )' is a call
+    end if
+    if Tko.IsTypeKeyword( k ) then
+        if comma > i + 1 then return PKS_TYPE
+        select case k
+        case Tko.KW_BOOLEAN, Tko.KW_ZSTRING, Tko.KW_USTRING, Tko.KW_ANY : return PKS_TYPE
+        end select
+        return PKS_NONE
+    end if
+    if (k <> Tko.TK_IDENT) andalso (k <> Tko.KW_TYPEOF) then return PKS_NONE
+    dim as Tko.TokenKind last = KindAt_( p, comma - 1 )
+    if ((last = Tko.KW_PTR) orelse (last = Tko.KW_POINTER)) andalso (comma > i + 1) then
+        dim as Tko.TokenKind before = KindAt_( p, comma - 2 )
+        if (before <> Tko.TK_DOT) andalso (before <> Tko.TK_ARROW) then return PKS_TYPE   '' not a field named so
+    end if
+    i += 1
+    if k = Tko.TK_IDENT then
+        while (KindAt_( p, i ) = Tko.TK_DOT) andalso (KindAt_( p, i + 1 ) = Tko.TK_IDENT)
+            i += 2
+        wend
+    end if
+    if i = comma then return PKS_NAME
+    '' 'typeof( x )', or a generic's '( of T )', and nothing after it.
+    if (KindAt_( p, i ) <> Tko.TK_LPAREN) orelse (last <> Tko.TK_RPAREN) then return PKS_NONE
+    if k = Tko.TK_IDENT then
+        dim as int32 save = p.pos
+        p.pos = i
+        dim as boolean isOf = IsGenericArgs( p )
+        p.pos = save
+        if isOf = false then return PKS_NONE
+    end if
+    return PKS_NAME
+end function
+
+'' '*cptr( T ptr, addr )'.
+private function DerefAs_ _
+    ( byref p as Tko.ParserState, byref t as Tko.Token, byval ty as Tko.NodeId, byval addr as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.StmtPayload pp
+    pp.a = ty
+    dim as Tko.NodeId pt = MakeStmt( p, Tko.N_TYPEREF, p.ast->Loc( ty ), pp )
+    p.ast->OrFlags( pt, Tko.NF_PTR )
+    dim as Tko.Token ct = t
+    ct.kind = cast( uint16, Tko.KW_CPTR )
+    dim as Tko.NodeId callee = MakeIdent( p, ct )
+    MarkCallTarget_( p, callee )
+    p.ast->OrFlags( callee, Tko.NF_PEEK_CAST )
+    dim as Tko.NodeIdVec items
+    items.Push( cast( uint32, pt ) )
+    items.Push( cast( uint32, addr ) )
+    dim as Tko.UnaryPayload up
+    up.op = cast( uint16, Tko.TK_STAR )
+    up.operand = MakeList( p, Tko.N_CALL, t.loc, callee, items )
+    p.ast->PushUnary( up )
+    return NewNodeAt( p, Tko.N_DEREF, t.loc, p.ast->UnaryPoolCount( ) - 1 )
+end function
+
+'' 'peek( T, p )' with the cursor on 'peek', or NODE_NONE, consuming nothing.
+function PeekTyped( byref p as Tko.ParserState, byref t as Tko.Token, byval k as Tko.TokenKind ) as Tko.NodeId
+    if (k <> Tko.KW_PEEK) orelse (KindAt_( p, p.pos + 1 ) <> Tko.TK_LPAREN) then return Tko.NODE_NONE
+    dim as int32 comma = NextComma_( p, p.pos + 2 )
+    if comma < 0 then return Tko.NODE_NONE
+    dim as PeekShape_ sh = ShapeOf_( p, p.pos + 2, comma )
+    if (sh = PKS_NONE) orelse (NextComma_( p, comma + 1 ) >= 0) then return Tko.NODE_NONE
+
+    Advance( p )
+    dim as Tko.SourceLoc parenLoc = Cur( p ).loc
+    Advance( p )
+    dim as int32 argAt = p.pos
+    dim as Tko.NodeId ty = TypeRef( p )
+    dim as Tko.NodeId e = Tko.NODE_NONE
+    if sh = PKS_NAME then
+        p.pos = argAt
+        e = TypeofArgExpression( p )
+    end if
+    Expect( p, Tko.TK_COMMA, "," )
+    dim as Tko.NodeId addr = Expression( p )
+    Expect( p, Tko.TK_RPAREN, ")" )
+    dim as Tko.NodeId typed = DerefAs_( p, t, ty, addr )
+    if sh = PKS_TYPE then return typed
+
+    dim as Tko.NodeId callee = MakeIdent( p, t )
+    MarkCallTarget_( p, callee )
+    dim as Tko.NodeIdVec items
+    items.Push( cast( uint32, e ) )
+    items.Push( cast( uint32, addr ) )
+    items.Push( cast( uint32, typed ) )
+    dim as Tko.NodeId call_ = MakeList( p, Tko.N_CALL, parenLoc, callee, items )
+    p.ast->ListOf( call_ )->count = 2            '' the third slot is Resolve's
+    p.ast->OrFlags( call_, Tko.NF_PEEK_TYPED )
+    return call_
+end function
+
+'' 'poke T, p, v' with the cursor past 'poke', or NODE_NONE, consuming nothing.
+function PokeTyped( byref p as Tko.ParserState, byref t as Tko.Token ) as Tko.NodeId
+    dim as int32 comma = NextComma_( p, p.pos )
+    if comma < 0 then return Tko.NODE_NONE
+    dim as PeekShape_ sh = ShapeOf_( p, p.pos, comma )
+    if sh = PKS_NONE then return Tko.NODE_NONE
+    dim as int32 second = NextComma_( p, comma + 1 )
+    if second < 0 then return Tko.NODE_NONE
+    if NextComma_( p, second + 1 ) >= 0 then return Tko.NODE_NONE
+
+    dim as int32 argAt = p.pos
+    dim as Tko.NodeId ty = TypeRef( p )
+    p.ast->NodeAt( ty )->flags and= not Tko.NF_CONST   '' 'poke const long, p, 4' stores, measured
+    dim as Tko.NodeId e = Tko.NODE_NONE
+    if sh = PKS_NAME then
+        p.pos = argAt
+        e = TypeofArgExpression( p )
+    end if
+    Expect( p, Tko.TK_COMMA, "," )
+    dim as Tko.NodeId addr = Expression( p )
+    Expect( p, Tko.TK_COMMA, "," )
+    dim as Tko.StmtPayload ap
+    ap.op = cast( uint16, Tko.TK_EQ )
+    ap.b = Expression( p )
+    ap.a = DerefAs_( p, t, ty, addr )
+    dim as Tko.NodeId typed = MakeStmt( p, Tko.N_AMBIGUOUS, t.loc, ap )
+    if sh = PKS_TYPE then return typed
+
+    dim as Tko.StmtPayload sp
+    sp.op = cast( uint16, Tko.KW_POKE )
+    sp.b = typed
+    sp.first = p.ast->ChildPoolCount( )
+    sp.count = 3
+    p.ast->PushChild( cast( uint32, e ) )
+    p.ast->PushChild( cast( uint32, addr ) )
+    p.ast->PushChild( cast( uint32, ap.b ) )
+    return MakeStmt( p, Tko.N_INTRINSIC, t.loc, sp )
+end function
+
+end namespace

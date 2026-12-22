@@ -1228,6 +1228,13 @@ private function IntrinsicTableType_ _
             '' its result. Refusing it left the cast untyped, so the DEREF around it was
             '' untyped too and emitted nothing -- while the same cast assigned to a
             '' pointer variable, one line above, lowered.
+            '' ...BUT NOT THE CPTR A 'peek( T, p )' IS READ AS: any pointer, and a float, is an address.
+            dim as boolean ofPeek = ((c.ast->Flags( cp->target ) and Tko.NF_PEEK_CAST) <> 0)
+            if ofPeek andalso (c.types->Kind( st ) = Tko.TK_BUILTIN) then
+                select case c.types->BuiltinOf( st )
+                case Tko.TY_SINGLE, Tko.TY_DOUBLE : return rt
+                end select
+            end if
             if (srcPtr orelse srcPtrInt) = false then
                 if UdtCastResultOf_( c, st, true ) = Tko.TYPE_NONE then
                     return Tko.TYPE_NONE
@@ -1249,7 +1256,7 @@ private function IntrinsicTableType_ _
             '' -- so it turns on ONE SIDE BEING DERIVED, not on either being a UDT, and
             '' 'any ptr' is the escape hatch it always is. 'cast' is refused the same
             '' way; the corpus writes 'cptr'.
-            if srcPtr then CheckDerivedPtrCast_( c, cp, rt, st )
+            if srcPtr andalso (ofPeek = false) then CheckDerivedPtrCast_( c, cp, rt, st )
             return rt
         end if
         if c.types->Kind( rt ) = Tko.TK_BUILTIN then

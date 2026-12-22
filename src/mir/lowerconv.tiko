@@ -623,6 +623,7 @@ function LowerConvIntrinsic _
         return Coerce( c, x, want, false )
     end if
     if want = cast( MirType, x.ty ) then return x
+    if (want = MT_PTR) andalso IsFloatTy( cast( MirType, x.ty ) ) then return Coerce( c, x, want )   '' the address of a 'peek( T, d )'
     if (want = MT_PTR) orelse (x.ty = cast( uint8, MT_PTR )) then
         dim as MirInst bc
         bc.op = cast( uint16, M_BITCAST )

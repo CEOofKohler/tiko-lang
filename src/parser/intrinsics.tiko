@@ -962,6 +962,10 @@ function ParseIntrinsic( byref p as Tko.ParserState ) as Tko.NodeId
             return MakeStmt( p, Tko.N_INTRINSIC, t.loc, sp )
         end if
 
+        if k = Tko.KW_POKE then
+            dim as Tko.NodeId pk = PokeTyped( p, t )     '' peektype.tiko
+            if pk <> Tko.NODE_NONE then return pk
+        end if
         if (k = Tko.KW_WIDTH) andalso Accept( p, Tko.TK_HASH ) then sp.extra = 1   '' 'width #n [, w]', the file form: fbc #517
         dim as Tko.NodeIdVec items
         IntrArgList( p, items )

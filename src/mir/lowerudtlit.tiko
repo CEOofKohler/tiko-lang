@@ -365,7 +365,9 @@ function LowerUdtParenInit_ _
                         CallImplicitCopy_( c, t, cdst, csrc )
                         return true
                     end if
-                    dim as MirValue whole = LowerExprLoad( c, csrc, MT_AGG )
+                    '' SIZED: a field, an element or '*p' is an address with no slot to say how big
+                    '' it is, and the load came out '[0 x i8]' -- 'type<P1>( wp.x )'.
+                    dim as MirValue whole = LowerExprLoad( c, csrc, MT_AGG, SizeOfType( c, t ) )
                     if whole.kind = cast( uint8, MV_NONE ) then return false
                     StoreThrough( c, cdst, whole )
                     return true

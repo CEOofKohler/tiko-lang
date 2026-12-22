@@ -242,7 +242,7 @@ sub WalkExpr _
     if id = Tko.NODE_NONE then return
     dim as Tko.NodeKind k = c.ast->Kind( id )
     dim as Tko.AstNode ptr n = c.ast->NodeAt( id )
-    if TypeLitDotOperand_( c, id, scope_ ) then k = c.ast->Kind( id )   '' 'type<T>.x' as 'type<T>( .x )': resolvetypelit.tiko
+    if TypeLitDotOperand_( c, id, scope_ ) orelse PeekTyped_( c, id, scope_ ) then k = c.ast->Kind( id )   '' 'type<T>.x' as 'type<T>( .x )': resolvetypelit.tiko; 'peek( T, p )': resolvepeek.tiko
 
     select case k
     case Tko.N_CLOSURE
@@ -450,10 +450,10 @@ sub WalkExpr _
                             scope_, IdentNameOf( c, mb->rhs ) )
                     end if
                     if dsid <> Tko.SYMBOL_NONE then
-                        c.info->SetRef( mb->rhs, dsid )
-                        c.info->SetRef( id, dsid )
+                        c.info->SetRef( mb->rhs, dsid ) : c.info->SetRef( id, dsid )
                         return
                     end if
+                    NoteUnbound_( c, mb->rhs, scope_ )   '' fbc's error 8; undeclared.tiko
                 end if
             end if
         end if
@@ -719,7 +719,7 @@ sub WalkStmt _
 
     '' A STATEMENT KEYWORD NAMING A PROCEDURE HERE IS A CALL -- RewriteShadowedIntrinsic_.
     if k = Tko.N_INTRINSIC then
-        if RewriteShadowedIntrinsic_( c, id, here ) then
+        if RewriteShadowedIntrinsic_( c, id, here ) orelse PokeTyped_( c, id ) then
             k = c.ast->Kind( id )
             cat = Tko.NodeKindCategory( k )
         end if
