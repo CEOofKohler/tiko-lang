@@ -451,15 +451,7 @@ private sub ResolveAmbiguous _
 
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
     DiscardStmt_( c, id, sp, scope_ )   '' 'discard f( x )' is the call statement 'f( x )': mustuse.tiko
-    '' '(f( ))' alone calls f, as fbc has it: the parentheses go.
-    if (sp->op = 0) andalso (sp->count = 0) then
-        dim as Tko.NodeId inner = sp->a
-        while (inner <> Tko.NODE_NONE) andalso (c.ast->Kind( inner ) = Tko.N_PAREN)
-            if c.ast->ListOf( inner )->count <> 1 then exit while
-            inner = c.ast->ChildAt( c.ast->ListOf( inner )->first, 0 )
-        wend
-        if (inner <> Tko.NODE_NONE) andalso (c.ast->Kind( inner ) = Tko.N_CALL) then sp->a = inner
-    end if
+    UnparenCallStmt_( c, sp )   '' '(f( ))': resolvedotname.tiko
     dim as Tko.NodeId dotName = Tko.NODE_NONE
     if c.ast->Kind( sp->a ) = Tko.N_MEMBER then dotName = c.ast->BinaryOf( sp->a )->rhs
     WalkExpr( c, sp->a, scope_ )

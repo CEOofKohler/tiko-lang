@@ -213,4 +213,16 @@ function ValueAsType_ _
     return true
 end function
 
+'' '(f( ))' alone calls f, as fbc has it: the parentheses go.
+sub UnparenCallStmt_( byref c as Ctx, byval sp as Tko.StmtPayload ptr )
+    if (sp->op = 0) andalso (sp->count = 0) then
+        dim as Tko.NodeId inner = sp->a
+        while (inner <> Tko.NODE_NONE) andalso (c.ast->Kind( inner ) = Tko.N_PAREN)
+            if c.ast->ListOf( inner )->count <> 1 then exit while
+            inner = c.ast->ChildAt( c.ast->ListOf( inner )->first, 0 )
+        wend
+        if (inner <> Tko.NODE_NONE) andalso (c.ast->Kind( inner ) = Tko.N_CALL) then sp->a = inner
+    end if
+end sub
+
 end namespace
