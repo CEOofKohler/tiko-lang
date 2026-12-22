@@ -100,6 +100,19 @@ function CallReturnsByref_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
     return ((c.ast->Flags( pn ) and Tko.NF_BYREF) <> 0)
 end function
 
+'' 'type<W2>( v )' INTO A RESULT THAT IS NOT A W2: an object of its own type, converted or sliced as
+'' any other W2 is, and never a field list of the result's. Read as one, v filled the result's
+'' first field, or a W2 was built over a smaller W1.
+private function IsOtherTypesLit_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
+    if c.ast->Kind( e ) <> Tko.N_TUPLE then return false
+    if (c.ast->Flags( e ) and Tko.NF_TYPE_LITERAL) = 0 then return false
+    dim as Tko.TypeId t = c.info->TypeOf_( e )
+    if t = Tko.TYPE_NONE then return false
+    t = c.types->Unqualify( t )
+    if t = c.types->Unqualify( c.resultType ) then return false
+    return (c.types->Kind( t ) = Tko.TK_UDT) andalso (IsTupleType_( c, t ) = false)
+end function
+
 '' A FIELD LIST ASSIGNED TO THE RESULT -- 'function = ( 1, 2 )' and 'function =
 '' type( 1, 2 )'. The result slot IS the object, so this is the declaration
 '' initialiser with the result's type standing in for the declared one.
@@ -120,6 +133,7 @@ private function ResultFieldListInit_ _
     if (c.ast->Flags( e ) and Tko.NF_TYPE_LITERAL) = 0 then
         if IsTupleType_( c, c.resultType ) = false then return false
     end if
+    if IsOtherTypesLit_( c, e ) then return false
     '' 'function = type( )' over a type with an 'operator let' calls it.
     dim as Tko.TypeId rt = c.types->Unqualify( c.resultType )
     if EmptyLitInit_( c, rt, e ) andalso (StructorOf( c, rt, "let" ) <> Tko.SYMBOL_NONE) then
@@ -329,6 +343,7 @@ end function
 '' spellings, 'T( args )' and 'type<T>( args )', and takes a slot.
 function LowerCtorReturn_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
     if c.resultSlot < 0 then return false
+    if IsOtherTypesLit_( c, e ) then return false
     if LowerCtorInit( c, c.resultSlot, c.resultType, e ) = false then return false
     EmitCleanupsTo( c, 0 )
     dim as MirValue urc
@@ -353,6 +368,7 @@ function LowerTupleReturn_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
     if (c.ast->Kind( e ) <> Tko.N_TUPLE) andalso (c.ast->Kind( e ) <> Tko.N_PAREN) then
         return false
     end if
+    if IsOtherTypesLit_( c, e ) then return false
     '' A LITERAL OF A DIFFERENT TUPLE TYPE IS STILL BUILT INTO THE RESULT SLOT.
     ''
     '' This asked for a literal with NO type at all, and Check gives every tuple

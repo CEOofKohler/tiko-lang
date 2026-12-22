@@ -482,6 +482,13 @@ function TypeLitCopies_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId )
     return (vt = t) orelse (c.types->BaseDistance( vt, t ) > 0)
 end function
 
+'' 'type<T>( ... )' for a T: CheckTypeLiteral_ judges it wherever it stands, a declaration included.
+function OwnTypeLit_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as boolean
+    n = Unparen3_( c, n )
+    if (n = NODE_NONE) orelse ((c.ast->Flags( n ) and NF_TYPE_LITERAL) = 0) then return false
+    return (ValueType_( c, c.info->TypeOf_( n ) ) = ValueType_( c, t ))
+end function
+
 '' 'type( )' NAMES NO TYPE, so it is judged where the type it fills is known: an initializer, an
 '' assignment, an argument, a result, a default, an element. The same error 9 (fbc 1.10.1,
 '' 2026-12-20); tiko left 'dim as P a = type( )' holding the frame's garbage. True if reported, or
@@ -546,6 +553,8 @@ sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
         if HasImplicitCtor_( c, t, 0 ) = false then GenTextReport_( c, TKO0911, id, c.types->Name( t ) )
     elseif ExtendsObject_( c, t ) then
         c.diags->Report( TKO0912, PointRange( c.ast->Loc( id ) ), c.names->Spelling( tn ) )
+    else
+        ListBlocked_( c, t, id, true )               '' a field default, a constructed field: tupleconv.tiko
     end if
 end sub
 

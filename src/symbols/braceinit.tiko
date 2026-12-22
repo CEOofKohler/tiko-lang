@@ -215,7 +215,7 @@ private sub BrArrayList_ _
             end if
         case N_TUPLE, N_PAREN
             '' An element that extends OBJECT is not filled by a list (tupleconv.tiko); one per row.
-            if ObjectListBad_( c, elemT, el ) then return
+            if ObjectListBad_( c, elemT, el ) orelse ListBlocked_( c, elemT, el ) then return
             BrTuple_( c, map, el, elemT, nm )
         end select
         SlotWarn_( c, el, elemT )                '' '{ @d }' for a 'long ptr': initwarn.tiko
@@ -860,7 +860,10 @@ sub BrWalk_ _
         dim as StmtPayload ptr fp = c.ast->StmtOf( id )
         TypeParamWarns_( c, fp->a )
         BrDeclInit_( c, map, fp->c, fs->type_, fp->name, false )
-        ObjectListBad_( c, fs->type_, fp->c )            '' tupleconv.tiko
+        if ObjectListBad_( c, fs->type_, fp->c ) = false then            '' tupleconv.tiko
+            '' A bare '( ... )' is objlist.tiko's.
+            if (fp->c <> NODE_NONE) andalso ((c.ast->Flags( Unparen3_( c, fp->c ) ) and NF_TYPE_LITERAL) <> 0) then ListBlocked_( c, fs->type_, fp->c )
+        end if
         SlotWarn_( c, fp->c, fs->type_ )                 '' initwarn.tiko
         return
     case N_PARAM
@@ -877,7 +880,14 @@ sub BrWalk_ _
             else
                 BrWalk_( c, map, pp->b, false, false )
             end if
-            ObjectListBad_( c, c.info->TypeOf_( pp->a ), pp->b )   '' tupleconv.tiko
+            if ObjectListBad_( c, c.info->TypeOf_( pp->a ), pp->b ) = false then       '' tupleconv.tiko
+                '' '= ( 1, 2 )' fills plain data only: a constructed type takes no list -- fbc's 7.
+                if TcNeedsCtor_( c, ValueType_( c, c.info->TypeOf_( pp->a ) ), 0 ) then
+                    UdtListBad_( c, c.info->TypeOf_( pp->a ), pp->b )
+                else
+                    ListBlocked_( c, c.info->TypeOf_( pp->a ), pp->b )
+                end if
+            end if
             CheckCtorParenInit_( c, c.info->TypeOf_( pp->a ), pp->b, pp->b )   '' ctorargs.tiko
             SlotWarn_( c, pp->b, c.info->TypeOf_( pp->a ) )        '' initwarn.tiko
         end if

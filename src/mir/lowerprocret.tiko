@@ -127,6 +127,17 @@ function CallIsPascal_ _
 end function
 
 
+'' A DERIVED OBJECT AS A BASE RESULT: 'return w' and 'function = w', w a W2, W2 extends W1, out of
+'' an 'as W1'. The base part sits at offset zero, so w's address is the source and every question
+'' is asked of the RESULT's type, as 'dim as W1 x = w' does. Unmatched, w's bytes were stored and w
+'' was taken for a temporary moved out: no copy was built, and the caller's w was then destroyed.
+private function ResultUpcast_( byref c as Ctx, byval valueE as Tko.NodeId, byval rt as Tko.TypeId ) as boolean
+    dim as Tko.TypeId vt = Tko.TYPE_NONE
+    dim as MirValue unused
+    if ThisObjectAddr_( c, valueE, vt, unused, true ) = false then vt = InitSourceType_( c, valueE )
+    return IsBaseOf_( c, rt, vt )
+end function
+
 private function SretCopyResult_ _
     ( byref c as Ctx, byval valueE as Tko.NodeId, byval rt as Tko.TypeId ) as boolean
 
@@ -175,7 +186,8 @@ private function SretCopyResult_ _
                         if ByrefCastInit_( c, -1, urt, valueE, @bdst ) then return true
                     end if
                 end if
-                if noCtor andalso (c.types->Kind( xvt ) = Tko.TK_UDT) andalso (StructorOf( c, urt, "let" ) <> Tko.SYMBOL_NONE) then
+                '' ...NOT A DERIVED OBJECT, which the base's implicit copy constructor takes: no default one runs.
+                if noCtor andalso (ResultUpcast_( c, valueE, rt ) = false) andalso (c.types->Kind( xvt ) = Tko.TK_UDT) andalso (StructorOf( c, urt, "let" ) <> Tko.SYMBOL_NONE) then
                     dim as Tko.SymbolId zct = StructorWithArity( c, StructorOf( c, urt, "__ctor" ), 0 )
                     dim as MirValue ysa
                     ysa.kind = cast( uint8, MV_LOCAL ) : ysa.ty = cast( uint8, MT_PTR ) : ysa.id = c.sretParam
@@ -210,7 +222,8 @@ private function SretCopyResult_ _
     '' ...AND 'this', which the path below memcpy's as fbc does: declined, the generic store
     '' wrote the receiver's ADDRESS as the result's first field (sret-return-this-dtor.test).
     dim as boolean copies = written orelse NeedsLetBody_( c, rt )
-    if copies = false then
+    dim as boolean upcast = ResultUpcast_( c, valueE, rt )
+    if (copies = false) andalso (upcast = false) then
         if TypeNeedsDtor_( c, rt ) = false then return false
         if IsVariableName_( c, valueE ) = false then
             dim as Tko.TypeId dvt
@@ -270,7 +283,7 @@ private function SretCopyResult_ _
     dim as MirValue src
     dim as boolean isThis = ThisObjectAddr_( c, valueE, vt, src, true )
     if isThis = false then vt = c.types->Unqualify( c.info->TypeOf_( valueE ) )
-    if vt <> c.types->Unqualify( rt ) then return false
+    if (vt <> c.types->Unqualify( rt )) andalso (upcast = false) then return false
     dim as int32 tmark = c.udtTemps.Count   '' what the value registers -- see below
     if isThis then
         if ThisObjectAddr_( c, valueE, vt, src ) = false then return false
@@ -292,7 +305,9 @@ private function SretCopyResult_ _
     '' 'return r' OVER A LOCAL IS A MOVE (RFC 0018 V2): r's bytes become the caller's
     '' object and r is not destroyed on the way out -- no copy constructor, no copy, one
     '' destructor fewer. Everything that is not an owned local copies as it did.
-    if MoveLocalIntoResult_( c, valueE, rt, src, dst ) then return true
+    '' A DERIVED object is never moved nor adopted: only its base part is the result, so the rest
+    '' of it must still be destroyed -- ResultUpcast_.
+    if (upcast = false) andalso MoveLocalIntoResult_( c, valueE, rt, src, dst ) then return true
     '' ...AND 'return f( )' IS ONE TOO: the call's result is a temporary this expression
     '' just registered, so it is adopted -- relocated and never destroyed -- rather than
     '' copy-constructed into the caller's storage and then destroyed.
@@ -300,7 +315,7 @@ private function SretCopyResult_ _
     if (freshTmp = false) andalso (src.kind = cast( uint8, MV_LOCAL )) andalso (TypeNeedsDtor_( c, rt ) = false) then
         freshTmp = IsFreshResultNode_( c, valueE, rt )   '' unregistered: see IsFreshResultNode_
     end if
-    if (isThis = false) andalso freshTmp andalso MayRelocate_( c, rt ) then
+    if (isThis = false) andalso (upcast = false) andalso freshTmp andalso MayRelocate_( c, rt ) then
         if RelocateUdt_( c, c.types->Unqualify( rt ), dst, src ) then
             ForgetUdtTemp_( c, src.id )
             return true
@@ -322,6 +337,39 @@ private function SretCopyResult_ _
     return true
 end function
 
+'' THE SAME OVER A RESULT HELD IN ITS OWN SLOT: 'return w' constructs the slot, 'function = w'
+'' assigns to it. Storing w's bytes wrote past a smaller W1, and gave the result w's vtable.
+private function UpcastSlotResult_ _
+    ( byref c as Ctx, byval valueE as Tko.NodeId, byval isReturn as boolean ) as boolean
+
+    dim as Tko.TypeId rt = c.types->Unqualify( c.resultType )
+    if ResultUpcast_( c, valueE, rt ) = false then return false
+    dim as Tko.TypeId vt
+    dim as MirValue src, dst
+    if ThisObjectAddr_( c, valueE, vt, src ) = false then
+        if LowerBareProcCall_( c, valueE, MT_PTR, src ) = false then src = LowerAddr( c, valueE )
+    end if
+    if src.kind = cast( uint8, MV_NONE ) then return false
+    dst.kind = cast( uint8, MV_LOCAL ) : dst.ty = cast( uint8, MT_PTR ) : dst.id = c.resultSlot
+    dim as Tko.SymbolId op = Tko.SYMBOL_NONE
+    if isReturn then
+        op = InitCopyCtorOf_( c, rt )
+    else
+        dim as containers.Array( of uint32 ) letT
+        letT.Push( cast( uint32, rt ) )
+        op = PickCtor( c, StructorOf( c, rt, "let" ), letT )
+    end if
+    if op <> Tko.SYMBOL_NONE then
+        dim as containers.Array( of uint32 ) args
+        args.Push( cast( uint32, src.kind ) ) : args.Push( cast( uint32, src.id ) )
+        EmitStructorCall( c, op, c.resultSlot, nullptr, @args )
+        return true
+    end if
+    if NeedsLetBody_( c, rt ) = false then return RelocateUdt_( c, rt, dst, src )
+    if isReturn then CallImplicitCopy_( c, rt, dst, src ) else CallImplicitLet_( c, rt, dst, src )
+    return true
+end function
+
 '' ANOTHER TYPE INTO A UDT RESULT HELD IN ITS OWN SLOT -- a type small enough to come back
 '' by value -- goes through the type's own conversion, as SretCopyResult_ does through the
 '' hidden pointer. 'a + s' through a 'cast( ) byref as const wstring' has no Check type and
@@ -333,9 +381,9 @@ function UdtConvResult_ _
 
     if (c.udtResult = false) orelse (c.resultSlot < 0) then return false
     if valueE = Tko.NODE_NONE then return false
-    if IsThisPointerIdent_( c, valueE ) then return false
     dim as Tko.TypeId rt = c.types->Unqualify( c.resultType )
     if c.types->Kind( rt ) <> Tko.TK_UDT then return false
+    if IsThisPointerIdent_( c, valueE ) then return UpcastSlotResult_( c, valueE, isReturn )
     dim as Tko.TypeId vt = c.info->TypeOf_( valueE )
     if vt = Tko.TYPE_NONE then
         if (TermIsWide_( c, valueE ) orelse ConcatHasWideTerm_( c, valueE )) = false then return false
@@ -348,6 +396,7 @@ function UdtConvResult_ _
         dim as Tko.SymbolId over = Tko.SYMBOL_NONE
         if isReturn then
             over = PickCtor( c, StructorOf( c, rt, "__ctor" ), argT )
+            if (over = Tko.SYMBOL_NONE) andalso UpcastSlotResult_( c, valueE, true ) then return true
             '' ...AND NO CONSTRUCTOR TAKES ANOTHER UDT: the default one, then the assignment
             '' ladder -- SretCopyResult_ says why (structs/udt-init-ops-1.bas ns53a, ns54a).
             dim as Tko.TypeId uvt = c.types->Unqualify( vt )
@@ -363,7 +412,7 @@ function UdtConvResult_ _
         else
             over = PickCtor( c, StructorOf( c, rt, "let" ), argT )
         end if
-        if over = Tko.SYMBOL_NONE then return false
+        if over = Tko.SYMBOL_NONE then return UpcastSlotResult_( c, valueE, false )
     end if
     if isReturn then return LowerConvCtorInit_( c, c.resultSlot, rt, valueE, nullptr )
     return LowerUserLetConv_( c, Tko.NODE_NONE, rt, valueE, c.resultSlot, true )
@@ -400,9 +449,9 @@ function SretAssignResult_ _
             dim as MirValue ldst = LowerExprLoad( c, lsa, MT_PTR )
             if (ldst.kind <> cast( uint8, MV_NONE )) andalso LetViaCast_( c, Tko.NODE_NONE, valueE, c.types->Unqualify( rt ), vt, @ldst ) then return true
         end if
-        return LowerUserLetConv_( c, Tko.NODE_NONE, rt, valueE, c.sretParam )
+        if LowerUserLetConv_( c, Tko.NODE_NONE, rt, valueE, c.sretParam ) then return true
     end if
-    if vt <> c.types->Unqualify( rt ) then return false
+    if (vt <> c.types->Unqualify( rt )) andalso (ResultUpcast_( c, valueE, rt ) = false) then return false
     if isThis then
         if ThisObjectAddr_( c, valueE, vt, src ) = false then return false
     elseif LowerBareProcCall_( c, valueE, MT_PTR, src ) = false then
