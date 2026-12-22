@@ -62,6 +62,10 @@ function ForwardTypedefTarget_ _
     '' is reported as undeclared, TKO0808.
     if ap->ownerName <> 0 then return Tko.TYPE_NONE
     if ap->name = tsp->name then return Tko.TYPE_NONE
+    '' ...A NAME ONLY A VALUE HAS IS STILL FREE FOR A TYPE: 'dim as long v : type q as v' compiles,
+    '' and 'dim as q z' is fbc's 71, incomplete. No symbol, which would stand beside the value's.
+    dim as Tko.Symbol ptr vs = c.syms->SymbolAt( c.syms->LookupTyped( here, ap->name, true ) )
+    if (vs <> nullptr) andalso IsValueKind_( vs ) then return c.types->NamedType( Tko.TK_FORWARD, ap->name, cast( uint32, here ) )
     if c.syms->Lookup( here, ap->name ) <> Tko.SYMBOL_NONE then return Tko.TYPE_NONE
     dim as boolean fdup = false
     dim as Tko.SymbolId usid = c.syms->DeclareSym( here, ap->name, _

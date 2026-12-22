@@ -311,7 +311,8 @@ private function LambdaExpr( byref p as Tko.ParserState ) as Tko.NodeId
     if Accept( p, Tko.KW_AS ) then sp.a = TypeRef( p )
 
     sp.extra or= iif( lamAsync, Tko.PF_ASYNC, 0 ) or iif( lamGen, Tko.PF_GENERATOR, 0 )
-    dim as int32 outerCoro = EnterCoro( p, sp.extra ) : sp.b = Block( p ) : LeaveCoro( p, outerCoro )   '' 'await' / 'yield' are the lambda's only if it is async / a generator
+    dim as int32 outerWith = p.withDepth : p.withDepth = 0
+    dim as int32 outerCoro = EnterCoro( p, sp.extra ) : sp.b = Block( p ) : LeaveCoro( p, outerCoro ) : p.withDepth = outerWith   '' 'await' / 'yield' are the lambda's only if it is async / a generator
     ExpectEnd( p, kw )
 
     '' A CAPTURING LAMBDA IS A CLOSURE OBJECT, and tiko-lang does not build one yet.

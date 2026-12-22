@@ -1,0 +1,134 @@
+'' resolvedotname.tiko -- '.name' and '..name' with no WITH open, and a TYPE NAME that is a value's.
+''
+'' Its own unit: resolve.tiko's is at the size cap.
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+
+namespace Tko.Resolve
+
+'' WHAT A LEADING '.' OUTSIDE A WITH, OR A '..', FINDS: a name of the GLOBAL table, and a module
+'' variable that is not SHARED is not in it -- it is a local of the main procedure. Measured
+'' 2026-12-22, fbc 1.10.1 and fbc-modern 1.20 agreeing, '.y' and '..y' alike:
+''
+''     dim, var, redim, static or a FOR counter at module level   error 8, at module level too
+''     ...and a 'using' whose namespace has a y                   that y
+''     dim shared, redim shared, extern, common shared            found
+''     common                                                     found at module level, 42 in a SUB
+''     a CONST, an ENUM constant, a procedure                     found
+''     any of them declared BELOW the use                         error 8
+''
+'' tiko bound the module's local, and inside a procedure read the wrong storage: 'print .y'
+'' printed 0. It went unreported by '..y' even where nothing at all has the name.
+private function DotVisible_ _
+    ( byref c as Ctx, byval sid as Tko.SymbolId, byval use as Tko.NodeId, _
+      byval scope_ as Tko.ScopeId ) as Tko.SymbolId
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return Tko.SYMBOL_NONE
+    if DeclaredBelow_( c, sid, use, scope_ ) then return Tko.SYMBOL_NONE
+    if s->kind <> cast( uint8, Tko.SYM_VARIABLE ) then return sid
+    if (s->flags and (Tko.SYMF_SHARED or Tko.SYMF_EXTERN)) <> 0 then return sid
+    dim as Tko.SymScope ptr ds = c.syms->ScopeAt( s->parent )
+    if ds = nullptr then return sid
+    if ds->kind <> cast( uint8, Tko.SCOPEK_MODULE ) then return sid
+    if (s->flags and Tko.SYMF_COMMON) <> 0 then return VisibleToUse_( c, sid, scope_ )
+    return Tko.SYMBOL_NONE
+end function
+
+'' Bind 'nameNode' and the member 'id' it is the right side of, or note the name unbound.
+sub BindDotGlobal_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval nameNode as Tko.NodeId, _
+      byval scope_ as Tko.ScopeId, byval twoDots as boolean )
+
+    dim as Tko.InternId nm = IdentNameOf( c, nameNode )
+    dim as Tko.ScopeId fs = FileScopeOf_( c, scope_ )
+    dim as Tko.SymbolId sid = Tko.SYMBOL_NONE
+    if twoDots then sid = c.syms->LookupLocalTyped( fs, nm, false )
+    if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupInNamespace( fs, nm )
+    sid = DotVisible_( c, sid, nameNode, scope_ )
+    '' ...AND THE USINGS IN EFFECT HERE. One written INSIDE a procedure is registered on the
+    '' procedure's own scope, not on the file's, so the probe above cannot see it -- and fbc
+    '' accepts 'sub s( ) : using n1 : r = .v1 : end sub'.
+    if sid = Tko.SYMBOL_NONE then
+        sid = DotVisible_( c, c.syms->LookupThroughUsings( scope_, nm ), nameNode, scope_ )
+    end if
+    '' A RUNTIME PROCEDURE COMES BEFORE A USING'S: under 'using N', '.deallocate( p )' beside an
+    '' N.deallocate is fbc's own (measured).
+    if sid <> Tko.SYMBOL_NONE then
+        dim as Tko.SymScope ptr ps = c.syms->ScopeAt( c.syms->SymbolAt( sid )->parent )
+        dim as boolean over
+        if (ps <> nullptr) andalso (ps->kind = cast( uint8, Tko.SCOPEK_NAMESPACE )) then
+            if RtlProcName_( Tko.Text.LowerAscii( c.names->Spelling( nm ) ), over ) then
+                sid = c.syms->LookupLocal( Tko.SCOPE_GLOBAL, nm )
+            end if
+        end if
+    end if
+    if sid = Tko.SYMBOL_NONE then NoteUnbound_( c, nameNode, scope_ ) : return   '' fbc's error 8; undeclared.tiko
+    c.info->SetRef( nameNode, sid )
+    c.info->SetRef( id, sid )
+    if twoDots then return
+    '' '.y' IS WRITTEN '..y' ONCE IT IS BOUND: the subject of 'with .y' is walked again from
+    '' inside the body, where a baseless member is one of the subject's -- '.y' was then its own
+    '' base, and Resolve never returned.
+    dim as Tko.AstNode g
+    g.kind = cast( uint16, Tko.N_GLOBALSCOPE ) : g.loc = c.ast->NodeAt( id )->loc
+    c.ast->PushNode( g )
+    c.info->Resize( c.ast->NodePoolCount( ) )
+    c.ast->BinaryOf( id )->lhs = cast( Tko.NodeId, c.ast->NodePoolCount( ) - 1 )
+end sub
+
+'' '.deallocate( p )' and '..setdate "..."': a callee that is a RUNTIME PROCEDURE binds no symbol,
+'' and lowering claims it by the spelling of a plain name -- so the member becomes that name.
+'' Anything else is answered as it came. Asked after the callee's walk.
+function DotRuntimeName_( byref c as Ctx, byval callee as Tko.NodeId ) as Tko.NodeId
+    if callee = Tko.NODE_NONE then return callee
+    if c.ast->Kind( callee ) <> Tko.N_MEMBER then return callee
+    if c.info->RefOf( callee ) <> Tko.SYMBOL_NONE then return callee
+    dim as Tko.BinaryPayload ptr mb = c.ast->BinaryOf( callee )
+    if mb->lhs <> Tko.NODE_NONE then
+        if c.ast->Kind( mb->lhs ) <> Tko.N_GLOBALSCOPE then return callee
+    end if
+    dim as Tko.NodeId nm = mb->rhs
+    if nm = Tko.NODE_NONE then return callee
+    if c.ast->Kind( nm ) <> Tko.N_IDENT then return callee
+    dim as string sp = Tko.Text.LowerAscii( c.names->Spelling( IdentNameOf( c, nm ) ) )
+    dim as boolean over
+    if (RtlProcName_( sp, over ) = false) andalso (left( sp, 3 ) <> "fb_") then return callee
+    c.ast->OrFlags( nm, Tko.NF_CALL_TARGET )
+    return nm
+end function
+
+function IsValueKind_( byval s as Tko.Symbol ptr ) as boolean
+    select case cast( Tko.SymbolKind, s->kind )
+    case Tko.SYM_VARIABLE, Tko.SYM_PARAMETER, Tko.SYM_CONSTANT, Tko.SYM_FIELD, Tko.SYM_ENUMCONST
+        return true
+    end select
+    return false
+end function
+
+'' A TYPE NAME THAT FOUND A VALUE -- 'dim as v q' over 'dim as long v', 'cptr( v ptr, p )': fbc's
+'' error 14 in a declaration, 59 in a parameter, 17 in a CAST, 7 in a PEEK. tiko took the
+'' variable's own type. The reference stays unbound and is reported with the names nothing
+'' declares (undeclared.tiko), so a typedef's target -- 'type q as v', which fbc takes as a
+'' forward type -- is passed over as those are. Not for 'typeof( N.v )', whose operand is
+'' read as a type name first (Ctx.typeofOpnd).
+function ValueAsType_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval sid as Tko.SymbolId, _
+      byval scope_ as Tko.ScopeId ) as boolean
+    if sid = Tko.SYMBOL_NONE then return false
+    if IsValueKind_( c.syms->SymbolAt( sid ) ) = false then return false
+    if id = c.typeofOpnd then
+        '' 'typeof( .y )' over a variable '.y' does not find -- DotVisible_ -- is refused too.
+        dim as Tko.StmtPayload ptr tp = StmtOf( c, id )
+        if tp->ownerName = 0 then return false
+        if len( c.names->Spelling( tp->ownerName ) ) > 0 then return false
+        if DotVisible_( c, sid, id, scope_ ) <> Tko.SYMBOL_NONE then return false
+        NoteUnboundType_( c, id, scope_ )
+        return true
+    end if
+    NoteUnboundType_( c, id, scope_ )
+    c.st->valueAsType.Put( cast( uint32, id ), cast( uint32, sid ) )
+    return true
+end function
+
+end namespace

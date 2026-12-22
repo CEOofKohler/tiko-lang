@@ -676,7 +676,7 @@ private function ParseWith( byref p as Tko.ParserState ) as Tko.NodeId
     Advance( p )
     dim as Tko.StmtPayload sp
     sp.a = Expression( p )
-    sp.b = Block( p )
+    p.withDepth += 1 : sp.b = Block( p ) : p.withDepth -= 1
     ExpectEnd( p, Tko.KW_WITH )
     return MakeStmt( p, Tko.N_WITH, t.loc, sp )
 end function
@@ -1321,9 +1321,9 @@ function Statement( byref p as Tko.ParserState ) as Tko.NodeId
                 n = ParseAmbiguous( p )
             end if
         elseif k = Tko.TK_DOT then
-            '' '.field = 1' inside a WITH. It is the same call-or-assign ambiguity as
-            '' a bare name, just with the base left to the enclosing WITH.
-            n = ParseAmbiguous( p )
+            '' '.field = 1' inside a WITH: the call-or-assign ambiguity of a bare name, with the
+            '' base left to the enclosing WITH. Or '.print 1' with none open: dotstmt.tiko.
+            n = DotStatement( p )
         elseif k = Tko.TK_LPAREN then
             '' A PARENTHESISED assignment target: '(a) = 5', '(*p) = 5', '(arr(1)) = 5'.
             '' The parentheses are permitted around an lvalue and change nothing, so the
