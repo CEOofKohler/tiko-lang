@@ -182,7 +182,7 @@ function LowerPropertySet_ _
     if gotV = false andalso (pt <> Tko.TYPE_NONE) then
         dim as MirType vmt = LowerType( pt, *c.types )
         if (vmt <> MT_VOID) andalso (vmt <> MT_AGG) then
-            v = CoerceTy( c, v, vmt, pt)
+            v = CoerceTy( c, v, vmt, pt, BoolDst_( c, pt ) )
             if v.kind = cast( uint8, MV_NONE ) then return false
         end if
     end if
@@ -316,12 +316,15 @@ function PropertyCompound_ _
         if bop = Tko.TK_SLASH then wt = iif( gmt = MT_F32, MT_F32, MT_F64 )
         if bop = Tko.TK_CARET then wt = MT_F64
     end if
+    if IsBooleanType( c, pty ) then MarkBoolByte_( c, cur )
     cur = CoerceTy( c, cur, wt, pty )
     dim as MirValue rhs : if UserConvToScalar_( c, value, rt, rhs ) = false then rhs = LowerExpr( c, value )
     if rhs.kind = cast( uint8, MV_NONE ) then return 0
     rhs = CoerceTy( c, rhs, wt, c.info->TypeOf_( value ) )
     dim as MirValue res
-    if bop = Tko.TK_CARET then
+    if IsBooleanType( c, pty ) andalso IsBooleanType( c, c.info->TypeOf_( value ) ) andalso BoolOp_( c, bop, cur, rhs, res, true ) then
+        '' the bytes themselves: lowerutil.tiko
+    elseif bop = Tko.TK_CARET then
         dim as containers.Array( of uint32 ) pa
         pa.Push( cast( uint32, cur.kind ) ) : pa.Push( cast( uint32, cur.id ) )
         pa.Push( cast( uint32, rhs.kind ) ) : pa.Push( cast( uint32, rhs.id ) )

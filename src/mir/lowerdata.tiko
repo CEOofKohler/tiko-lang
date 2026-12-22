@@ -29,6 +29,7 @@
 #include once "lowerctl.ti"
 #include once "lowerstore.ti"
 #include once "lowerio.ti"
+#include once "lowerexpr.ti"
 #include once "support/fbstr.ti"
 
 namespace Tko.Mir
@@ -211,6 +212,12 @@ private function DataConstIsWide_( byref c as Ctx, byval e as Tko.NodeId ) as bo
     return TermIsWide_( c, StmtOf( c, item )->b )
 end function
 
+'' A float datum's digits, by its type: 'data 16777217f' is a SINGLE's "1.677722e+07".
+private function FloatText_ ( byref c as Ctx, byval e as Tko.NodeId, byval v as float64 ) as string
+    if LowerType( c.types->Unqualify( c.info->TypeOf_( e ) ), *c.types ) = MT_F32 then return Tko.Text.StrOfSingle( csng( v ) )
+    return Tko.Text.StrOfDouble( v )
+end function
+
 private function DataItemText_ _
     ( byref c as Ctx, byval e as Tko.NodeId, byref isWide as boolean, _
       byref outp as string ) as boolean
@@ -237,7 +244,7 @@ private function DataItemText_ _
     if c.ast->Kind( e ) = Tko.N_FLOAT_LIT then
         dim as Tko.LiteralPayload ptr flp = _
             c.ast->LiteralOf( e )
-        outp = Tko.Text.StrOfDouble( flp->fltValue )
+        outp = FloatText_( c, e, flp->fltValue )
         return true
     end if
 
@@ -251,8 +258,8 @@ private function DataItemText_ _
                 c.ast->LiteralOf( up->operand )
             dim as float64 fv = flp2->fltValue
             select case cast( Tko.TokenKind, up->op )
-            case Tko.TK_MINUS : outp = Tko.Text.StrOfDouble( -fv )
-            case Tko.TK_PLUS  : outp = Tko.Text.StrOfDouble( fv )
+            case Tko.TK_MINUS : outp = FloatText_( c, e, -fv )
+            case Tko.TK_PLUS  : outp = FloatText_( c, e, fv )
             case else         : return false
             end select
             return true
@@ -277,14 +284,34 @@ private function DataItemText_ _
         return true
     end if
 
-    dim as Tko.Check.ConstVal v = _
-        Tko.Check.ConstOf128( *c.ast, e, *c.srcMgr, *c.names, c.types->target.pointerBits )
+    '' NAMED CONSTANTS FOLD HERE TOO, and the item's TYPE says how it is written. Measured, read into
+    '' a string: 'true' and 'not T1' are "true" and "false" -- so 0 to a number -- 'const K = 5' is
+    '' "5", 'K * 2.5' "12.5", 'const as single q = 0.1' "0.1" and '1 = 1' "-1".
+    dim as Tko.ScopeId sc = c.info->ScopeOf( e )
+    if sc = Tko.SCOPE_NONE then sc = c.modScope
+    dim as Tko.TypeId ty = c.types->Unqualify( c.info->TypeOf_( e ) )
+    dim as float64 fd = 0
+    if IsFloatTy( LowerType( ty, *c.types ) ) then
+        if Tko.Check.ConstFloatOf( *c.ast, e, fd, 0, c.syms, sc, c.names ) then
+            outp = FloatText_( c, e, fd )
+            return true
+        end if
+    end if
+
+    dim as Tko.Check.ConstVal v = Tko.Check.ConstOf128 _
+        ( *c.ast, e, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, sc, 0, c.types, c.info )
+    if v.known andalso IsBooleanType( c, ty ) then
+        outp = iif( v.value <> 0, "true", "false" )
+        return true
+    end if
     if v.known then
         '' AN int128 DATUM is its full decimal (support/dec128.tiko); READ parses it back.
         if v.bits = 128 then
             outp = Tko.Text.Dec128( cast( uint64, v.hi ), cast( uint64, v.value ), v.uns = false )
         elseif v.uns then
-            outp = str( cast( uint64, v.value ) )
+            dim as uint64 uv = v.value
+            if LowerType( ty, *c.types ) = MT_I32 then uv and= &hFFFFFFFFull      '' 'culng( -1 )'
+            outp = str( uv )
         else
             outp = str( v.value )
         end if
@@ -302,8 +329,7 @@ private function DataItemText_ _
     '' Measured: fbc renders '(1.0*1.0/24.0)' as the decimal string
     '' "0.04166666666666666" with length 19, and '-(1.0/(24.0*60.0))' with its sign --
     '' the same digits STR() gives, which is what StrOfDouble reproduces.
-    dim as float64 fd = 0
-    if Tko.Check.ConstFloatOf( *c.ast, e, fd, 0, c.syms, Tko.SCOPE_GLOBAL ) then
+    if Tko.Check.ConstFloatOf( *c.ast, e, fd, 0, c.syms, sc ) then
         outp = Tko.Text.StrOfDouble( fd )
         return true
     end if

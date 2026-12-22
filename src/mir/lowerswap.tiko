@@ -629,7 +629,7 @@ private function PushPropIndexArgs_ _
             if (psk = 0) andalso (av.kind <> cast( uint8, MV_NONE )) then
                 dim as MirType pmt = LowerType( pt, *c.types )
                 if (pmt <> MT_VOID) andalso (pmt <> MT_AGG) then
-                    av = CoerceTy( c, av, pmt, c.info->TypeOf_( a ))
+                    av = CoerceTy( c, av, pmt, c.info->TypeOf_( a ), BoolDst_( c, pt ) )
                 end if
             end if
         end if
@@ -1112,7 +1112,7 @@ function LowerCompoundUserOp_ _
     else
         dim as MirValue lv = LowerExprLoad( c, da, tmt )
         if lv.kind = cast( uint8, MV_NONE ) then return false
-        lv = CoerceTy( c, lv, lpmt, tt )
+        lv = CoerceTy( c, lv, lpmt, tt, BoolDst_( c, cast( Tko.TypeId, ptypes[0] ) ) )
         args.Push( cast( uint32, lv.kind ) ) : args.Push( cast( uint32, lv.id ) )
     end if
     if ptypes.Count = 2 then firstArg = 1
@@ -1125,7 +1125,7 @@ function LowerCompoundUserOp_ _
     if res.kind = cast( uint8, MV_NONE ) then return false
 
     if udtTarget = false then
-        StoreThrough( c, da, CoerceTy( c, res, tmt, ot ) )
+        StoreThrough( c, da, CoerceTy( c, res, tmt, ot, BoolDst_( c, tt ) ) )
         return true
     end if
     dim as int32 sz = SizeOfType( c, tt )
@@ -1343,7 +1343,7 @@ private function OperandValue_ _
             tmp.kind = cast( uint8, MV_LOCAL )
             tmp.ty = cast( uint8, MT_PTR )
             tmp.id = slot
-            if pmt <> MT_AGG then rv = CoerceTy( c, rv, pmt, pt)
+            if pmt <> MT_AGG then rv = CoerceTy( c, rv, pmt, pt, BoolDst_( c, pt ) )
             StoreThrough( c, tmp, rv )
             v = tmp
         end if
@@ -1374,7 +1374,7 @@ private function OperandValue_ _
         end if
         if v.kind = cast( uint8, MV_NONE ) then return false
         if (pmt <> MT_VOID) andalso (pmt <> MT_AGG) then
-            v = CoerceTy( c, v, pmt, pt)
+            v = CoerceTy( c, v, pmt, pt, BoolDst_( c, pt ) )
         end if
     end if
     if v.kind = cast( uint8, MV_NONE ) then return false

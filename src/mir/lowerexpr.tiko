@@ -1164,6 +1164,9 @@ function LowerExprIn_ _
         '' the table answers INTEGER, so the arithmetic one is what has to be asked.
         dim as Tko.TypeId cmpT = Tko.TYPE_NONE
         if IsCmpTk_( tk ) then
+            '' 'b = *z': the character's code, never its sign, beside -1 or 0. fbc: false for chr( 255 ).
+            if IsBooleanType( c, lt ) then rt = CharCodeType_( c, rt )
+            if IsBooleanType( c, rt ) then lt = CharCodeType_( c, lt )
             dim as MirType lmt = LowerType( lt, *c.types )
             dim as MirType rmt = LowerType( rt, *c.types )
             dim as boolean okp = IsIntMirTy_( lmt ) andalso IsIntMirTy_( rmt )
@@ -1272,6 +1275,10 @@ function LowerExprIn_ _
                     if l.kind = cast( uint8, MV_NONE ) then return v
                 end if
             end if
+        end if
+        if IsBooleanType( c, lt ) andalso IsBooleanType( c, rt ) then
+            dim as MirValue bv
+            if BoolOp_( c, tk, l, r, bv ) then return bv   '' the bytes themselves: lowerutil.tiko
         end if
         '' IMP and EQV are two instructions each and so have no entry in the table.
         if (tk = Tko.KW_IMP) orelse (tk = Tko.KW_EQV) then

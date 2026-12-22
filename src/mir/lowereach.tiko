@@ -12,6 +12,7 @@
 #include once "lowerslice.ti"
 #include once "mir/lowercall.ti"
 #include once "mir/lowerasync.ti"
+#include once "mir/lowerexpr.ti"
 
 namespace Tko.Mir
 
@@ -512,7 +513,9 @@ function LowerForEachIter _
         '' pair: symbols/eachconv.tiko refuses the rest.
         if (lvt <> Tko.TYPE_NONE) andalso (emt <> MT_AGG) then
             dim as MirType lmt = LowerType( lvt, *c.types )
-            if (lmt <> MT_VOID) andalso (lmt <> MT_AGG) andalso (lmt <> emt) then
+            if IsBooleanType( c, lvt ) <> IsBooleanType( c, elT ) then
+                if (lmt <> MT_VOID) andalso (lmt <> MT_AGG) then ev = CoerceTy( c, ev, lmt, elT, lvt )
+            elseif (lmt <> MT_VOID) andalso (lmt <> MT_AGG) andalso (lmt <> emt) then
                 ev = Coerce( c, ev, lmt, IsUnsignedType( c, elT ) )
                 if ev.kind = cast( uint8, MV_NONE ) then return false
             end if
@@ -817,7 +820,9 @@ private function EachEmit_ _
         '' which the verifier caught, and which would have been a wrong VALUE, not just
         '' a wrong width, had it reached a backend.
         dim as MirType vmt = LowerType( c.info->TypeOf_( sp->a ), *c.types )
-        if (vmt <> MT_VOID) andalso (vmt <> cast( MirType, sq.emt )) then
+        if (vmt <> MT_VOID) andalso (sq.elT <> Tko.TYPE_NONE) andalso (IsBooleanType( c, sq.elT ) <> IsBooleanType( c, c.info->TypeOf_( sp->a ) )) then
+            ev = CoerceTy( c, ev, vmt, sq.elT, c.info->TypeOf_( sp->a ) )
+        elseif (vmt <> MT_VOID) andalso (vmt <> cast( MirType, sq.emt )) then
             '' A STRING'S CHARACTERS ARE UNSIGNED -- measured, fbc declares the loop
             '' variable 'uint8'. Sign-extending them instead makes every byte above 127
             '' sum as a negative number.

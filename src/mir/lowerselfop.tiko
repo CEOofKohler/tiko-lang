@@ -279,7 +279,7 @@ function SelfOpMemberCall_ _
         if av.kind <> cast( uint8, MV_NONE ) then
             dim as MirType pmt = LowerType( ParamTypeAt( c, want, 0 ), *c.types )
             if (pmt <> MT_VOID) andalso (pmt <> MT_AGG) then
-                av = CoerceTy( c, av, pmt, vt)
+                av = CoerceTy( c, av, pmt, vt, BoolDst_( c, ParamTypeAt( c, want, 0 ) ) )
             end if
         end if
     end if
@@ -338,13 +338,16 @@ function LowerCompoundViaCast_ _
     if self_.kind = cast( uint8, MV_NONE ) then return false
     dim as MirValue cur = EmitMemberCall( c, cs, self_, LowerType( ct, *c.types ) )
     if cur.kind = cast( uint8, MV_NONE ) then return false
+    if IsBooleanType( c, ct ) then MarkBoolByte_( c, cur )
     cur = CoerceTy( c, cur, wt, ct )
     dim as MirValue rhs = LowerExpr( c, value )
     if rhs.kind = cast( uint8, MV_NONE ) then return false
     rhs = CoerceTy( c, rhs, wt, vt )
 
     dim as MirValue res
-    if bop = Tko.TK_CARET then
+    if IsBooleanType( c, ct ) andalso IsBooleanType( c, vt ) andalso BoolOp_( c, bop, cur, rhs, res, true ) then
+        '' the bytes themselves: lowerutil.tiko
+    elseif bop = Tko.TK_CARET then
         dim as containers.Array( of uint32 ) pa
         pa.Push( cast( uint32, cur.kind ) ) : pa.Push( cast( uint32, cur.id ) )
         pa.Push( cast( uint32, rhs.kind ) ) : pa.Push( cast( uint32, rhs.id ) )

@@ -613,6 +613,7 @@ sub CheckSelectCaseKinds_ ( byref c as Ctx, byval id as NodeId )
             CheckSelectConstRange_( c, sp, su, "ubyte" )
         end if
     end if
+    CheckBoolCases_( c, sp, su )   '' boolcheck.tiko
     if CharAccess_( c, sp->a, su ) then return
     '' AS CONST OVER A FLOAT is fbc's 24 at the SELECT itself, measured over 'double' and
     '' 'single': a table cannot be indexed by one. tiko compiled it as a plain SELECT.
@@ -1359,7 +1360,10 @@ sub CheckUdtCompare_ ( byref c as Ctx, byval id as NodeId )
     end if
     dim as boolean lUdt = (c.types->Kind( lt ) = TK_UDT)
     dim as boolean rUdt = (c.types->Kind( rt ) = TK_UDT)
-    if (lUdt orelse rUdt) = false then return
+    if (lUdt orelse rUdt) = false then
+        if (InGlobalOpInst_( c ) = false) andalso ScalarCompareBad_( c, bp, lt, rt ) then Report0820_( c, id, opnm )   '' boolcheck.tiko
+        return
+    end if
     if c.info->RefOf( id ) <> SYMBOL_NONE then return
     if CmpOpMayApply_( c, opnm, lt, rt ) then return
     '' A UDT AGAINST A NUMBER OR AN ENUM compares by a number from its casts -- a numeric one

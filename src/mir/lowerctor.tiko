@@ -205,7 +205,7 @@ private function CtorArgValue_ _
     if pt <> Tko.TYPE_NONE then
         dim as MirType pmt = LowerType( pt, *c.types )
         if (pmt <> MT_VOID) andalso (pmt <> MT_AGG) then
-            outv = CoerceTy( c, outv, pmt, pt)
+            outv = CoerceTy( c, outv, pmt, pt, BoolDst_( c, pt ) )
         end if
     end if
     return (outv.kind <> cast( uint8, MV_NONE ))
@@ -995,7 +995,8 @@ function LowerCtorInit _
         end scope
         if av.kind = cast( uint8, MV_NONE ) then av = LowerExpr( c, cast( Tko.NodeId, argNode[ai2] ) ) : av.ty = cast( uint8, LowerType( cast( Tko.TypeId, argT[ai2] ), *c.types ) )
         if av.kind = cast( uint8, MV_NONE ) then return false   '' a deferred argument that did not lower
-        dim as MirValue cv = Coerce( c, av, LowerType( pty, *c.types ) )
+        dim as MirValue cv = av
+        if IsBooleanType( c, pty ) then cv = CoerceTy( c, av, MT_I8, cast( Tko.TypeId, argT[ai2] ), pty ) else cv = Coerce( c, av, LowerType( pty, *c.types ) )
         argKind[ai2] = cv.kind
         argId[ai2] = cv.id
         '' ...AND THE RECORDED TYPE MOVES WITH THE VALUE. The declaration emitted

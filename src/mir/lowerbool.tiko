@@ -1,0 +1,138 @@
+'' lowerbool.tiko -- A BOOLEAN'S BYTE: which values are one already, and the operators over them.
+
+#import "std/containers"
+#include once "lowerctx.ti"
+#include once "lowerexpr.ti"
+
+namespace Tko.Mir
+
+using Tko
+
+'' A BOOLEAN IS THE BYTE IT IS, not 0 or 1, wherever it is read from: a variable, a field, an
+'' element, '*pb', 'peek( boolean, p )', a parameter, a function's result. Measured on fbc 1.10.1
+'' and fbc-modern 1.20 over a byte 5 written through a pointer:
+''
+''     b2 = b            copies the 5                    cint( b )       -5
+''     if b              true                            if b = true     false: 5 is not 1
+''     b and true        5                               b xor true      4
+''     not b             0                               b andalso true  1
+''
+'' so those are copied, negated and compared as they are, and any other value -- the constant 'true'
+'' and a comparison are -1 here -- is brought to 0 or 1 first. LowerExpr marks the load or the call
+'' (MirInst.immHi), the instruction that made 'v', a few back in this block at most. Everything that
+'' WRITES a boolean therefore leaves 0 or 1 in it.
+
+'' '*z' beside a boolean counts as its character's code: ubyte, or what a wchar is. Any other type is itself.
+function CharCodeType_ ( byref c as Ctx, byval t as Tko.TypeId ) as Tko.TypeId
+    dim as Tko.TypeId u = c.types->Unqualify( t )
+    if c.types->Kind( u ) <> Tko.TK_BUILTIN then return t
+    select case c.types->BuiltinOf( u )
+    case Tko.TY_ZSTRING : return c.types->Builtin( Tko.TY_UBYTE )
+    case Tko.TY_WSTRING : return c.types->Builtin( iif( c.types->target.wcharBytes = 4, Tko.TY_ULONG, Tko.TY_USHORT ) )
+    end select
+    return t
+end function
+
+'' CoerceTy's destination for a value going into a T: T when that is a boolean, else none -- a store
+'' that names no other destination type keeps the conversion it had.
+function BoolDst_( byref c as Ctx, byval t as Tko.TypeId ) as Tko.TypeId
+    if IsBooleanType( c, t ) then return t
+    return Tko.TYPE_NONE
+end function
+
+private function MakerOf_( byref c as Ctx, byref v as MirValue ) as MirInst ptr
+    if (v.kind <> cast( uint8, MV_TEMP )) orelse (v.ty <> cast( uint8, MT_I8 )) orelse (c.curBlock < 0) then return nullptr
+    dim as MirBlock ptr b = @c.f->blocks[c.curBlock]
+    dim as int32 n = b->insts.Count
+    for i as int32 = n - 1 to iif( n > 32, n - 32, 0 ) step -1
+        if b->insts[i].result = v.id then return @b->insts[i]
+    next
+    return nullptr
+end function
+
+'' v, an i8 the instruction just emitted made, holds a boolean's byte.
+sub MarkBoolByte_( byref c as Ctx, byref v as MirValue )
+    dim as MirInst ptr m = MakerOf_( c, v )
+    if m = nullptr then return
+    select case cast( MirOp, m->op )
+    case M_LOAD, M_CALL, M_CALL_IND, M_AND, M_OR, M_XOR : m->immHi = 1
+    end select
+end sub
+
+sub MarkStoredBool_( byref c as Ctx, byval id as Tko.NodeId, byref v as MirValue )
+    if IsBooleanType( c, c.info->TypeOf_( id ) ) = false then return
+    if c.curBlock < 0 then return
+    dim as MirBlock ptr b = @c.f->blocks[c.curBlock]
+    dim as int32 n = b->insts.Count - 1
+    if n < 0 then return
+    if b->insts[n].result = v.id then MarkBoolByte_( c, v )
+end sub
+
+private function IsStoredBool_( byref c as Ctx, byref v as MirValue ) as boolean
+    dim as MirInst ptr m = MakerOf_( c, v )
+    if m = nullptr then return false
+    return (m->op <> cast( uint16, M_CONST )) andalso (m->immHi = 1)
+end function
+
+function StoredBool_( byref c as Ctx, byref v as MirValue ) as MirValue
+    if IsStoredBool_( c, v ) then return v
+    return NormaliseBool( c, v )
+end function
+
+'' AND, OR, XOR, EQV AND IMP OVER TWO BOOLEAN BYTES work on the bytes: 5 and 2 is 0, 5 xor 2 is 7.
+'' A constant on the right is folded as fbc folds it -- 'b and true' is b, 'b or true' is true --
+'' and a true one is 1. False when an operand is neither a byte nor a constant (a comparison is -1),
+'' unless 'force' says to bring that one to 0 or 1, which an 'op=' needs: it stores the answer.
+function BoolOp_ _
+    ( byref c as Ctx, byval tk as Tko.TokenKind, byval l as MirValue, byval r as MirValue, _
+      byref outv as MirValue, byval force as boolean = false ) as boolean
+
+    select case tk
+    case Tko.KW_AND, Tko.KW_OR, Tko.KW_XOR, Tko.KW_EQV, Tko.KW_IMP
+    case else : return false
+    end select
+    if (l.ty <> cast( uint8, MT_I8 )) orelse (r.ty <> cast( uint8, MT_I8 )) then return false
+    dim as MirInst ptr ml = MakerOf_( c, l ), mr = MakerOf_( c, r )
+    dim as boolean lk = (ml <> nullptr) andalso (ml->op = cast( uint16, M_CONST ))
+    dim as boolean rk = (mr <> nullptr) andalso (mr->op = cast( uint16, M_CONST ))
+    dim as boolean lTrue = lk andalso (ml->imm <> 0), rTrue = rk andalso (mr->imm <> 0)
+    dim as boolean ls = IsStoredBool_( c, l ), rs = IsStoredBool_( c, r )
+    if force = false then
+        if (ls orelse lk) = false then return false
+        if (rs orelse rk) = false then return false
+        if (ls orelse rs) = false then return false
+    end if
+    if lk andalso (rk = false) andalso (tk <> Tko.KW_IMP) then
+        swap l, r : swap lk, rk : swap lTrue, rTrue
+    end if
+    if rk then
+        select case tk
+        case Tko.KW_AND : if rTrue then outv = StoredBool_( c, l ) : return true
+        case Tko.KW_OR  : if rTrue = false then outv = StoredBool_( c, l ) : return true
+        end select
+        if rTrue andalso ((tk = Tko.KW_OR) orelse (tk = Tko.KW_IMP)) then
+            outv = ConstInt( c, 1, MT_I8 )
+            return true
+        end if
+    end if
+    if lk then l = ConstInt( c, iif( lTrue, 1, 0 ), MT_I8 ) else l = StoredBool_( c, l )
+    if rk then r = ConstInt( c, iif( rTrue, 1, 0 ), MT_I8 ) else r = StoredBool_( c, r )
+    dim as MirInst n1
+    n1.op = cast( uint16, M_XOR ) : n1.ty = cast( uint8, MT_I8 ) : n1.a = l : n1.b = r
+    select case tk
+    case Tko.KW_AND : n1.op = cast( uint16, M_AND )
+    case Tko.KW_OR  : n1.op = cast( uint16, M_OR )
+    case Tko.KW_IMP : n1.b = ConstInt( c, 1, MT_I8 )
+    end select
+    outv = Emit( c, n1 )
+    if (tk = Tko.KW_EQV) orelse (tk = Tko.KW_IMP) then
+        dim as MirInst n2
+        n2.op = cast( uint16, iif( tk = Tko.KW_EQV, M_XOR, M_OR ) ) : n2.ty = cast( uint8, MT_I8 ) : n2.a = outv
+        if tk = Tko.KW_EQV then n2.b = ConstInt( c, 1, MT_I8 ) else n2.b = r
+        outv = Emit( c, n2 )
+    end if
+    MarkBoolByte_( c, outv )
+    return true
+end function
+
+end namespace
