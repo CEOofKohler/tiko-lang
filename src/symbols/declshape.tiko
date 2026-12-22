@@ -439,6 +439,17 @@ private function JudgedUdtName_ ( byref c as Ctx, byval t as TypeId, byval inst 
     return tn
 end function
 
+'' A TYPE THAT IS NOT A UDT HAS NO CONSTRUCTOR: 'new long( )', 'type<long>( )' and 'dim as long x =
+'' type( )' are the same error 9 over a number, boolean, string, enum or pointer, in a generic's
+'' instance too (fbc 1.10.1 and fbc-modern 1.20, 2026-12-22). 'new long' and 'new long( 0 )' are fine.
+function NoCtorScalar_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    select case c.types->Kind( t )
+    case TK_POINTER, TK_ENUM : return true
+    case TK_BUILTIN : return (c.types->BuiltinOf( t ) <> TY_ANY)
+    end select
+    return false
+end function
+
 '' 'type( )' OR 'type<T>( )', through redundant parentheses: the literal with no values.
 function EmptyTypeLit_ ( byref c as Ctx, byval n as NodeId ) as boolean
     n = Unparen3_( c, n )
@@ -465,6 +476,10 @@ function EmptyTypeLitBad_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId
     if c.ast->ListOf( n )->target <> NODE_NONE then return false
     t = c.types->Unqualify( t )
     if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if NoCtorScalar_( c, t ) then
+        if c.inGenText = false then c.diags->Report( TKO0911, PointRange( c.ast->Loc( n ) ), c.types->Name( t ) )
+        return true
+    end if
     if c.types->Kind( t ) <> TK_UDT then return false
     dim as InternId tn = JudgedUdtName_( c, t, true )
     if tn = 0 then return false
@@ -483,6 +498,10 @@ sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
     if t = TYPE_NONE then return
     t = c.types->Unqualify( t )
     if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if (lp->target <> NODE_NONE) andalso (lp->count = 0) andalso NoCtorScalar_( c, t ) then
+        if c.inGenText = false then c.diags->Report( TKO0911, PointRange( c.ast->Loc( id ) ), c.types->Name( t ) )
+        return
+    end if
     if c.types->Kind( t ) <> TK_UDT then return
     dim as InternId tn = JudgedUdtName_( c, t, true )
     if tn = 0 then return

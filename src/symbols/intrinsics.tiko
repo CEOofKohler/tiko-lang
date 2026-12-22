@@ -1034,6 +1034,25 @@ private function IsThisIdent_( byref c as Ctx, byval n as Tko.NodeId ) as boolea
     return (sy->kind = cast( uint8, Tko.SYM_PARAMETER ))
 end function
 
+'' 'cptr( P1, v )' TO A UDT IS 'cast( P1, v )' where fbc takes it: v a P1 or a type that extends
+'' it, or a type with its own 'operator cast' to P1. Measured on fbc 1.10.1 and fbc-modern 1.20,
+'' 2026-12-22, over 21 uses -- '.b', a method, '@', 'with', a byref argument, 'sizeof', a store
+'' into a field: the same answer as 'cast' in every one, beside its warning 27, "Cast to
+'' non-pointer". Lowering knew 'cast' alone: most stopped on TKO0994, and a byref argument got a
+'' copy. So the call is made the 'cast' it is. A pointer, a number or another UDT is fbc's 28.
+private function CptrIsUdtCast_ _
+    ( byref c as Ctx, byval callee as Tko.NodeId, byval rt as Tko.TypeId, byval st as Tko.TypeId ) as boolean
+    dim as Tko.TypeId tu = c.types->Unqualify( rt ), su = c.types->Unqualify( st )
+    if c.types->Kind( su ) = Tko.TK_REFERENCE then su = c.types->Unqualify( c.types->Inner( su ) )
+    if (c.types->Kind( tu ) <> Tko.TK_UDT) orelse (c.types->Kind( su ) <> Tko.TK_UDT) then return false
+    if c.types->IsDelegate( tu ) then return false
+    if (tu <> su) andalso (c.types->BaseDistance( su, tu ) < 0) then
+        if UdtCastSymTo( *c.syms, *c.types, *c.names, su, tu ) = Tko.SYMBOL_NONE then return false
+    end if
+    c.ast->IdentOf( callee )->name = c.names->GetString( "cast" )
+    return true
+end function
+
 '' The result type of a conversion intrinsic, or TYPE_NONE when this is not one.
 ''
 '' These are KEYWORDS in expression position, so no symbol is ever bound and the callee
@@ -1266,7 +1285,10 @@ private function IntrinsicTableType_ _
                 return rt
             end if
         end if
-        if nm = "cptr" then return Tko.TYPE_NONE
+        if nm = "cptr" then
+            if CptrIsUdtCast_( c, cp->target, rt, st ) = false then return Tko.TYPE_NONE
+            return rt
+        end if
         '' A pointer reaches a numeric destination only when that destination is
         '' POINTER-WIDTH: 'cast( long, p )' is refused on win64 and accepted on win32,
         '' where a long is four bytes like the pointer.

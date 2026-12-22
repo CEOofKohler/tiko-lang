@@ -224,6 +224,20 @@ function TlTextField_ _
     return nullptr
 end function
 
+'' 'type<S1>( a )' WITH ONE VALUE THAT IS AN S1, or extends it, copies the whole object and fills no
+'' field: fbc 1.10.1 and fbc-modern 1.20 take it for an S1 holding a string, everywhere, and destroy
+'' the temporary once. '( a )' and a value of any other type are a field list, their 99.
+function TlWholeCopy_ ( byref c as Ctx, byval t as TypeId, byval id as NodeId ) as boolean
+    dim as ListPayload ptr lp = c.ast->ListOf( id )
+    if (lp->count <> 1) orelse (t = TYPE_NONE) then return false
+    dim as TypeId vt = c.info->TypeOf_( cast( NodeId, c.ast->ChildSlot( lp->first ) ) )
+    if vt = TYPE_NONE then return false
+    vt = ValueType_( c, vt )
+    if c.types->Kind( vt ) <> TK_UDT then return false
+    t = ValueType_( c, t )
+    return (vt = t) orelse DerivesFrom_( c, vt, t )
+end function
+
 '' A non-empty 'type( ... )' with no type of its own -- Check types it as a tuple -- filling
 '' 'dest', a record that holds text: TKO0929, fbc's 99. An assignment, a 'return' and a
 '' 'dim' ask this; a literal Check typed as the record itself -- an argument, 'type<T>( )' --
@@ -241,6 +255,7 @@ private function TypeLitTextBad_ _
     dim as ListPayload ptr lp = c.ast->ListOf( rn )
     if (lp->count = 0) orelse (lp->target <> NODE_NONE) then return false
     if TcTuple_( c, c.info->TypeOf_( rn ) ) = false then return false
+    if TlWholeCopy_( c, dest, rn ) then return false
     dim as Symbol ptr f = TlTextField_( c, dest, 0, true )
     if f = nullptr then return false
     if isDim andalso (TlTextField_( c, dest, 0, false ) <> nullptr) then return false

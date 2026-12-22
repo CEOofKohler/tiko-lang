@@ -1,0 +1,140 @@
+'' peekcheck.tiko -- WHAT MAY FOLLOW 'peek( T, p )', and what a scalar 'poke' and 'new' take.
+''
+'' THE SUFFIX. fbc reads a '.' chain after a PEEK and nothing else. Measured on fbc 1.10.1 and
+'' fbc-modern 1.20, the same on both, 2026-12-22:
+''
+''     peek( P1, p ).a    .ar( 2 )    .m( )    .dd.k          fine
+''     peek( long ptr, @p )[0]    peek( string, @s )[0]       error 3, 7 or 10 by where it stands
+''     peek( P1 ptr, @p )->a    peek( function( ) as long, @f )( )
+''     peek( P1, p ).pf[0]    .ar( 1 )[0]    .pd->k    .s[0]  the same
+''     peek( const P1, p ).a                                  error 265; a typedef of one and
+''                                                            'typeof( a const )' too
+''     (peek( ... ))[0]  ->a  .a, 'with peek( const P1, p )'  fine
+''
+'' The parser reads a typed PEEK as '*cptr( T ptr, p )' (parser/peektype.tiko), whose callee
+'' carries NF_PEEK_CAST, so it is known here from a DEREF the program wrote.
+''
+'' THE VALUE. 'poke long, p, v' and 'new long( v )' keep nodes of their own that no assignment
+'' check sees: a string for a number, a pointer for a LONG, a LONG for a pointer (fbc's 24).
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+private function IsPeek_ ( byref c as Ctx, byval n as NodeId ) as boolean
+    if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_DEREF) then return false
+    dim as NodeId op = c.ast->UnaryOf( n )->operand
+    if (op = NODE_NONE) orelse (c.ast->Kind( op ) <> N_CALL) then return false
+    dim as NodeId callee = c.ast->ListOf( op )->target
+    if (callee = NODE_NONE) orelse (c.ast->Kind( callee ) <> N_IDENT) then return false
+    return (c.ast->Flags( callee ) and NF_PEEK_CAST) <> 0
+end function
+
+'' Is 'n' a peek, or a '.' chain from one? An array field's '( i )' is part of the chain; what a
+'' method returns is a value of its own.
+private function PeekChain_ ( byref c as Ctx, byval n as NodeId ) as boolean
+    for guard as int32 = 0 to 63
+        if n = NODE_NONE then return false
+        select case c.ast->Kind( n )
+        case N_DEREF
+            return IsPeek_( c, n )
+        case N_MEMBER
+            if (c.ast->Flags( n ) and (NF_ARROW or NF_WITH_DOT)) <> 0 then return false
+            n = c.ast->BinaryOf( n )->lhs
+        case N_CALL
+            n = c.ast->ListOf( n )->target
+            if n = NODE_NONE then return false
+            if c.ast->Kind( n ) <> N_MEMBER then return false
+            dim as TypeId t = c.info->TypeOf_( n )
+            if (t = TYPE_NONE) orelse (c.types->Kind( c.types->Unqualify( t ) ) <> TK_ARRAY) then return false
+        case else
+            return false
+        end select
+    next
+    return false
+end function
+
+'' The scalar a 'poke T, ...' names, or TYPE_NONE.
+private function PokeScalar_ ( byref c as Ctx, byval n as NodeId ) as TypeId
+    if c.ast->Kind( n ) <> N_IDENT then return TYPE_NONE
+    select case lcase( SpellOf_( c, n ) )
+    case "byte"     : return c.types->Builtin( TY_BYTE )
+    case "ubyte"    : return c.types->Builtin( TY_UBYTE )
+    case "short"    : return c.types->Builtin( TY_SHORT )
+    case "ushort"   : return c.types->Builtin( TY_USHORT )
+    case "long"     : return c.types->Builtin( TY_LONG )
+    case "ulong"    : return c.types->Builtin( TY_ULONG )
+    case "integer"  : return c.types->Builtin( TY_INTEGER )
+    case "uinteger" : return c.types->Builtin( TY_UINTEGER )
+    case "longint"  : return c.types->Builtin( TY_LONGINT )
+    case "ulongint" : return c.types->Builtin( TY_ULONGINT )
+    case "single"   : return c.types->Builtin( TY_SINGLE )
+    case "double"   : return c.types->Builtin( TY_DOUBLE )
+    end select
+    return TYPE_NONE
+end function
+
+'' The value 'v' stored into a new or poked 't', which is not a UDT.
+private sub JudgeScalarValue_ ( byref c as Ctx, byval t as TypeId, byval v as NodeId )
+    if (t = TYPE_NONE) orelse (v = NODE_NONE) then return
+    dim as TypeId vt = ThisValueType_( c, v, c.info->TypeOf_( v ) )
+    if vt = TYPE_NONE then return
+    if StrNumMismatch_( c, t, vt, NODE_NONE, v ) then
+        c.diags->Report( TKO0702, PointRange( c.ast->Loc( v ) ) )
+    elseif StrPtrMismatch_( c, t, vt, v ) then
+        c.diags->Report( TKO0689, PointRange( c.ast->Loc( v ) ) )
+    elseif PtrIntNarrow_( c, t, vt, v ) then
+        c.diags->Report( TKO0910, PointRange( c.ast->Loc( v ) ), c.types->Name( c.types->Unqualify( t ) ) )
+    elseif IntPtrNarrow_( c, t, vt, v ) then
+        c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
+    elseif c.types->Kind( c.types->Unqualify( vt ) ) = TK_UDT then
+        JudgeConversion_( c, v, t, vt, true )
+    else
+        PtrFloatPair_( c, v, t, vt )
+    end if
+end sub
+
+sub CheckPeekUse_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+    if c.inGenText then return        '' judged in each instance, as fbc-modern does
+    select case k
+    case N_INDEX
+        if PeekChain_( c, c.ast->ListOf( id )->target ) then c.diags->Report( TKO1422, PointRange( c.ast->Loc( id ) ), "[ ]" )
+    case N_CALL
+        if IsPeek_( c, c.ast->ListOf( id )->target ) then c.diags->Report( TKO1422, PointRange( c.ast->Loc( id ) ), "( )" )
+    case N_MEMBER
+        dim as BinaryPayload ptr bp = c.ast->BinaryOf( id )
+        if (c.ast->Flags( id ) and NF_WITH_DOT) <> 0 then return
+        if (c.ast->Flags( id ) and NF_ARROW) <> 0 then
+            if PeekChain_( c, bp->lhs ) then c.diags->Report( TKO1422, PointRange( c.ast->Loc( id ) ), "->" )
+        elseif IsPeek_( c, bp->lhs ) then
+            dim as TypeId t = c.info->TypeOf_( bp->lhs )
+            if (t = TYPE_NONE) orelse (c.types->IsConst( t ) = false) then return
+            if c.types->Kind( c.types->Unqualify( t ) ) <> TK_UDT then return
+            c.diags->Report( TKO1423, PointRange( c.ast->Loc( id ) ), SpellOf_( c, bp->rhs ) )
+        end if
+    case N_INTRINSIC
+        dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+        if (sp->op <> cast( uint16, KW_POKE )) orelse (sp->count < 2) orelse (sp->count > 3) then return
+        dim as TypeId pt = c.types->Builtin( TY_UBYTE )
+        if sp->count = 3 then pt = PokeScalar_( c, c.ast->ChildAt( sp->first, 0 ) )
+        JudgeScalarValue_( c, pt, c.ast->ChildAt( sp->first, sp->count - 1 ) )
+    case N_NEW
+        if (c.ast->Flags( id ) and (NF_NOINIT or NF_ARRAY)) <> 0 then return
+        dim as int32 first, count
+        NewCtorArgs_( c, id, first, count )
+        dim as NodeId tgt = c.ast->ListOf( id )->target
+        if (count <> 1) orelse (tgt = NODE_NONE) then return
+        dim as TypeId nt = c.info->TypeOf_( tgt )
+        if nt = TYPE_NONE then return
+        if NoCtorScalar_( c, c.types->Unqualify( nt ) ) then JudgeScalarValue_( c, nt, cast( NodeId, c.ast->ChildSlot( first ) ) )
+    end select
+end sub
+
+end namespace

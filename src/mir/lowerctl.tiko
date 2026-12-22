@@ -394,17 +394,20 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
         return
     end if
 
-    dim as Tko.TypeId subjT = c.info->TypeOf_( sp->a )
+    dim as Tko.NodeId subjN = Tko.NODE_NONE
+    if cast( Tko.TokenKind, sp->op ) <> Tko.KW_CONST then subjN = BoolViewVar_( c, sp->a )   '' '*cptr( boolean ptr, @x )' is x: lowersubject.tiko
+    if subjN = Tko.NODE_NONE then subjN = sp->a
+    dim as Tko.TypeId subjT = c.info->TypeOf_( subjN )
     '' A USTRING CHAIN SUBJECT IS A USTRING, whatever Check says of '&' -- see IsUStrChain_.
     '' Typed STRING, 'select case u & "y"' copied the UTF-16 temporary with fb_StrAssign and
     '' compared it narrow, so no case matched. fbc: fb_UStrCompare per case value.
-    dim as boolean subjChainU = IsUStrChain_( c, sp->a ) orelse UdtCastIsUStr_( c, sp->a )   '' ...or a uslice / ustring-casting UDT
+    dim as boolean subjChainU = IsUStrChain_( c, subjN ) orelse UdtCastIsUStr_( c, subjN )   '' ...or a uslice / ustring-casting UDT
     if subjChainU then subjT = c.types->Builtin( Tko.TY_USTRING )
     '' A CALL IN A CASE VALUE may change the subject, and fbc's answer is lowersubject.tiko's:
     '' a plain variable shows the change, anything else is a copy that does not.
     dim as boolean watch = CasesCall_( c, sp )
-    dim as Tko.NodeId subjE = sp->a, again = Tko.NODE_NONE
-    if watch then again = SubjectVar_( c, sp->a )
+    dim as Tko.NodeId subjE = subjN, again = Tko.NODE_NONE
+    if watch then again = SubjectVar_( c, subjN )
     if again <> Tko.NODE_NONE then subjE = again
     dim as MirType mt = LowerType( subjT, *c.types )
 
@@ -431,14 +434,14 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
     '' ...AND A WIDE CHAIN, which Check types STRING: 'select case w & "y"' went to the
     '' narrow descriptor path, declined, and the whole SELECT was dropped -- no case ran.
     '' fbc compares every case value against the chain with fb_WstrCompare.
-    if TermIsWide_( c, sp->a ) orelse IsWideChain_( c, sp->a ) then
+    if TermIsWide_( c, subjN ) orelse IsWideChain_( c, subjN ) then
         strMode = 1
     else
         dim as int64 sn0
         if IsStringType( c, subjT ) orelse (StrSwapKind_( c, subjT, sn0 ) >= 0) then
             strMode = 0
         elseif c.types->Kind( subjT ) = Tko.TK_UDT then
-            if StrDescriptorOf_( c, sp->a, subjProbe ) then
+            if StrDescriptorOf_( c, subjN, subjProbe ) then
                 strMode = 0
                 subjProbed = true
             end if
@@ -449,9 +452,9 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
     '' compare: fbc's compound/select_const.bas walks a zstring this way, 250 included. tiko copied
     '' the rest of the string and compared it against each case turned into text -- case else.
     if (strMode >= 0) andalso (cast( Tko.TokenKind, sp->op ) = Tko.KW_CONST) andalso _
-       (CharLvalueTy_( c, sp->a ) <> MT_VOID) then
+       (CharLvalueTy_( c, subjN ) <> MT_VOID) then
         strMode = -1
-        mt = CharLvalueTy_( c, sp->a )   '' the character, unsigned: 250 is 250
+        mt = CharLvalueTy_( c, subjN )   '' the character, unsigned: 250 is 250
         subjT = c.types->Builtin( iif( mt = MT_I8, Tko.TY_UBYTE, iif( c.types->target.wcharBytes = 4, Tko.TY_ULONG, Tko.TY_USHORT ) ) )
     end if
     dim as MirValue slotAddr
@@ -568,7 +571,7 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
             SkipHere( c )
             return
         end if
-        dim as MirValue subj = LowerExpr( c, sp->a )
+        dim as MirValue subj = LowerExpr( c, subjN )
         if subj.kind = cast( uint8, MV_NONE ) then
             SkipHere( c )
             return
@@ -576,10 +579,10 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
         '' A BOOLEAN SUBJECT IS STORED NORMALISED, as every case value is compared. The literal
         '' TRUE lowers as i8 -1, and the slot kept those bits while LowerCaseTest coerces each
         '' case value to the subject's type, which gives 1: 'select case true' matched no case,
-        '' 'case true' included, and fell to 'case else'. A boolean variable already holds 0 or
-        '' 1, which is why 'select case b' and 'select case false' worked. fbc: 'take a coat'.
+        '' 'case true' included, and fell to 'case else'. fbc: 'take a coat'. One read through
+        '' a pointer is the byte it is (StoredBool_).
         if IsBooleanType( c, subjT ) then
-            subj = CoerceTy( c, subj, mt, c.info->TypeOf_( sp->a ), subjT )
+            subj = CoerceTy( c, subj, mt, c.info->TypeOf_( subjN ), subjT )
         end if
         dim as int32 slot = NewTempLocal( c, mt, c.types->Layout( subjT ).size )
         slotAddr.kind = cast( uint8, MV_LOCAL )
@@ -833,18 +836,28 @@ end function
 ''     dim as ubyte ub = 200 : select case ub : case is > l    fbc 'gt', tiko 'le'
 ''     dim as integer i = -8 : select case i  : case is < ui   fbc 'lt', tiko 'ge'
 ''
-'' False when either side is not an integer: a BOOLEAN subject normalises instead --
-'' 'case TRUE' over a boolean is an equality against its storage value -- and a string
-'' subject has its own path. The caller then keeps the subject's own width, as before.
+'' False when either side is not an integer: two BOOLEANS compare by their storage
+'' value, and a string subject has its own path. ONE boolean beside an integer is the
+'' integer -1 or 0 (outMixed): fbc's 'case 1' over a true boolean is not taken and its
+'' 'case -1' is, and 'case true' over a ubyte 255 is not. The caller then keeps the subject's own width, as before.
 private function CasePromote_ _
     ( byref c as Ctx, byval subjT as Tko.TypeId, byval valT as Tko.TypeId, _
-      byref pmt as MirType, byref puns as boolean, _
+      byref pmt as MirType, byref puns as boolean, byref outMixed as boolean, _
       byval vnode as Tko.NodeId = Tko.NODE_NONE ) as boolean
 
     if (subjT = Tko.TYPE_NONE) orelse (valT = Tko.TYPE_NONE) then return false
-    if IsBooleanType( c, subjT ) orelse IsBooleanType( c, valT ) then return false
     dim as MirType smt = LowerType( subjT, *c.types )
     dim as MirType vmt = LowerType( valT, *c.types )
+    dim as boolean sBool = IsBooleanType( c, subjT ), vBool = IsBooleanType( c, valT )
+    if sBool andalso vBool then return false
+    if sBool orelse vBool then
+        dim as int32 bits = MirTypeBits_( iif( sBool, vmt, smt ) )
+        if (bits = 0) orelse (bits > 64) then return false
+        pmt = MT_I64
+        puns = false
+        outMixed = true
+        return true
+    end if
     '' A MIXED pair is promoted -- see lowerexpr.tiko -- and so is a WIDER value of the
     '' same signedness, unless it is a constant the subject's own width holds exactly.
     '' Narrowing the value to the subject was taken to be harmless at the same sign, and
@@ -870,6 +883,17 @@ private function CasePromote_ _
     return true
 end function
 
+'' The subject out of its slot. A boolean there is the byte to compare: LowerSelect stored it as 0 or
+'' 1, or as the byte a pointer gave (StoredBool_).
+private function LoadSubject_( byref c as Ctx, byref subj as CaseSubject_ ) as MirValue
+    dim as MirValue v = LowerExprLoad( c, subj.addr, subj.mt )
+    if IsBooleanType( c, subj.ty ) andalso (c.curBlock >= 0) then
+        dim as MirBlock ptr b = @c.f->blocks[c.curBlock]
+        if b->insts.Count > 0 then b->insts[b->insts.Count - 1].immHi = 1
+    end if
+    return v
+end function
+
 '' One comparison of the subject against one case value, 'subject op val'.
 private function CaseCompare_ _
     ( byref c as Ctx, byref subj as CaseSubject_, byval val as Tko.NodeId, _
@@ -878,27 +902,28 @@ private function CaseCompare_ _
     if subj.strMode >= 0 then return StrCaseCompare_( c, subj, val, op )
 
     '' TO THE SUBJECT'S TYPE, not merely to its width. A BOOLEAN subject holds 0 or
-    '' 1 and the corpus writes 'case TRUE' with TRUE defined as -1, so the plain
-    '' width coercion compared 1 against 255 and every such case fell to 'case
-    '' else'. CoerceTy with the subject's type id narrows the way a store into a
-    '' boolean does, which is what fbc compares.
+    '' 1, and beside a value that is not one it is compared as an integer, -1 or 0
+    '' (CasePromote_): the corpus writes 'case TRUE' with TRUE defined as -1.
     '' EQUALITY PROMOTES TOO, for the WIDTH rather than the sign: 'ulong 4294967295 =
     '' long -1' is false to fbc and true if the two meet as 32 bits.
     dim as MirValue none_
     dim as MirType pmt = subj.mt
     dim as boolean puns = subj.isUns
-    CasePromote_( c, subj.ty, c.info->TypeOf_( val ), pmt, puns, val )
+    dim as boolean mixed = false
+    CasePromote_( c, subj.ty, c.info->TypeOf_( val ), pmt, puns, mixed, val )
+    dim as Tko.TypeId sDst = Tko.TYPE_NONE, vDst = subj.ty
+    if mixed then sDst = c.types->Builtin( Tko.TY_LONGINT ) : vDst = sDst
 
     '' THE VALUE BEFORE THE SUBJECT'S LOAD, which its call may have changed. 'case is' loads
     '' first where there is no call: nothing can tell, and its code is what it was.
     dim as MirInst ins
     dim as boolean loadFirst = isRel andalso (CaseCalls_( c, val ) = false)
-    if loadFirst then ins.a = CoerceTy( c, LowerExprLoad( c, subj.addr, subj.mt ), pmt, subj.ty )
-    ins.b = CoerceTy( c, LowerExpr( c, val ), pmt, c.info->TypeOf_( val ), subj.ty )
+    if loadFirst then ins.a = CoerceTy( c, LoadSubject_( c, subj ), pmt, subj.ty, sDst )
+    ins.b = CoerceTy( c, LowerExpr( c, val ), pmt, c.info->TypeOf_( val ), vDst )
     if ins.b.kind = cast( uint8, MV_NONE ) then return none_
     ins.op = cast( uint16, BinOpFor( op, pmt, puns ) )
     ins.ty = cast( uint8, MT_I8 )
-    if loadFirst = false then ins.a = CoerceTy( c, LowerExprLoad( c, subj.addr, subj.mt ), pmt, subj.ty )
+    if loadFirst = false then ins.a = CoerceTy( c, LoadSubject_( c, subj ), pmt, subj.ty, sDst )
     if ins.op = cast( uint16, M_NONE ) then return none_
     return Emit( c, ins )
 end function

@@ -14,6 +14,7 @@
 ''     return type( "b", 2.0 )
 ''     dim as R r = type( "s", 1.0 )     (TKO0757 already, for a 'string' field)
 ''
+''     r = type<R>( a ), a an R or a type that extends it: accepted, the whole object copied
 ''     r = type( )                       accepted: nothing to fill
 ''     the same over a type WITH a constructor -- accepted: the literal is a call
 ''
@@ -46,7 +47,7 @@ sub CheckTypeLiteralText_ ( byref c as Ctx )
         if t = TYPE_NONE then continue for
         if c.types->Kind( t ) <> TK_UDT then continue for
         dim as Symbol ptr tf = TlTextField_( c, t, 0, true )      '' tupleconv.tiko
-        if tf = nullptr then continue for
+        if (tf = nullptr) orelse TlWholeCopy_( c, t, id ) then continue for
         if (dimInit[n] <> 0) andalso (TlTextField_( c, t, 0, false ) <> nullptr) then continue for
         c.diags->Report( TKO0929, PointRange( c.ast->Loc( id ) ), _
                          c.types->Name( t ), c.names->Spelling( tf->name ) )

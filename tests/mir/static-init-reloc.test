@@ -10,11 +10,9 @@
 '' outright: only the bare '@s' was recognised as a relocation, so the pointer was left
 '' NULL. dim/static-const-init.bas writes four.
 ''
-'' NOT MATCHED, deliberately: tiko-lang stores -1 where fbc stores 1 for a boolean TRUE.
-'' Its own conversions normalise to -1 on the way out -- measured, fbc's 'print cbyte(a)'
-'' over a true boolean prints -1 as well -- so nothing tiko-lang emits can tell them
-'' apart, and the LOCAL path already stored -1. Making the global disagree with the
-'' local would be the worse answer.
+'' A TRUE BOOLEAN IS THE BYTE 1, as fbc stores it and as a local always held here. This was -1
+'' until 2026-12-22, when nothing could tell the two apart; a boolean read through a pointer is
+'' now compared as the byte it is, and does (codegen/boolean-byte-run).
 '' TEST: cli
 '' ARGS: --dump-ir tests/mir/src/static-init-reloc.bas
 '' EXPECT-EXIT: 0
@@ -22,5 +20,5 @@
 '' EXPECT-OUT: 0 statements not lowered
 '' EXPECT-OUT: global var ptr T$f = S
 '' EXPECT-OUT: global var ptr T$g = S
-'' EXPECT-OUT: global var i8 bt = -1
+'' EXPECT-OUT: global var i8 bt = 1
 '' GOLDEN: expected/static-init-reloc.out

@@ -703,10 +703,17 @@ function LowerExpr( byref c as Ctx, byval id as Tko.NodeId ) as MirValue
             return LowerExprLoad( c, v, LowerType( t, *c.types ), SizeOfType( c, t ) )
         end if
     end if
-    if ReadsEarly_( c, id ) = false then return LowerExprIn_( c, id )
+    dim as boolean viaPtr = (c.ast->Kind( id ) = Tko.N_DEREF) orelse (c.ast->Kind( id ) = Tko.N_INDEX)
+    if ReadsEarly_( c, id ) = false then
+        if viaPtr = false then return LowerExprIn_( c, id )
+        v = LowerExprIn_( c, id )
+        MarkStoredBool_( c, id, v )   '' lowerutil.tiko
+        return v
+    end if
     dim as int32 mark = c.pinNode.Count
     HoistOperands_( c, id )
     v = LowerExprIn_( c, id )
+    if viaPtr then MarkStoredBool_( c, id, v )
     UnpinTo_( c, mark )
     return v
 end function
