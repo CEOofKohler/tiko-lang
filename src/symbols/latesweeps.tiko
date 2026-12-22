@@ -797,11 +797,13 @@ private function AliasTwin_ _
         dim as TypeId ta = ParamTypeAt_( c, a, i, ra )
         dim as TypeId tb = ParamTypeAt_( c, b, i, rb )
         if (ta = TYPE_NONE) orelse (ta <> tb) then return false
-        '' NOT A PROCEDURE POINTER: one TypeId holds 'sub stdcall( )' and 'sub cdecl( )', which
-        '' fbc keeps apart (vendor functions/mangling-procptr.bas compiles three of them).
+        '' A PROCEDURE POINTER too, when the conventions agree: one TypeId holds 'sub stdcall( )' and
+        '' 'sub cdecl( )', which fbc keeps apart (vendor functions/mangling-procptr.bas). On Linux an
+        '' explicit cdecl differs from nothing, and below a parameter none counts: fbc's error 4 for
+        '' 'p as sub( q as sub( ) )' beside 'p as sub( q as sub cdecl( ) )' (2026-12-22, both versions).
         dim as TypeId tp_ = c.types->Unqualify( ta )
         while c.types->Kind( tp_ ) = TK_POINTER : tp_ = c.types->Unqualify( c.types->Inner( tp_ ) ) : wend
-        if c.types->Kind( tp_ ) = TK_PROC then return false
+        if (c.types->Kind( tp_ ) = TK_PROC) andalso (SameTypeConv_( c, sa->a, sb->a ) = false) then return false
     next
     return true
 end function

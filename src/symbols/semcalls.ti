@@ -30,7 +30,8 @@ declare sub CheckPtrFloatInit_ ( byref c as Ctx, byval id as NodeId )
 declare sub CheckPtrInit_ ( byref c as Ctx, byval id as NodeId )
 declare sub PtrWarn_ ( byref c as Ctx, byval at_ as NodeId, byval lt as TypeId, byval rt as TypeId, byval rn as NodeId )   '' ptrwarn.tiko
 declare sub IntFromPtrWarn_ ( byref c as Ctx, byval at_ as NodeId, byval lt as TypeId, byval rt as TypeId, byval rn as NodeId = NODE_NONE )
-declare sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as NodeId = NODE_NONE )
+declare sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as SourceLoc = 0 )
+declare sub ScalarArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as SourceLoc = 0 )
 declare sub SlotWarn_ ( byref c as Ctx, byval v as NodeId, byval t as TypeId )   '' initwarn.tiko
 declare sub ListSlotWarns_ ( byref c as Ctx, byval lst as NodeId, byval t as TypeId )
 declare sub TypeParamWarns_ ( byref c as Ctx, byval tr as NodeId )
@@ -298,6 +299,12 @@ declare function PpConvType_ ( byref c as Ctx, byval tr as NodeId, byval t as Ty
 declare function PcvHasProc_ ( byref c as Ctx, byval t as TypeId ) as boolean
 declare function PcvRef_ ( byref c as Ctx, byval tr as NodeId, byval t as TypeId, byval depth as int32 ) as TypeId
 declare function SameTypeConv_ ( byref c as Ctx, byval a as NodeId, byval b as NodeId ) as boolean   '' procconv.tiko
+declare function SameProcDecl_ ( byref c as Ctx, byval a as NodeId, byval b as NodeId ) as boolean
+declare function NamesAccessor_ ( byref c as Ctx, byval n as NodeId, byref viaType as boolean ) as boolean   '' propaccess.tiko
+declare function FirstRequiredMissing_ ( byref c as Ctx, byval sid as SymbolId, byval given as int32 ) as int32   '' latechecks.tiko
+declare function HasCopyCtor_ ( byref c as Ctx, byval t as TypeId, byval wantConst as boolean = true, byref nm as string = "__ctor" ) as boolean   '' basector.tiko
+declare function CtorCallsBase_ ( byref c as Ctx, byval body as NodeId ) as boolean
+declare sub CheckFieldCtorWarns_ ( byref c as Ctx )   '' initwarn.tiko
 declare function SameOwnConv_ ( byref c as Ctx, byval decl as NodeId, byval body as NodeId ) as boolean
 declare sub CheckProcConvs_ ( byref c as Ctx )
 declare sub CheckCopyStructor_ _

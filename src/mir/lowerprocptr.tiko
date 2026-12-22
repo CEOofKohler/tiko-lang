@@ -71,6 +71,82 @@ function ProcAddrForWanted_ _
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
 
+'' THE SYMBOL A STATIC ADDRESS NAMES: 'f' or 'x', 'N.f' through a namespace, 'T.f' through a type,
+'' an instance method included ('dim shared p as any ptr = @T.f'). SYMBOL_NONE for any other node.
+'' OVER AN OVERLOAD SET, the one the target's type names -- Check's decision, as ProcAddrForWanted_
+'' reads it. 'static fsng as fnsng = @proc' took the FIRST overload (overload/addressof.bas).
+function AddrNamedSym_( byref c as Ctx, byval n as Tko.NodeId ) as Tko.SymbolId
+    if n = Tko.NODE_NONE then return Tko.SYMBOL_NONE
+    if (c.ast->Kind( n ) <> Tko.N_IDENT) andalso (c.ast->Kind( n ) <> Tko.N_MEMBER) then return Tko.SYMBOL_NONE
+    if c.info->DecisionOf( n ) <> Tko.SYMBOL_NONE then return c.info->DecisionOf( n )
+    dim as Tko.SymbolId sid = c.info->RefOf( n )
+    if (sid = Tko.SYMBOL_NONE) andalso (c.ast->Kind( n ) = Tko.N_MEMBER) then sid = c.info->RefOf( c.ast->BinaryOf( n )->rhs )
+    '' A GENERIC has no code of its own to name: '@A.F( of long )' is its instance's.
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s <> nullptr) andalso (s->kind = cast( uint8, Tko.SYM_PROC )) andalso (s->payload <> 0) then
+        if c.ast->Kind( cast( Tko.NodeId, s->payload ) ) <> Tko.N_PROC then return sid
+        if (c.ast->StmtOf( cast( Tko.NodeId, s->payload ) )->extra and Tko.PF_GENERIC_PROC) <> 0 then return Tko.SYMBOL_NONE
+    end if
+    return sid
+end function
+
+'' '@( F )' AND 'varptr( F )' OVER A BYREF FUNCTION NAMED BARE call it and are the address of what it
+'' answers, where '@F' is its code; both took the code (fbc 1.10.1 and 1.20, 2026-12-22). Over an
+'' overload set, the one that a call with nothing takes.
+function BareAnswerAddr_( byref c as Ctx, byval e as Tko.NodeId, byref outv as MirValue ) as boolean
+    dim as Tko.NodeId n = Unparen_( c, e )
+    if (n = Tko.NODE_NONE) orelse (c.ast->Kind( n ) <> Tko.N_IDENT) then return false
+    dim as Tko.SymbolId sid = c.info->RefOf( n )
+    for guard as int32 = 0 to 255
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+        if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) then return false
+        dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+        if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return false
+        if c.ast->StmtOf( pn )->op <> cast( uint16, Tko.KW_FUNCTION ) then return false
+        dim as boolean ok = ((c.ast->Flags( pn ) and Tko.NF_BYREF) <> 0) andalso (IsVariadicProc( c, sid ) = false)
+        for i as int32 = 0 to ParamCountOf( c, sid ) - 1
+            if ParamDefaultAt( c, sid, i ) = Tko.NODE_NONE then ok = false
+        next
+        if ok then
+            outv = LowerCallParts( c, n, sid, 0, 0, MT_PTR, true )
+            return (outv.kind <> cast( uint8, MV_NONE ))
+        end if
+        sid = s->nextOverload
+    next
+    return false
+end function
+
+'' '@B.R' AND '@N.R' OVER A BYREF FUNCTION OR ANY PROPERTY NAMED THROUGH ITS TYPE OR NAMESPACE, and
+'' a property's bare '@V' inside a method, are the procedure's address, as '@R' is; through an
+'' object, '@o.R', the answer's. The paren-less call this is otherwise lowered as ran it and stored
+'' what it returned (fbc 1.10.1 and 1.20, 2026-12-22). 'qm' is the '@''s operand.
+function QualifiedProcAddr_( byref c as Ctx, byval qm as Tko.NodeId, byref outv as MirValue ) as boolean
+    dim as Tko.SymbolId qs = AddrNamedSym_( c, qm )
+    dim as Tko.Symbol ptr qp = c.syms->SymbolAt( qs )
+    if (qp = nullptr) orelse (qp->kind <> cast( uint8, Tko.SYM_PROC )) then return false
+    dim as Tko.NodeId qn = cast( Tko.NodeId, qp->payload )
+    if (qn = Tko.NODE_NONE) orelse (c.ast->Kind( qn ) <> Tko.N_PROC) then return false
+    dim as boolean isProp = (c.ast->StmtOf( qn )->op = cast( uint16, Tko.KW_PROPERTY ))
+    if c.ast->Kind( qm ) = Tko.N_IDENT then
+        dim as Tko.SymScope ptr ps = c.syms->ScopeAt( qp->parent )
+        if (isProp = false) orelse (ps = nullptr) orelse (ps->kind <> cast( uint8, Tko.SCOPEK_TYPE )) then return false
+    else
+        dim as boolean byrefFn = ((c.ast->Flags( qn ) and Tko.NF_BYREF) <> 0) andalso (c.ast->StmtOf( qn )->op = cast( uint16, Tko.KW_FUNCTION ))
+        if (isProp = false) andalso (byrefFn = false) then return false
+        dim as Tko.NodeId ql = c.ast->BinaryOf( qm )->lhs
+        dim as Tko.SymbolId qsl = c.info->RefOf( ql )
+        if (qsl = Tko.SYMBOL_NONE) andalso (c.ast->Kind( ql ) = Tko.N_MEMBER) then qsl = c.info->RefOf( c.ast->BinaryOf( ql )->rhs )
+        dim as Tko.Symbol ptr qo = c.syms->SymbolAt( qsl )
+        if qo = nullptr then return false
+        select case cast( Tko.SymbolKind, qo->kind )
+        case Tko.SYM_UDT, Tko.SYM_TYPEDEF, Tko.SYM_NAMESPACE
+        case else : return false
+        end select
+    end if
+    outv = FuncAddrOf( c, qs )
+    return (outv.kind <> cast( uint8, MV_NONE ))
+end function
+
 '' The overload in the chain that starts at whatever 'fnE' is bound to whose signature
 '' is the procedure type 'sigN' names, as an M_FUNC_ADDR.
 private function ProcPtrBySignature_ _

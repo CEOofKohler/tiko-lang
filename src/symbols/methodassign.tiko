@@ -228,6 +228,66 @@ private function ByvalProcPtr_ ( byref c as Ctx, byval tgt as NodeId ) as boolea
     return true
 end function
 
+'' A PROCEDURE'S BARE NAME IN PARENTHESES IS A CALL: '@( F )', '@( N.F )', '@( ( F ) )' and
+'' 'varptr( F )', where '@F' is the procedure. Measured on fbc 1.10.1 and 1.20, 2026-12-22, alike:
+''
+''   a function answering by value, F's own body included     error 24, TKO1420
+''   a sub                                                    error 17, TKO0873
+''   one with a parameter that has no default                 error 1, TKO0776, of either kind
+''   an instance method through its type, byref too           error 214, TKO0999
+''   a byref function, a static one through its type          the address of the answer
+''
+'' tiko took the procedure's address. One through an object is TKO1310's.
+private sub NamedValueAddr_ ( byref c as Ctx, byval n as NodeId )
+    dim as SymbolId sid = c.info->RefOf( n )
+    dim as NodeId at_ = n
+    if c.ast->Kind( n ) = N_MEMBER then
+        dim as NodeId l = c.ast->BinaryOf( n )->lhs
+        if l = NODE_NONE then return
+        at_ = c.ast->BinaryOf( n )->rhs
+        if sid = SYMBOL_NONE then sid = c.info->RefOf( at_ )
+        dim as SymbolId lid = c.info->RefOf( l )
+        if (lid = SYMBOL_NONE) andalso (c.ast->Kind( l ) = N_MEMBER) then lid = c.info->RefOf( c.ast->BinaryOf( l )->rhs )
+        dim as Symbol ptr ls = c.syms->SymbolAt( lid )
+        if ls = nullptr then return
+        select case cast( SymbolKind, ls->kind )
+        case SYM_UDT, SYM_NAMESPACE, SYM_TYPEDEF
+        case else : return
+        end select
+    end if
+    dim as Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return
+    if c.srcMgr->IsBuiltin( s->loc ) then return
+    dim as NodeId pn = cast( NodeId, s->payload )
+    if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return
+    if NonStaticTypeCallee_( c, NODE_NONE, n ) <> SYMBOL_NONE then
+        c.diags->Report( TKO0999, PointRange( c.ast->Loc( at_ ) ), c.names->Spelling( s->name ) )
+        return
+    end if
+    '' Of an overload set, the one a call with nothing takes.
+    dim as int32 miss = FirstRequiredMissing_( c, sid, 0 )
+    dim as SymbolId cur = s->nextOverload
+    for guard as int32 = 0 to 255
+        if (miss = 0) orelse (cur = SYMBOL_NONE) then exit for
+        if FirstRequiredMissing_( c, cur, 0 ) = 0 then
+            miss = 0
+            pn = cast( NodeId, c.syms->SymbolAt( cur )->payload )
+            if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return
+        end if
+        cur = c.syms->SymbolAt( cur )->nextOverload
+    next
+    dim as StmtPayload ptr sp = c.ast->StmtOf( pn )
+    if (sp->extra and PF_GENERIC_PROC) <> 0 then return
+    if miss > 0 then
+        c.diags->Report( TKO0776, PointRange( c.ast->Loc( at_ ) ), str( miss ), c.names->Spelling( s->name ) )
+    elseif sp->op = cast( uint16, KW_SUB ) then
+        c.diags->Report( TKO0873, PointRange( c.ast->Loc( at_ ) ), c.names->Spelling( s->name ) )
+    elseif sp->op = cast( uint16, KW_FUNCTION ) then
+        if ((c.ast->Flags( pn ) and NF_BYREF) <> 0) orelse ((sp->extra and PF_BYREF_RESULT) <> 0) then return
+        c.diags->Report( TKO1420, PointRange( c.ast->Loc( at_ ) ), c.names->Spelling( s->name ) )
+    end if
+end sub
+
 sub CheckCallAddrs_ ( byref c as Ctx )
     dim as int32 total = c.ast->Count( )
     for i as int32 = 1 to total - 1
@@ -260,7 +320,9 @@ sub CheckCallAddrs_ ( byref c as Ctx )
             n = cast( NodeId, c.ast->ChildSlot( pp->first ) )
             value = true
         next
-        if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_CALL) then continue for
+        if n = NODE_NONE then continue for
+        if value andalso ((c.ast->Kind( n ) = N_IDENT) orelse (c.ast->Kind( n ) = N_MEMBER)) then NamedValueAddr_( c, n )
+        if c.ast->Kind( n ) <> N_CALL then continue for
         dim as NodeId tgt = c.ast->ListOf( n )->target
         if tgt = NODE_NONE then continue for
         dim as NodeId at_ = tgt

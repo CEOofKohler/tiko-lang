@@ -660,7 +660,7 @@ private function TypeOfUncached_ _
         end if
 
     case Tko.N_IDENT
-        dim as Tko.SymbolId sid = PropertyReadAccessor_( c, c.info->RefOf( id ) )   '' a bare property in a method: its getter, recorded as 'x.P' records one
+        dim as Tko.SymbolId sid = PropertyReadAccessor_( c, c.info->RefOf( id ), id )   '' a bare property in a method: its getter, recorded as 'x.P' records one
         if sid <> c.info->RefOf( id ) then c.info->SetRef( id, sid )
         sid = ParenlessMethodOf_( c, sid, id )
         dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
@@ -1085,7 +1085,7 @@ private function TypeOfUncached_ _
             '' A PROPERTY OVERLOAD SET'S HEAD MAY BE THE SETTER, and a setter has no
             '' result type -- so 'f.bar' READ came out untyped and the statement
             '' declined. See PropertyReadAccessor_.
-            if fs <> Tko.SYMBOL_NONE then fs = ParenlessMethodOf_( c, PropertyReadAccessor_( c, fs ), id )
+            if fs <> Tko.SYMBOL_NONE then fs = ParenlessMethodOf_( c, PropertyReadAccessor_( c, fs, id ), id )
             if fs <> Tko.SYMBOL_NONE then
                 dim as Tko.Symbol ptr f = c.syms->SymbolAt( fs )
                 if f <> nullptr then

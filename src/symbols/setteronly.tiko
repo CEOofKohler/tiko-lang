@@ -40,7 +40,24 @@ sub CheckSetterOnlyReads_ ( byref c as Ctx )
     for n as int32 = 0 to total
         isTarget.Push( 0 )
     next
+    dim as containers.Array( of uint32 ) accData
     for n as int32 = 1 to total - 1
+        '' NOR IS '@T.V' OR 'procptr( T.V )', the setter itself (propaccess.tiko).
+        dim as NodeId acc = NODE_NONE
+        dim as boolean viaType
+        if c.ast->Kind( cast( NodeId, n ) ) = N_ADDROF then
+            acc = c.ast->UnaryOf( n )->operand
+        elseif c.ast->Kind( cast( NodeId, n ) ) = N_CALL then
+            dim as ListPayload ptr clp = c.ast->ListOf( n )
+            if (clp->count = 1) andalso (clp->target <> NODE_NONE) andalso (c.ast->Kind( clp->target ) = N_IDENT) then
+                if lcase( c.names->Spelling( c.ast->IdentOf( clp->target )->name ) ) = "procptr" then acc = cast( NodeId, c.ast->ChildSlot( clp->first ) )
+            end if
+        end if
+        if NamesAccessor_( c, acc, viaType ) then
+            isTarget[cast( int32, acc )] = 1
+            '' '@T.V( )' was collapsed to its name, and the name's own node is still in the arena.
+            accData.Push( cast( uint32, c.ast->DataOf( acc ) ) )
+        end if
         if c.ast->Kind( cast( NodeId, n ) ) <> N_AMBIGUOUS then continue for
         dim as NodeId a = c.ast->StmtOf( n )->a
         if (a <= 0) orelse (cast( int32, a ) >= total) then continue for
@@ -60,6 +77,11 @@ sub CheckSetterOnlyReads_ ( byref c as Ctx )
         end if
         if sid = SYMBOL_NONE then continue for
         if SetterOnly_( c, sid ) = false then continue for
+        dim as boolean named = false
+        for i as int32 = 0 to accData.Count - 1
+            if accData[i] = cast( uint32, c.ast->DataOf( id ) ) then named = true
+        next
+        if named then continue for
         c.diags->Report( TKO0934, PointRange( c.ast->Loc( id ) ), c.names->Spelling( c.syms->SymbolAt( sid )->name ) )
     next
 end sub

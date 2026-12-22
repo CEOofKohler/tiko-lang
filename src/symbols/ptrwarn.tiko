@@ -194,6 +194,9 @@ private function PwOverloadedAddr_ ( byref c as Ctx, byval n as NodeId ) as bool
     dim as Symbol ptr sy = c.syms->SymbolAt( sid )
     if sy = nullptr then return false
     if sy->kind <> cast( uint8, SYM_PROC ) then return false
+    '' ...and '@T.V', a PROPERTY, is always the accessor declared first (addrcall.tiko).
+    dim as NodeId syn = cast( NodeId, sy->payload )
+    if (syn <> NODE_NONE) andalso (c.ast->Kind( syn ) = N_PROC) andalso (c.ast->StmtOf( syn )->op = cast( uint16, KW_PROPERTY )) then return false
     if sy->nextOverload <> SYMBOL_NONE then return true
     '' A RUNTIME PROCEDURE tiko declares in its prelude carries tiko's approximation of
     '' fbc's prototype -- 'getmouse' over long where fbc's are integer -- and judging the
@@ -379,7 +382,7 @@ end sub
 '' "Passing scalar as pointer", a different warning, and is not judged here.
 ''
 '' A DEFAULT is judged the same way and reported at the call that takes it, 'where' (initwarn.tiko).
-sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as NodeId )
+sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as SourceLoc )
     if (pt = TYPE_NONE) orelse (at = TYPE_NONE) then return
     '' An explicit 'byval' on the argument hands the value over as the address, and fbc says
     '' nothing: 'f2( byval p )' in its own warnings/param-byref-as-any-suspicious-temp-var.bas.
@@ -391,7 +394,7 @@ sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval
     if c.types->Kind( au ) <> TK_POINTER then return
     if PtrSuspicious_( c, pt, au, arg ) = false then return
     if PwOverloadedAddr_( c, arg ) then return
-    c.diags->Report( TKO0833, PointRange( c.ast->Loc( iif( where <> NODE_NONE, where, arg ) ) ), c.types->Name( pt ), c.types->Name( au ) )
+    c.diags->Report( TKO0833, PointRange( iif( where <> 0, where, c.ast->Loc( arg ) ) ), c.types->Name( pt ), c.types->Name( au ) )
 end sub
 
 '' ...AND A POINTER FOR A NUMBER OR A BOOLEAN is fbc's WARNING 2, "Passing pointer to scalar".
@@ -400,7 +403,7 @@ end sub
 '' variable, '@p', 'any ptr', a pointer constant and 'cptr( any ptr, 0 )' each warn, every
 '' one of them; '0' and 'cint( p )' do not. Where fbc ALSO refuses (a run-time pointer for a
 '' narrow integer, a float or a boolean) the error is reported instead and this never runs.
-private sub ScalarArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId )
+sub ScalarArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as SourceLoc )
     if (pt = TYPE_NONE) orelse (at = TYPE_NONE) then return
     if c.ast->Kind( arg ) = N_UNARY then
         if cast( TokenKind, c.ast->UnaryOf( arg )->op ) = KW_BYVAL then return
@@ -415,7 +418,7 @@ private sub ScalarArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as Ty
          TY_LONGINT, TY_ULONGINT, TY_SINGLE, TY_DOUBLE, TY_BOOLEAN, TY_INT128, TY_UINT128
     case else : return
     end select
-    c.diags->Report( TKO0970, PointRange( c.ast->Loc( arg ) ), c.types->Name( pu ), c.types->Name( au ) )
+    c.diags->Report( TKO0970, PointRange( iif( where <> 0, where, c.ast->Loc( arg ) ) ), c.types->Name( pu ), c.types->Name( au ) )
 end sub
 
 '' 'return expr' in a function declared 'as T ptr'. A byref result returns an address and

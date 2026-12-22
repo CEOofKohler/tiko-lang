@@ -558,6 +558,20 @@ end function
 
 '' '@x.f' OVER A BYREF PROPERTY GETTER is the address of its answer, typed 'integer ptr' --
 '' measured, fbc prints '@x.f = @x.i' as -1 (functions/return-byref.bas). Not a procptr.
+'' Does 'n', what a '.' follows, name a TYPE, a typedef of one or a NAMESPACE, itself qualified or not?
+private function NamesTypeOrNs_ ( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    if n = Tko.NODE_NONE then return false
+    if (c.ast->Kind( n ) <> Tko.N_IDENT) andalso (c.ast->Kind( n ) <> Tko.N_MEMBER) then return false
+    dim as Tko.SymbolId sid = c.info->RefOf( n )
+    if (sid = Tko.SYMBOL_NONE) andalso (c.ast->Kind( n ) = Tko.N_MEMBER) then sid = c.info->RefOf( c.ast->BinaryOf( n )->rhs )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return false
+    select case cast( Tko.SymbolKind, s->kind )
+    case Tko.SYM_UDT, Tko.SYM_TYPEDEF, Tko.SYM_NAMESPACE : return true
+    end select
+    return false
+end function
+
 private function ByrefPropOperand_ _
     ( byref c as Ctx, byval operand as Tko.NodeId, byval psym as Tko.Symbol ptr ) as boolean
     '' ...AND OVER A CALL OF ONE through an object, '@b.R( )' and '@b.R2( 1 )': 'LONG PTR',
@@ -575,13 +589,11 @@ private function ByrefPropOperand_ _
         '' silent, while '@Btn.R' through the TYPE stays 'FUNCTION(AS BTN) BYREF AS LONG'.
         '' Typed as the procedure, tiko warned TKO0830 over a value it already got right.
         if (c.ast->Flags( ppn ) and Tko.NF_BYREF) = 0 then return false
-        dim as Tko.NodeId bn = c.ast->BinaryOf( operand )->lhs
-        if c.ast->Kind( bn ) = Tko.N_IDENT then
-            dim as Tko.Symbol ptr bs = c.syms->SymbolAt( c.info->RefOf( bn ) )
-            if (bs <> nullptr) andalso (bs->kind = cast( uint8, Tko.SYM_UDT )) then return false
-        end if
-        return true
+        '' ...AND '@N.R' THROUGH A NAMESPACE, a typedef or a qualified type: a false TKO0830.
+        return (NamesTypeOrNs_( c, c.ast->BinaryOf( operand )->lhs ) = false)
     end if
+    '' A PROPERTY NAMED THROUGH ITS TYPE, '@B.V', is the accessor (propaccess.tiko).
+    if NamesTypeOrNs_( c, c.ast->BinaryOf( operand )->lhs ) then return false
     return ((c.ast->Flags( ppn ) and Tko.NF_BYREF) <> 0)
 end function
 
