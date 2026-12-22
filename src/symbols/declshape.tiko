@@ -457,7 +457,8 @@ end function
 
 '' 'type( )' NAMES NO TYPE, so it is judged where the type it fills is known: an initializer, an
 '' assignment, an argument, a result, a default, an element. The same error 9 (fbc 1.10.1,
-'' 2026-12-20); tiko left 'dim as P a = type( )' holding the frame's garbage. True if reported.
+'' 2026-12-20); tiko left 'dim as P a = type( )' holding the frame's garbage. True if reported, or
+'' if it would be in an instance of the generic whose text this is (gentext.tiko).
 function EmptyTypeLitBad_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as boolean
     if (t = TYPE_NONE) orelse (EmptyTypeLit_( c, n ) = false) then return false
     n = Unparen3_( c, n )
@@ -469,7 +470,7 @@ function EmptyTypeLitBad_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId
     if tn = 0 then return false
     if StructorOf_( c, t, "__ctor" ) <> nullptr then return CheckCtorArity_( c, t, 0, 0, n )
     if HasImplicitCtor_( c, t, 0 ) then return false
-    c.diags->Report( TKO0911, PointRange( c.ast->Loc( n ) ), c.types->Name( t ) )
+    if c.inGenText = false then c.diags->Report( TKO0911, PointRange( c.ast->Loc( n ) ), c.types->Name( t ) )
     return true
 end function
 
@@ -499,7 +500,7 @@ sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
         return
     end if
     if lp->count = 0 then
-        if HasImplicitCtor_( c, t, 0 ) then return
+        if HasImplicitCtor_( c, t, 0 ) orelse c.inGenText then return      '' gentext.tiko
         c.diags->Report( TKO0911, PointRange( c.ast->Loc( id ) ), c.types->Name( t ) )
     elseif ExtendsObject_( c, t ) then
         c.diags->Report( TKO0912, PointRange( c.ast->Loc( id ) ), c.names->Spelling( tn ) )

@@ -53,11 +53,17 @@ function InstTypeReparse_( byref c as Ctx, byval gn as Tko.NodeId ) as Tko.NodeI
     q.lambdaSeq = p0->lambdaSeq
     q.procNames = p0->procNames
     q.memberProcNames = p0->memberProcNames
+    dim as int32 firstNew = c.ast->NodePoolCount( )
     dim as Tko.NodeId fresh = Tko.Parse.Statement( q )
     p0->lambdaSeq = q.lambdaSeq
     if fresh = Tko.NODE_NONE then return Tko.NODE_NONE
     if c.ast->Kind( fresh ) <> Tko.N_TYPE then return Tko.NODE_NONE
     c.info->Resize( c.ast->Count( ) )      '' the new nodes' bindings have somewhere to go
+    '' IN THE INSTANCE'S FRAME, which the caller entered: what is wrong with a value names the line
+    '' that asked for it, and gentext.tiko knows it for an instance's.
+    for i as int32 = firstNew to c.ast->NodePoolCount( ) - 1
+        c.info->SetInstFrame( cast( Tko.NodeId, i ), c.diags->ActiveInst( ) )
+    next
     return fresh
 end function
 
