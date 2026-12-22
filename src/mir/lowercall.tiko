@@ -214,6 +214,13 @@ function LowerCallParts _
     return r
 end function
 
+'' Bound to a declaration of the program's -- not of the prelude's.
+private function OwnRuntimeName_( byref c as Ctx, byval callee as Tko.SymbolId ) as boolean
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( callee )
+    if s = nullptr then return false
+    return (c.srcMgr->IsBuiltin( s->loc ) = false)
+end function
+
 private function LowerCallPartsBody_ _
     ( byref c as Ctx, byval calleeNode as Tko.NodeId, byval callee as Tko.SymbolId, _
       byval argFirst as int32, byval argCount as int32, _
@@ -224,9 +231,10 @@ private function LowerCallPartsBody_ _
     '' A BUILT-IN PROCEDURE binds to nothing because nothing declares it -- fbc
     '' predeclares 'allocate', 'deallocate', the mutex four and 'fb_Assert' and lowers
     '' each straight to a runtime call. Checked BEFORE the symbol, which is exactly
-    '' what these do not have.
+    '' what these do not have -- unless the program has its OWN deallocate, a member's or a
+    '' namespace's: that one was bound, and this called the runtime's in its place.
     dim as MirValue bv
-    if LowerBuiltinProc( c, calleeNode, argFirst, argCount, bv ) then return bv
+    if (OwnRuntimeName_( c, callee ) = false) andalso LowerBuiltinProc( c, calleeNode, argFirst, argCount, bv ) then return bv
 
     '' A CALLEE THAT IS AN EXPRESSION, not a name. '(iif( c, p1, p2 ))( )' and
     '' 'cptr( typeof( d.proc ), tbl[ i ] )( args )' are how the corpus calls through a

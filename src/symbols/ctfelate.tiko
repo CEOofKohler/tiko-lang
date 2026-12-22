@@ -203,9 +203,30 @@ private function StrLenBad_ ( byref c as Ctx, byval id as NodeId, byval e as Nod
     return true
 end function
 
+'' 'integer<24>': fbc's 310, over any constant width but 8, 16, 32 and 64.
+private sub CheckIntWidth_ ( byref c as Ctx, byval id as NodeId, byval e as NodeId )
+    dim as Check.ConstVal v = Check.ConstOf( *c.ast, e, *c.srcMgr, *c.names, c.types->target.pointerBits, _
+                                 c.syms, c.info->ScopeOf( id ), 0, c.types, c.info )
+    dim as float64 fv
+    if v.known = false then
+        if Check.ConstFloatOf( *c.ast, e, fv, 0, c.syms, c.info->ScopeOf( id ), c.names ) = false then
+            '' A constant, and no number: 'integer<"32">', fbc's 11. (Untyped, it is reported already.)
+            if c.info->TypeOf_( e ) <> TYPE_NONE then c.diags->Report( TKO0605, PointRange( c.ast->Loc( e ) ) )
+            return
+        end if
+        v.value = iif( (fv < 0) orelse (fv > 64), 0, Check.RoundHalfEven( fv ) )
+    end if
+    select case v.value
+    case 8, 16, 32, 64
+    case else
+        c.diags->Report( TKO1425, PointRange( c.ast->Loc( e ) ), lcase( c.names->Spelling( c.ast->StmtOf( id )->name ) ), str( v.value ) )
+    end select
+end sub
+
 sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
     if k = N_WHEN then CheckWhenLate_( c, id ) : return
     dim as NodeId e = NODE_NONE
+    dim as boolean sized = false
     select case k
     case N_ASSERT
         e = c.ast->StmtOf( id )->a
@@ -215,10 +236,13 @@ sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKin
         select case cast( TokenKind, c.ast->StmtOf( id )->op )
         case KW_ZSTRING, KW_WSTRING, KW_USTRING, KW_STRING
             e = c.ast->StmtOf( id )->c
+        case KW_INTEGER, KW_UINTEGER       '' 'integer<EXPR>'
+            e = c.ast->StmtOf( id )->c
+            sized = true
         end select
     end select
     if e = NODE_NONE then return
-    if k = N_TYPEREF then
+    if (k = N_TYPEREF) andalso (sized = false) then
         if StrLenBad_( c, id, e, false ) then return
     end if
     dim as int32 calls = 0
@@ -231,6 +255,8 @@ sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKin
             c.info->ctfeReq.Push( cast( uint32, e ) )
             if c.info->CtfeIndex( e ) < 0 then
                 c.info->ctfeLate = true
+            elseif sized then
+                CheckIntWidth_( c, id, e )
             elseif k = N_TYPEREF then
                 StrLenBad_( c, id, e, true )    '' computed, and below 1: 'zstring * Sq( 0 )'
             end if
@@ -248,7 +274,11 @@ sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKin
     end if
     if bad = NODE_NONE then
         if CtfeLate_( c, e, 0 ) <> NODE_NONE then ReportCtfeLate_( c, e ) : return
-        if k = N_TYPEREF then StrLenBad_( c, id, e, true )
+        if sized then
+            CheckIntWidth_( c, id, e )
+        elseif k = N_TYPEREF then
+            StrLenBad_( c, id, e, true )
+        end if
         return
     end if
     if c.ast->Kind( bad ) = N_CALL then bad = c.ast->ListOf( bad )->target

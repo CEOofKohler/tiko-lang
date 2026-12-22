@@ -668,8 +668,9 @@ function ResolveTypeRefAt_ _
     case Tko.KW_USHORT   : base_ = c.types->Builtin( Tko.TY_USHORT )
     case Tko.KW_LONG     : base_ = c.types->Builtin( Tko.TY_LONG )
     case Tko.KW_ULONG    : base_ = c.types->Builtin( Tko.TY_ULONG )
-    case Tko.KW_INTEGER  : base_ = c.types->Builtin( Tko.TY_INTEGER )
-    case Tko.KW_UINTEGER : base_ = c.types->Builtin( Tko.TY_UINTEGER )
+    case Tko.KW_INTEGER, Tko.KW_UINTEGER
+        base_ = SizedInt_( c, id, k = Tko.KW_UINTEGER, scope_ )    '' 'integer<EXPR>': typehidden.tiko
+        n = c.ast->NodeAt( id ) : sp = StmtOf( c, id )
     case Tko.KW_LONGINT  : base_ = c.types->Builtin( Tko.TY_LONGINT )
     case Tko.KW_ULONGINT : base_ = c.types->Builtin( Tko.TY_ULONGINT )
     case Tko.KW_SINGLE   : base_ = c.types->Builtin( Tko.TY_SINGLE )
@@ -768,7 +769,12 @@ function ResolveTypeRefAt_ _
             '' meant.
             if tsid2 <> Tko.SYMBOL_NONE then c.info->SetRef( id, tsid2 )
             dim as Tko.Symbol ptr ts2 = c.syms->SymbolAt( tsid2 )
-            if ts2 <> nullptr then
+            if (ts2 <> nullptr) andalso (ts2->kind = cast( uint8, Tko.SYM_NAMESPACE )) then
+                if c.procTypeSeen.Contains( cast( uint32, id ) ) = false then      '' 'typeof( N )': 120
+                    c.procTypeSeen.Put( cast( uint32, id ), 1 )
+                    c.diags->Report( Tko.TKO0997, Tko.PointRange( c.ast->Loc( id ) ), c.names->Spelling( sp->rawName ), "a namespace" )
+                end if
+            elseif ts2 <> nullptr then
                 '' A 'var' HAS NO TYPE YET. Its inference is Check's, and generic
                 '' instantiation runs HERE -- so
                 '' 'type BA as BoxOf( of typeof( onA ) )' over 'var onA = sub[...]'
@@ -986,7 +992,8 @@ function ResolveTypeRefAt_ _
             '' is fbc's (fbc-modern 1.20, 2026-09-30; namespace/dups.bas). A value already
             '' went through LookupInNamespace; the type path looked in A alone.
             if ok andalso (first_ = false) then
-                sid = c.syms->LookupLocalTyped( sc, rkey, true )
+                if qpath = "" then sid = LocalDotName_( c, sp->name, id, scope_, true )    '' '.T', a procedure's own
+                if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupLocalTyped( sc, rkey, true )
                 if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupInNamespaceTyped( sc, rkey, true )
                 if sid = Tko.SYMBOL_NONE then sid = ArityFamilyIn_( c, sc, sp->name, sp->count, true )
             end if
@@ -1030,6 +1037,15 @@ function ResolveTypeRefAt_ _
                 return spt
             end if
         end if
+        '' ...HIDDEN BY A NEARER DECLARATION of its name -- typehidden.tiko.
+        if (tparam = false) andalso (sp->ownerName = 0) andalso (id <> c.typeofOpnd) then
+            dim as Tko.SymbolId hid = HiddenType_( c, id, sp->name, sid, scope_ )
+            if hid <> Tko.SYMBOL_NONE then
+                NoteUnboundType_( c, id, scope_ )
+                c.st->valueAsType.Put( cast( uint32, id ), cast( uint32, hid ) )
+                return Tko.TYPE_NONE
+            end if
+        end if
         if (tparam = false) andalso (sid <> Tko.SYMBOL_NONE) then GenericArgsCheck_( c, id, sid, sp->count )
         if sp->count > 0 then
             dim as Tko.TypeId inst = InstantiateGeneric_( c, id, sp, scope_, sid )
@@ -1047,7 +1063,10 @@ function ResolveTypeRefAt_ _
         '' unresolved-type pass does not also call it undeclared (TKO0808).
         if sid <> Tko.SYMBOL_NONE then
             dim as Tko.Symbol ptr ps_ = c.syms->SymbolAt( sid )
-            if (ps_ <> nullptr) andalso (ps_->kind = cast( uint8, Tko.SYM_PROC )) then
+            '' ...NOR IS A NAMESPACE: 'dim as N q' is fbc's 120, in every type position.
+            dim as boolean isNs = false
+            if ps_ <> nullptr then isNs = (ps_->kind = cast( uint8, Tko.SYM_NAMESPACE ))
+            if (ps_ <> nullptr) andalso (isNs orelse (ps_->kind = cast( uint8, Tko.SYM_PROC ))) then
                 '' Once: a declaration's type is resolved more than once. NOT by the ref set
                 '' below, which outlives the discovery pass of a unit that declares a generic
                 '' (genericdiscover.tiko): that pass's report was rolled back and the real pass
@@ -1057,7 +1076,7 @@ function ResolveTypeRefAt_ _
                     c.procTypeSeen.Put( cast( uint32, id ), 1 )
                     dim as string pn = c.names->Spelling( sp->name )
                     if sp->ownerName <> 0 then pn = c.names->Spelling( sp->ownerName ) & "." & pn
-                    c.diags->Report( Tko.TKO0997, Tko.PointRange( c.ast->Loc( id ) ), pn, "a procedure" )
+                    c.diags->Report( Tko.TKO0997, Tko.PointRange( c.ast->Loc( id ) ), pn, *iif( isNs, @"a namespace", @"a procedure" ) )
                 end if
                 c.info->SetRef( id, sid )
                 c.info->SetType( id, Tko.TYPE_NONE )

@@ -451,6 +451,17 @@ private sub ResolveAmbiguous _
 
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
     DiscardStmt_( c, id, sp, scope_ )   '' 'discard f( x )' is the call statement 'f( x )': mustuse.tiko
+    '' '(f( ))' alone calls f, as fbc has it: the parentheses go.
+    if (sp->op = 0) andalso (sp->count = 0) then
+        dim as Tko.NodeId inner = sp->a
+        while (inner <> Tko.NODE_NONE) andalso (c.ast->Kind( inner ) = Tko.N_PAREN)
+            if c.ast->ListOf( inner )->count <> 1 then exit while
+            inner = c.ast->ChildAt( c.ast->ListOf( inner )->first, 0 )
+        wend
+        if (inner <> Tko.NODE_NONE) andalso (c.ast->Kind( inner ) = Tko.N_CALL) then sp->a = inner
+    end if
+    dim as Tko.NodeId dotName = Tko.NODE_NONE
+    if c.ast->Kind( sp->a ) = Tko.N_MEMBER then dotName = c.ast->BinaryOf( sp->a )->rhs
     WalkExpr( c, sp->a, scope_ )
     AssignTarget_( c, sp, scope_ )      '' the right side, target-typed by the left -- genericinfer.tiko
     for i as int32 = 0 to sp->count - 1
@@ -472,7 +483,12 @@ private sub ResolveAmbiguous _
     '' '.Proc .Fn( x )' -- see ReadDotArgAsCall_. It rewrites 'a' and the argument list
     '' in place, so everything below reads the corrected statement.
     ReadDotArgAsCall_( c, id, sp, scope_ )
-    if isAssign = false then sp->a = DotRuntimeName_( c, sp->a )   '' '.deallocate p'
+    if isAssign = false then
+        sp->a = DotRuntimeName_( c, sp->a )   '' '.deallocate p'
+    elseif (dotName <> Tko.NODE_NONE) andalso (c.ast->Kind( sp->a ) = Tko.N_IDENT) andalso (c.info->RefOf( sp->a ) = Tko.SYMBOL_NONE) then
+        '' '.len = 5', made a builtin's name by resolvedotname.tiko.
+        c.diags->Report( Tko.TKO0743, Tko.PointRange( c.ast->Loc( dotName ) ), c.names->Spelling( IdentNameOf( c, sp->a ) ) )
+    end if
 
     '' The target's head symbol: for a.b.c the head is a.
     dim as Tko.NodeId head = sp->a

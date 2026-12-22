@@ -1,0 +1,134 @@
+'' typehidden.tiko -- A TYPE'S NAME HIDDEN BY A NEARER DECLARATION.
+''
+'' Its own unit: called by resolvetype.tiko, once an unqualified name in type position found a type.
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+#include once "symbols/check.ti"
+
+namespace Tko.Resolve
+
+'' A value or a procedure of that name in SC itself, or SYMBOL_NONE. An ENUM constant hides
+'' nothing: 'enum : C = 1 : end enum' leaves the type C in view (measured).
+private function HiderIn_ _
+    ( byref c as Ctx, byval sc as Tko.ScopeId, byval nm as Tko.InternId ) as Tko.SymbolId
+    dim as Tko.SymbolId h = c.syms->LookupLocalTyped( sc, nm, false )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( h )
+    if s = nullptr then return Tko.SYMBOL_NONE
+    select case cast( Tko.SymbolKind, s->kind )
+    case Tko.SYM_VARIABLE, Tko.SYM_CONSTANT, Tko.SYM_FIELD
+        return h
+    case Tko.SYM_PROC
+        '' A constructor or a destructor is no name to find, whatever its symbol is called.
+        dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+        if (pn > 0) andalso (cast( int32, pn ) <= c.ast->Count( )) andalso (c.ast->Kind( pn ) = Tko.N_PROC) then
+            select case cast( Tko.TokenKind, StmtOf( c, pn )->op )
+            case Tko.KW_CONSTRUCTOR, Tko.KW_DESTRUCTOR, Tko.KW_OPERATOR : return Tko.SYMBOL_NONE
+            end select
+        end if
+        return h
+    end select
+    return Tko.SYMBOL_NONE
+end function
+
+'' ...in a base of the type whose scope is SC.
+private function HiderInBases_ _
+    ( byref c as Ctx, byval sc as Tko.ScopeId, byval nm as Tko.InternId ) as Tko.SymbolId
+    dim as Tko.InternId baseNm = c.names->Fold( c.names->GetString( "base" ) )
+    for depth as int32 = 0 to 31
+        dim as Tko.Symbol ptr b = c.syms->SymbolAt( c.syms->LookupLocal( sc, baseNm ) )
+        if b = nullptr then return Tko.SYMBOL_NONE
+        if b->type_ = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
+        dim as Tko.TypeId bt = c.types->Unqualify( b->type_ )
+        if c.types->Kind( bt ) <> Tko.TK_UDT then return Tko.SYMBOL_NONE
+        dim as Tko.ScopeId ds = cast( Tko.ScopeId, c.types->DeclScopeOf( bt ) )
+        dim as Tko.Symbol ptr u = c.syms->SymbolAt( c.syms->LookupLocalTyped( ds, c.types->NameOf( bt ), true ) )
+        if u = nullptr then return Tko.SYMBOL_NONE
+        if (u->inner = Tko.SCOPE_NONE) orelse (u->inner = sc) then return Tko.SYMBOL_NONE
+        sc = u->inner
+        dim as Tko.SymbolId h = HiderIn_( c, sc, nm )
+        if h <> Tko.SYMBOL_NONE then return h
+    next
+    return Tko.SYMBOL_NONE
+end function
+
+'' WHAT STANDS BETWEEN THIS USE AND THE TYPE IT FOUND, or SYMBOL_NONE. Measured 2026-12-22 on
+'' fbc 1.10.1 and fbc-modern 1.20, which agree -- error 14, 59 in a parameter, 17 in a CAST:
+''
+''     in a method's body    a field, static, const, method or property of the type, its own
+''                           (declared above or below) or inherited, hides an outer type
+''     in a field's type     an INHERITED member does; the type's own do not
+''     in a namespace        its variable, const or procedure, declared above the use, hides a
+''                           type declared outside it -- in nested namespaces, procedures,
+''                           fields and EXTENDS alike
+''
+'' ...and these do not: a module-level name, a local, a parameter, an enum constant, a name a
+'' 'using' shows, one declared below, a type of the same scope, and 'N.C' or '.C'. tiko took the
+'' type on every shape.
+function HiddenType_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval nm as Tko.InternId, _
+      byval sid as Tko.SymbolId, byval scope_ as Tko.ScopeId ) as Tko.SymbolId
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return Tko.SYMBOL_NONE
+    select case cast( Tko.SymbolKind, s->kind )
+    case Tko.SYM_UDT, Tko.SYM_ENUM, Tko.SYM_TYPEDEF
+    case else : return Tko.SYMBOL_NONE
+    end select
+    dim as Tko.ScopeId sc = scope_, home = s->parent
+    for guard as int32 = 0 to Tko.SCOPE_WALK_MAX - 1
+        if (sc = Tko.SCOPE_NONE) orelse (sc = home) then return Tko.SYMBOL_NONE
+        dim as Tko.SymScope ptr ss = c.syms->ScopeAt( sc )
+        if ss = nullptr then return Tko.SYMBOL_NONE
+        dim as Tko.SymbolId h = Tko.SYMBOL_NONE
+        select case cast( Tko.ScopeKind, ss->kind )
+        case Tko.SCOPEK_PROC
+            dim as Tko.Symbol ptr os = c.syms->SymbolAt( ss->owner )
+            if os <> nullptr then
+                dim as Tko.SymScope ptr own = c.syms->ScopeAt( os->parent )
+                if (own <> nullptr) andalso (own->kind = cast( uint8, Tko.SCOPEK_TYPE )) then
+                    if os->parent = home then return Tko.SYMBOL_NONE
+                    h = HiderIn_( c, os->parent, nm )
+                    if h = Tko.SYMBOL_NONE then h = HiderInBases_( c, os->parent, nm )
+                end if
+            end if
+        case Tko.SCOPEK_TYPE
+            h = HiderInBases_( c, sc, nm )
+        case Tko.SCOPEK_NAMESPACE
+            h = HiderIn_( c, sc, nm )
+            if (h <> Tko.SYMBOL_NONE) andalso DeclaredBelow_( c, h, id, scope_ ) then h = Tko.SYMBOL_NONE
+        end select
+        if h <> Tko.SYMBOL_NONE then return h
+        sc = ss->parent
+    next
+    return Tko.SYMBOL_NONE
+end function
+
+'' 'integer<EXPR>' (parser/sizedint.tiko): the type of that width, or -- the width bad, or nothing
+'' known at compile time -- the plain one, and CheckConstPosition_ says what is wrong with it.
+function SizedInt_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval uns as boolean, _
+      byval scope_ as Tko.ScopeId ) as Tko.TypeId
+    dim as Tko.TypeId plain = c.types->Builtin( iif( uns, Tko.TY_UINTEGER, Tko.TY_INTEGER ) )
+    dim as Tko.NodeId w = StmtOf( c, id )->c
+    if w = Tko.NODE_NONE then return plain
+    WalkExpr( c, w, scope_ )
+    dim as Tko.Check.ConstVal v = _
+        Tko.Check.ConstOf( *c.ast, w, *c.srcMgr, *c.names, c.types->target.pointerBits, _
+                           c.syms, scope_, 0, c.types, c.info )
+    dim as float64 fv
+    if v.known = false then
+        '' 'const k = 32.0' : 'integer<k>' is a LONG.
+        if Tko.Check.ConstFloatOf( *c.ast, w, fv, 0, c.syms, scope_, c.names ) = false then return plain
+        if (fv < 0) orelse (fv > 64) then return plain
+        v.value = Tko.Check.RoundHalfEven( fv )
+    end if
+    select case v.value
+    case 8  : return c.types->Builtin( iif( uns, Tko.TY_UBYTE,    Tko.TY_BYTE ) )
+    case 16 : return c.types->Builtin( iif( uns, Tko.TY_USHORT,   Tko.TY_SHORT ) )
+    case 32 : return c.types->Builtin( iif( uns, Tko.TY_ULONG,    Tko.TY_LONG ) )
+    case 64 : return c.types->Builtin( iif( uns, Tko.TY_ULONGINT, Tko.TY_LONGINT ) )
+    end select
+    return plain
+end function
+
+end namespace

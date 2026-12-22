@@ -1232,14 +1232,15 @@ function ConstOf128 _
         '' works: a namespace symbol carries the scope it opens in 'inner'.
         if syms = nullptr then return CVNone_( )
         if depth >= 16 then return CVNone_( )
-        dim as Tko.BinaryPayload ptr qm = _
-            ast.BinaryOf( id )
+        dim as Tko.BinaryPayload ptr qm = ast.BinaryOf( id )
         if ast.Kind( qm->rhs ) <> Tko.N_IDENT then return CVNone_( )
         dim as Tko.ScopeId qs = DottedScope_( ast, syms, scope_, qm->lhs, 0 )
-        if qs = Tko.SCOPE_NONE then return CVNone_( )
-        dim as Tko.InternId qn = _
-            ast.IdentOf( qm->rhs )->name
-        dim as Tko.SymbolId qsid = syms->LookupLocal( qs, qn )
+        dim as Tko.SymbolId qsid
+        if qs <> Tko.SCOPE_NONE then
+            qsid = syms->LookupLocal( qs, ast.IdentOf( qm->rhs )->name )
+        elseif info <> nullptr then
+            qsid = info->RefOf( qm->rhs )     '' '.k' and '..k', bound by resolvedotname.tiko
+        end if
         if qsid = Tko.SYMBOL_NONE then return CVNone_( )
         dim as Tko.Symbol ptr qsy = syms->SymbolAt( qsid )
         if qsy = nullptr then return CVNone_( )
@@ -1256,8 +1257,7 @@ function ConstOf128 _
         if qsy->payload = 0 then return CVNone_( )
         dim as Tko.NodeId qitem = cast( Tko.NodeId, qsy->payload )
         if ast.Kind( qitem ) <> Tko.N_VAR_ITEM then return CVNone_( )
-        dim as Tko.StmtPayload ptr qip = _
-            ast.StmtOf( qitem )
+        dim as Tko.StmtPayload ptr qip = ast.StmtOf( qitem )
         dim as ConstVal qvv = ConstOf128( ast, qip->b, src, names, intBits, syms, _
                                        qsy->parent, depth + 1, types, info )
         return ClampConstToTypeRef( ast, qip->a, qvv, intBits, @names )

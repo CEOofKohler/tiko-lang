@@ -31,6 +31,8 @@ private function BuiltinArity_ ( byref nm as string, byref lo as int32, byref hi
         lo = 1 : hi = 9999
     case "name"
         lo = 2 : hi = 2
+    case "offsetof"
+        lo = 2 : hi = 2
     case "move"   '' RFC 0018 V3 -- a tiko builtin, not fbc's
         lo = 1 : hi = 1
     case else
@@ -117,6 +119,69 @@ private sub CheckBuiltinStmt_ ( byref c as Ctx, byval id as NodeId )
     if bad then c.diags->Report( TKO0801, PointRange( c.ast->Loc( sp->a ) ), nm )
 end sub
 
+'' WHAT 'offsetof( T, a )' NAMES FIRST IS A TYPE WITH FIELDS, and 'a' is one of them. Measured
+'' 2026-12-22, both fbcs:
+''
+''     a variable, parameter, constant, procedure or number, 'this', 'v.z'      error 17
+''     'long', 'T ptr'                                                          error 24
+''     a field T does not have                                                  error 18
+''
+'' tiko answered 'offsetof( v, a )' as if v were its type, and stopped on TKO0994 for the rest. A
+'' NAMESPACE is no operand of it, nor of SIZEOF or LEN: 120. True when something was said.
+private function CheckTypeOperand_ ( byref c as Ctx, byval lp as ListPayload ptr, byref nm as string ) as boolean
+    dim as NodeId tn = cast( NodeId, c.ast->ChildSlot( lp->first ) )
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( tn ) )
+    dim as string what
+    if s <> nullptr then
+        select case cast( SymbolKind, s->kind )
+        case SYM_NAMESPACE : what = "a namespace"
+        case SYM_VARIABLE : what = "a variable"
+        case SYM_PARAMETER : what = "a parameter"
+        case SYM_FIELD : what = "a field"
+        case SYM_CONSTANT, SYM_ENUMCONST : what = "a constant"
+        case SYM_PROC : what = "a procedure"
+        end select
+    end if
+    if nm <> "offsetof" then
+        if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_NAMESPACE )) then return false
+        c.diags->Report( TKO0997, PointRange( c.ast->Loc( tn ) ), c.names->Spelling( s->name ), what )
+        return true
+    end if
+    if len( what ) > 0 then
+        select case c.ast->Kind( tn )
+        case N_IDENT, N_MEMBER
+            c.diags->Report( TKO0997, PointRange( c.ast->Loc( tn ) ), c.names->Spelling( s->name ), what )
+            return true
+        end select
+    end if
+    if lp->count <> 2 then return false
+    select case c.ast->Kind( tn )
+    case N_TYPEREF, N_IDENT, N_MEMBER
+    case else
+        c.diags->Report( TKO0801, PointRange( c.ast->Loc( tn ) ), nm )
+        return true
+    end select
+    dim as TypeId t = c.info->TypeOf_( tn )
+    if (t = TYPE_NONE) andalso (s <> nullptr) then t = s->type_
+    if t = TYPE_NONE then return false                 '' undeclared, and said so
+    t = c.types->Unqualify( t )
+    dim as NodeId fn = cast( NodeId, c.ast->ChildSlot( lp->first + 1 ) )
+    while c.ast->Kind( fn ) = N_MEMBER
+        fn = c.ast->BinaryOf( fn )->lhs
+        if fn = NODE_NONE then return false
+    wend
+    if c.ast->Kind( fn ) <> N_IDENT then return false
+    dim as string fnm = c.names->Spelling( c.ast->IdentOf( fn )->name )
+    if c.types->Kind( t ) = TK_UDT then
+        dim as boolean found = false
+        dim as TypeId ft = TYPE_NONE
+        AssertLayouts_( c )->FieldOffsetType( t, c.ast->IdentOf( fn )->name, found, ft )
+        if found then return false
+    end if
+    c.diags->Report( TKO0739, PointRange( c.ast->Loc( fn ) ), c.types->Name( t ), fnm )
+    return true
+end function
+
 private sub CheckBuiltinArity_ ( byref c as Ctx, byval id as NodeId )
     dim as ListPayload ptr lp = c.ast->ListOf( id )
     if (lp->target = NODE_NONE) orelse (c.ast->Kind( lp->target ) <> N_IDENT) then return
@@ -130,6 +195,9 @@ private sub CheckBuiltinArity_ ( byref c as Ctx, byval id as NodeId )
     if (nm = "rset") orelse (nm = "lset") then
         c.diags->Report( TKO0420, PointRange( c.ast->Loc( lp->target ) ) )
         return
+    end if
+    if ((nm = "sizeof") orelse (nm = "len") orelse (nm = "offsetof")) andalso (lp->count > 0) then
+        if CheckTypeOperand_( c, lp, nm ) then return
     end if
     dim as int32 lo, hi
     if BuiltinArity_( nm, lo, hi ) = false then
@@ -179,13 +247,34 @@ private function IsOffsetofField_ ( byref c as Ctx, byval id as NodeId ) as bool
     return false
 end function
 
+'' ...AND THE OTHER BUILTIN FUNCTIONS WRITTEN ALONE AS A VALUE, 'x = .peek' and 'print cvi':
+'' fbc's 6, 42 or 1 for each (measured 2026-12-22), TKO0994 here.
+private function BareNeedsArguments_ ( byref nm as string ) as boolean
+    select case nm
+    case "acos", "asin", "atan2", "cast", "cptr", "cbool", "cbyte", "cubyte", "cshort", "cushort", _
+         "clng", "culng", "cint", "cuint", "clngint", "culngint", "csng", "cdbl", "csign", "cunsg", _
+         "cva_arg", "cvd", "cvi", "cvl", "cvs", "cvshort", "cvlongint", "mkd", "mki", "mkl", "mks", _
+         "mkshort", "mklongint", "iif", "instrrev", "lbound", "ubound", "peek", "procptr", "varptr", _
+         "strptr", "sadd", "seek", "string", "wstring", "wchr", "wstr", "point", "imagecreate", _
+         "rgb", "rgba", "bit", "bitset", "bitreset", _
+         "allocate", "callocate", "reallocate", "chain", "dylibload", "dylibsymbol", "run", "bload", _
+         "bsave", "pmap", "pointcoord", "setdate", "settime", "out", "wait"
+        return true
+    end select
+    return false
+end function
+
 '' ...and the bare name, 'print len': a name no call owns (NF_CALL_TARGET marks one that is).
 private sub CheckBareBuiltin_ ( byref c as Ctx, byval id as NodeId )
     if (c.ast->Flags( id ) and NF_CALL_TARGET) <> 0 then return
     if c.info->RefOf( id ) <> SYMBOL_NONE then return
     dim as string nm = lcase( c.names->Spelling( c.ast->IdentOf( id )->name ) )
     dim as int32 lo, hi
-    if BuiltinArity_( nm, lo, hi ) = false then return
+    if BuiltinArity_( nm, lo, hi ) = false then
+        if NeedsArguments_( nm ) = false then
+            if BareNeedsArguments_( nm ) = false then return
+        end if
+    end if
     if IsOffsetofField_( c, id ) then return
     c.diags->Report( TKO0872, PointRange( c.ast->Loc( id ) ), nm )
 end sub

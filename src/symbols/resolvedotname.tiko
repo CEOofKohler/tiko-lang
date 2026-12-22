@@ -4,6 +4,7 @@
 
 #import "std/containers"
 #include once "symbols/resolvectx.ti"
+#include once "symbols/check.ti"
 
 namespace Tko.Resolve
 
@@ -35,6 +36,71 @@ private function DotVisible_ _
     return Tko.SYMBOL_NONE
 end function
 
+'' ...AND A CONST, AN ENUM OR A TYPE OF THE PROCEDURE'S OWN. Measured 2026-12-22, both fbcs: a
+'' '.k', '.e.k', 'sizeof( .T )' or 'dim as .T' finds one declared above in the procedure, or in a
+'' module-level 'scope' block, around the use -- its variables never -- but only in code that is
+'' in no namespace and no method, where '.k' is error 8 or the module's.
+function LocalDotName_ _
+    ( byref c as Ctx, byval nm as Tko.InternId, byval use as Tko.NodeId, _
+      byval scope_ as Tko.ScopeId, byval wantType as boolean ) as Tko.SymbolId
+    if BareMacroAtGlobal_( c, scope_ ) = false then return Tko.SYMBOL_NONE
+    dim as Tko.ScopeId sc = scope_
+    for guard as int32 = 0 to Tko.SCOPE_WALK_MAX - 1
+        dim as Tko.SymScope ptr ss = c.syms->ScopeAt( sc )
+        if ss = nullptr then exit for
+        '' ...and not a generic's own: 'sub s( of T )( ... )' with a const k has no '.k' (error 8).
+        dim as Tko.Symbol ptr gs = c.syms->SymbolAt( ss->owner )
+        if (gs <> nullptr) andalso ((gs->flags and Tko.SYMF_GENERIC_INST) <> 0) then exit for
+        if (ss->kind = cast( uint8, Tko.SCOPEK_MODULE )) orelse (ss->kind = cast( uint8, Tko.SCOPEK_GLOBAL )) then exit for
+        dim as Tko.SymbolId h = c.syms->LookupLocalTyped( sc, nm, wantType )
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( h )
+        if s <> nullptr then
+            select case cast( Tko.SymbolKind, s->kind )
+            case Tko.SYM_CONSTANT, Tko.SYM_ENUMCONST, Tko.SYM_ENUM, Tko.SYM_UDT, Tko.SYM_TYPEDEF
+                if DeclaredBelow_( c, h, use, scope_ ) = false then return h
+            end select
+        end if
+        sc = ss->parent
+    next
+    return Tko.SYMBOL_NONE
+end function
+
+'' 'for .y = 1 to 3', 'for ..y' AND 'for N.y': a variable by a qualified name is a counter like any
+'' other, and its node becomes the plain name the loop is lowered from. Not in a namespace or in a
+'' method, where fbc wants a plain variable (error 131), nor for 'T.s' (42).
+sub ForDotCounter_( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    dim as Tko.NodeId a = sp->a
+    if (a = Tko.NODE_NONE) orelse (sp->c <> Tko.NODE_NONE) then return
+    if c.ast->Kind( a ) <> Tko.N_MEMBER then return
+    dim as Tko.SymbolId sid = c.info->RefOf( a )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return
+    if s->kind <> cast( uint8, Tko.SYM_VARIABLE ) then return
+    dim as Tko.BinaryPayload ptr mb = c.ast->BinaryOf( a )
+    if (mb->rhs = Tko.NODE_NONE) orelse (c.ast->Kind( mb->rhs ) <> Tko.N_IDENT) then return
+    if (mb->lhs <> Tko.NODE_NONE) andalso (c.ast->Kind( mb->lhs ) <> Tko.N_GLOBALSCOPE) then
+        dim as Tko.Symbol ptr bs = c.syms->SymbolAt( c.info->RefOf( mb->lhs ) )
+        if bs = nullptr then return
+        if (bs->kind <> cast( uint8, Tko.SYM_NAMESPACE )) andalso (bs->kind <> cast( uint8, Tko.SYM_VARIABLE )) then return
+    end if
+    if BareMacroAtGlobal_( c, scope_ ) = false then return
+    '' A string, an array or a UDT is no counter: left as it is, for TKO0953.
+    if s->type_ <> Tko.TYPE_NONE then
+        dim as Tko.TypeId t = c.types->Unqualify( s->type_ )
+        select case c.types->Kind( t )
+        case Tko.TK_BUILTIN
+            select case c.types->BuiltinOf( t )
+            case Tko.TY_STRING, Tko.TY_USTRING, Tko.TY_ZSTRING, Tko.TY_WSTRING, Tko.TY_FIXSTR, Tko.TY_FIXUSTR : return
+            end select
+        case Tko.TK_UDT, Tko.TK_ARRAY : return
+        end select
+    end if
+    c.ast->SetKind( a, cast( uint16, Tko.N_IDENT ) )
+    c.ast->SetData( a, c.ast->DataOf( mb->rhs ) )
+    c.info->SetRef( a, sid )
+end sub
+
 '' Bind 'nameNode' and the member 'id' it is the right side of, or note the name unbound.
 sub BindDotGlobal_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval nameNode as Tko.NodeId, _
@@ -43,7 +109,8 @@ sub BindDotGlobal_ _
     dim as Tko.InternId nm = IdentNameOf( c, nameNode )
     dim as Tko.ScopeId fs = FileScopeOf_( c, scope_ )
     dim as Tko.SymbolId sid = Tko.SYMBOL_NONE
-    if twoDots then sid = c.syms->LookupLocalTyped( fs, nm, false )
+    sid = LocalDotName_( c, nm, nameNode, scope_, false )
+    if (sid = Tko.SYMBOL_NONE) andalso twoDots then sid = c.syms->LookupLocalTyped( fs, nm, false )
     if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupInNamespace( fs, nm )
     sid = DotVisible_( c, sid, nameNode, scope_ )
     '' ...AND THE USINGS IN EFFECT HERE. One written INSIDE a procedure is registered on the
@@ -63,7 +130,21 @@ sub BindDotGlobal_ _
             end if
         end if
     end if
-    if sid = Tko.SYMBOL_NONE then NoteUnbound_( c, nameNode, scope_ ) : return   '' fbc's error 8; undeclared.tiko
+    if sid = Tko.SYMBOL_NONE then
+        '' A BUILTIN FUNCTION'S NAME: '.len' is 'len', and what a bare 'len' says is said of it.
+        dim as string sp = Tko.Text.LowerAscii( c.names->Spelling( nm ) )
+        dim as boolean over2
+        dim as uint16 called = c.ast->Flags( id ) and Tko.NF_CALL_TARGET
+        if Tko.Check.IsTypedIntrinsicName( sp ) orelse RtlProcName_( sp, over2 ) then
+            c.ast->SetKind( id, cast( uint16, Tko.N_IDENT ) )
+            c.ast->SetData( id, c.ast->DataOf( nameNode ) )
+            if called <> 0 then c.ast->OrFlags( id, Tko.NF_CALL_TARGET )
+            c.ast->OrFlags( nameNode, Tko.NF_CALL_TARGET )     '' the name alone is nobody's
+            return
+        end if
+        NoteUnbound_( c, nameNode, scope_ )     '' fbc's error 8; undeclared.tiko
+        return
+    end if
     c.info->SetRef( nameNode, sid )
     c.info->SetRef( id, sid )
     if twoDots then return
@@ -82,6 +163,7 @@ end sub
 '' Anything else is answered as it came. Asked after the callee's walk.
 function DotRuntimeName_( byref c as Ctx, byval callee as Tko.NodeId ) as Tko.NodeId
     if callee = Tko.NODE_NONE then return callee
+    if (c.ast->Kind( callee ) = Tko.N_IDENT) andalso (c.info->RefOf( callee ) = Tko.SYMBOL_NONE) then c.ast->OrFlags( callee, Tko.NF_CALL_TARGET )
     if c.ast->Kind( callee ) <> Tko.N_MEMBER then return callee
     if c.info->RefOf( callee ) <> Tko.SYMBOL_NONE then return callee
     dim as Tko.BinaryPayload ptr mb = c.ast->BinaryOf( callee )

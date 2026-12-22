@@ -251,6 +251,11 @@ private function IntrinsicCallType_ _
     dim as Tko.Symbol ptr bsym = c.syms->SymbolAt( c.info->RefOf( cp->target ) )
     if bsym <> nullptr then
         if UdtShadowsIntrinsic_( c, bsym ) then return Tko.TYPE_NONE  '' see there
+        '' 'dim allocate as function( ... ) as long', a field or a parameter: called, not the runtime's.
+        select case cast( Tko.SymbolKind, bsym->kind )
+        case Tko.SYM_VARIABLE, Tko.SYM_PARAMETER, Tko.SYM_FIELD
+            if (nm = "allocate") orelse (nm = "callocate") orelse (nm = "reallocate") then return Tko.TYPE_NONE
+        end select
         if (bsym->kind = cast( uint8, Tko.SYM_PROC )) andalso (ProcIsOperator_( c, bsym ) = false) then
             dim as Tko.TypeId bt
             if BuiltinBesideUserProc_( c, cp, nm, bsym, bt ) = false then return Tko.TYPE_NONE

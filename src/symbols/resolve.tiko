@@ -286,6 +286,7 @@ sub WalkExpr _
         if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupTyped( scope_, nm, false )
         sid = VisibleToUse_( c, VisibleAbove_( c, sid, id, scope_, nm ), scope_ )  '' fbc's 42
         sid = ModuleIntrinsicName_( c, FieldInitName_( c, id, sid, nm ), scope_, nm )   '' D11 (geninit.tiko); RFC 0019 (resolveintr.tiko)
+        sid = RuntimeOverUsing_( c, sid, nm, scope_ )   '' resolveusing.tiko
         if sid = Tko.SYMBOL_NONE then sid = LabelRef_( c, scope_, nm )  '' resolvestmt.tiko
         if sid = Tko.SYMBOL_NONE then sid = c.syms->LookupArityFamily( scope_, nm, 0 )   '' 'Maybe.Nothing' (RFC 0023)
         '' ...AND AN INHERITED MEMBER BEATS A MODULE-LEVEL NAME. The walk above
@@ -1312,7 +1313,7 @@ sub WalkStmt _
         '' FOR EACH WITH NO 'as' CLAUSE takes the sequence's ELEMENT type. Without
         '' this the loop variable was declared and untyped, and the whole statement
         '' declined for want of a slot to load the element into.
-        WalkExpr( c, sp->a, here )
+        WalkExpr( c, sp->a, here ) : if k = Tko.N_FOR then ForDotCounter_( c, id, here )   '' 'for .y': resolvedotname.tiko
 
         '' Bound through the RESOLVED REFERENCE, not by looking the name up again:
         '' the variable lives in the loop's OWN scope, which is not the scope this

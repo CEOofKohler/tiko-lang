@@ -56,4 +56,51 @@ function DotStatement( byref p as Tko.ParserState ) as Tko.NodeId
     return CallStatement( p )
 end function
 
+'' THE SAME PREFIX INSIDE AN EXPRESSION. Measured 2026-12-22, 331 names by '.kw( ... )' and
+'' '..kw( ... )', with and without a 'with' open, both fbcs agreeing. A name that is a procedure of
+'' fbc's runtime, or one of the functions its parser reads by name, is reached: '.len( s )',
+'' '..hex( n )'. The rest are not:
+''
+''     abs sgn int fix frac iif cast cptr cva_arg c<type>( ) string wstring procptr
+''     offsetof rgb rgba bit bitset bitreset assert assertwarn                         error 14
+''     strptr sadd varptr                                                              error 237
+''
+'' '.open( ... )', '.close( ... )' and '.input( ... )' are the file functions, past any
+'' procedure of that name -- so their tokens are not left for RewriteShadowedIntrinsic_.
+'' NODE_NONE, and nothing read, for anything else. The cursor is on the first dot.
+function DotKeyword( byref p as Tko.ParserState ) as Tko.NodeId
+    dim as int32 dots = iif( DotKind_( p, 1 ) = Tko.TK_DOT, 2, 1 )
+    if (dots = 1) andalso (p.withDepth > 0) then return Tko.NODE_NONE
+    dim as Tko.TokenKind k = DotKind_( p, dots )
+    dim as string nm
+    if Tko.IsKeywordKind( k ) then
+        nm = Tko.Text.LowerAscii( Tko.TokenKindText( k ) )
+    elseif k = Tko.TK_IDENT then
+        nm = Tko.Text.LowerAscii( p.names->Spelling( cast( Tko.InternId, p.toks->At( p.pos + dots ).literal ) ) )
+    else
+        return Tko.NODE_NONE
+    end if
+    select case nm
+    case "abs", "sgn", "int", "fix", "frac", "iif", "cast", "cptr", "cva_arg", "string", "wstring", _
+         "cbyte", "cubyte", "cshort", "cushort", "clng", "culng", "cint", "cuint", "clngint", "culngint", _
+         "csng", "cdbl", "cbool", "csign", "cunsg", "procptr", "offsetof", "rgb", "rgba", _
+         "bit", "bitset", "bitreset", "assert", "assertwarn"
+        for i as int32 = 1 to dots
+            Advance( p )
+        next
+        return ErrorNode( p, Tko.TKO0406 )
+    case "strptr", "sadd", "varptr"
+        return ErrorNode( p, Tko.TKO0400 )
+    case "open", "close", "input"
+        if DotKind_( p, dots + 1 ) <> Tko.TK_LPAREN then return Tko.NODE_NONE
+        for i as int32 = 1 to dots
+            Advance( p )
+        next
+        dim as Tko.NodeId n = Primary( p )
+        if (n <> Tko.NODE_NONE) andalso (p.ast->Kind( n ) = Tko.N_INTRINSIC) then p.ast->RecordTokens( n, -1, -1 )
+        return n
+    end select
+    return Tko.NODE_NONE
+end function
+
 end namespace
