@@ -1,0 +1,66 @@
+'' lowerstaticaddr.tiko -- A STATIC INITIALISER'S ADDRESS, AS A RELOCATION. Its own unit
+'' (build/sources.txt), called from lowerstore.tiko and lowerudtlit.tiko.
+''
+'' Which expressions are one is symbols/staticaddr.tiko's, the reading the sweeps refuse the others by.
+
+#import "std/containers"
+#include once "mir/lowerall.ti"
+#include once "symbols/staticaddr.ti"
+
+namespace Tko.Mir
+
+declare function ConstTextGlobal_( byref c as Ctx, byval opnd as Tko.NodeId ) as int32   '' lowerstrconst.tiko
+
+'' THE ADDRESS AN INITIALISER HOLDS, as a pointer-table entry: kind 1 and a global's index for '@g',
+'' '@a( 2 )' and '@"lit"' -- a string literal already lives in a global of its own -- with 'bias' the
+'' bytes past it, and kind 2 and a function's emitted name for '@f' and '@deallocate'. A conversion
+'' changes no address: 'cuint( @f )' is the same word. False for anything else.
+function AddrWordOf_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byref kind as int32, byref ref as uint32, _
+      byref bias as int32, byval vscope as Tko.ScopeId ) as boolean
+
+    dim as Tko.Check.StaticAddr a
+    Tko.Check.StaticAddrOf( *c.ast, *c.syms, *c.types, *c.names, *c.srcMgr, *c.info, e, vscope, a )
+    if a.state <> Tko.Check.SA_ADDR then return false
+    dim as int64 off = 0
+    for i as int32 = 0 to a.counts.Count - 1
+        dim as int32 esz = SizeOfType( c, cast( Tko.TypeId, a.elems[i] ) )
+        if esz <= 0 then return false
+        off += a.counts[i] * esz
+    next
+    bias = cast( int32, off )
+
+    kind = 1
+    dim as int32 ctg = ConstTextGlobal_( c, a.base )
+    if (ctg < 0) andalso (c.ast->Kind( a.base ) = Tko.N_STRING_LIT) then ctg = c.m->AddStringLiteral( StringLitText_( c, a.base ), *c.names )
+    if ctg >= 0 then
+        ref = cast( uint32, ctg )
+        return true
+    end if
+
+    dim as Tko.SymbolId sid = AddrNamedSym_( c, a.base )      '' 'f', 'N.f', 'T.f'; an overload set's pick
+    dim as Tko.Symbol ptr sy = c.syms->SymbolAt( sid )
+    if sy = nullptr then
+        if (c.ast->Kind( a.base ) <> Tko.N_IDENT) orelse (off <> 0) then return false
+        dim as RtlId rr = RuntimeRtlOf_( c, a.base )
+        if rr = RTL_NONE then return false
+        kind = 2
+        ref = cast( uint32, c.m->functions[RtlFunction_( c, rr )]->name )
+        return true
+    end if
+    if sy->kind = cast( uint8, Tko.SYM_PROC ) then
+        dim as Tko.NodeId pn = cast( Tko.NodeId, sy->payload )
+        if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) orelse (off <> 0) then return false
+        kind = 2
+        ref = cast( uint32, c.names->GetString( _
+            Tko.Mangle.ProcName( *c.ast, pn, *c.syms, *c.names, *c.types, *c.info ) ) )
+        return true
+    end if
+    if sy->kind <> cast( uint8, Tko.SYM_VARIABLE ) then return false
+    dim as int32 og = GlobalFor( c, sid )
+    if og < 0 then return false
+    ref = cast( uint32, og )
+    return true
+end function
+
+end namespace

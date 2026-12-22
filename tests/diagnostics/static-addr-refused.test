@@ -1,0 +1,19 @@
+'' An address no static initialiser can hold: arithmetic on the converted integer, on a pointer a cast
+'' retyped, a field's, an element's by a variable, a local's -- fbc's error 11, 1.10.1 and 1.20 alike.
+'' 'e8' and 'e9' differ: fbc passes a LONG target to its C compiler, which refuses it, and drops the
+'' 'clng', leaving the whole address. TKO0994 before. See src/symbols/staticaddrcheck.tiko.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 --dump-ir tests/diagnostics/src/static-addr-refused.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: static-addr-refused.bas(11,41): error TKO0778
+'' EXPECT-OUT: static-addr-refused.bas(12,29): error TKO0778
+'' EXPECT-OUT: static-addr-refused.bas(13,49): error TKO0778
+'' EXPECT-OUT: static-addr-refused.bas(14,34): error TKO0778
+'' EXPECT-OUT: static-addr-refused.bas(15,34): error TKO0778
+'' EXPECT-OUT: static-addr-refused.bas(16,38): error TKO0778
+'' EXPECT-OUT: static-addr-refused.bas(17,61): error TKO0778
+'' EXPECT-OUT: static-addr-refused.bas(18,30): error TKO0778
+'' EXPECT-OUT: static-addr-refused.bas(19,33): error TKO0778
+'' EXPECT-OUT: static-addr-refused.bas(22,34): error TKO0778
+'' EXPECT-OUT: static-addr-refused.bas(23,34): error TKO0778
+'' EXPECT-MAX-DIAG: 11

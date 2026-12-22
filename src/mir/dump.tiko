@@ -223,7 +223,7 @@ function DumpModule _
                 case 1 : outp += " @" & names.Spelling( _
                              m.globals[cast( int32, m.ptrRefs[e] )].name )
                 case 3 : outp += " @" & names.Spelling( _
-                             m.globals[cast( int32, m.ptrRefs[e] )].name ) & "+" & str( m.ptrOffs[e] )
+                             m.globals[cast( int32, m.ptrRefs[e] )].name ) & "+" & str( m.ptrBias[e] )
                 case else : outp += " " & names.Spelling( cast( Tko.InternId, m.ptrRefs[e] ) )
                 end select
             next
@@ -280,8 +280,9 @@ function DumpModule _
                     if m.globals[i].ptrMixed then outp += " +" & str( m.ptrOffs[e] )
                     select case m.ptrKinds[e]
                     case 0 : outp += " 0"
-                    case 1 : outp += " @" & names.Spelling( _
-                                 m.globals[cast( int32, m.ptrRefs[e] )].name )
+                    case 1
+                        outp += " @" & names.Spelling( m.globals[cast( int32, m.ptrRefs[e] )].name )
+                        if m.ptrBias[e] <> 0 then outp += "+" & str( m.ptrBias[e] )
                     case else
                         outp += " " & names.Spelling( _
                             cast( Tko.InternId, m.ptrRefs[e] ) )

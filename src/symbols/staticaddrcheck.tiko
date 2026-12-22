@@ -1,0 +1,87 @@
+'' staticaddrcheck.tiko -- AN ADDRESS NO STATIC INITIALISER CAN HOLD is TKO0778, fbc's error 11:
+'' 'dim shared u as uinteger = cuint( @F ) + 1'. Its own unit (build/sources.txt), called from
+'' CheckStaticInitConst_ (latesweeps3.tiko) once nothing in the initialiser is a run-time value.
+''
+'' What is an address and what is not one is staticaddr.tiko's. Here each value is set against the place
+'' that takes it: an address into a LONG, a BOOLEAN or a DOUBLE has no relocation. fbc lets 'dim shared
+'' l as long = cuint( @F )' through and its C compiler refuses it, "initializer element is not
+'' computable at load time" (1.10.1 and 1.20, 2026-12-22).
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "symbols/staticaddr.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+type SacVar
+    as string   name
+    as ScopeId  scope_
+end type
+
+private sub SacValue_( byref c as Ctx, byval e as NodeId, byval t as TypeId, byref v as SacVar )
+    dim as Tko.Check.StaticAddr a
+    Tko.Check.StaticAddrOf( *c.ast, *c.syms, *c.types, *c.names, *c.srcMgr, *c.info, e, v.scope_, a )
+    if a.state = Tko.Check.SA_NONE then return
+    if a.state = Tko.Check.SA_ADDR then
+        t = c.types->Unqualify( t )
+        if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_BUILTIN) orelse Tko.Check.HoldsAddress( *c.types, t ) then return
+        select case c.types->BuiltinOf( t )
+        case TY_STRING, TY_USTRING, TY_ZSTRING, TY_WSTRING, TY_FIXSTR, TY_FIXUSTR : return      '' TKO0628's
+        end select
+        '' ...'@F' itself into a number is the assignment's own error.
+        dim as TypeId et = c.info->TypeOf_( e )
+        if (et <> TYPE_NONE) andalso (c.types->Kind( c.types->Unqualify( et ) ) = TK_POINTER) then return
+    end if
+    c.diags->Report( TKO0778, PointRange( c.ast->Loc( e ) ), v.name )
+end sub
+
+private sub SacWalk_( byref c as Ctx, byval e as NodeId, byval t as TypeId, byref v as SacVar, byval depth as int32 )
+    if (e = NODE_NONE) orelse (t = TYPE_NONE) orelse (depth > 16) then return
+    t = c.types->Unqualify( t )
+    dim as boolean isArr = (c.types->Kind( t ) = TK_ARRAY) andalso (Tko.Check.FixedStringElem( t, *c.types ) = TYPE_NONE)
+    dim as boolean isUdt = (c.types->Kind( t ) = TK_UDT)
+    select case c.ast->Kind( e )
+    case N_PAREN, N_TUPLE, N_INITIALIZER
+    case else
+        SacValue_( c, e, t, v )
+        return
+    end select
+    dim as ListPayload ptr lp = c.ast->ListOf( e )
+    dim as int32 n = lp->count, first = lp->first
+    if isUdt = false then
+        for i as int32 = 0 to n - 1
+            '' A nested brace list is the next dimension of the same array.
+            dim as NodeId x = c.ast->ChildAt( first, i )
+            dim as boolean row_ = isArr andalso (c.ast->Kind( x ) <> N_INITIALIZER)
+            SacWalk_( c, x, iif( row_, c.types->Inner( t ), t ), v, depth + 1 )
+        next
+        return
+    end if
+    '' A RECORD'S VALUES, field by field; a UNION takes its first.
+    dim as UdtLayouts ptr ls = AssertLayouts_( c )
+    dim as int32 ui = ls->Find( t )
+    if ui < 0 then return
+    dim as int32 ff = ls->udts[ui].first, fn = ls->udts[ui].count
+    for i as int32 = 0 to n - 1
+        if i >= fn then return
+        if ls->fields[ff + i].name = ls->baseName then return
+        if ls->fields[ff + i].bitWidth <> 0 then return
+        SacWalk_( c, c.ast->ChildAt( first, i ), ls->fields[ff + i].type_, v, depth + 1 )
+    next
+end sub
+
+sub CheckStaticAddrInit_( byref c as Ctx, byval item as NodeId, byval s as Symbol ptr )
+    if c.srcMgr = nullptr then return
+    dim as SacVar v
+    v.name = c.names->Spelling( s->name )
+    v.scope_ = s->parent
+    SacWalk_( c, c.ast->StmtOf( item )->b, s->type_, v, 0 )
+end sub
+
+end namespace

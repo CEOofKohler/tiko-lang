@@ -1433,17 +1433,18 @@ function FoldAggInit_ _
             return false
         end select
 
-        '' AN ADDRESS IN A POINTER FIELD IS A RELOCATION, when the caller can hold one:
-        '' its bytes stay zero and RELOCS gets (offset, kind, ref) -- see AddrWordOf_.
+        '' AN ADDRESS IN A POINTER FIELD, OR IN AN INTEGER AS WIDE, IS A RELOCATION, when the caller can
+        '' hold one: its bytes stay zero and RELOCS gets (offset, kind, ref, bias) -- see AddrWordOf_.
         '' Without it '( @g, 5 )' declined as a whole and the global came out zeroed.
-        if (relocs <> nullptr) andalso (fmt = MT_PTR) then
-            dim as int32 rk
+        if (relocs <> nullptr) andalso ((fmt = MT_PTR) orelse ((fmt <> MT_F64) andalso (wid * 8 = c.types->target.pointerBits))) then
+            dim as int32 rk, rb
             dim as uint32 rr
-            if AddrWordOf_( c, e, rk, rr ) then
+            if AddrWordOf_( c, e, rk, rr, rb, fsc ) then
                 if (off < 0) orelse (off + wid > size_) then return false
                 relocs->Push( cast( uint32, off ) )
                 relocs->Push( cast( uint32, rk ) )
                 relocs->Push( rr )
+                relocs->Push( cast( uint32, rb ) )
                 continue for
             end if
         end if

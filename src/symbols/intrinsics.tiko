@@ -541,6 +541,7 @@ private function ExprIntrinsicType_ _
     '' 'uint32 vr = fb_ReadXY( 2, 1, 0 )' -- UNSIGNED, so typing it LONG would print
     '' through fb_PrintInt where fbc prints through fb_PrintUInt.
     case "screen"
+        if cp->count = 0 then return c.types->Builtin( Tko.TY_LONG )   '' fb_PageSet( -1, -1 )
         if (cp->count < 2) orelse (cp->count > 3) then return Tko.TYPE_NONE
         return c.types->Builtin( Tko.TY_ULONG )
 
@@ -1163,7 +1164,7 @@ private function IntrinsicTableType_ _
         select case nm
         case "color" : return c.types->Builtin( Tko.TY_ULONG )
         case "width", "run", "bsave", "bload", "chain", "getkey", "out", "wait", "setdate", _
-             "settime", "screenlist"
+             "settime", "screenlist", "pcopy"
             return c.types->Builtin( Tko.TY_LONG )
         case "seek" : return c.types->Builtin( Tko.TY_LONGINT )
         case "pmap", "pointcoord" : return c.types->Builtin( Tko.TY_SINGLE )
@@ -1445,7 +1446,7 @@ private function IntrinsicTableType_ _
         '' point at, which is a different address again.
         if ppCount = 2 then return Tko.TYPE_NONE
 
-        return ProcTypeOfSymbol_( c, c.info->RefOf( pa ) )
+        return iif( c.info->RefOf( pa ) = Tko.SYMBOL_NONE, RuntimeProcType_( c, pa ), ProcTypeOfSymbol_( c, c.info->RefOf( pa ) ) )
     end if
 
     dim as Tko.BuiltinType b = Tko.TY_NONE

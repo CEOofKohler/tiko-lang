@@ -1,0 +1,113 @@
+'' bareruntime.tiko -- THE RUNTIME'S PROCEDURES NAMED WITHOUT A CALL: 'print width', and '@deallocate'.
+'' Its own unit (build/sources.txt), called from Check.
+''
+'' The prelude (parser/prelude.tiko) declares most of what fbc predeclares, and a declared name is typed
+'' like any procedure. The names below have no declaration: Check types a CALL of one from its table,
+'' lowering claims it by spelling, and the bare name had no type at all -- TKO0994, or a 'var v = width'
+'' whose call vanished in silence.
+''
+'' Measured on fbc 1.10.1 and 1.20, 2026-12-22, which agree on every line.
+
+#import "std/containers"
+#include once "symbols/checkctx.ti"
+#include once "symbols/bareruntime.ti"
+
+namespace Tko.Check
+
+'' A BARE NAME AS A VALUE is its call with every argument left out: 'width' is fb_Width( -1, -1 ), 'screen'
+'' fb_PageSet( -1, -1 ), 'dir' the search's next name. '#print typeof' of each: COLOR is ULONG.
+function BareRuntimeType_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.TypeId
+    if (c.ast->Flags( id ) and Tko.NF_CALL_TARGET) <> 0 then return Tko.TYPE_NONE
+    if c.info->RefOf( id ) <> Tko.SYMBOL_NONE then return Tko.TYPE_NONE
+    select case Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( id )->name ) )
+    case "color" : return c.types->Builtin( Tko.TY_ULONG )
+    case "width", "getkey", "screen", "screenlist", "pcopy" : return c.types->Builtin( Tko.TY_LONG )
+    case "dir" : return c.types->Builtin( Tko.TY_STRING )
+    end select
+    return Tko.TYPE_NONE
+end function
+
+'' THE SIGNATURE '#print typeof( @name )' SAYS, result first, one letter a type:
+''   v none  p any ptr  k const any ptr  l long  n ulong  i integer  u uinteger  q longint  o ulongint
+''   b ubyte  h ushort  f single  d double  s string  w wide text   y long ptr
+''   S byref const string  A byref any  K byref const any
+'' An overloaded name answers its FIRST overload whatever type is wanted: 'hex' takes a UBYTE.
+private function RuntimeSig_( byref nm as string ) as string
+    select case nm
+    case "allocate"       : return "pu"
+    case "callocate"      : return "puu"
+    case "reallocate"     : return "ppu"
+    case "deallocate"     : return "vk"
+    case "clear"          : return "pAlu"
+    case "fb_memcopy", "fb_memmove" : return "pAKu"
+    case "hex", "oct", "bin"        : return "sb"
+    case "whex", "woct", "wbin"     : return "wb"
+    case "space"          : return "si"
+    case "wspace"         : return "wi"
+    case "left", "right"  : return "sSi"
+    case "val"            : return "dS"
+    case "valint"         : return "lS"
+    case "vallng"         : return "qS"
+    case "valuint"        : return "nS"
+    case "valulng"        : return "oS"
+    case "dir"            : return "sy"
+    case "run", "chain"   : return iif( nm = "run", "lSS", "lS" )
+    case "reset"          : return "v"
+    case "stop", "system" : return "vl"
+    case "getkey"         : return "l"
+    case "setdate", "settime" : return "lS"
+    case "out"            : return "lhb"
+    case "wait"           : return "lhll"
+    case "pcopy"          : return "lll"
+    case "pmap"           : return "ffl"
+    case "pointcoord"     : return "fl"
+    case "screenlist"     : return "ll"
+    case "bload"          : return "lSpp"
+    case "bsave"          : return "lSknk"
+    case "dylibload"      : return "pS"
+    case "dylibsymbol"    : return "ppS"
+    case "dylibfree"      : return "vp"
+    end select
+    return ""
+end function
+
+private function SigType_( byref c as Ctx, byval k as ubyte ) as Tko.TypeId
+    dim as Tko.TypeId anyT = c.types->Builtin( Tko.TY_ANY )
+    select case k
+    case asc( "p" ) : return c.types->Pointer_( anyT )
+    case asc( "k" ) : return c.types->Pointer_( c.types->Qualify( anyT, Tko.TF_CONST ) )
+    case asc( "l" ) : return c.types->Builtin( Tko.TY_LONG )
+    case asc( "n" ) : return c.types->Builtin( Tko.TY_ULONG )
+    case asc( "i" ) : return c.types->Builtin( Tko.TY_INTEGER )
+    case asc( "u" ) : return c.types->Builtin( Tko.TY_UINTEGER )
+    case asc( "q" ) : return c.types->Builtin( Tko.TY_LONGINT )
+    case asc( "o" ) : return c.types->Builtin( Tko.TY_ULONGINT )
+    case asc( "b" ) : return c.types->Builtin( Tko.TY_UBYTE )
+    case asc( "h" ) : return c.types->Builtin( Tko.TY_USHORT )
+    case asc( "f" ) : return c.types->Builtin( Tko.TY_SINGLE )
+    case asc( "d" ) : return c.types->Builtin( Tko.TY_DOUBLE )
+    case asc( "s" ) : return c.types->Builtin( Tko.TY_STRING )
+    case asc( "w" ) : return c.types->ArrayOf( c.types->Builtin( Tko.TY_WSTRING ), 1, 1 )
+    case asc( "y" ) : return c.types->Pointer_( c.types->Builtin( Tko.TY_LONG ) )
+    case asc( "S" ) : return c.types->Reference( c.types->Qualify( c.types->Builtin( Tko.TY_STRING ), Tko.TF_CONST ) )
+    case asc( "A" ) : return c.types->Reference( anyT )
+    case asc( "K" ) : return c.types->Reference( c.types->Qualify( anyT, Tko.TF_CONST ) )
+    end select
+    return c.types->Builtin( Tko.TY_VOID )
+end function
+
+'' 'fn', the operand of an '@' or of PROCPTR, AS A PROCEDURE POINTER. A name the program declares is
+'' bound and is its own; under 'using N' Resolve has left it unbound (RuntimeOverUsing_).
+function RuntimeProcType_( byref c as Ctx, byval fn as Tko.NodeId ) as Tko.TypeId
+    if (fn = Tko.NODE_NONE) orelse (c.ast->Kind( fn ) <> Tko.N_IDENT) then return Tko.TYPE_NONE
+    if c.info->RefOf( fn ) <> Tko.SYMBOL_NONE then return Tko.TYPE_NONE
+    dim as string sig = RuntimeSig_( Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( fn )->name ) ) )
+    if len( sig ) = 0 then return Tko.TYPE_NONE
+    dim as Tko.TypeIdVec2 ps
+    for i as int32 = 1 to len( sig ) - 1
+        ps.Push( cast( uint32, SigType_( c, sig[i] ) ) )
+    next
+    return c.types->Pointer_( c.types->ProcType( SigType_( c, sig[0] ), ps ) )
+end function
+
+end namespace

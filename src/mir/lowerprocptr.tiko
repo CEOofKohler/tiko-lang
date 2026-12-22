@@ -268,6 +268,25 @@ function SameParamType_ _
 end function
 
 
+'' The runtime procedure a NAME is: by its own linker name, 'fb_ArrayRedimEx', or by the builtin's
+'' spelling -- 'procptr( cls )' is '&fb_Cls', measured for sixty spellings.
+function RuntimeRtlOf_( byref c as Ctx, byval fnE as Tko.NodeId ) as RtlId
+    dim as Tko.InternId nm = c.ast->IdentOf( fnE )->name
+    dim as RtlId rr = RtlByName( c.names->Spelling( nm ) )
+    if rr = RTL_NONE then rr = IntrinsicProcPtrRtl_( Tko.Text.LowerAscii( c.names->Spelling( nm ) ) )
+    return rr
+end function
+
+'' '@deallocate' OVER A NAME NOTHING DECLARES, which Check typed (symbols/bareruntime.tiko).
+function RuntimeProcAddr_( byref c as Ctx, byval fnE as Tko.NodeId, byref outv as MirValue ) as boolean
+    if (fnE = Tko.NODE_NONE) orelse (c.ast->Kind( fnE ) <> Tko.N_IDENT) then return false
+    if c.info->RefOf( fnE ) <> Tko.SYMBOL_NONE then return false
+    dim as RtlId rr = RuntimeRtlOf_( c, fnE )
+    if rr = RTL_NONE then return false
+    outv = FuncAddrOfRtl( c, rr )
+    return (outv.kind <> cast( uint8, MV_NONE ))
+end function
+
 declare function FirstDeclaredOf_( byref c as Ctx, byval sid as Tko.SymbolId ) as Tko.SymbolId
 
 function LowerProcPtr _
@@ -395,32 +414,9 @@ function LowerProcPtr _
         return (outv.kind <> cast( uint8, MV_NONE ))
     end if
     if (c.ast->Kind( fnE ) = Tko.N_IDENT) andalso (userBound = false) then
-        dim as Tko.IdentPayload ptr rip = _
-            c.ast->IdentOf( fnE )
-        dim as RtlId rr = RtlByName( c.names->Spelling( rip->name ) )
-        '' ...AND AN INTRINSIC NAMES ONE TOO. 'procptr( cls )' is '&fb_Cls' --
-        '' measured, for sixty spellings -- so the keyword resolves to the same
-        '' address the runtime name does.
-        if rr = RTL_NONE then
-            rr = IntrinsicProcPtrRtl_( Tko.Text.LowerAscii( _
-                c.names->Spelling( rip->name ) ) )
-        end if
+        dim as RtlId rr = RuntimeRtlOf_( c, fnE )
         if rr <> RTL_NONE then
-            dim as boolean is32 = (c.types->target.pointerBits = 32)
-            dim as Tko.InternId rnm = c.names->GetString( RtlLinkName( rr, is32 ) )
-            dim as int32 ridx = c.m->OldestFunctionNamed( rnm )
-            if ridx < 0 then
-                dim as MirFunction ptr rdecl = _
-                    c.m->AddFunction( rnm, RtlReturn( rr, is32 ) )
-                rdecl->isDefinition = false
-                RtlSignature( rdecl, rr, is32, (c.types->target.osKind = Tko.OS_DARWIN) andalso (c.types->target.arch = Tko.ARCH_ARM64) )
-                ridx = c.m->functions.Count - 1
-            end if
-            dim as MirInst rfa
-            rfa.op = cast( uint16, M_FUNC_ADDR )
-            rfa.ty = cast( uint8, MT_PTR )
-            rfa.callee = cast( uint32, ridx )
-            outv = Emit( c, rfa )
+            outv = FuncAddrOfRtl( c, rr )
             return (outv.kind <> cast( uint8, MV_NONE ))
         end if
     end if

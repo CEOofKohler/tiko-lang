@@ -733,7 +733,11 @@ function WideConcatStep_ _
     ( byref c as Ctx, byref args as containers.Array( of uint32 ), byval r as RtlId, _
       byref acc as MirValue ) as boolean
 
-    dim as MirValue got = EmitRtl( c, r, args )
+    return HoldWideTemp_( c, EmitRtl( c, r, args ), acc )
+end function
+
+'' A wide allocation just returned, 'got', held in a slot the statement deletes.
+function HoldWideTemp_( byref c as Ctx, byval got as MirValue, byref acc as MirValue ) as boolean
     if got.kind = cast( uint8, MV_NONE ) then return false
     dim as int32 slot = NewTempLocal( c, MT_PTR, c.types->target.pointerBits \ 8 )
     if slot < 0 then return false
@@ -1225,6 +1229,7 @@ function WideOperand_ _
     if WideConcatToTemp_( c, id, outv ) then return true
 
     if IsWideString_( c, c.info->TypeOf_( id ) ) then
+        if WidePtrCall_( c, id, outv ) then return true
         outv = LowerAddr( c, id )
         if outv.kind <> cast( uint8, MV_NONE ) then return true
     end if

@@ -278,20 +278,23 @@ sub MirModule.PushPtrNull( byval g as int32, byval off as int32 = -1 )
     this.ptrKinds.Push( 0 )
     this.ptrRefs.Push( 0 )
     this.ptrOffs.Push( off )
+    this.ptrBias.Push( 0 )
     this.globals[g].ptrCount += 1
 end sub
 
-sub MirModule.PushPtrGlobal( byval g as int32, byval which as int32, byval off as int32 = -1 )
+sub MirModule.PushPtrGlobal( byval g as int32, byval which as int32, byval off as int32 = -1, byval bias as int32 = 0 )
     this.ptrKinds.Push( 1 )
     this.ptrRefs.Push( cast( uint32, which ) )
     this.ptrOffs.Push( off )
+    this.ptrBias.Push( bias )
     this.globals[g].ptrCount += 1
 end sub
 
 sub MirModule.PushPtrGlobalAt( byval g as int32, byval which as int32, byval bias as int32 )
     this.ptrKinds.Push( 3 )
     this.ptrRefs.Push( cast( uint32, which ) )
-    this.ptrOffs.Push( bias )                  '' a table's, not a mixed global's: never ptrMixed
+    this.ptrOffs.Push( -1 )
+    this.ptrBias.Push( bias )
     this.globals[g].ptrCount += 1
 end sub
 
@@ -299,6 +302,7 @@ sub MirModule.PushPtrFunc( byval g as int32, byval nm as InternId, byval off as 
     this.ptrKinds.Push( 2 )
     this.ptrRefs.Push( cast( uint32, nm ) )
     this.ptrOffs.Push( off )
+    this.ptrBias.Push( 0 )
     this.globals[g].ptrCount += 1
 end sub
 

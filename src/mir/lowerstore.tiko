@@ -635,90 +635,6 @@ declare sub FlattenInitLeaves_ _
     ( byref c as Ctx, byval init as Tko.NodeId, _
       byref outv as containers.Array( of uint32 ) )
 
-'' THE ADDRESS AN INITIALISER LEAF NAMES, as a pointer-table entry: kind 1 and a global's
-'' index for '@g' or '@"lit"' -- a string literal already lives in a global of its own --
-'' and kind 2 and a function's emitted name for '@f'. False for anything else.
-''
-'' 'onlyStatic' refuses the address of anything with no module storage -- a local has
-'' none until its frame exists. The pointer-table path has always taken GlobalFor's
-'' answer as it stands, and keeps doing so.
-declare function ConstTextGlobal_( byref c as Ctx, byval opnd as Tko.NodeId ) as int32   '' lowerstrconst.tiko
-
-function AddrWordOf_ _
-    ( byref c as Ctx, byval e as Tko.NodeId, byref kind as int32, byref ref as uint32, _
-      byval onlyStatic as boolean = true ) as boolean
-
-    e = Unparen_( c, e )
-    '' 'cast( any ptr, @C.Get )' IS THE SAME WORD: a pointer cast changes no address (CDropTarget's
-    '' vtable, fbc examples win32/COM).
-    dim as Tko.NodeId pce = NoConvOperand_( c, e )
-    if pce <> Tko.NODE_NONE then e = Unparen_( c, pce )
-    dim as Tko.NodeId opnd = Tko.NODE_NONE
-    '' 'procptr( f )' IS '@f' here as it is in GlobalRelocInit_ (fbc-examples r2ice08, fbsound).
-    if c.ast->Kind( e ) = Tko.N_CALL then
-        dim as Tko.ListPayload ptr pcp = _
-            c.ast->ListOf( e )
-        if (pcp->count <> 1) orelse (pcp->target = Tko.NODE_NONE) then return false
-        if c.ast->Kind( pcp->target ) <> Tko.N_IDENT then return false
-        dim as Tko.IdentPayload ptr pip = _
-            c.ast->IdentOf( pcp->target )
-        if LowerSpelling_( c.ix, *c.names, pip->name ) <> "procptr" then return false
-        opnd = Unparen_( c, cast( Tko.NodeId, c.ast->ChildSlot( pcp->first ) ) )
-        if c.ast->Kind( opnd ) = Tko.N_STRING_LIT then return false
-    else
-        if c.ast->Kind( e ) <> Tko.N_ADDROF then return false
-        dim as Tko.UnaryPayload ptr up = _
-            c.ast->UnaryOf( e )
-        opnd = Unparen_( c, up->operand )
-    end if
-    dim as int32 ctg = ConstTextGlobal_( c, opnd )
-    if ctg >= 0 then
-        kind = 1
-        ref = cast( uint32, ctg )
-        return true
-    end if
-    '' '@Dog.speak' -- A MEMBER PROCEDURE, static or not, named through its type: a procedure
-    '' word like '@f' (manual proguide emulation_polymorphism's callback tables).
-    if c.ast->Kind( opnd ) = Tko.N_MEMBER then
-        dim as Tko.Symbol ptr msy = c.syms->SymbolAt( AddrNamedSym_( c, opnd ) )
-        if msy = nullptr then return false
-        if msy->kind <> cast( uint8, Tko.SYM_PROC ) then return false
-    elseif c.ast->Kind( opnd ) = Tko.N_IDENT then
-    else
-        if c.ast->Kind( opnd ) <> Tko.N_STRING_LIT then return false
-    end if
-    '' '@"a1"' IS THE LITERAL'S OWN GLOBAL, which is where a string literal already
-    '' lives.
-    if c.ast->Kind( opnd ) = Tko.N_STRING_LIT then
-        kind = 1
-        ref = cast( uint32, c.m->AddStringLiteral( StringLitText_( c, opnd ), *c.names ) )
-        return true
-    end if
-    dim as Tko.SymbolId osid = AddrNamedSym_( c, opnd )
-    dim as Tko.Symbol ptr sy = c.syms->SymbolAt( osid )
-    if sy = nullptr then return false
-    if sy->kind = cast( uint8, Tko.SYM_PROC ) then
-        dim as Tko.NodeId pn = cast( Tko.NodeId, sy->payload )
-        if pn = Tko.NODE_NONE then return false
-        if c.ast->Kind( pn ) <> Tko.N_PROC then return false
-        kind = 2
-        ref = cast( uint32, c.names->GetString( _
-            Tko.Mangle.ProcName( *c.ast, pn, *c.syms, *c.names, *c.types, *c.info ) ) )
-        return true
-    end if
-    if onlyStatic then
-        if sy->kind <> cast( uint8, Tko.SYM_VARIABLE ) then return false
-        dim as boolean isGlobalVar = ((sy->flags and Tko.SYMF_SHARED) <> 0)
-        isGlobalVar = isGlobalVar orelse IsStaticLocal( c, osid )
-        if isGlobalVar = false then return false
-    end if
-    dim as int32 og = GlobalFor( c, osid )
-    if og < 0 then return false
-    kind = 1
-    ref = cast( uint32, og )
-    return true
-end function
-
 private function GlobalPtrArrayInit_ _
     ( byref c as Ctx, byval g as int32, byval t as Tko.TypeId, _
       byval init as Tko.NodeId ) as boolean
@@ -773,16 +689,16 @@ private function GlobalPtrArrayInit_ _
 
     '' EVERY WORD MUST BE ONE, or none of them is: a half-filled table would be a
     '' global whose remaining elements are silently zero.
-    dim as containers.Array( of int32 )  kinds
+    dim as containers.Array( of int32 )  kinds, biases
     dim as containers.Array( of uint32 ) refs
     for k as int32 = 0 to total - 1
         dim as Tko.NodeId e = Unparen_( c, cast( Tko.NodeId, leaves[k] ) )
-        if c.ast->Kind( e ) = Tko.N_ADDROF then
-            dim as int32 wk
-            dim as uint32 wr
-            if AddrWordOf_( c, e, wk, wr, false ) = false then return false
+        dim as int32 wk, wb
+        dim as uint32 wr
+        if AddrWordOf_( c, e, wk, wr, wb ) then
             kinds.Push( wk )
             refs.Push( wr )
+            biases.Push( wb )
             continue for
         end if
         '' A NULL WORD is the only non-address a pointer table may hold.
@@ -793,6 +709,7 @@ private function GlobalPtrArrayInit_ _
         if zv.value <> 0 then return false
         kinds.Push( 0 )
         refs.Push( 0 )
+        biases.Push( 0 )
     next
 
     '' Pushed only once every word is known, so a global is never left holding a
@@ -801,7 +718,7 @@ private function GlobalPtrArrayInit_ _
     for k as int32 = 0 to total - 1
         select case kinds[k]
         case 0 : c.m->PushPtrNull( g )
-        case 1 : c.m->PushPtrGlobal( g, cast( int32, refs[k] ) )
+        case 1 : c.m->PushPtrGlobal( g, cast( int32, refs[k] ), -1, biases[k] )
         case else : c.m->PushPtrFunc( g, cast( Tko.InternId, refs[k] ) )
         end select
     next
@@ -809,125 +726,17 @@ private function GlobalPtrArrayInit_ _
     return true
 end function
 
-'' A PROCEDURE NAMED DIRECTLY as a static pointer's initialiser -- what
-'' 'procptr( f )' hands over, with no '@' around it.
-private function GlobalRelocProc_ _
-    ( byref c as Ctx, byval g as int32, byval fn as Tko.NodeId ) as boolean
-
-    dim as Tko.Symbol ptr fs = c.syms->SymbolAt( AddrNamedSym_( c, fn ) )
-    if fs = nullptr then return false
-    if fs->kind <> cast( uint8, Tko.SYM_PROC ) then return false
-    dim as Tko.NodeId pn = cast( Tko.NodeId, fs->payload )
-    if pn = Tko.NODE_NONE then return false
-    if c.ast->Kind( pn ) <> Tko.N_PROC then return false
-    c.m->globals[g].initRelocFn = c.names->GetString( _
-        Tko.Mangle.ProcName( *c.ast, pn, *c.syms, *c.names, *c.types, *c.info ) )
-    c.m->globals[g].hasInit = true
-    return true
-end function
-
 private function GlobalRelocInit_ _
-    ( byref c as Ctx, byval g as int32, byval init as Tko.NodeId ) as boolean
-
-    if init = Tko.NODE_NONE then return false
-    '' 'procptr( f )' IS '@f', and 'cptr( T, @f )' IS '@f' -- measured, fbc emits
-    '' 'static void* F$1 = (void*)&S' for all three spellings. Only the bare '@f'
-    '' was recognised, so the other two produced a static pointer with NO
-    '' initialiser, which reads NULL. dim/static-const-init.bas writes four.
-    dim as int32 unwrapN = 0
-    while unwrapN < 8
-        if c.ast->Kind( init ) <> Tko.N_CALL then exit while
-        dim as Tko.ListPayload ptr wcp = _
-            c.ast->ListOf( init )
-        if wcp->target = Tko.NODE_NONE then exit while
-        if c.ast->Kind( wcp->target ) <> Tko.N_IDENT then exit while
-        dim as Tko.IdentPayload ptr wip = _
-            c.ast->IdentOf( wcp->target )
-        dim as string wnm2 = LowerSpelling_( c.ix, *c.names, wip->name )
-        if ((wnm2 = "cptr") orelse (wnm2 = "cast")) andalso (wcp->count = 2) then
-            init = cast( Tko.NodeId, c.ast->ChildSlot( wcp->first + 1 ) )
-        elseif (wnm2 = "procptr") andalso (wcp->count = 1) then
-            '' 'procptr( f )' names the procedure directly, with no '@' around it,
-            '' so the operand IS what the address-of path below wants.
-            dim as Tko.NodeId pfn = cast( Tko.NodeId, c.ast->ChildSlot( wcp->first ) )
-            return GlobalRelocProc_( c, g, pfn )
-        else
-            exit while
-        end if
-        unwrapN += 1
-    wend
-    if c.ast->Kind( init ) <> Tko.N_ADDROF then return false
-    dim as Tko.UnaryPayload ptr up = _
-        c.ast->UnaryOf( init )
-    dim as Tko.NodeId a = up->operand
-    if a = Tko.NODE_NONE then return false
-    '' '@<constant text>' IS THE LITERAL'S OWN GLOBAL, as in AddrWordOf_ (fbc-examples r2ice02, r3ice01/02).
-    dim as int32 ctg = ConstTextGlobal_( c, a )
-    if ctg >= 0 then
-        c.m->globals[g].initReloc = ctg
-        c.m->globals[g].initRelocOff = 0
-        c.m->globals[g].hasInit = true
-        return true
+    ( byref c as Ctx, byval g as int32, byval init as Tko.NodeId, byval vscope as Tko.ScopeId ) as boolean
+    dim as int32 kind, bias
+    dim as uint32 ref
+    if AddrWordOf_( c, init, kind, ref, bias, vscope ) = false then return false
+    if kind = 1 then
+        c.m->globals[g].initReloc = cast( int32, ref )
+        c.m->globals[g].initRelocOff = bias
+    else
+        c.m->globals[g].initRelocFn = cast( Tko.InternId, ref )
     end if
-
-    '' '@array( n )' -- the element's offset from the array's own address.
-    dim as int64 off = 0
-    if c.ast->Kind( a ) = Tko.N_CALL then
-        dim as Tko.ListPayload ptr acp = _
-            c.ast->ListOf( a )
-        if acp->count <> 1 then return false
-        if acp->target = Tko.NODE_NONE then return false
-        dim as Tko.TypeId aat = c.info->TypeOf_( acp->target )
-        if c.types->Kind( aat ) <> Tko.TK_ARRAY then return false
-        if c.types->IsDynArray( aat ) then return false
-        if c.types->types[cast( int32, aat )].dims <> 1 then return false
-        '' DIMENSIONS ARE ZERO-BASED HERE: ArrayBound indexes the bound pool as
-        '' 'dim_ * 2', so the first dimension is 0 and asking for 1 walked off the
-        '' end of a one-dimensional array's pair and answered 'not known'.
-        dim as boolean lbKnown = false
-        if c.types->ArrayBound( aat, 0, false, lbKnown ) <> 0 then return false
-        if lbKnown = false then return false
-        dim as Tko.NodeId ixn = cast( Tko.NodeId, c.ast->ChildSlot( acp->first ) )
-        dim as Tko.Check.ConstVal ixv = Tko.Check.ConstOf( _
-            *c.ast, ixn, *c.srcMgr, *c.names, c.types->target.pointerBits )
-        if ixv.known = false then return false
-        dim as Tko.TypeId ael = c.types->Inner( aat )
-        dim as int32 esz = SizeOfType( c, ael )
-        if esz <= 0 then return false
-        '' THE ARRAY'S OWN LOWER BOUND, so 'dim a(1 to 3)' indexes from its base.
-        off = ixv.value * esz
-        a = acp->target
-    end if
-
-    dim as Tko.SymbolId sid = AddrNamedSym_( c, a )      '' lowerprocptr.tiko: 'f', 'N.f', 'T.f'; an overload set's pick
-    if sid = Tko.SYMBOL_NONE then return false
-    dim as Tko.Symbol ptr sy = c.syms->SymbolAt( sid )
-    if sy = nullptr then return false
-
-    '' A PROCEDURE'S ADDRESS is its NAME.
-    if sy->kind = cast( uint8, Tko.SYM_PROC ) then
-        if off <> 0 then return false
-        dim as Tko.NodeId pn = cast( Tko.NodeId, sy->payload )
-        if pn = Tko.NODE_NONE then return false
-        if c.ast->Kind( pn ) <> Tko.N_PROC then return false
-        c.m->globals[g].initRelocFn = c.names->GetString( _
-            Tko.Mangle.ProcName( *c.ast, pn, *c.syms, *c.names, *c.types, *c.info ) )
-        c.m->globals[g].hasInit = true
-        return true
-    end if
-
-    if sy->kind <> cast( uint8, Tko.SYM_VARIABLE ) then return false
-    '' A LOCAL HAS NO ADDRESS UNTIL ITS FRAME EXISTS, so only what actually has
-    '' module storage is taken: a SHARED variable, or a STATIC LOCAL -- which is the
-    '' same test GlobalFor itself uses to decide it has one.
-    dim as boolean isGlobalVar = ((sy->flags and Tko.SYMF_SHARED) <> 0)
-    isGlobalVar = isGlobalVar orelse IsStaticLocal( c, sid )
-    if isGlobalVar = false then return false
-
-    dim as int32 tg = GlobalFor( c, sid )
-    if tg < 0 then return false
-    c.m->globals[g].initReloc = tg
-    c.m->globals[g].initRelocOff = off
     c.m->globals[g].hasInit = true
     return true
 end function
@@ -1181,12 +990,12 @@ sub InitSharedGlobal _
                 c.m->globals[g].ptrMixed = true
                 c.m->globals[g].ptrFirst = c.m->ptrKinds.Count
                 c.m->globals[g].ptrCount = 0
-                for k as int32 = 0 to rel.Count \ 3 - 1
-                    dim as int32 ro = cast( int32, rel[k * 3] )
-                    if rel[k * 3 + 1] = 2 then
-                        c.m->PushPtrFunc( g, cast( Tko.InternId, rel[k * 3 + 2] ), ro )
+                for k as int32 = 0 to rel.Count \ 4 - 1
+                    dim as int32 ro = cast( int32, rel[k * 4] )
+                    if rel[k * 4 + 1] = 2 then
+                        c.m->PushPtrFunc( g, cast( Tko.InternId, rel[k * 4 + 2] ), ro )
                     else
-                        c.m->PushPtrGlobal( g, cast( int32, rel[k * 3 + 2] ), ro )
+                        c.m->PushPtrGlobal( g, cast( int32, rel[k * 4 + 2] ), ro, cast( int32, rel[k * 4 + 3] ) )
                     end if
                 next
                 c.m->globals[g].hasInit = true
@@ -1209,7 +1018,7 @@ sub InitSharedGlobal _
     '' integer ptr = @i' and 'static pf as function( ) as integer = @foo' are RELOCATIONS -- fbc
     '' emits 'static int32* PI$1 = (int32*)&I$1;' -- and ConstOf cannot answer for one, so every
     '' such declaration declined (seven of the thirteen in functions/return-byref.bas).
-    if GlobalRelocInit_( c, g, init ) then return
+    if GlobalRelocInit_( c, g, init, VarScopeOf_( c, sid ) ) then return
 
     '' WITH THE SYMBOL TABLE, so a NAMED constant folds. Without it 'dim shared b as boolean = true'
     '' got NO initialiser at all -- the global read FALSE, a wrong VALUE that verified. fbc emits
