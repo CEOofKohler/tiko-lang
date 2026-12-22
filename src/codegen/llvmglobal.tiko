@@ -58,6 +58,18 @@ private function WideArray _
     return r
 end function
 
+'' TERMCAP'S OWN GLOBALS, which libtinfo defines and its tgetent( ) WRITES. A program's 'sub up( )' is
+'' the symbol 'UP', and an ELF executable that defines a name its shared library refers to supplies
+'' that name to the library too: tgetent stored a pointer into the procedure's code and the program
+'' died before its first line. Hidden, the name stays the program's own.
+function IsTermcapGlobal( byref e as EmitCtx, byval nm as InternId ) as boolean
+    if e.tgt->objFormat <> OBJ_ELF then return false
+    select case e.names->Spelling( nm )
+    case "UP", "BC", "PC" : return true
+    end select
+    return false
+end function
+
 '' WHO MAY SEE A VARIABLE, as LLVM spells it.
 ''
 '' 'internal' is C's 'static': one module's object, invisible to the linker. fbc writes
@@ -73,14 +85,15 @@ end function
 ''
 '' The default -- neither word -- is external.
 private function VarLinkage( byref e as EmitCtx, byref g as MirGlobal ) as string
+    dim as string vis = iif( g.isHidden orelse IsTermcapGlobal( e, g.name ), "hidden ", "" )
     if g.isInternal then return "internal "
     if g.isWeak then return "linkonce_odr "
-    if g.isTentative = false then return iif( g.isHidden, "hidden ", "" )
+    if g.isTentative = false then return vis
     dim as boolean valued = g.hasInit orelse (len( g.initBytes ) > 0)
     if valued = false then valued = (g.initReloc >= 0) orelse (g.initRelocFn <> 0)
     if valued = false then valued = (g.ptrCount > 0)
-    if valued then return ""
-    return "common "
+    if valued then return vis
+    return "common " & vis
 end function
 
 '' A WEAK GLOBAL'S COMDAT, as a weak function's (llvmemit.tiko): declared here, and ', comdat' returned

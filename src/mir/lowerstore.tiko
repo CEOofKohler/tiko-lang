@@ -934,10 +934,10 @@ sub InitSharedGlobal _
             dim as int32 usable = iif( fsk = 3, cap, cap - 1 )
             if usable < 0 then usable = 0
             if len( ftxt ) > usable then ftxt = left( ftxt, usable )
-            dim as boolean wide = (fsk = 2) orelse (fsk = 4)
+            '' A wstring's unit is the target's wchar -- 4 bytes off Windows -- and a ustring's 2.
+            dim as int32 zeros = iif( fsk = 2, c.types->target.wcharBytes - 1, iif( fsk = 4, 1, 0 ) )
             for i as int32 = 0 to len( ftxt ) - 1
-                fimg += chr( ftxt[i] )
-                if wide then fimg += chr( 0 )
+                fimg += chr( ftxt[i] ) & string( zeros, 0 )
             next
             dim as uint8 pad = iif( fsk = 3, 32, 0 )
             while len( fimg ) < c.m->globals[g].size

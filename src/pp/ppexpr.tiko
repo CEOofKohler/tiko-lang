@@ -363,7 +363,7 @@ private function PxProcPtrOperand_( byref x as PpExprState ) as string
         mem &= Text.LowerAscii( PxText_( x, PxTok( x ) ) )
         PxNext( x )
     wend
-    dim as boolean isStructor = (mem = "constructor") orelse (mem = "destructor")
+    dim as boolean isStructor = (mem = "constructor") orelse (mem = "destructor"), isWin = (x.e->cfg->targetOs = OS_WINDOWS)
     dim as string txt = ""
     dim as InternId mk = x.e->names->GetString( lcase( owner & "." & mem ) )
     dim as int32 mix = cast( int32, mk )
@@ -379,8 +379,8 @@ private function PxProcPtrOperand_( byref x as PpExprState ) as string
             cc = ucase( TokenKindText( PxPeek( x ) ) )
             PxNext( x )
         wend
-        '' The member's own convention wins: a constructor is CDECL however it is asked for.
-        if isStructor then
+        '' The member's own convention wins: a constructor is CDECL however it is asked for. The target's
+        if isStructor then     '' default is not written (symbols/pptypeconv.tiko).
             cc = "CDECL"
         elseif len( noted ) > 0 then
             dim as int32 op = instr( noted, "(" )
@@ -406,7 +406,7 @@ private function PxProcPtrOperand_( byref x as PpExprState ) as string
         wend
         PxNext( x )
         txt = iif( sk = KW_FUNCTION, "FUNCTION", "SUB" )
-        if len( cc ) > 0 then txt &= " " & cc
+        if (len( cc ) > 0) andalso (cc <> iif( isWin, "STDCALL", "CDECL" )) then txt &= " " & cc
         txt &= "(" & ps & ")"
         if sk = KW_FUNCTION then
             if PxPeek( x ) <> KW_AS then return ""
@@ -419,7 +419,7 @@ private function PxProcPtrOperand_( byref x as PpExprState ) as string
         if len( noted ) > 0 then
             txt = mid( noted, 2 )
         elseif mem = "destructor" then
-            txt = "SUB CDECL(AS " & ucase( owner ) & ")"
+            txt = iif( isWin, "SUB CDECL(AS ", "SUB(AS " ) & ucase( owner ) & ")"
         else
             return ""
         end if

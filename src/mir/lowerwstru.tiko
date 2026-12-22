@@ -3,9 +3,12 @@
 
 #import "std/containers"
 #include once "mir/lowerctx.ti"
-#include once "mir/lowerstr.ti"
+#include once "mir/lowerall.ti"
 
 namespace Tko.Mir
+
+declare function StrSwapKind_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byref n as int64 ) as int32
 
 '' A USTRING IS NOT A NARROW STRING, and the wide path is tried on the way past every
 '' assignment. IsStringType says yes to a ustring, so 'v = p + u' over a ustring
@@ -72,6 +75,50 @@ function WideConcatAssignUStr_ _
     EmitRtl( c, RTL_USTR_TO_W, aa )
     ReleaseUStrOut_( c, uslot )
     return 1
+end function
+
+'' A USTRING AS THE 'wstring ptr' A WIDE PARAMETER TAKES, from its descriptor ('tag' -1) or a
+'' 'ustring * N' buffer ('tag' its tagged length). A ustring is UTF-16 on every target and a
+'' wstring is the target's wchar, so its own data is handed over on Windows only. Elsewhere fbc
+'' copies it (fbc-modern 1.20, -target linux-x86_64: 'TMP = fb_UStrToWstr( &U, -1ll ); W( TMP );
+'' fb_WstrDelete( TMP )', with its warning 51). tiko passed the 2-byte data on Linux too: a
+'' 26-character ustring had a len of 19 in the callee, which read past its end.
+function UStrDescToWide_ _
+    ( byref c as Ctx, byval ud as MirValue, byval tag as int64, byref outv as MirValue ) as boolean
+
+    if ud.kind = cast( uint8, MV_NONE ) then return false
+    if c.types->target.wcharBytes <> 2 then
+        dim as containers.Array( of uint32 ) args
+        args.Push( cast( uint32, ud.kind ) ) : args.Push( cast( uint32, ud.id ) )
+        PushStrLen_( c, args, tag )
+        return HoldWideTemp_( c, EmitRtl( c, RTL_USTR_TO_WSTR, args ), outv )
+    end if
+    if tag <> -1 then
+        outv = ud
+        return true
+    end if
+    dim as MirInst fa
+    fa.op = cast( uint16, M_FIELD_ADDR ) : fa.ty = cast( uint8, MT_PTR )
+    fa.a = ud : fa.imm = 0
+    dim as MirValue pa = Emit( c, fa )
+    if pa.kind = cast( uint8, MV_NONE ) then return false
+    outv = LowerExprLoad( c, pa, MT_PTR )
+    return (outv.kind <> cast( uint8, MV_NONE ))
+end function
+
+'' UStrDataArg_ for a WIDE parameter: a lvalue ustring's own data on Windows, else converted.
+'' False, emitting nothing, for anything that is not a ustring.
+function UStrWideArg_( byref c as Ctx, byval e as Tko.NodeId, byref outv as MirValue ) as boolean
+    if c.types->target.wcharBytes = 2 then return UStrDataArg_( c, e, outv )
+    if e = Tko.NODE_NONE then return false
+    dim as Tko.TypeId ut = c.types->Unqualify( c.info->TypeOf_( e ) )
+    if c.types->Kind( ut ) = Tko.TK_REFERENCE then ut = c.types->Unqualify( c.types->Inner( ut ) )
+    if IsUStringType( c, ut ) = false then return false
+    dim as int64 tag = -1
+    if c.types->Kind( ut ) = Tko.TK_ARRAY then
+        if StrSwapKind_( c, ut, tag ) <> 4 then return false
+    end if
+    return UStrDescToWide_( c, LowerAddr( c, e ), tag, outv )
 end function
 
 end namespace

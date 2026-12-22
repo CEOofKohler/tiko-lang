@@ -1225,7 +1225,7 @@ private function FixStrArrayImage_ _
         slotOf[cast( int32, lidx[i] )] = i
     next
 
-    dim as boolean wide = (fsk = 2) orelse (fsk = 4)
+    dim as int32 zeros = iif( fsk = 2, c.types->target.wcharBytes - 1, iif( fsk = 4, 1, 0 ) )   '' lowerstore.tiko
     dim as uint8 pad = iif( fsk = 3, 32, 0 )
     dim as int32 usable = iif( fsk = 3, cap, cap - 1 )
     if usable < 0 then usable = 0
@@ -1241,8 +1241,7 @@ private function FixStrArrayImage_ _
         if len( txt ) > usable then txt = left( txt, usable )
         dim as string one
         for k as int32 = 0 to len( txt ) - 1
-            one += chr( txt[k] )
-            if wide then one += chr( 0 )
+            one += chr( txt[k] ) & string( zeros, 0 )
         next
         while len( one ) < esz
             one += chr( pad )

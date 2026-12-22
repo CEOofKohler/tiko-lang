@@ -960,6 +960,7 @@ end sub
 '' a local declared after any checked access (-elocation's tko_ErrorNameSlots stores, or a
 '' plain '*p') became a dynamic alloca, off ASan's fake stack, and stack-use-after-return
 '' went unreported (tests/codegen/asan-uar-exx-run.test).
+declare function IsTermcapGlobal( byref e as EmitCtx, byval nm as InternId ) as boolean   '' llvmglobal.tiko
 #include once "codegen/llvmaggcopy.tiko"   '' MarkAggCopies_, EmitAggShadows_, EmitAggCopy_
 
 const SPLIT_INSTS_ = 1000
@@ -1240,7 +1241,7 @@ private sub EmitFunction( byref e as EmitCtx, byval f as MirFunction ptr )
         '' statement, where the parameters already hold their values, not the 'sub' line.
         e.dbgLine = 0
     end if
-    e.outp += "define " & linkage & iif( f->isHidden, "hidden ", "" ) & RetExtAttr( *e.tgt, f ) & ret & " " & GlobalName( e, f->name ) & _
+    e.outp += "define " & linkage & iif( f->isHidden orelse ((len( linkage ) = 0) andalso IsTermcapGlobal( e, f->name )), "hidden ", "" ) & RetExtAttr( *e.tgt, f ) & ret & " " & GlobalName( e, f->name ) & _
               "(" & ParamList( e, f, true ) & ") nounwind uwtable(sync)" & FrameAttr_( e ) & iif( f->isCoro, " presplitcoroutine", "" ) & cmdt & dbgAttr & " {" & chr( 10 )
 
     '' Per-function value bookkeeping. Sized to nextTemp because that is the highest

@@ -173,10 +173,10 @@ extern "c"   '' NON-FBCALL: libc.
 		( byval a as pthread_mutexattr_t ptr, byval kind as int32 ) as int32
 end extern
 
-'' TERMCAP. tgetent/tgetstr/tgetflag/tgoto/tputs plus FOUR GLOBALS the library
-'' reads: BC, UP, PC and ospeed. They are DATA, not functions, and tputs will
-'' read PC and ospeed whether or not this file sets them -- which is why fbc
-'' assigns them and why they are declared here rather than ignored.
+'' TERMCAP. tgetent/tgetstr/tgetflag/tgoto/tputs, plus 'ospeed', a global tputs reads and only
+'' its caller can set. fbc sets the library's other three as well, BC, UP and PC. Not here:
+'' ncurses' tgetent sets all three itself, and a program with a 'sub up( )' DEFINES the symbol
+'' 'UP' -- this file's store then went into that procedure's code and the program died in fb_Init.
 #ifndef __FB_ANDROID__
 extern "c"   '' NON-FBCALL: termcap, not rtlib entry points.
 	declare function c_tgetent alias "tgetent" ( byval buf as zstring ptr, byval name_ as zstring ptr ) as int32
@@ -185,9 +185,6 @@ extern "c"   '' NON-FBCALL: termcap, not rtlib entry points.
 	declare function c_tgoto alias "tgoto" ( byval cap as zstring ptr, byval col as int32, byval row as int32 ) as zstring ptr
 	declare function c_tputs alias "tputs" ( byval str_ as zstring ptr, byval affcnt as int32, byval putc as any ptr ) as int32
 
-	extern BC alias "BC" as zstring ptr
-	extern UP alias "UP" as zstring ptr
-	extern PC alias "PC" as int8
 	extern ospeed alias "ospeed" as int16
 end extern
 #endif
@@ -756,14 +753,7 @@ private sub tkort_hInitInner( )
 	term = c_getenv( @"TERM" )
 	if( (term = nullptr) orelse (c_tgetent( @buffer_, term ) <= 0) ) then exit sub
 
-	'' BC, UP, PC AND ospeed ARE TERMCAP'S OWN GLOBALS and tputs reads them --
-	'' see the file header. PC is the pad character; a missing "pc" capability
-	'' means NUL.
-	BC = nullptr
-	UP = nullptr
-	dim as zstring ptr p = c_tgetstr( @"pc", nullptr )
-	PC = iif( p <> nullptr, cptr( int8 ptr, p )[0], 0 )
-
+	'' BC, UP and PC, termcap's other globals, are tgetent's to set -- see the declarations.
 	if( c_tcgetattr2( STDOUT_FILENO, @tty ) <> 0 ) then exit sub
 	ospeed = cast( int16, c_cfgetospeed( @tty ) )
 

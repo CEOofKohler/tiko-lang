@@ -740,13 +740,7 @@ function WideArgOperand_ _
     end if
     temps.Push( cast( uint32, slot ) )
     tempTypes.Push( cast( uint32, ut ) )
-    dim as MirInst fa
-    fa.op = cast( uint16, M_FIELD_ADDR ) : fa.ty = cast( uint8, MT_PTR )
-    fa.a = ud : fa.imm = 0
-    dim as MirValue pa = Emit( c, fa )
-    if pa.kind = cast( uint8, MV_NONE ) then return false
-    outa = LowerExprLoad( c, pa, MT_PTR )
-    return (outa.kind <> cast( uint8, MV_NONE ))
+    return UStrDescToWide_( c, ud, -1, outa )
 end function
 
 '' A UDT FOR A WIDE PARAMETER IS ITS CAST, picked for a WSTRING target as fbc picks it. Measured on
@@ -780,14 +774,7 @@ function UdtWideArg_ _
             c.f->locals[slot].frontendType = ut
             temps.Push( cast( uint32, slot ) )
             tempTypes.Push( cast( uint32, ut ) )
-            dim as MirInst fa
-            fa.op = cast( uint16, M_FIELD_ADDR ) : fa.ty = cast( uint8, MT_PTR )
-            fa.a = ud : fa.imm = 0
-            dim as MirValue pa = Emit( c, fa )
-            if pa.kind <> cast( uint8, MV_NONE ) then
-                outa = LowerExprLoad( c, pa, MT_PTR )
-                ok = (outa.kind <> cast( uint8, MV_NONE ))
-            end if
+            ok = UStrDescToWide_( c, ud, -1, outa )
         end if
     elseif sk = 1 then
         '' A NARROW CAST goes into a string temporary the call deletes, and is widened from its data:
