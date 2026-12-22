@@ -1,0 +1,10 @@
+'' '--dump-ir' UNDER --no-module-cache compiles each module into a directory of its own, and it was deleted
+'' while clang still ran there: TKO0113 ("no such file ... .o.ll") and TKO0962, exit 5. So was
+'' '--emit-tki''s. With the cache on, the build waited for the objects it was to store.
+'' TEST: cli
+'' STEP: --no-module-cache --dump-ir -target windows-x86_64 -i tests/driver/src/modcache/libs tests/driver/src/modcache/app/main.bas
+'' STEP-OUT: func i32 main(
+'' STEP-NOT: error
+'' ARGS: --no-module-cache --emit-tki -i tests/driver/src/modcache/libs tests/driver/src/modcache/libs/acme/middle
+'' EXPECT-EXIT: 0
+'' EXPECT-MAX-DIAG: 0

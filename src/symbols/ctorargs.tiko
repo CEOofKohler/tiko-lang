@@ -185,19 +185,12 @@ function CheckCtorArity_ _
     wend
 
     dim as string shown = c.names->Spelling( tn ) & ".constructor"
-    dim as boolean lit = EmptyTypeLit_( c, at )      '' 'type<T>( )': gentext.tiko
     if candidates = 1 then
         dim as string takes = str( hi )
         if lo <> hi then takes = lo & " to " & hi
-        if lit then
-            GenTextReport_( c, TKO0775, at, str( argCount ), shown, takes )
-        else
-            c.diags->Report( TKO0775, PointRange( c.ast->Loc( at ) ), str( argCount ), shown, takes )
-        end if
-    elseif lit then
-        GenTextReport_( c, TKO0632, at, shown )
+        GenTextReport_( c, TKO0775, at, str( argCount ), shown, takes )      '' gentext.tiko
     else
-        c.diags->Report( TKO0632, PointRange( c.ast->Loc( at ) ), shown )
+        GenTextReport_( c, TKO0632, at, shown )
     end if
     return true
 end function

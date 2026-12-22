@@ -534,6 +534,35 @@ function TypeContext.ArrayOver( byval shape as TypeId, byval elem as TypeId ) as
     return this.ArrayOf( elem, rank, elems, @bounds )
 end function
 
+'' THE SAME POINTER, REFERENCE, ARRAY, PROCEDURE TYPE OR TUPLE with other flags. ALL of its
+'' identity is compared and copied: Find( ) knows only the kind, the inner type and the rank, so
+'' 'const zstring * 5' was whichever 'const zstring * N' came first -- 40 bytes after a
+'' 'const zstring * 40', and with no count at all when it was the first.
+function TypeContext.Reflag_( byval t as TypeId, byval want as uint16 ) as TypeId
+    dim as TypeInfo n = this.types[cast( int32, t )]
+    n.flags = want
+    dim as TypeId i = this.byShape.Lookup( TypeKey_( n.kind, n.inner, want, cast( uint32, n.dims ) ) )
+    while i <> TYPE_NONE
+        dim as TypeInfo ptr c = @this.types[cast( int32, i )]
+        dim as boolean same = (c->kind = n.kind) andalso (c->inner = n.inner) andalso _
+                              (c->flags = want) andalso (c->dims = n.dims) andalso _
+                              (c->elems = n.elems) andalso (c->count = n.count)
+        if same andalso (c->first <> n.first) then
+            '' An array's list is its bounds, any other kind's its element types.
+            for j as int32 = 0 to n.count - 1
+                if n.kind = cast( uint8, TK_ARRAY ) then
+                    if this.boundPool[c->first + j] <> this.boundPool[n.first + j] then same = false : exit for
+                else
+                    if this.pool[c->first + j] <> this.pool[n.first + j] then same = false : exit for
+                end if
+            next
+        end if
+        if same then return i
+        i = this.byShape.After( i )
+    wend
+    return this.Push_( n )
+end function
+
 '' 'const T' is the same type with a flag, so const-ness never changes identity of
 '' anything else about it.
 function TypeContext.Qualify( byval t as TypeId, byval fl as uint16 ) as TypeId
@@ -591,7 +620,7 @@ function TypeContext.Qualify( byval t as TypeId, byval fl as uint16 ) as TypeId
         return this.Push_( n2 )
     end select
 
-    return this.Find( cast( TypeKind, src->kind ), src->inner, want, src->dims )
+    return this.Reflag_( t, want )
 end function
 
 '' -------------------------------------------------------------------- queries
@@ -676,7 +705,7 @@ function TypeContext.Unqualify( byval t as TypeId ) as TypeId
         return this.Push_( n2 )
     end select
 
-    return this.Find( cast( TypeKind, src->kind ), src->inner, want, src->dims )
+    return this.Reflag_( t, want )
 end function
 
 '' A procedure type: the return type in 'inner', the parameter types in the pool.
