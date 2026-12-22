@@ -1,0 +1,59 @@
+'' dotstmt.tiko -- A STATEMENT THAT BEGINS WITH A '.', called by parser.tiko's Statement.
+''
+'' A LEADING '.' WITH NO 'with' OPEN, AND '..' ANYWHERE, REACH THE GLOBAL NAME, and a library
+'' statement is one: '.print "x"', '.close #1', '.on error goto 0', '..print .a' inside a WITH.
+'' Measured 2026-12-22 on fbc 1.10.1 and fbc-modern 1.20, 137 statements by four spellings:
+''
+''     no 'with' open     '.kw' and '..kw' are the statement, for every library statement; a
+''                        flow or declaration keyword ('.if', '.dim', '.end', '.?') is error 14
+''     inside a 'with'    '.kw' is a member of the subject and nothing else (error 18), '..kw'
+''                        is still the statement
+''     in a method        the same, whatever members the type has: '.print 5' beside a T.print
+''                        prints, and '.close 1' beside a T.close closes the file
+''     'using N'          the same beside N.close -- so the tokens are not recorded for Resolve
+''                        to read again as a call (RewriteShadowedIntrinsic_)
+
+#import "std/containers"
+#include once "parser/parser.ti"
+#include once "parser/intrinsics.ti"
+
+namespace Tko.Parse
+
+declare function ParseIntrinsic( byref p as Tko.ParserState ) as Tko.NodeId
+
+private function DotKind_( byref p as Tko.ParserState, byval ahead as int32 ) as Tko.TokenKind
+    if HasTok( p, p.pos + ahead ) = false then return Tko.TK_EOF
+    return cast( Tko.TokenKind, p.toks->At( p.pos + ahead ).kind )
+end function
+
+function DotStatement( byref p as Tko.ParserState ) as Tko.NodeId
+    dim as int32 dots = iif( DotKind_( p, 1 ) = Tko.TK_DOT, 2, 1 )
+    dim as Tko.TokenKind k = DotKind_( p, dots )
+    if ((dots = 1) andalso (p.withDepth > 0)) orelse (Tko.IsKeywordKind( k ) = false) then return CallStatement( p )
+
+    dim as boolean isErr = (k = Tko.KW_ERR), isStmt = Tko.IsStatementIntrinsic( k )
+    select case k
+    case Tko.KW_CVA_START, Tko.KW_CVA_END, Tko.KW_CVA_COPY : isStmt = false   '' fbc's 14
+    end select
+    '' '.width = 5' is no WIDTH statement, and no variable can have the name: fbc's 9.
+    if isStmt andalso (DotKind_( p, dots + 1 ) = Tko.TK_EQ) then
+        dim as Tko.NodeId n = CallStatement( p )
+        if p.ast->Kind( n ) = Tko.N_AMBIGUOUS then
+            dim as Tko.NodeId m = p.ast->StmtOf( n )->a
+            if p.ast->Kind( m ) = Tko.N_MEMBER then p.ast->OrFlags( p.ast->BinaryOf( m )->rhs, Tko.NF_KW_CALLEE )
+        end if
+        return n
+    end if
+    if (isErr orelse isStmt) = false then return CallStatement( p )
+
+    dim as int32 save = p.pos
+    for i as int32 = 1 to dots
+        Advance( p )
+    next
+    if isStmt then return ParseIntrinsic( p )
+    if ErrAssignStmt_( p, k ) then return ErrAssignNode_( p )     '' '.err = 0'
+    p.pos = save
+    return CallStatement( p )
+end function
+
+end namespace

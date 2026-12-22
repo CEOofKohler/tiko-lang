@@ -35,7 +35,7 @@ private function IsStaticProc_ _
     return ((sp->extra and Tko.PF_STATIC) <> 0)
 end function
 
-private function FileScopeOf_ _
+function FileScopeOf_ _
     ( byref c as Ctx, byval from_ as Tko.ScopeId ) as Tko.ScopeId
 
     dim as Tko.ScopeId sc = from_
@@ -438,23 +438,8 @@ sub WalkExpr _
                 '' Left baseless it resolved to nothing, and the statement holding it
                 '' declined -- 32 of them in structs/global-static.bas and as many
                 '' again in namespace/global3.bas, whose whole subject this is.
-                if c.ast->Kind( mb->rhs ) = Tko.N_IDENT then
-                    dim as Tko.SymbolId dsid = c.syms->LookupInNamespace( _
-                        FileScopeOf_( c, scope_ ), IdentNameOf( c, mb->rhs ) )
-                    '' ...AND THE USINGS IN EFFECT HERE. One written INSIDE a procedure
-                    '' is registered on the procedure's own scope, not on the file's, so
-                    '' the probe above cannot see it -- and fbc accepts
-                    '' 'sub s( ) : using n1 : r = .v1 : end sub'.
-                    if dsid = Tko.SYMBOL_NONE then
-                        dsid = c.syms->LookupThroughUsings( _
-                            scope_, IdentNameOf( c, mb->rhs ) )
-                    end if
-                    if dsid <> Tko.SYMBOL_NONE then
-                        c.info->SetRef( mb->rhs, dsid ) : c.info->SetRef( id, dsid )
-                        return
-                    end if
-                    NoteUnbound_( c, mb->rhs, scope_ )   '' fbc's error 8; undeclared.tiko
-                end if
+                '' A module variable that is not SHARED is refused there -- BindDotGlobal_, resolvedotname.tiko.
+                if c.ast->Kind( mb->rhs ) = Tko.N_IDENT then BindDotGlobal_( c, id, mb->rhs, scope_, false ) : return
             end if
         end if
         '' OPERANDS BEFORE THE WALK -- same reason as N_BINARY above.
@@ -474,14 +459,7 @@ sub WalkExpr _
         '' first: 'type INITCOMMONCONTROLSEX' holds the slot CWindow's '..InitCommonControlsEx' needs.
         '' A chain '..a.b.v' needs nothing more: '..a' binds to the namespace, then the path below.
         if c.ast->Kind( mlhs ) = Tko.N_GLOBALSCOPE then
-            if c.ast->Kind( mrhs ) = Tko.N_IDENT then
-                dim as Tko.SymbolId gsid = c.syms->LookupLocalTyped( FileScopeOf_( c, scope_ ), IdentNameOf( c, mrhs ), false )
-                if gsid = Tko.SYMBOL_NONE then gsid = c.syms->LookupInNamespace( FileScopeOf_( c, scope_ ), IdentNameOf( c, mrhs ) )
-                if gsid <> Tko.SYMBOL_NONE then
-                    c.info->SetRef( mrhs, gsid )
-                    c.info->SetRef( id, gsid )
-                end if
-            end if
+            if c.ast->Kind( mrhs ) = Tko.N_IDENT then BindDotGlobal_( c, id, mrhs, scope_, true )
             return
         end if
 
@@ -664,7 +642,7 @@ sub WalkExpr _
             WalkExpr( c, lp->target, scope_ )
         end if
         '' '..NAME( )' IS THE BUILTIN, and a USING does not hide one -- see BuiltinCallTarget_.
-        BuiltinCallTarget_( c, lp, scope_ )
+        BuiltinCallTarget_( c, lp, scope_ ) : lp->target = DotRuntimeName_( c, lp->target )
 
         '' THE CALL NODE CARRIES ITS CALLEE, which lowering reads off it. A direct
         '' call gets one because the target's own binding is copied up elsewhere; a

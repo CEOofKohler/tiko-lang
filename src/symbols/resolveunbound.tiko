@@ -81,7 +81,7 @@ end function
 '' A TYPE NAME THAT FOUND NOTHING, kept the same way for the same report: only if nothing
 '' has typed the reference by the end of Check, and never inside a template, where a
 '' type parameter is exactly such a name until an instantiation binds it.
-private sub NoteUnboundType_ _
+sub NoteUnboundType_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
     if c.st->unresolvedTypes.Count >= 200000 then return
     if c.inTemplateDefault orelse InTemplate_( c, scope_ ) then return
@@ -110,7 +110,7 @@ end sub
 '' compiles, which is why Symbol.declAt is the lowest node the declaration owns -- and a
 '' procedure, type, enum or namespace from inside ITSELF: recursion, a function's result,
 '' 'sizeof( T )' in a field of T.
-private function DeclaredBelow_ _
+function DeclaredBelow_ _
     ( byref c as Ctx, byval sid as Tko.SymbolId, byval use as Tko.NodeId, _
       byval scope_ as Tko.ScopeId ) as boolean
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
@@ -241,7 +241,7 @@ private function ModuleLocalHidden_ _
 end function
 
 '' VisibleAbove_'s answer, with a non-SHARED module local taken away -- see above.
-private function VisibleToUse_ _
+function VisibleToUse_ _
     ( byref c as Ctx, byval sid as Tko.SymbolId, byval scope_ as Tko.ScopeId ) as Tko.SymbolId
     if ModuleLocalHidden_( c, sid, scope_ ) then return Tko.SYMBOL_NONE
     return sid

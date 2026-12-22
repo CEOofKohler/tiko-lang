@@ -103,8 +103,6 @@ end function
 declare sub ForwardTypeRef_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval sid as Tko.SymbolId, _
       byval scope_ as Tko.ScopeId )
-declare sub NoteUnboundType_ _
-    ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
 
 '' AN ENUM IN TYPE POSITION IS FOUND PAST A VALUE OF THE SAME NAME. IsTypeNameKind counts
 '' only UDTs and typedefs -- deliberately: an enum does not share its name with a value
@@ -695,6 +693,7 @@ function ResolveTypeRefAt_ _
         '' followed by 'type pb as ubyte' puts the VARIABLE in the slot, and a plain
         '' lookup then typed 'dim as pb v' as a POINTER where fbc gives one byte.
         dim as Tko.SymbolId usid = c.syms->LookupTyped( scope_, sp->name, true )
+        if ValueAsType_( c, id, usid, scope_ ) then return Tko.TYPE_NONE
         if usid <> Tko.SYMBOL_NONE then
             c.info->SetRef( id, usid )
             dim as Tko.Symbol ptr us = c.syms->SymbolAt( usid )
@@ -715,7 +714,7 @@ function ResolveTypeRefAt_ _
         if sp->b <> Tko.NODE_NONE then
             dim as Tko.TypeId ity = Tko.TYPE_NONE
             if c.ast->Kind( sp->b ) = Tko.N_TYPEREF then
-                ity = ResolveTypeRef( c, sp->b, scope_ )
+                c.typeofOpnd = sp->b : ity = ResolveTypeRef( c, sp->b, scope_ ) : c.typeofOpnd = Tko.NODE_NONE
                 sp = StmtOf( c, id )
                 '' 'typeof( v.b1 )' -- a field of a VALUE, read as the type name 'v.b1'.
                 if ity = Tko.TYPE_NONE then
@@ -1059,13 +1058,14 @@ function ResolveTypeRefAt_ _
                     c.procTypeSeen.Put( cast( uint32, id ), 1 )
                     dim as string pn = c.names->Spelling( sp->name )
                     if sp->ownerName <> 0 then pn = c.names->Spelling( sp->ownerName ) & "." & pn
-                    c.diags->Report( Tko.TKO0997, Tko.PointRange( c.ast->Loc( id ) ), pn )
+                    c.diags->Report( Tko.TKO0997, Tko.PointRange( c.ast->Loc( id ) ), pn, "a procedure" )
                 end if
                 c.info->SetRef( id, sid )
                 c.info->SetType( id, Tko.TYPE_NONE )
                 return Tko.TYPE_NONE
             end if
         end if
+        if ValueAsType_( c, id, sid, scope_ ) then return Tko.TYPE_NONE   '' nor is a variable
         if sid <> Tko.SYMBOL_NONE then
             ForwardTypeRef_( c, id, sid, scope_ )    '' named above its declaration: fbc's 14
             c.info->SetRef( id, sid )

@@ -403,6 +403,17 @@ sub ReportUndeclared _
         if done.Contains( dk ) then seen = true
         if seen then continue for
         done.Put( dk, 1 )
+        dim as uint32 vs
+        if rst.valueAsType.TryGet( cast( uint32, id ), vs ) then
+            dim as string what = "a variable"
+            select case cast( Tko.SymbolKind, syms.SymbolAt( cast( Tko.SymbolId, vs ) )->kind )
+            case Tko.SYM_PARAMETER : what = "a parameter"
+            case Tko.SYM_FIELD : what = "a field"
+            case Tko.SYM_CONSTANT, Tko.SYM_ENUMCONST : what = "a constant"
+            end select
+            diags.Report( Tko.TKO0997, Tko.PointRange( ast.Loc( id ) ), tn, what )
+            continue for
+        end if
         diags.Report( Tko.TKO0808, Tko.PointRange( ast.Loc( id ) ), tn )
         dim as int32 dot = instr( tn, "." )
         if dot > 1 then

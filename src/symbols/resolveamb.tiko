@@ -232,6 +232,7 @@ private function ReadDotArgAsCall_ _
     '' declined (fbc-examples r2ice09, fbsound). Only an UNBOUND plain name -- a user's own
     '' variable called 'kill' is a symbol and takes the path above.
     dim as boolean rtlBase = false
+    base_ = DotRuntimeName_( c, base_ )        '' '..deallocate .p'
     if (bs = nullptr) andalso (c.ast->Kind( base_ ) = Tko.N_IDENT) then
         dim as boolean rtlOverloadable
         rtlBase = RtlProcName_( Tko.Text.LowerAscii( c.names->Spelling( _
@@ -471,6 +472,7 @@ private sub ResolveAmbiguous _
     '' '.Proc .Fn( x )' -- see ReadDotArgAsCall_. It rewrites 'a' and the argument list
     '' in place, so everything below reads the corrected statement.
     ReadDotArgAsCall_( c, id, sp, scope_ )
+    if isAssign = false then sp->a = DotRuntimeName_( c, sp->a )   '' '.deallocate p'
 
     '' The target's head symbol: for a.b.c the head is a.
     dim as Tko.NodeId head = sp->a
