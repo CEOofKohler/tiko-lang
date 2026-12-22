@@ -1,0 +1,20 @@
+'' TKO1420, fbc's 24 "Invalid data types, for @ or VARPTR" (1.10.1 and 1.20 alike): the address of
+'' what a call answers BY VALUE -- '@b.F( )' through '.', '->' and WITH, a static method through
+'' the object, '@( F( ) )' and 'varptr( F( ) )'. tiko took the function's code address. A byref
+'' function's '@b.R( )', '@b.R' and '@Btn.R' stay accepted, as do '@GF( )' and 'procptr( GF( ) )',
+'' which are the procedure. See symbols/methodassign.tiko CheckCallAddrs_.
+'' TEST: cli
+'' ARGS: --dump-ir tests/diagnostics/src/call-result-addr.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: call-result-addr.bas(21,13): error TKO1420
+'' EXPECT-OUT: call-result-addr.bas(22,15): error TKO1420
+'' EXPECT-OUT: call-result-addr.bas(23,13): error TKO1420
+'' EXPECT-OUT: call-result-addr.bas(24,13): error TKO1420
+'' EXPECT-OUT: call-result-addr.bas(25,13): error TKO1420
+'' EXPECT-OUT: call-result-addr.bas(26,14): error TKO1420
+'' EXPECT-OUT: call-result-addr.bas(27,12): error TKO1420
+'' EXPECT-OUT: call-result-addr.bas(28,20): error TKO1420
+'' EXPECT-OUT: call-result-addr.bas(29,18): error TKO1420
+'' EXPECT-OUT: call-result-addr.bas(30,22): error TKO1420
+'' EXPECT-OUT: call-result-addr.bas(32,17): error TKO1420
+'' EXPECT-MAX-DIAG: 11

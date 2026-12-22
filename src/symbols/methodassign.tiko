@@ -179,6 +179,83 @@ sub CheckMethodAddrs_ ( byref c as Ctx )
     next
 end sub
 
+'' THE ADDRESS OF WHAT A CALL RETURNS BY VALUE -- fbc's error 24, "Invalid data types, for @ or
+'' VARPTR". Measured on fbc 1.10.1 and 1.20, 2026-12-22, over functions answering a LONG, a STRING,
+'' a UDT and a pointer:
+''
+''   REFUSED                                       ACCEPTED
+''   @b.F( )  @p->F( )  @.F( )  @b.F1( 1 )         @b.R( )  @b.R2( 1 ), a BYREF function: LONG PTR
+''   @b.SF( ), a static one through the object     @GF( )  @GR( ), a plain name: the PROCEDURE
+''   @( b.F( ) )  @( GF( ) )                       @( GR( ) )
+''   varptr( b.F( ) )  varptr( GF( ) )             @Btn.SF( )  procptr( GF( ) ): the procedure
+''   procptr( b.F( ) )                             @b.U( ).x, a field of the answer
+''
+'' tiko took the function's code address, typed as a procedure pointer.
+sub CheckCallAddrs_ ( byref c as Ctx )
+    dim as int32 total = c.ast->Count( )
+    for i as int32 = 1 to total - 1
+        dim as NodeId n = cast( NodeId, i )
+        dim as boolean value = false          '' a plain name's call is its value too
+        if c.ast->Kind( n ) = N_ADDROF then
+            dim as UnaryPayload ptr up = c.ast->UnaryOf( n )
+            if (up->op <> cast( uint16, TK_AT )) andalso (up->op <> cast( uint16, KW_VARPTR )) then continue for
+            value = (up->op = cast( uint16, KW_VARPTR ))
+            n = up->operand
+        elseif c.ast->Kind( n ) = N_CALL then
+            dim as ListPayload ptr bp = c.ast->ListOf( n )
+            if (bp->target = NODE_NONE) orelse (bp->count <> 1) then continue for
+            if c.ast->Kind( bp->target ) <> N_IDENT then continue for
+            if c.info->RefOf( bp->target ) <> SYMBOL_NONE then continue for
+            select case lcase( c.names->Spelling( c.ast->IdentOf( bp->target )->name ) )
+            case "varptr"  : value = true
+            case "procptr"
+            case else      : continue for
+            end select
+            n = cast( NodeId, c.ast->ChildSlot( bp->first ) )
+        else
+            continue for
+        end if
+        for guard as int32 = 0 to 15
+            if n = NODE_NONE then exit for
+            if c.ast->Kind( n ) <> N_PAREN then exit for
+            dim as ListPayload ptr pp = c.ast->ListOf( n )
+            if pp->count <> 1 then exit for
+            n = cast( NodeId, c.ast->ChildSlot( pp->first ) )
+            value = true
+        next
+        if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_CALL) then continue for
+        dim as NodeId tgt = c.ast->ListOf( n )->target
+        if tgt = NODE_NONE then continue for
+        dim as NodeId at_ = tgt
+        if c.ast->Kind( tgt ) = N_MEMBER then
+            dim as NodeId lhs = c.ast->BinaryOf( tgt )->lhs
+            dim as Symbol ptr ls = c.syms->SymbolAt( c.info->RefOf( lhs ) )
+            dim as boolean qualifier = false
+            if ls <> nullptr then
+                select case cast( SymbolKind, ls->kind )
+                case SYM_UDT, SYM_NAMESPACE, SYM_TYPEDEF, SYM_ENUM : qualifier = true
+                end select
+            end if
+            if qualifier = false then value = true
+            if c.ast->BinaryOf( tgt )->rhs <> NODE_NONE then at_ = c.ast->BinaryOf( tgt )->rhs
+        elseif c.ast->Kind( tgt ) <> N_IDENT then
+            continue for
+        end if
+        if value = false then continue for
+        dim as SymbolId sid = c.info->RefOf( n )     '' the overload the call took
+        if sid = SYMBOL_NONE then sid = c.info->RefOf( tgt )
+        dim as Symbol ptr s = c.syms->SymbolAt( sid )
+        if s = nullptr then continue for
+        if s->kind <> cast( uint8, SYM_PROC ) then continue for
+        dim as NodeId pn = cast( NodeId, s->payload )
+        if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then continue for
+        dim as StmtPayload ptr sp = c.ast->StmtOf( pn )
+        if sp->op <> cast( uint16, KW_FUNCTION ) then continue for   '' a sub is TKO0873, a property TKO0599
+        if ((c.ast->Flags( pn ) and NF_BYREF) <> 0) orelse ((sp->extra and PF_BYREF_RESULT) <> 0) then continue for
+        c.diags->Report( TKO1420, PointRange( c.ast->Loc( at_ ) ), c.names->Spelling( s->name ) )
+    next
+end sub
+
 '' ASSIGNING A PROPERTY THAT HAS NO SETTER OF THAT SHAPE. Measured on fbc-modern 1.20,
 '' 2026-10-31, over a type with getters 'G( ) as long' and 'IG( byval i ) as long' and setters
 '' 'S( byval v )' and 'Q( byval i, byval v )': 'x.G = 5', 'x.S( 1 ) = 5', 'x.IG( 1 ) = 5',

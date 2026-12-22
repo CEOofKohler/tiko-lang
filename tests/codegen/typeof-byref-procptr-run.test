@@ -1,8 +1,7 @@
 '' RUN: '#print typeof' over procedure pointers, fbc 1.10.1's text: a BYREF result of a named
 '' procedure (tiko left BYREF out: '@GR' was typed to answer a LONG), '...' and PASCAL;
 '' '@b.R( )' and '@b.R2( 1 )' through an object are the answer's address, 'LONG PTR', while
-'' '@GR( )' and '@BTN.R( )' stay the procedure. fbc also writes CDECL ('FUNCTION CDECL(AS
-'' LONG, ...)'), which tiko's procedure types do not record: only the rest is asserted there.
+'' '@GR( )' and '@BTN.R( )' stay the procedure.
 '' 'var v = @GR : v( ) = 9' was TKO0994 (an N_AMBIGUOUS not compiled). Output is fbc's.
 '' TEST: cli
 '' ARGS: -target windows-x86_64 tests/codegen/src/typeof-byref-procptr.bas -o tests/codegen/typeofbyrefprocptr.exe
@@ -19,10 +18,10 @@
 '' EXPECT-OUT: typeof-byref-procptr.bas(27,1): note TKO0315: #print SUB(AS BTN, BYREF AS LONG)
 '' EXPECT-OUT: typeof-byref-procptr.bas(28,1): note TKO0315: #print FUNCTION() BYREF AS LONG
 '' EXPECT-OUT: typeof-byref-procptr.bas(29,1): note TKO0315: #print FUNCTION() BYREF AS STRING
-'' EXPECT-OUT: (AS LONG, ...) AS LONG
+'' EXPECT-OUT: typeof-byref-procptr.bas(30,1): note TKO0315: #print FUNCTION CDECL(AS LONG, ...) AS LONG
 '' EXPECT-OUT: typeof-byref-procptr.bas(31,1): note TKO0315: #print FUNCTION PASCAL(AS LONG, AS DOUBLE) AS LONG
 '' EXPECT-OUT: typeof-byref-procptr.bas(33,1): note TKO0315: #print FUNCTION PASCAL(AS LONG) AS LONG
-'' EXPECT-OUT: (AS LONG, ...) BYREF AS LONG
+'' EXPECT-OUT: typeof-byref-procptr.bas(35,1): note TKO0315: #print FUNCTION CDECL(AS LONG, ...) BYREF AS LONG
 '' EXPECT-OUT: typeof-byref-procptr.bas(37,1): note TKO0315: #print FUNCTION(AS FUNCTION(BYREF AS LONG) BYREF AS LONG) AS SUB()
 '' EXPECT-FILE: tests/codegen/typeofbyrefprocptr.exe
 '' RUN: tests/codegen/typeofbyrefprocptr.exe

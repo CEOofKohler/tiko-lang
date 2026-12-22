@@ -21,8 +21,8 @@
 ''         characters; fbc's own suite records it (warnings/r/win64/pp-print-typeof.txt), and on
 ''         Linux, where a wide character is 4 bytes, WSTRING * 2 PTR
 ''
-'' One difference: no CDECL, which tiko's procedure types do not record (x86-64 has one convention);
-'' fbc writes 'FUNCTION CDECL(AS LONG) AS LONG' on Windows. PASCAL is recorded (TF_PASCAL) and printed.
+'' The convention is printed where it is not the target's default, 'FUNCTION CDECL(AS LONG) AS LONG' on
+'' Windows: PASCAL off the type (TF_PASCAL), CDECL and STDCALL off the declaration (pptypeconv.tiko).
 
 #import "std/containers"
 #include once "symbols/sem.ti"
@@ -75,6 +75,7 @@ private function FbProcText_( byref c as Ctx, byval pt as TypeId, byval depth as
     next
     if c.types->IsVariadic( pt ) then ps &= iif( len( ps ) > 0, ", ...", "..." )   '' 'FUNCTION CDECL(AS LONG, ...) AS LONG'
     dim as string cc = iif( c.types->IsPascal( pt ), " PASCAL", "" )   '' 'FUNCTION PASCAL(AS LONG) AS LONG'
+    if c.types->IsAltConv( pt ) then cc = iif( c.types->target.isWindows, " CDECL", " STDCALL" )
     dim as TypeId rt = c.types->Unqualify( c.types->Inner( pt ) )
     if (c.types->Kind( rt ) = TK_BUILTIN) andalso (c.types->BuiltinOf( rt ) = TY_VOID) then return "SUB" & cc & "(" & ps & ")"
     '' A BYREF RESULT is a reference, and fbc says so: 'FUNCTION() BYREF AS BYTE'.
@@ -164,7 +165,7 @@ sub ReportPpTypeof_ ( byref c as Ctx, byval id as NodeId )
         if (t <> TYPE_NONE) andalso (c.types->Kind( t ) = TK_REFERENCE) then t = c.types->Inner( t )
     end if
     if t = TYPE_NONE then exit sub          '' the name's own diagnostic says why (fbc's error 42)
-    t = PpOperandType_( c, sp->a, t )
+    t = PpConvType_( c, sp->a, PpOperandType_( c, sp->a, t ) )
     dim as DiagId d = iif( (sp->extra and 1) <> 0, TKO0309, TKO0315 )
     c.diags->Report( d, PointRange( c.ast->Loc( id ) ), FbTypeText_( c, t, 0 ) )
 end sub

@@ -99,11 +99,11 @@ function PpProcText_ _
     return r
 end function
 
-private function PpCallConvText_( byval extra as uint32 ) as string
-    if (extra and Tko.PF_CDECL) <> 0 then return "CDECL"
-    if (extra and Tko.PF_STDCALL) <> 0 then return "STDCALL"
-    if (extra and Tko.PF_PASCAL) <> 0 then return "PASCAL"
-    return ""
+'' Only the convention that is not the target's default is part of the text (symbols/pptypeconv.tiko).
+private function PpCallConvText_( byref p as Tko.ParserState, byval extra as uint32 ) as string
+    dim as Tko.CallConv cc = Tko.CallConvOf( cast( uint16, extra ) )
+    if cc = cast( Tko.CallConv, p.fbcallConv ) then return ""
+    return ucase( Tko.CallConvName( cc ) )
 end function
 
 '' EACH MEMBER PROCEDURE OF A TYPE, for 'typeof( procptr( T.m ) )': the first overload's text, THIS
@@ -118,10 +118,10 @@ private sub NoteMembers_( byref p as Tko.ParserState, byval n as Tko.NodeId, byv
         if p.ast->Kind( m ) <> Tko.N_PROC then continue for
         dim as Tko.StmtPayload ptr msp = p.ast->StmtOf( m )
         dim as string mnm
-        dim as string cc = PpCallConvText_( msp->extra )
+        dim as string cc = PpCallConvText_( p, msp->extra )
         select case cast( Tko.TokenKind, msp->op )
-        case Tko.KW_CONSTRUCTOR : mnm = "constructor" : cc = "CDECL"
-        case Tko.KW_DESTRUCTOR  : mnm = "destructor" : cc = "CDECL"
+        case Tko.KW_CONSTRUCTOR : mnm = "constructor" : cc = PpCallConvText_( p, Tko.PF_CDECL )
+        case Tko.KW_DESTRUCTOR  : mnm = "destructor" : cc = PpCallConvText_( p, Tko.PF_CDECL )
         case else
             if msp->name = Tko.INTERN_NONE then continue for
             mnm = p.names->Spelling( msp->name )
@@ -169,7 +169,7 @@ private sub NoteTypes_( byref p as Tko.ParserState, byval n as Tko.NodeId )
         if (len( key ) = 0) andalso (sp->a <> Tko.NODE_NONE) then
             if (p.ast->Flags( sp->a ) and Tko.NF_PROC_TYPE) <> 0 then
                 dim as Tko.StmtPayload ptr psp = p.ast->StmtOf( sp->a )
-                dim as string ptxt = PpProcText_( p, psp, psp->op = cast( uint16, Tko.KW_FUNCTION ), PpCallConvText_( psp->extra ), "", 0 )
+                dim as string ptxt = PpProcText_( p, psp, psp->op = cast( uint16, Tko.KW_FUNCTION ), PpCallConvText_( p, psp->extra ), "", 0 )
                 if len( ptxt ) > 0 then key = "P" & ptxt
             end if
         end if

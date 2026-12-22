@@ -1,0 +1,29 @@
+'' '#print typeof' writes the calling convention that is not the target's default, CDECL on Windows,
+'' as fbc 1.10.1 and 1.20 do; tiko never wrote CDECL. Matching does not change: mixing the two is
+'' silent and takes the same overload, fbc 1.20's behaviour (1.10.1 warns). symbols/pptypeconv.tiko.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 --dump-ir tests/diagnostics/src/procptr-cdecl.bas
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: procptr-cdecl.bas(24,1): note TKO0315: #print FUNCTION CDECL(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(25,1): note TKO0315: #print FUNCTION CDECL(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(26,1): note TKO0315: #print FUNCTION(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(27,1): note TKO0315: #print FUNCTION CDECL(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(28,1): note TKO0315: #print FUNCTION(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(29,1): note TKO0315: #print FUNCTION(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(30,1): note TKO0315: #print FUNCTION CDECL(AS FUNCTION CDECL(AS LONG) AS LONG, BYREF AS FUNCTION CDECL(AS LONG) AS LONG, AS SUB()) AS FUNCTION CDECL(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(31,1): note TKO0315: #print FUNCTION CDECL(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(32,1): note TKO0315: #print TYPEOF(SUB CDECL()) PTR
+'' EXPECT-OUT: procptr-cdecl.bas(33,1): note TKO0315: #print FUNCTION CDECL(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(34,1): note TKO0315: #print FUNCTION CDECL() AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(35,1): note TKO0315: #print SUB CDECL(AS R1, AS LONG)
+'' EXPECT-OUT: procptr-cdecl.bas(36,1): note TKO0315: #print SUB CDECL(AS SUB CDECL())
+'' EXPECT-OUT: procptr-cdecl.bas(37,1): note TKO0315: #print SUB CDECL()
+'' EXPECT-OUT: procptr-cdecl.bas(38,1): note TKO0315: #print FUNCTION CDECL(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(39,1): note TKO0315: #print TYPEOF(FUNCTION CDECL(AS LONG) AS LONG) PTR
+'' EXPECT-OUT: procptr-cdecl.bas(40,1): note TKO0315: #print FUNCTION CDECL(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(41,1): note TKO0315: #print FUNCTION CDECL(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(42,1): note TKO0315: #print FUNCTION CDECL(AS LONG) AS LONG
+'' EXPECT-OUT: procptr-cdecl.bas(43,1): note TKO0315: #print SUB()
+'' EXPECT-OUT: procptr-cdecl.bas(44,1): note TKO0315: #print LONG
+'' EXPECT-OUT: procptr-cdecl.bas(46,1): note TKO0315: #print the if form says cdecl
+'' EXPECT-MAX-DIAG: 22

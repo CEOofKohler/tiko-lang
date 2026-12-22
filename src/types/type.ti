@@ -166,6 +166,10 @@ namespace Tko
     '' signature WITHOUT the closure parameter, as a procedure pointer -- what a delegate of the
     '' same signature accepts it for (ConversionCost). Set by Check (symbols/delegate.tiko).
     const TF_CLOSURE as uint16 = &h0100
+    '' A PROCEDURE TYPE OF THE CONVENTION THE TARGET DOES NOT DEFAULT TO -- cdecl on Windows, stdcall
+    '' elsewhere. ONLY IN A TYPE BUILT TO BE PRINTED by '#print typeof' (symbols/pptypeconv.tiko,
+    '' which says why): a type Check, the mangler or a generic sees never has it.
+    const TF_ALTCONV as uint16 = &h0200
 
     type TypeInfo
         as uint8    kind
@@ -445,7 +449,7 @@ namespace Tko
         declare function ProcType _
             ( byval ret as TypeId, byref params as TypeIdVec2, _
               byval variadic as boolean = false, byval pascal_ as boolean = false, _
-              byval typedVar as boolean = false ) as TypeId
+              byval typedVar as boolean = false, byval altConv as boolean = false ) as TypeId
 
         declare function Kind( byval t as TypeId ) as TypeKind
         declare function BuiltinOf( byval t as TypeId ) as BuiltinType
@@ -459,6 +463,7 @@ namespace Tko
         declare function IsVariadic( byval t as TypeId ) as boolean
         '' A procedure type written 'pascal' -- see TF_PASCAL.
         declare function IsPascal( byval t as TypeId ) as boolean
+        declare function IsAltConv( byval t as TypeId ) as boolean   '' see TF_ALTCONV
         declare function IsTypedVariadic( byval t as TypeId ) as boolean
         '' A BYVAL PARAMETER OF THIS TYPE IS PASSED AS A POINTER: a 'cva_list', const or
         '' not, on a target whose va_list is an array (TargetLayout.cvaListIsArray).
