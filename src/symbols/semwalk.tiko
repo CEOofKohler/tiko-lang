@@ -1167,6 +1167,8 @@ sub Walk_ _
     '' was declared as is the procedure node the walk came through.
     dim as TypeId innerResult = resultType
     dim as NodeId outerProc = c.curProc        '' put back at the end: a statement's walk ends there
+    dim as boolean outerText = c.inGenText
+    if (k = N_PROC) orelse (k = N_TYPE) then c.inGenText = InGenText_( c, id, k )   '' gentext.tiko
     if k = N_WITH then
         dim as StmtPayload ptr wp = _
             c.ast->StmtOf( id )
@@ -1356,7 +1358,7 @@ sub Walk_ _
     for i as int32 = 0 to sp->count - 1
         Walk_( c, c.ast->ChildAt( sp->first, i ), inner, innerByref, innerConst, innerWith, innerResult )
     next
-    c.curProc = outerProc
+    c.curProc = outerProc : c.inGenText = outerText
 end sub
 
 '' A VAR-LEN STRING WITH STATIC STORAGE CANNOT BE INITIALISED -- fbc error 87,

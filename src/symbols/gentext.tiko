@@ -1,0 +1,84 @@
+'' gentext.tiko -- 'new T0( )' AND 'type<T0>( )' IN A GENERIC'S OWN TEXT, reported through an instance.
+''
+'' T0 a type with nothing to construct: TKO1418 and TKO0911. fbc-modern 1.20 judges no generic's body
+'' until something instantiates it, and then each instance (2026-12-22):
+''
+''     sub f( of T )( ) : dim p as T0 ptr = new T0( ) : end sub      nothing
+''     ...and 'f( of long )( )', 'f( of single )( )'                 error 9 in each
+''     type Box( of T ) with a field 'as T0 ptr p = new T0( )'       nothing; with 'as Box( of long )' 9
+''     the same with T for T0, T = T0                                9; T with a constructor is fine
+''
+'' (Its error 14, "Expected identifier, found 'T'", is 'type<T>( )' written OUTSIDE a generic.)
+'' tiko judged the generic's own text, instances or none. The two walks that ask -- Walk_ and BrWalk_ --
+'' keep Ctx.inGenText for the reports to read. Every other check of a generic's text is as it was.
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "symbols/modsym.ti"
+#include once "symbols/checkslice.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+'' Has the generic type 'gn' an instance? One is named by its key, 'box<6>'.
+private function HasInstance_ ( byref c as Ctx, byval gn as NodeId ) as boolean
+    dim as string key = lcase( c.names->Spelling( c.ast->StmtOf( gn )->name ) ) & "<"
+    for i as int32 = 0 to c.syms->symbols.Count - 1
+        dim as Symbol ptr s = @c.syms->symbols[i]
+        if s->kind <> cast( uint8, SYM_UDT ) then continue for
+        if lcase( left( c.names->Spelling( s->name ), len( key ) ) ) = key then return true
+    next
+    return false
+end function
+
+'' Is what the N_PROC or N_TYPE 'id' holds a generic's own text? An instance's body is a fresh N_PROC
+'' without the flag, walked from no template. A plain type nested in a generic one is shared by the
+'' instances, not read again for each, so it is judged where it is written once there is one.
+function InGenText_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind ) as boolean
+    dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+    if k = N_PROC then
+        if (sp->extra and PF_GENERIC_PROC) = 0 then return c.inGenText
+        c.genTextType = NODE_NONE
+        return true
+    end if
+    if sp->b <> NODE_NONE then
+        c.genTextType = id
+        return true
+    end if
+    if c.inGenText andalso (c.genTextType <> NODE_NONE) then return (HasInstance_( c, c.genTextType ) = false)
+    return c.inGenText
+end function
+
+'' AN INSTANCE'S FIELD INITIALISERS: read again for each instance (geninit.tiko, which marks them with
+'' its frame) and under neither walk. 'as T ptr p = new T( )' over T0 compiled, and 'as T v =
+'' type<T>( )' stopped on TKO0994. The value's nodes are the ones just below its N_FIELD.
+sub JudgeInstFields_ ( byref c as Ctx )
+    for i as int32 = 0 to c.syms->symbols.Count - 1
+        dim as Symbol ptr s = @c.syms->symbols[i]
+        if (s->kind <> cast( uint8, SYM_FIELD )) orelse ((s->flags and SYMF_BITFIELD) <> 0) then continue for
+        if (s->payload <= 0) orelse (s->payload >= c.ast->NodePoolCount( )) then continue for
+        dim as NodeId fn = cast( NodeId, s->payload )
+        if c.ast->Kind( fn ) <> N_FIELD then continue for
+        dim as int32 fr = c.info->InstFrameOf( fn )
+        dim as NodeId init = c.ast->StmtOf( fn )->c
+        if (fr = 0) orelse (init = NODE_NONE) then continue for
+        c.diags->EnterInst( fr )
+        EmptyTypeLitBad_( c, s->type_, init )      '' 'type( )', which names no type
+        for n as int32 = cast( int32, init ) to 1 step -1
+            dim as NodeId id = cast( NodeId, n )
+            dim as NodeKind k = c.ast->Kind( id )
+            if (k = N_FIELD) orelse (k = N_PROC) orelse (k = N_TYPE) then exit for
+            if c.info->InstFrameOf( id ) <> fr then exit for
+            if k = N_NEW then EmptyNewBad_( c, id )
+            if (k = N_TUPLE) andalso EmptyTypeLit_( c, id ) then CheckTypeLiteral_( c, id )
+        next
+        c.diags->LeaveInst( fr )
+    next
+end sub
+
+end namespace
