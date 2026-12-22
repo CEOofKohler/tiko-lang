@@ -244,6 +244,7 @@ sub CheckPtrAssign_ _
     if (sp->op = cast( uint16, TK_EQ )) andalso (destructure = false) then
         if TypeLitTextBad_( c, lt, sp->b, false ) then return  '' tupleconv.tiko (T30)
         if TupleConvBad_( c, lt, sp->b, 0 ) then return  '' tupleconv.tiko
+        if UdtListBad_( c, lt, sp->b ) then return
         '' 'function = x' BETWEEN TWO UDTs IS AN ASSIGNMENT: a T result given an S that only a
         '' constructor takes is fbc's 181, as 'q = s' is (latesweeps2.tiko UdtPairConverts_).
         '' Not a BYREF result, whose value is judged by CheckByrefResultType_ (318).
@@ -675,6 +676,7 @@ sub CheckArgConversions_ ( byref c as Ctx, byval id as NodeId )
             dim as TypeId lpt = c.types->Unqualify( pt )
             if c.types->Kind( lpt ) = TK_REFERENCE then lpt = c.types->Inner( lpt )
             if TupleConvBad_( c, lpt, arg, 0 ) then return
+            if UdtListBad_( c, lpt, arg ) then return
         elseif ((pp->extra and PF_GENERIC_PROC) = 0) andalso UdtArgBad_( c, pt, at ) then  '' a template's is TKO0809's
             bad = true
         elseif byvalWritten = false then

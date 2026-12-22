@@ -718,12 +718,12 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
                     wideBuilt = true                    '' copy-constructed in -- lowerinit.tiko
                 elseif CastCtorReturn_( c, sp->a ) then
                     wideBuilt = true                    '' constructed from it, through a cast -- lowerinit.tiko
-                elseif ThisObjectAddr_( c, sp->a, uthT, uthA ) then
-                    dim as int32 uthSz = SizeOfType( c, uthT )
-                    if uthSz > 0 then uval = LowerExprLoad( c, uthA, MT_AGG, uthSz )
                 elseif UdtConvResult_( c, sp->a, true ) then
                     '' Another type is CONSTRUCTED into the slot -- see UdtConvResult_.
                     wideBuilt = true
+                elseif ThisObjectAddr_( c, sp->a, uthT, uthA ) then
+                    dim as int32 uthSz = SizeOfType( c, uthT )
+                    if uthSz > 0 then uval = LowerExprLoad( c, uthA, MT_AGG, uthSz )
                 else
                     uval = LowerExpr( c, sp->a )
                 end if

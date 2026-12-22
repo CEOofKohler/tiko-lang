@@ -1,0 +1,27 @@
+'' RUN: a derived object returned as its base, from every kind of source: the copy is built, the source keeps
+'' its value, constructors and destructors balance. Expected: fbc 1.20's output (1.10.1 copies once more in
+'' 'dim'). tiko built no copy and destroyed the source. src/mir/lowerprocret.tiko ResultUpcast_.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/return-derived-as-base.bas -o tests/codegen/returnderivedasbase.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/returnderivedasbase.exe
+'' RUN: tests/codegen/returnderivedasbase.exe
+'' EXPECT-RUN-OUT: byref n5 5 c 1 d 1
+'' EXPECT-RUN-OUT: function n5 5 c 1 d 1
+'' EXPECT-RUN-OUT: name h 6 c 1 d 1
+'' EXPECT-RUN-OUT: byval n5 5 c 3 d 3
+'' EXPECT-RUN-OUT: local n4 4 c 3 d 3
+'' EXPECT-RUN-OUT: shared gs 7 c 1 d 1
+'' EXPECT-RUN-OUT: element ga 8 c 1 d 1
+'' EXPECT-RUN-OUT: pointer h 6 c 1 d 1
+'' EXPECT-RUN-OUT: this n5 5 c 1 d 1
+'' EXPECT-RUN-OUT: this= h 6 c 1 d 1
+'' EXPECT-RUN-OUT: literal n2 2 c 3 d 3
+'' EXPECT-RUN-OUT: literal= n3 3 c 3 d 3
+'' EXPECT-RUN-OUT: dropped c 1 d 1
+'' EXPECT-RUN-OUT: dim n5 5 c 1 d 1
+'' EXPECT-RUN-OUT: n5 5 h 6 gs 7 ga 8
+'' EXPECT-RUN-OUT:  9 1 9 1 9 1 10 1 11 1
+'' EXPECT-RUN-OUT:  9 2 c 2 d 2
+'' EXPECT-RUN-OUT:  30 40 300 400

@@ -102,7 +102,10 @@ private function BareTypeLiteralArg_ _
     dim as boolean bareLit = _
         ((c.ast->Flags( argNode ) and Tko.NF_TYPE_LITERAL) <> 0)
     if bareLit then
-        if c.info->TypeOf_( argNode ) <> Tko.TYPE_NONE then return false
+        '' A PARAMETER'S DEFAULT, '= type( 1, 2 )', is typed as a tuple still, where a written argument
+        '' has the parameter's type: over a type with a constructor the tuple's bytes were passed.
+        dim as Tko.TypeId blt = c.info->TypeOf_( argNode )
+        if (blt <> Tko.TYPE_NONE) andalso ((IsTupleType_( c, blt ) = false) orelse IsTupleType_( c, dt )) then return false
     else
         if IsTupleType_( c, dt ) = false then return false
     end if

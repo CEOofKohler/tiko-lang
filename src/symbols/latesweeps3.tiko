@@ -1162,10 +1162,10 @@ private sub CheckAggregateInitFields_( byref c as Ctx )
         if DeclaresAnywhere_( c, ValueType_( c, s->type_ ), "__ctor" ) then continue for
         '' A VAR-LEN STRING FIELD IS FILLED BY CODE, a tiko extension (discussion #9; fbc's error 24
         '' at every storage class, which was TKO0757 here): mir/lowermodinit.tiko's FieldListInit_.
-        if (c.ast->Kind( ip->b ) <> N_INITIALIZER) andalso (UdtHasCtorField_( c, s->type_, 0 ) <> nullptr) then
+        if (c.ast->Kind( ip->b ) <> N_INITIALIZER) andalso (UdtHasCtorField_( c, s->type_, 0 ) <> nullptr) andalso (OwnTypeLit_( c, s->type_, ip->b ) = false) then
             c.diags->Report( TKO0965, PointRange( c.ast->Loc( item ) ), c.names->Spelling( s->name ) )
             continue for
-        elseif (c.ast->Kind( ip->b ) <> N_INITIALIZER) andalso (UdtHasDefaultField_( c, s->type_, 0 ) <> nullptr) then
+        elseif (c.ast->Kind( ip->b ) <> N_INITIALIZER) andalso (UdtHasDefaultField_( c, s->type_, 0 ) <> nullptr) andalso (OwnTypeLit_( c, s->type_, ip->b ) = false) then
             c.diags->Report( TKO0985, PointRange( c.ast->Loc( item ) ), c.names->Spelling( s->name ) )
             continue for
         end if

@@ -99,6 +99,7 @@ private function TcParamTakes_ ( byref c as Ctx, byval pt as TypeId, byval vu as
     pt = c.types->Unqualify( pt )
     if c.types->Kind( pt ) = TK_REFERENCE then pt = c.types->Unqualify( c.types->Inner( pt ) )
     if (pt = TYPE_NONE) orelse (pt = vu) then return true
+    if TcTuple_( c, vu ) then return false                  '' a tuple converts to nothing else
     if TcString_( c, pt ) andalso TcNumber_( c, vu ) then return false
     if TcNumber_( c, pt ) andalso TcString_( c, vu ) then return false
     if c.types->Kind( pt ) = TK_UDT then
@@ -108,9 +109,9 @@ private function TcParamTakes_ ( byref c as Ctx, byval pt as TypeId, byval vu as
     return true
 end function
 
-'' Does one of the type's 'operator let' overloads take a value of type 'vu'?
-private function TcLetTakes_ ( byref c as Ctx, byval eu as TypeId, byval vu as TypeId ) as boolean
-    dim as Symbol ptr ls = StructorOf_( c, eu, "let" )
+'' Does one of the type's 'operator let' overloads -- or constructors, "__ctor" -- take a value of type 'vu'?
+private function TcLetTakes_ ( byref c as Ctx, byval eu as TypeId, byval vu as TypeId, byref which as string = "let" ) as boolean
+    dim as Symbol ptr ls = StructorOf_( c, eu, which )
     for guard as int32 = 0 to 255
         if ls = nullptr then exit for
         dim as NodeId pn = cast( NodeId, ls->payload )
@@ -168,13 +169,19 @@ end function
 '' with 'a' and 't' a '(integer, integer)'. The same tuple spelled with other element names or
 '' through a typedef is ONE type and passes. TKO0738 for the first four -- the argument is
 '' TKO0698, assigncheck.tiko.
+''
+'' ...AND INTO A TYPE THAT IS NO TUPLE: 'q = t', 'dim as Q q = t', q an ordinary type and t a tuple, is
+'' 181 / 24 however alike the two look (1.20, 2026-12-22). tiko copied the tuple's bytes, past the end
+'' of a smaller q. A constructor or 'let' that takes the tuple still converts it.
 private function TupleValueBad_ ( byref c as Ctx, byval t as TypeId, byval rn as NodeId ) as boolean
-    dim as TypeId tu = c.types->Unqualify( t )
-    if TcTuple_( c, tu ) = false then return false
-    dim as TypeId vu = c.types->Unqualify( c.info->TypeOf_( rn ) )
-    if c.types->Kind( vu ) = TK_REFERENCE then vu = c.types->Unqualify( c.types->Inner( vu ) )
-    if (vu = TYPE_NONE) orelse (vu = tu) then return false
+    dim as TypeId tu = ValueType_( c, t )
+    dim as TypeId vu = ValueType_( c, c.info->TypeOf_( rn ) )
+    if (tu = TYPE_NONE) orelse (vu = TYPE_NONE) orelse (vu = tu) then return false
     if TcTuple_( c, vu ) = false then return false
+    if TcTuple_( c, tu ) = false then
+        if c.types->Kind( tu ) <> TK_UDT then return false
+        if TcLetTakes_( c, tu, vu ) orelse TcLetTakes_( c, tu, vu, "__ctor" ) then return false
+    end if
     c.diags->Report( TKO0738, PointRange( c.ast->Loc( rn ) ) )
     return true
 end function
@@ -321,6 +328,55 @@ function ObjectListBad_ ( byref c as Ctx, byval t as TypeId, byval rn as NodeId 
     dim as TypeId ob = TcObjectFilled_( c, tu, 0 )
     if ob = TYPE_NONE then return false
     c.diags->Report( iif( ob = tu, TKO0912, TKO0965 ), PointRange( c.ast->Loc( rn ) ), c.types->Name( tu ) )
+    return true
+end function
+
+'' A LIST OVER A TYPE WITH A FIELD DEFAULT, OR A FIELD WITH A CONSTRUCTOR -- its own or a base's: an
+'' implicit constructor builds such a type, and no list fills it. 'type( 1, 2 )', assigned, returned,
+'' passed, a default or an array's element, is fbc's 7 for the first and 99 for the second (1.10.1 and
+'' 1.20, 2026-12-22), as in 'dim'. A type that declares a constructor is a call, 'type<T>( ... )' is
+'' declshape.tiko's CheckTypeLiteral_, and 'type( t )' over a whole T is a copy.
+function ListBlocked_ ( byref c as Ctx, byval t as TypeId, byval rn as NodeId, byval named as boolean = false ) as boolean
+    if (rn = NODE_NONE) orelse (t = TYPE_NONE) then return false
+    t = ValueType_( c, t )
+    if (c.types->Kind( t ) <> TK_UDT) orelse TcTuple_( c, t ) then return false
+    if c.types->IsInterface( t ) orelse c.types->IsDelegate( t ) orelse DeclaresAnywhere_( c, t, "__ctor" ) then return false
+    rn = Unparen3_( c, rn )
+    if c.ast->Kind( rn ) <> N_TUPLE then return false
+    if c.ast->ListOf( rn )->count = 0 then return false
+    if (named = false) andalso ((c.ast->Flags( rn ) and NF_TYPE_LITERAL) <> 0) then
+        if (c.ast->ListOf( rn )->target <> NODE_NONE) orelse (ValueType_( c, c.info->TypeOf_( rn ) ) = t) then return false
+    end if
+    if TypeLitCopies_( c, t, rn ) then return false
+    dim as TypeId b = t
+    for guard as int32 = 0 to 63
+        if b = TYPE_NONE then exit for
+        dim as DiagId id = TKO0965
+        dim as Symbol ptr f = UdtHasCtorField_( c, b, 0 )
+        if f = nullptr then id = TKO0985 : f = UdtHasDefaultField_( c, b, 0 )
+        if f <> nullptr then
+            c.diags->Report( id, PointRange( c.ast->Loc( rn ) ), c.types->Name( t ) )
+            return true
+        end if
+        b = BaseOf_( c, b )
+    next
+    return false
+end function
+
+'' '( 1, 2 )' WHERE A VALUE OF AN ORDINARY TYPE IS WANTED -- assigned, returned, passed: fbc's error 7,
+'' whatever the type's fields or constructors. A bare list is a tuple; only a declaration's '=' reads
+'' it as a list of fields. tiko took it, and through '*p', a byref variable, an argument or 'function ='
+'' stored the (integer, integer) tuple's sixteen bytes over an eight-byte object.
+function UdtListBad_ ( byref c as Ctx, byval t as TypeId, byval rn as NodeId ) as boolean
+    if (rn = NODE_NONE) orelse (t = TYPE_NONE) then return false
+    t = ValueType_( c, t )
+    if (c.types->Kind( t ) <> TK_UDT) orelse TcTuple_( c, t ) then return false
+    if ListBlocked_( c, t, rn ) then return true
+    rn = Unparen3_( c, rn )
+    if c.ast->Kind( rn ) <> N_TUPLE then return false
+    if (c.ast->Flags( rn ) and NF_TYPE_LITERAL) <> 0 then return false
+    if TcLetTakes_( c, t, ValueType_( c, c.info->TypeOf_( rn ) ) ) then return false
+    c.diags->Report( TKO0738, PointRange( c.ast->Loc( rn ) ) )
     return true
 end function
 

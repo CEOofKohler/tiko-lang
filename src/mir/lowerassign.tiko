@@ -151,9 +151,15 @@ private function LowerTupleListAssign_ _
     ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId ) as boolean
 
     if value = Tko.NODE_NONE then return false
+    value = Unparen_( c, value )
     if c.ast->Kind( value ) <> Tko.N_TUPLE then return false
-    if (c.ast->Flags( value ) and Tko.NF_TYPE_LITERAL) <> 0 then
-        return false
+    '' ...AND 'type( 1, 2 )' OVER AN ORDINARY TYPE the field stores of LowerAssign did not take -- one with
+    '' a destructor or a 'let' -- is the same temporary. Its own type is a tuple of INTEGERs, whose
+    '' bytes the plain store wrote.
+    dim as boolean lit = ((c.ast->Flags( value ) and Tko.NF_TYPE_LITERAL) <> 0)
+    if lit then
+        if c.ast->ListOf( value )->count = 0 then return false
+        if IsTupleType_( c, c.info->TypeOf_( value ) ) = false then return false
     end if
     '' A TUPLE TARGET is destructuring -- 'let (a, b) = e' -- and is handled ahead
     '' of here.
@@ -162,7 +168,7 @@ private function LowerTupleListAssign_ _
     dim as Tko.TypeId dt = c.types->Unqualify( c.info->TypeOf_( target ) )
     if dt = Tko.TYPE_NONE then return false
     if c.types->Kind( dt ) <> Tko.TK_UDT then return false
-    if IsTupleType_( c, dt ) = false then return false
+    if IsTupleType_( c, dt ) = lit then return false
     dim as int32 sz = SizeOfType( c, dt )
     if sz <= 0 then return false
 
@@ -175,7 +181,7 @@ private function LowerTupleListAssign_ _
     tv.kind = cast( uint8, MV_LOCAL )
     tv.ty = cast( uint8, MT_PTR )
     tv.id = tslot
-    if TypeNeedsInit_( c, dt ) then CallImplicitCtor_( c, dt, tv )
+    if TypeNeedsInit_( c, dt ) andalso (StructorOf( c, dt, "__ctor" ) = Tko.SYMBOL_NONE) then CallImplicitCtor_( c, dt, tv )
     if LowerUdtParenInit_( c, tslot, dt, value ) = false then return false
     if TypeNeedsDtor_( c, dt ) then
         c.udtTemps.Push( cast( uint32, tslot ) )
@@ -390,6 +396,11 @@ private sub LowerAssign _
     dim as Tko.NodeKind tlk = c.ast->Kind( target )
     dim as boolean tlTarget = (tlk = Tko.N_IDENT) orelse (tlk = Tko.N_MEMBER)
     if tlTarget = false then tlTarget = IsArrayIndex( c, target )
+    '' ...AND THROUGH A POINTER, '*p' and 'p[ i ]': the plain store wrote the literal's own sixteen
+    '' bytes of two INTEGERs over an eight-byte object.
+    if (tlTarget = false) andalso ((tlk = Tko.N_DEREF) orelse (tlk = Tko.N_INDEX)) then
+        tlTarget = (c.ast->Kind( Unparen_( c, value ) ) = Tko.N_TUPLE)
+    end if
     if tlTarget then
         dim as Tko.TypeId tlt = c.types->Unqualify( c.info->TypeOf_( target ) )
         dim as boolean tlPlain = (c.types->Kind( tlt ) = Tko.TK_UDT)
@@ -417,6 +428,8 @@ private sub LowerAssign _
                 if frameVar then frameVar = (tls->kind = cast( uint8, Tko.SYM_VARIABLE ))
                 if frameVar then frameVar = (IsSharedVar( c, tlsid ) = false)
                 if frameVar then frameVar = (IsStaticLocal( c, tlsid ) = false)
+                '' ...NOR A BYREF ONE, whose slot is the reference: the fields were written across it.
+                if frameVar then frameVar = (c.types->Kind( c.types->Unqualify( tls->type_ ) ) <> Tko.TK_REFERENCE)
                 if frameVar then
                     dim as int32 tlslot = LocalFor( c, tlsid )
                     if tlslot >= 0 then
