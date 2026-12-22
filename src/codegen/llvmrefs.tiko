@@ -42,6 +42,11 @@ function ReferencedFunctions _
     next
     for gi as int32 = 0 to m.globals.Count - 1
         dim as MirGlobal ptr g = @m.globals[gi]
+        '' ...or the ONE address it starts as: 'dim shared u as uinteger = cuint( @f )'.
+        if g->initRelocFn <> 0 then
+            dim as int32 one_ = m.FirstFunctionNamed( g->initRelocFn )
+            if one_ >= 0 then refd[one_] = 1
+        end if
         if g->ptrCount <= 0 then continue for
         for i as int32 = 0 to g->ptrCount - 1
             if m.ptrKinds[g->ptrFirst + i] <> 2 then continue for
@@ -105,10 +110,13 @@ function DeclareUnknownVtableSlots _
     dim as containers.Set( of string ) declared
     for gi as int32 = 0 to m.globals.Count - 1
         dim as MirGlobal ptr g = @m.globals[gi]
-        if g->ptrCount <= 0 then continue for
-        for i as int32 = 0 to g->ptrCount - 1
-            if m.ptrKinds[g->ptrFirst + i] <> 2 then continue for
-            dim as Tko.InternId pn = cast( Tko.InternId, m.ptrRefs[g->ptrFirst + i] )
+        '' ...or the ONE a scalar starts as, 'dim shared p as sub( ) = @ext', at -1.
+        for i as int32 = iif( g->initRelocFn <> 0, -1, 0 ) to g->ptrCount - 1
+            dim as Tko.InternId pn = g->initRelocFn
+            if i >= 0 then
+                if m.ptrKinds[g->ptrFirst + i] <> 2 then continue for
+                pn = cast( Tko.InternId, m.ptrRefs[g->ptrFirst + i] )
+            end if
             if m.FirstFunctionNamed( pn ) >= 0 then continue for
             dim as string pns = names.Spelling( pn )
             dim as string ln = "declare void @""" & pns & """()"

@@ -165,7 +165,7 @@ private sub EmitGlobal( byref e as EmitCtx, byref g as MirGlobal )
                     return
                 end if
                 body += "ptr getelementptr (i8, ptr " & GlobalName( e, e.m->globals[cast( int32, ref )].name ) & _
-                        ", i64 " & str( e.m->ptrOffs[g.ptrFirst + i] ) & ")"
+                        ", i64 " & str( e.m->ptrBias[g.ptrFirst + i] ) & ")"
             case else
                 Ice( e, "a pointer table entry of an unknown kind" )
                 return
@@ -217,6 +217,13 @@ private sub EmitGlobal( byref e as EmitCtx, byref g as MirGlobal )
     EmitVarGlobal( e, g, nm )
 end sub
 
+'' A global's address, and 'bias' bytes past it.
+private function BiasedName_( byref e as EmitCtx, byval gi as int32, byval bias as int32 ) as string
+    dim as string nm = GlobalName( e, e.m->globals[gi].name )
+    if bias = 0 then return nm
+    return "getelementptr (i8, ptr " & nm & ", i64 " & str( bias ) & ")"
+end function
+
 '' The packed-struct initialiser of a ptrMixed global -- see EmitVarGlobal.
 private sub EmitMixedGlobal_ _
     ( byref e as EmitCtx, byref g as MirGlobal, byref nm as string )
@@ -248,7 +255,7 @@ private sub EmitMixedGlobal_ _
                 Ice( e, "a relocation naming a global that does not exist" )
                 return
             end if
-            pv = "ptr " & GlobalName( e, e.m->globals[cast( int32, ref )].name )
+            pv = "ptr " & BiasedName_( e, cast( int32, ref ), e.m->ptrBias[g.ptrFirst + i] )
         case 2
             pv = "ptr @" & chr( 34 ) & e.names->Spelling( cast( Tko.InternId, ref ) ) & chr( 34 )
         end select
@@ -318,7 +325,7 @@ sub EmitVarGlobal _
                         Ice( e, "a pointer word naming a global that does not exist" )
                         return
                     end if
-                    tbody += "ptr " & GlobalName( e, e.m->globals[cast( int32, ref )].name )
+                    tbody += "ptr " & BiasedName_( e, cast( int32, ref ), e.m->ptrBias[g.ptrFirst + i] )
                 case 2
                     tbody += "ptr @""" & e.names->Spelling( cast( Tko.InternId, ref ) ) & """"
                 case else

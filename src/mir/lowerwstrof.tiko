@@ -409,4 +409,18 @@ function ConcatHasUtf8Lit_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
     return false
 end function
 
+declare function LowerCall( byref c as Ctx, byval id as Tko.NodeId, byval mt as MirType ) as MirValue
+
+'' 'f( 200 )' WHERE 'var f = @whex' -- a call THROUGH A POINTER to one of the runtime's wide functions,
+'' the only procedures whose result is wide text (symbols/bareruntime.tiko): a pointer to an allocation
+'' the statement deletes, as the call by name is.
+function WidePtrCall_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
+    if c.ast->Kind( id ) <> Tko.N_CALL then return false
+    dim as Tko.TypeId ft = c.types->Unqualify( c.info->TypeOf_( Unparen_( c, c.ast->ListOf( id )->target ) ) )
+    if c.types->Kind( ft ) = Tko.TK_REFERENCE then ft = c.types->Unqualify( c.types->Inner( ft ) )
+    if c.types->Kind( ft ) = Tko.TK_POINTER then ft = c.types->Inner( ft )
+    if (c.types->Kind( ft ) <> Tko.TK_PROC) orelse (IsWideString_( c, c.types->Inner( ft ) ) = false) then return false
+    return HoldWideTemp_( c, LowerCall( c, id, MT_PTR ), outv )
+end function
+
 end namespace

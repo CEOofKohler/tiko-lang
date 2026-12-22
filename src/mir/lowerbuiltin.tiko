@@ -120,6 +120,10 @@ private function BuiltinProcRtl _
         case "pmap"         : retTy = MT_F32  : return RTL_PMAP
         case "pointcoord"   : retTy = MT_F32  : return RTL_POINTCOORD
         case "screenlist"   : retTy = MT_I32  : return RTL_SCREENLIST
+        '' The bare 'screen' as a value: fb_PageSet( -1, -1 ), WIDTH's defaults. Called with
+        '' arguments it is the console read (LowerScreenFn_).
+        case "screen"
+            if argc = 0 then retTy = MT_I32 : return RTL_PAGE_SET
         end select
     end if
     return RTL_NONE
@@ -190,7 +194,7 @@ function LowerBuiltinProc _
     dim as int32 widthShort = 0
     if (r = RTL_WIDTH) andalso (argCount < want) then widthShort = want - argCount
     '' PCOPY's defaults are WIDTH's, -1 each: 'pcopy' is fb_PageCopy( -1, -1 ).
-    if (r = RTL_PCOPY) andalso (argCount < want) then widthShort = want - argCount
+    if ((r = RTL_PCOPY) orelse (r = RTL_PAGE_SET)) andalso (argCount < want) then widthShort = want - argCount
     '' STOP, SYSTEM and WAIT default the missing argument to 0 instead: 'stop' is
     '' fb_End( 0 ) and 'wait p, m' is fb_Wait( p, m, 0 ).
     '' One argument each, and no more: 'wait 1' is fbc's error 1, not fb_Wait( 1, 0, 0 ).

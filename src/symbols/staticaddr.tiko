@@ -1,0 +1,301 @@
+'' staticaddr.tiko -- WHICH EXPRESSIONS ARE A STATIC ADDRESS, 'dim shared u as uinteger = cuint( @F )'.
+'' Its own unit (build/sources.txt): the sweeps refuse what is none (staticaddrcheck.tiko) and lowering
+'' writes a relocation for what is one (mir/lowerstaticaddr.tiko), both from this one reading.
+''
+'' Measured on fbc 1.10.1 and 1.20, 2026-12-22, in shared, static, namespace, array and record
+'' initialisers alike:
+''
+''   A CONSTANT                                        ERROR 11
+''   @F  @N.F  @T.S  procptr( F )  @v  varptr( v )     an object's field, '@t.z'
+''   @a( 1 )  @b( 1, 2 ), constant subscripts          '@a( v )', a dynamic array's element
+''   @zs[ 2 ]  strptr( "x" )  sadd( "x" )              the address of a local
+''   cint cuint clngint culngint csign cunsg cast      ANY arithmetic, comparison or logic on the
+''     cptr over one, unary '+', parentheses,            integer, 'cuint( @F ) + 1', '+ 0' and 'not'
+''     iif over a constant condition                     included
+''   '@v + 1' and '@v - 1', by the pointee's size,     '+ 1' on a pointer a cast gave another type,
+''     and a cast to its own type                        'cptr( byte ptr, @v ) + 1'
+''
+'' A CONVERSION TO A NARROWER TYPE OR A FLOAT is refused here and not by fbc, which drops it:
+'' 'dim shared u as uinteger = clng( cuint( @F ) )' holds the whole address there.
+
+#import "std/containers"
+#include once "symbols/staticaddr.ti"
+
+namespace Tko.Check
+
+type SaCtx
+    as Tko.AstArena ptr      ast
+    as Tko.SymbolTable ptr   syms
+    as Tko.TypeContext ptr   types
+    as Tko.Interner ptr      names
+    as Tko.SourceManager ptr src
+    as Tko.SemanticInfo ptr  info
+    as Tko.ScopeId           scope_
+end type
+
+declare sub Walk_( byref c as SaCtx, byval e as Tko.NodeId, byref a as StaticAddr, byval depth as int32 )
+
+function HoldsAddress( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as boolean
+    if t = Tko.TYPE_NONE then return false
+    t = types.Unqualify( t )
+    select case types.Kind( t )
+    case Tko.TK_POINTER, Tko.TK_PROC, Tko.TK_ENUM : return true
+    case Tko.TK_BUILTIN
+        select case types.BuiltinOf( t )
+        case Tko.TY_INTEGER, Tko.TY_UINTEGER : return true
+        case Tko.TY_LONGINT, Tko.TY_ULONGINT : return (types.target.pointerBits = 64)
+        case Tko.TY_LONG, Tko.TY_ULONG : return (types.target.pointerBits = 32)
+        end select
+    end select
+    return false
+end function
+
+private function SaType_( byref c as SaCtx, byval e as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.TypeId t = c.info->TypeOf_( e )
+    if t = Tko.TYPE_NONE then return t
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    return t
+end function
+
+private function SaUnparen_( byref c as SaCtx, byval e as Tko.NodeId ) as Tko.NodeId
+    while (e <> Tko.NODE_NONE) andalso (c.ast->Kind( e ) = Tko.N_PAREN) andalso (c.ast->ListOf( e )->count = 1)
+        e = cast( Tko.NodeId, c.ast->ChildSlot( c.ast->ListOf( e )->first ) )
+    wend
+    return e
+end function
+
+private function SaConst_( byref c as SaCtx, byval e as Tko.NodeId, byref v as int64 ) as boolean
+    dim as ConstVal cv = ConstOf( *c.ast, e, *c.src, *c.names, c.types->target.pointerBits, c.syms, c.scope_, 0, c.types, c.info )
+    v = cv.value
+    return cv.known
+end function
+
+'' A FIXED-LENGTH ZSTRING, WSTRING OR STRING, whose characters have addresses of their own.
+private function SaFixedText_( byref c as SaCtx, byval t as Tko.TypeId, byref unit_ as int32 ) as boolean
+    dim as Tko.TypeId el = FixedStringElem( t, *c.types )
+    if el = Tko.TYPE_NONE then return false
+    unit_ = 1
+    select case c.types->BuiltinOf( el )
+    case Tko.TY_WSTRING : unit_ = c.types->target.wcharBytes
+    case Tko.TY_USTRING, Tko.TY_FIXUSTR : unit_ = 2
+    end select
+    return true
+end function
+
+private sub SaBase_( byref a as StaticAddr, byval n as Tko.NodeId )
+    a.state = SA_ADDR
+    a.base = n
+end sub
+
+'' THE NAME AN ADDRESS IS OF, 'f', 'v', 'N.v' or 'T.f'.
+private sub SaNamed_( byref c as SaCtx, byval n as Tko.NodeId, byref a as StaticAddr )
+    dim as Tko.SymbolId sid = c.info->DecisionOf( n )
+    if sid = Tko.SYMBOL_NONE then sid = c.info->RefOf( n )
+    if (sid = Tko.SYMBOL_NONE) andalso (c.ast->Kind( n ) = Tko.N_MEMBER) then sid = c.info->RefOf( c.ast->BinaryOf( n )->rhs )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then
+        '' '@deallocate': the runtime's, which nothing declares.
+        if c.ast->Kind( n ) = Tko.N_IDENT then SaBase_( a, n )
+        return
+    end if
+    select case s->kind
+    case cast( uint8, Tko.SYM_PROC ), cast( uint8, Tko.SYM_CONSTANT )
+        SaBase_( a, n )
+    case cast( uint8, Tko.SYM_FIELD ), cast( uint8, Tko.SYM_PARAMETER )
+        a.state = SA_BAD
+    case cast( uint8, Tko.SYM_VARIABLE )
+        if (s->flags and Tko.SYMF_BYREF) <> 0 then a.state = SA_BAD : return
+        dim as boolean lasts = ((s->flags and (Tko.SYMF_SHARED or Tko.SYMF_STATIC or Tko.SYMF_EXTERN or Tko.SYMF_COMMON)) <> 0)
+        dim as Tko.SymScope ptr sc = c.syms->ScopeAt( s->parent )
+        if (sc <> nullptr) andalso ((sc->kind = cast( uint8, Tko.SCOPEK_NAMESPACE )) orelse (sc->kind = cast( uint8, Tko.SCOPEK_TYPE ))) then lasts = true
+        if lasts then SaBase_( a, n ) else a.state = SA_BAD
+    end select
+end sub
+
+'' A BYREF FUNCTION'S BARE NAME, which '@( F )' and 'varptr( F )' call (mir/lowerprocptr.tiko).
+private function SaByrefFn_( byref c as SaCtx, byval n as Tko.NodeId ) as boolean
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( n ) )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) orelse (s->payload = 0) then return false
+    return ((c.ast->Flags( cast( Tko.NodeId, s->payload ) ) and Tko.NF_BYREF) <> 0)
+end function
+
+'' THE OPERAND OF '@' AND, 'called' then, OF 'varptr'.
+private sub SaOperand_( byref c as SaCtx, byval n as Tko.NodeId, byref a as StaticAddr, byval called as boolean = false )
+    dim as Tko.NodeId written = n
+    n = SaUnparen_( c, n )
+    if n = Tko.NODE_NONE then return
+    if (called orelse (n <> written)) andalso (c.ast->Kind( n ) = Tko.N_IDENT) andalso SaByrefFn_( c, n ) then a.state = SA_BAD : return
+    select case c.ast->Kind( n )
+    case Tko.N_STRING_LIT, Tko.N_STRCAT
+        SaBase_( a, n )
+    case Tko.N_IDENT, Tko.N_MEMBER
+        SaNamed_( c, n, a )
+    case Tko.N_CALL
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+        dim as Tko.NodeId tg = lp->target
+        if tg = Tko.NODE_NONE then return
+        dim as Tko.TypeId at = SaType_( c, tg )
+        if (at = Tko.TYPE_NONE) orelse (c.types->Kind( at ) <> Tko.TK_ARRAY) orelse (FixedStringElem( at, *c.types ) <> Tko.TYPE_NONE) then
+            '' '@str( FS )', '@wstr( "w" )': constant text, when lowering can fold it.
+            dim as Tko.Symbol ptr ps = c.syms->SymbolAt( c.info->RefOf( tg ) )
+            if (ps = nullptr) andalso (c.ast->Kind( tg ) = Tko.N_IDENT) then SaBase_( a, n )
+            return
+        end if
+        if c.types->IsDynArray( at ) then a.state = SA_BAD : return
+        SaNamed_( c, tg, a )
+        if a.state <> SA_ADDR then return
+        dim as int32 dims = c.types->types[cast( int32, at )].dims
+        dim as int64 flat = 0
+        for d as int32 = 0 to dims - 1
+            dim as int64 ix
+            dim as boolean loOk, hiOk
+            dim as int64 lo = c.types->ArrayBound( at, d, false, loOk ), hi = c.types->ArrayBound( at, d, true, hiOk )
+            if (lp->count <> dims) orelse (loOk = false) orelse (hiOk = false) orelse _
+               (SaConst_( c, c.ast->ChildAt( lp->first, d ), ix ) = false) then a.state = SA_BAD : return
+            flat = flat * (hi - lo + 1) + (ix - lo)
+        next
+        a.counts.Push( flat )
+        a.elems.Push( cast( uint32, c.types->Inner( at ) ) )
+    case Tko.N_INDEX
+        '' '@zs[ 2 ]' over a fixed-length text; through a pointer or a STRING it is read at run time.
+        dim as Tko.ListPayload ptr xp = c.ast->ListOf( n )
+        dim as int32 unit_
+        dim as int64 ix
+        if (xp->target = Tko.NODE_NONE) orelse (xp->count <> 1) then return
+        dim as Tko.NodeId xt = SaUnparen_( c, xp->target )
+        if (c.ast->Kind( xt ) <> Tko.N_IDENT) andalso (c.ast->Kind( xt ) <> Tko.N_MEMBER) then return
+        if (SaFixedText_( c, SaType_( c, xt ), unit_ ) = false) orelse (SaConst_( c, cast( Tko.NodeId, c.ast->ChildSlot( xp->first ) ), ix ) = false) then a.state = SA_BAD : return
+        SaNamed_( c, xt, a )
+        a.counts.Push( ix * unit_ )
+        a.elems.Push( cast( uint32, c.types->Builtin( Tko.TY_BYTE ) ) )
+    end select
+end sub
+
+'' A CONVERSION'S operand, already walked into 'a', now of type 'rt'.
+private sub SaConvert_( byref c as SaCtx, byval op as Tko.NodeId, byval rt as Tko.TypeId, byref a as StaticAddr )
+    if a.state <> SA_ADDR then return
+    dim as Tko.TypeId ot = SaType_( c, op )
+    if HoldsAddress( *c.types, rt ) = false then
+        '' ...straight from a pointer, 'clng( @F )', is TKO0805's or TKO0890's.
+        a.state = iif( (ot <> Tko.TYPE_NONE) andalso (c.types->Kind( ot ) = Tko.TK_POINTER), SA_NONE, SA_BAD )
+        return
+    end if
+    if c.types->Unqualify( rt ) <> ot then a.converted = true
+end sub
+
+private sub SaCall_( byref c as SaCtx, byval e as Tko.NodeId, byref a as StaticAddr, byval depth as int32 )
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( e )
+    if (lp->target = Tko.NODE_NONE) orelse (lp->count < 1) then return
+    if (c.ast->Kind( lp->target ) <> Tko.N_IDENT) orelse (c.info->RefOf( lp->target ) <> Tko.SYMBOL_NONE) then return
+    dim as Tko.NodeId arg0 = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
+    select case Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
+    case "cast", "cptr"
+        if lp->count <> 2 then return
+        dim as Tko.NodeId op = cast( Tko.NodeId, c.ast->ChildSlot( lp->first + 1 ) )
+        Walk_( c, op, a, depth )
+        SaConvert_( c, op, SaType_( c, e ), a )
+    case "cint", "cuint", "clngint", "culngint", "csign", "cunsg", _
+         "cbyte", "cubyte", "cshort", "cushort", "clng", "culng", "csng", "cdbl", "cbool"
+        if lp->count <> 1 then return
+        Walk_( c, arg0, a, depth )
+        SaConvert_( c, arg0, SaType_( c, e ), a )
+    case "procptr"
+        '' With a second argument, the overload it names, which Check has decided.
+        dim as Tko.NodeId pf = SaUnparen_( c, arg0 )
+        if (c.ast->Kind( pf ) = Tko.N_IDENT) orelse (c.ast->Kind( pf ) = Tko.N_MEMBER) then SaNamed_( c, pf, a )
+        if (lp->count <> 1) andalso HoldsAddress( *c.types, SaType_( c, e ) ) andalso (c.types->Kind( SaType_( c, e ) ) <> Tko.TK_POINTER) then a.state = SA_NONE   '' its vtable slot
+    case "varptr"
+        if lp->count = 1 then SaOperand_( c, arg0, a, true )
+    case "strptr", "sadd"
+        if lp->count <> 1 then return
+        dim as int32 unit_
+        dim as Tko.NodeId t0 = SaUnparen_( c, arg0 )
+        select case c.ast->Kind( t0 )
+        case Tko.N_IDENT, Tko.N_MEMBER
+            SaNamed_( c, t0, a )
+            dim as Tko.Symbol ptr s0 = c.syms->SymbolAt( c.info->RefOf( t0 ) )
+            if (s0 <> nullptr) andalso (s0->kind = cast( uint8, Tko.SYM_CONSTANT )) then return
+            if SaFixedText_( c, SaType_( c, t0 ), unit_ ) = false then a.state = SA_BAD
+        case else
+            SaOperand_( c, t0, a )
+        end select
+    case "iif"
+        if lp->count <> 3 then return
+        dim as int64 cond
+        if SaConst_( c, arg0, cond ) then
+            Walk_( c, c.ast->ChildAt( lp->first, iif( cond <> 0, 1, 2 ) ), a, depth )
+        else
+            for i as int32 = 0 to 2
+                dim as StaticAddr p
+                Walk_( c, c.ast->ChildAt( lp->first, i ), p, depth )
+                if p.state <> SA_NONE then a.state = SA_BAD
+            next
+        end if
+    case "sizeof", "len", "typeof", "offsetof", "lbound", "ubound"
+    case else
+        for i as int32 = 0 to lp->count - 1
+            dim as StaticAddr p
+            Walk_( c, c.ast->ChildAt( lp->first, i ), p, depth )
+            if p.state <> SA_NONE then a.state = SA_BAD
+        next
+    end select
+end sub
+
+private sub SaBinary_( byref c as SaCtx, byval e as Tko.NodeId, byref a as StaticAddr, byval depth as int32 )
+    dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( e )
+    dim as Tko.TokenKind op = cast( Tko.TokenKind, bp->op )
+    dim as StaticAddr r
+    Walk_( c, bp->lhs, a, depth )
+    Walk_( c, bp->rhs, r, depth )
+    if (a.state = SA_NONE) andalso (r.state = SA_NONE) then return
+    dim as Tko.NodeId ptrE = bp->lhs, numE = bp->rhs
+    if a.state = SA_NONE then
+        if op <> Tko.TK_PLUS then a.state = SA_BAD : return
+        swap a, r
+        swap ptrE, numE
+    end if
+    dim as int64 n
+    dim as Tko.TypeId pt = SaType_( c, ptrE )
+    dim as boolean ok = (a.state = SA_ADDR) andalso (r.state = SA_NONE) andalso (a.converted = false)
+    ok = ok andalso ((op = Tko.TK_PLUS) orelse (op = Tko.TK_MINUS)) andalso (pt <> Tko.TYPE_NONE)
+    if ok then ok = (c.types->Kind( pt ) = Tko.TK_POINTER) andalso (c.types->Kind( c.types->Unqualify( c.types->Inner( pt ) ) ) <> Tko.TK_PROC)
+    if ok then ok = SaConst_( c, numE, n )
+    if ok = false then a.state = SA_BAD : return
+    '' '@zs + 2' STEPS BY CHARACTERS, not by the whole 'zstring * 10'.
+    dim as int32 unit_ = 1
+    dim as boolean chars = SaFixedText_( c, c.types->Unqualify( c.types->Inner( pt ) ), unit_ )
+    a.counts.Push( iif( op = Tko.TK_MINUS, -n, n ) * unit_ )
+    a.elems.Push( cast( uint32, iif( chars, c.types->Builtin( Tko.TY_BYTE ), c.types->Inner( pt ) ) ) )
+end sub
+
+private sub Walk_( byref c as SaCtx, byval e as Tko.NodeId, byref a as StaticAddr, byval depth as int32 )
+    e = SaUnparen_( c, e )
+    if (e = Tko.NODE_NONE) orelse (depth > 64) then return
+    select case c.ast->Kind( e )
+    case Tko.N_ADDROF : SaOperand_( c, c.ast->UnaryOf( e )->operand, a )
+    case Tko.N_CALL   : SaCall_( c, e, a, depth + 1 )
+    case Tko.N_BINARY : SaBinary_( c, e, a, depth + 1 )
+    case Tko.N_UNARY
+        dim as Tko.UnaryPayload ptr up = c.ast->UnaryOf( e )
+        Walk_( c, up->operand, a, depth + 1 )
+        if (a.state = SA_ADDR) andalso (cast( Tko.TokenKind, up->op ) <> Tko.TK_PLUS) then a.state = SA_BAD
+    end select
+end sub
+
+sub StaticAddrOf _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byref src as Tko.SourceManager, byref info as Tko.SemanticInfo, _
+      byval e as Tko.NodeId, byval scope_ as Tko.ScopeId, byref a as StaticAddr )
+    dim as SaCtx c
+    c.ast = @ast : c.syms = @syms : c.types = @types : c.names = @names : c.src = @src : c.info = @info
+    c.scope_ = iif( scope_ = Tko.SCOPE_NONE, Tko.SCOPE_GLOBAL, scope_ )
+    a.state = SA_NONE : a.base = Tko.NODE_NONE : a.converted = false
+    a.counts.Clear( ) : a.elems.Clear( )
+    Walk_( c, e, a, 0 )
+    '' A NUMBER AFTER ALL: 'cint( @cptr( T ptr, 0 )->f )', an offset, folds.
+    dim as int64 v
+    if (a.state = SA_BAD) andalso SaConst_( c, e, v ) then a.state = SA_NONE
+end sub
+
+end namespace

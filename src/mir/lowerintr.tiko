@@ -888,21 +888,23 @@ private function IntrinsicProcPtrRtl_( byref nm as string ) as RtlId
 end function
 #include once "mir/lowerprocptr.tiko"
 
-function FuncAddrOfRtl( byref c as Ctx, byval r as RtlId ) as MirValue
-    dim as MirValue none_
+'' Its index in the function table, declared when nothing has named it yet.
+function RtlFunction_( byref c as Ctx, byval r as RtlId ) as int32
     dim as boolean is32 = (c.types->target.pointerBits = 32)
     dim as Tko.InternId nm = c.names->GetString( RtlLinkName( r, is32 ) )
     dim as int32 idx = c.m->OldestFunctionNamed( nm )
-    if idx < 0 then
-        dim as MirFunction ptr d = c.m->AddFunction( nm, RtlReturn( r, is32 ) )
-        d->isDefinition = false
-        RtlSignature( d, r, is32, (c.types->target.osKind = Tko.OS_DARWIN) andalso (c.types->target.arch = Tko.ARCH_ARM64) )
-        idx = c.m->functions.Count - 1
-    end if
+    if idx >= 0 then return idx
+    dim as MirFunction ptr d = c.m->AddFunction( nm, RtlReturn( r, is32 ) )
+    d->isDefinition = false
+    RtlSignature( d, r, is32, (c.types->target.osKind = Tko.OS_DARWIN) andalso (c.types->target.arch = Tko.ARCH_ARM64) )
+    return c.m->functions.Count - 1
+end function
+
+function FuncAddrOfRtl( byref c as Ctx, byval r as RtlId ) as MirValue
     dim as MirInst fa
     fa.op = cast( uint16, M_FUNC_ADDR )
     fa.ty = cast( uint8, MT_PTR )
-    fa.callee = cast( uint32, idx )
+    fa.callee = cast( uint32, RtlFunction_( c, r ) )
     return Emit( c, fa )
 end function
 

@@ -6,7 +6,7 @@
 #include once "symbols/mangle.ti"
 #include once "symbols/checkslice.ti"   '' __tko_slice, intrinsics.tiko (docs/tiko-slices)
 #include once "support/irtext.ti"
-#include once "symbols/checkctx.ti"    Ctx and the procedures the split-out units call
+#include once "symbols/bareruntime.ti"   '' checkctx.ti,    Ctx and the procedures the split-out units call
 
 namespace Tko.Check
 
@@ -668,6 +668,7 @@ private function TypeOfUncached_ _
         '' 'n' in an expression is an INTEGER: fbc types 'k = n' as an integer
         '' assignment and so must this, or every use of a byref parameter converts
         '' through a pointer on its way to a value.
+        if s = nullptr then t = BareRuntimeType_( c, id )   '' 'print width': bareruntime.tiko
         if t <> Tko.TYPE_NONE then
             if c.types->Kind( t ) = Tko.TK_REFERENCE then t = SizedStrAliasType_( c, s, c.types->Inner( t ) )   '' fbc #514: udtstrtype.tiko
         end if
@@ -1412,6 +1413,8 @@ private function TypeOfUncached_ _
         '' that procedure's pointer refused a 'ubyte ptr' overload (TKO0632/TKO0994) and '*(@a[ 0 ])' (TKO0634).
         if (psym <> nullptr) andalso (psym->kind = cast( uint8, Tko.SYM_PROC )) andalso (c.ast->Kind( ap->operand ) <> Tko.N_INDEX) then
             if ByrefPropOperand_( c, ap->operand, psym ) = false then t = ProcTypeOfSymbol_( c, psid )
+        elseif psym = nullptr then
+            t = RuntimeProcType_( c, ap->operand )   '' '@deallocate': bareruntime.tiko
         end if
         if t = Tko.TYPE_NONE then
             dim as Tko.TypeId inner = TypeOf_( c, ap->operand )

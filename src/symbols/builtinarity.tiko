@@ -278,3 +278,23 @@ private sub CheckBareBuiltin_ ( byref c as Ctx, byval id as NodeId )
     if IsOffsetofField_( c, id ) then return
     c.diags->Report( TKO0872, PointRange( c.ast->Loc( id ) ), nm )
 end sub
+
+'' '@cos' AND 'procptr( chr )': a builtin with no procedure behind it, or none fbc gives the address of
+'' -- its errors 6, 8, 24 and 42 (measured 2026-12-22), TKO0994 here. One that has it is typed by
+'' bareruntime.tiko.
+private sub CheckRuntimeAddr_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+    dim as NodeId o = NODE_NONE
+    if k = N_ADDROF then
+        o = c.ast->UnaryOf( id )->operand
+    elseif k = N_CALL then
+        dim as ListPayload ptr lp = c.ast->ListOf( id )
+        if (lp->count <> 1) orelse (lp->target = NODE_NONE) orelse (c.ast->Kind( lp->target ) <> N_IDENT) then return
+        if lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) ) <> "procptr" then return
+        o = cast( NodeId, c.ast->ChildSlot( lp->first ) )
+    end if
+    if (o = NODE_NONE) orelse (c.ast->Kind( o ) <> N_IDENT) then return
+    if (c.info->RefOf( o ) <> SYMBOL_NONE) orelse (c.info->TypeOf_( id ) <> TYPE_NONE) then return
+    dim as string nm = lcase( c.names->Spelling( c.ast->IdentOf( o )->name ) )
+    dim as boolean isKw = (instr( "|close|end|get|put|", "|" & nm & "|" ) > 0)   '' a statement's keyword, read as a name
+    if isKw orelse Tko.Check.IsTypedIntrinsicName( nm ) then c.diags->Report( TKO0872, PointRange( c.ast->Loc( o ) ), nm )
+end sub

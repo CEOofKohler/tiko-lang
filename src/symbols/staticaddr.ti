@@ -1,0 +1,29 @@
+'' staticaddr.ti -- an ADDRESS a static initialiser may hold, found in an expression.
+
+#pragma once
+#include once "symbols/check.ti"
+
+namespace Tko.Check
+
+const SA_NONE as int32 = 0      '' no address in it: a number, a text, or a shape judged elsewhere
+const SA_ADDR as int32 = 1      '' the address of 'base' plus the terms: a relocation
+const SA_BAD  as int32 = 2      '' holds an address and is no constant: fbc's error 11
+
+type StaticAddr
+    as int32        state
+    as Tko.NodeId   base           '' the operand the address is of: a name, or constant text
+    as boolean      converted      '' a conversion changed its type, and arithmetic is over
+    '' BYTES PAST THE BASE: each count times the size of its type, which the caller measures --
+    '' lowering alone knows every size.
+    as containers.Array( of int64 )  counts
+    as containers.Array( of uint32 ) elems
+end type
+
+declare sub StaticAddrOf _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byref src as Tko.SourceManager, byref info as Tko.SemanticInfo, _
+      byval e as Tko.NodeId, byval scope_ as Tko.ScopeId, byref a as StaticAddr )
+'' A pointer, or an integer as wide as one: what a relocation may be stored in.
+declare function HoldsAddress( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as boolean
+
+end namespace

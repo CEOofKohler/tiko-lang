@@ -758,6 +758,8 @@ namespace Tko.Mir
         '' ...and each entry's BYTE OFFSET in its object, -1 for a table's word, which
         '' is its index times the pointer size. Read only for a ptrMixed global.
         as containers.Array( of int32 )  ptrOffs
+        '' ...and the BYTES PAST a global's address the word holds, '@a( 2 )' -- kinds 1 and 3.
+        as containers.Array( of int32 )  ptrBias
         '' Every wide literal's code units, pooled beside the data blocks and for the
         '' same reason: an FB.Array by value inside a struct that itself lives in an
         '' FB.Array is a copy hazard.
@@ -846,7 +848,7 @@ namespace Tko.Mir
         '' tells one type from the other at run time.
         declare function AddPtrTable( byval nm as InternId ) as int32
         declare sub PushPtrNull( byval g as int32, byval off as int32 = -1 )
-        declare sub PushPtrGlobal( byval g as int32, byval which as int32, byval off as int32 = -1 )
+        declare sub PushPtrGlobal( byval g as int32, byval which as int32, byval off as int32 = -1, byval bias as int32 = 0 )
         declare sub PushPtrFunc( byval g as int32, byval nm as InternId, byval off as int32 = -1 )
         '' ANOTHER TABLE'S ADDRESS PLUS 'bias' BYTES (kind 3): an itable's header names its bases'
         '' itables by the pointer a reference carries, which is past their headers (loweritab.tiko).
