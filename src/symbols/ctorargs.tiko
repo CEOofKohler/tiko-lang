@@ -185,10 +185,17 @@ function CheckCtorArity_ _
     wend
 
     dim as string shown = c.names->Spelling( tn ) & ".constructor"
+    dim as boolean lit = EmptyTypeLit_( c, at )      '' 'type<T>( )': gentext.tiko
     if candidates = 1 then
         dim as string takes = str( hi )
         if lo <> hi then takes = lo & " to " & hi
-        c.diags->Report( TKO0775, PointRange( c.ast->Loc( at ) ), str( argCount ), shown, takes )
+        if lit then
+            GenTextReport_( c, TKO0775, at, str( argCount ), shown, takes )
+        else
+            c.diags->Report( TKO0775, PointRange( c.ast->Loc( at ) ), str( argCount ), shown, takes )
+        end if
+    elseif lit then
+        GenTextReport_( c, TKO0632, at, shown )
     else
         c.diags->Report( TKO0632, PointRange( c.ast->Loc( at ) ), shown )
     end if
@@ -464,7 +471,7 @@ function EmptyNewBad_ ( byref c as Ctx, byval id as NodeId ) as boolean
     if ntn = 0 then return false
     if left( lcase( c.names->Spelling( ntn ) ), 6 ) = "__tko_" then return false
     if (StructorOf_( c, nt, "__ctor" ) <> nullptr) orelse HasImplicitCtor_( c, nt, 0 ) then return false
-    if c.inGenText = false then c.diags->Report( TKO1418, PointRange( c.ast->Loc( id ) ), c.types->Name( nt ) )
+    GenTextReport_( c, TKO1418, id, c.types->Name( nt ) )
     return true
 end function
 

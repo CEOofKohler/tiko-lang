@@ -213,14 +213,9 @@ sub CheckNewString_ ( byref c as Ctx, byval id as NodeId )
     end if
     '' 'new T' AND 'new T[n]' CONSTRUCT BY DEFAULT -- fbc's 183 over a type with
     '' constructors but none taking no argument, '{ any }' included. tiko built them
-    '' and called nothing. The placement buffer is not a constructor argument.
+    '' and called nothing. NewNoDefaultCtor_ is gentext.tiko's.
     if c.types->Kind( u ) = TK_UDT then
-        dim as int32 nArgs = lp->count
-        if (c.ast->Flags( id ) and NF_PLACEMENT) <> 0 then nArgs -= 1
-        dim as boolean isArr = ((c.ast->Flags( id ) and NF_ARRAY) <> 0)
-        if (isArr orelse cbool( nArgs <= 0 )) andalso (HasDefaultCtor_( c, u, false ) = false) then
-            c.diags->Report( TKO0657, PointRange( c.ast->Loc( id ) ), c.names->Spelling( c.types->NameOf( u ) ) )
-        end if
+        NewNoDefaultCtor_( c, id )
         return
     end if
     if c.types->Kind( u ) = TK_ARRAY then

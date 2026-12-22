@@ -470,7 +470,7 @@ function EmptyTypeLitBad_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId
     if tn = 0 then return false
     if StructorOf_( c, t, "__ctor" ) <> nullptr then return CheckCtorArity_( c, t, 0, 0, n )
     if HasImplicitCtor_( c, t, 0 ) then return false
-    if c.inGenText = false then c.diags->Report( TKO0911, PointRange( c.ast->Loc( n ) ), c.types->Name( t ) )
+    GenTextReport_( c, TKO0911, n, c.types->Name( t ) )
     return true
 end function
 
@@ -500,8 +500,7 @@ sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
         return
     end if
     if lp->count = 0 then
-        if HasImplicitCtor_( c, t, 0 ) orelse c.inGenText then return      '' gentext.tiko
-        c.diags->Report( TKO0911, PointRange( c.ast->Loc( id ) ), c.types->Name( t ) )
+        if HasImplicitCtor_( c, t, 0 ) = false then GenTextReport_( c, TKO0911, id, c.types->Name( t ) )
     elseif ExtendsObject_( c, t ) then
         c.diags->Report( TKO0912, PointRange( c.ast->Loc( id ) ), c.names->Spelling( tn ) )
     end if
