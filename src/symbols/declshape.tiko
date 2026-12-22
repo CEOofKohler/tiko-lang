@@ -466,6 +466,22 @@ function SameUdtParen_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) 
     return (c.types->Unqualify( vt ) = c.types->Unqualify( t ))
 end function
 
+'' ...AND SO IS 'type<T>( v )' OR 'type( v )' FOR A T, v a T or an object extending it: a copy, and
+'' no list to a T with a field that has a constructor (1.10.1 and 1.20, 2026-12-22). TKO0965 refused it.
+function TypeLitCopies_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as boolean
+    n = Unparen3_( c, n )
+    if (t = TYPE_NONE) orelse (c.ast->Kind( n ) <> N_TUPLE) then return false
+    dim as ListPayload ptr lp = c.ast->ListOf( n )
+    if ((c.ast->Flags( n ) and NF_TYPE_LITERAL) = 0) orelse (lp->count <> 1) then return false
+    t = c.types->Unqualify( t )
+    if lp->target <> NODE_NONE then
+        if c.types->Unqualify( c.info->TypeOf_( lp->target ) ) <> t then return false
+    end if
+    dim as TypeId vt = ValueType_( c, c.info->TypeOf_( cast( NodeId, c.ast->ChildSlot( lp->first ) ) ) )
+    if (vt = TYPE_NONE) orelse (c.types->Kind( vt ) <> TK_UDT) then return false
+    return (vt = t) orelse (c.types->BaseDistance( vt, t ) > 0)
+end function
+
 '' 'type( )' NAMES NO TYPE, so it is judged where the type it fills is known: an initializer, an
 '' assignment, an argument, a result, a default, an element. The same error 9 (fbc 1.10.1,
 '' 2026-12-20); tiko left 'dim as P a = type( )' holding the frame's garbage. True if reported, or
@@ -500,6 +516,14 @@ sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
     if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
     if (lp->target <> NODE_NONE) andalso (lp->count = 0) andalso NoCtorScalar_( c, t ) then
         if c.inGenText = false then c.diags->Report( TKO0911, PointRange( c.ast->Loc( id ) ), c.types->Name( t ) )
+        return
+    end if
+    '' 'type<long>( 3, 4 )' is fbc's 7; a 'dim' has its TKO0618 already (resolvesize.tiko).
+    if (lp->target <> NODE_NONE) andalso (lp->count > 1) andalso NoCtorScalar_( c, t ) then
+        for i as int32 = 0 to c.diags->pending.Count - 1
+            if (c.diags->pending[i].id = TKO0618) andalso (c.diags->pending[i].range.first = c.ast->Loc( id )) then return
+        next
+        if c.inGenText = false then c.diags->Report( TKO0618, PointRange( c.ast->Loc( id ) ), c.types->Name( t ) )
         return
     end if
     if c.types->Kind( t ) <> TK_UDT then return

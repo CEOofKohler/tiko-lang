@@ -158,12 +158,44 @@ private function PwZero_ ( byref c as Ctx, byval n as NodeId, byval depth as int
              "clngint", "culngint", "cbool"
             if cp->count <> 1 then return false
             return PwZero_( c, cast( NodeId, c.ast->ChildSlot( cp->first ) ), depth + 1 )
-        case "cast"
+        case "cast", "cptr"
             if cp->count <> 2 then return false
             return PwZero_( c, cast( NodeId, c.ast->ChildSlot( cp->first + 1 ) ), depth + 1 )
         end select
     end select
     return false
+end function
+
+'' A POINTER FOR A FIELD, AN ELEMENT OR A DEFAULT that cannot hold one: fbc's 24, after its warning
+'' 5 for an integer or a boolean (1.10.1 and 1.20, 2026-12-22):
+''
+''   REFUSED   any pointer for a SINGLE or DOUBLE, a constant zero included; for a BOOLEAN or an
+''             integer that is not pointer-sized, any but a constant zero: '@d', a variable, a
+''             call, 'cptr( any ptr, 5 )', 'const np as any ptr = 5'
+''   TAKEN     'cptr( any ptr, 0 )' and a constant zero into those, with warning 5
+''
+'' '( @d )' ALONE over a narrow first field is refused with the rest: fbc warns, and drops the
+'' value in silence. True when refused here, once per value: 'new long( @d )' is told elsewhere.
+function PtrSlotBad_ ( byref c as Ctx, byval v as NodeId, byval t as TypeId, byval vt as TypeId ) as boolean
+    vt = c.types->Unqualify( vt )
+    if c.types->Kind( vt ) = TK_REFERENCE then vt = c.types->Unqualify( c.types->Inner( vt ) )
+    if (c.types->Kind( vt ) <> TK_POINTER) orelse (c.types->Kind( t ) <> TK_BUILTIN) then return false
+    dim as DiagId d = TKO0910
+    select case c.types->BuiltinOf( t )
+    case TY_SINGLE, TY_DOUBLE
+        d = TKO0670
+    case TY_BOOLEAN
+        if PwZero_( c, v, 0 ) then return false
+    case else
+        dim as int32 sz = PwIntSize_( c, t )
+        if (sz <= 0) orelse (sz = c.types->target.pointerBits \ 8) then return false
+        if PwZero_( c, v, 0 ) then return false
+    end select
+    for i as int32 = 0 to c.diags->pending.Count - 1
+        if (c.diags->pending[i].id = d) andalso (c.diags->pending[i].range.first = c.ast->Loc( v )) then return true
+    next
+    c.diags->Report( d, PointRange( c.ast->Loc( v ) ), c.types->Name( t ) )
+    return true
 end function
 
 '' '@f' OF AN OVERLOADED PROCEDURE takes the overload the TARGET's type names -- fbc picks

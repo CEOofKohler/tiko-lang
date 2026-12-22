@@ -228,11 +228,40 @@ private function ByvalProcPtr_ ( byref c as Ctx, byval tgt as NodeId ) as boolea
     return true
 end function
 
+'' A NUMBER'S CONSTANT HAS NO ADDRESS: '@k', '@( k )', 'varptr( k )', '@T.c', '@N.k' and an enum's
+'' '@e0' are fbc's 24, "Invalid data types, for @ or VARPTR", wherever they stand -- 'peek( const
+'' long, @k )' too (1.10.1 and 1.20, 2026-12-22); tiko stopped on TKO0994. A STRING constant has one.
+private function ConstAddrBad_ ( byref c as Ctx, byval n as NodeId ) as boolean
+    if n = NODE_NONE then return false
+    dim as SymbolId sid = c.info->RefOf( n )
+    if c.ast->Kind( n ) = N_MEMBER then
+        if sid = SYMBOL_NONE then sid = c.info->RefOf( c.ast->BinaryOf( n )->rhs )
+    elseif c.ast->Kind( n ) <> N_IDENT then
+        return false
+    end if
+    dim as Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return false
+    if (s->kind <> cast( uint8, SYM_CONSTANT )) andalso (s->kind <> cast( uint8, SYM_ENUMCONST )) then return false
+    dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( n ) )
+    select case c.types->Kind( t )
+    case TK_ENUM, TK_POINTER
+    case TK_BUILTIN
+        select case c.types->BuiltinOf( t )
+        case TY_STRING, TY_ZSTRING, TY_WSTRING, TY_USTRING, TY_FIXSTR : return false
+        end select
+    case else
+        return false
+    end select
+    c.diags->Report( TKO1424, PointRange( c.ast->Loc( n ) ), c.names->Spelling( s->name ) )
+    return true
+end function
+
 sub CheckCallAddrs_ ( byref c as Ctx )
     dim as int32 total = c.ast->Count( )
     for i as int32 = 1 to total - 1
         dim as NodeId n = cast( NodeId, i )
         dim as boolean value = false          '' a plain name's call is its value too
+        dim as boolean procOnly = false       '' 'procptr( k )' is undeclared.tiko's TKO0785
         if c.ast->Kind( n ) = N_ADDROF then
             dim as UnaryPayload ptr up = c.ast->UnaryOf( n )
             if (up->op <> cast( uint16, TK_AT )) andalso (up->op <> cast( uint16, KW_VARPTR )) then continue for
@@ -245,7 +274,7 @@ sub CheckCallAddrs_ ( byref c as Ctx )
             if c.info->RefOf( bp->target ) <> SYMBOL_NONE then continue for
             select case lcase( c.names->Spelling( c.ast->IdentOf( bp->target )->name ) )
             case "varptr"  : value = true
-            case "procptr"
+            case "procptr" : procOnly = true
             case else      : continue for
             end select
             n = cast( NodeId, c.ast->ChildSlot( bp->first ) )
@@ -260,6 +289,7 @@ sub CheckCallAddrs_ ( byref c as Ctx )
             n = cast( NodeId, c.ast->ChildSlot( pp->first ) )
             value = true
         next
+        if (procOnly = false) andalso ConstAddrBad_( c, n ) then continue for
         if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_CALL) then continue for
         dim as NodeId tgt = c.ast->ListOf( n )->target
         if tgt = NODE_NONE then continue for

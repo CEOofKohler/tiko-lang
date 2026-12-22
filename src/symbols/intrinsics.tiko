@@ -1192,7 +1192,7 @@ private function IntrinsicTableType_ _
         if nm = "trycast" then return iif( c.ast->Kind( cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) ) ) = Tko.N_TYPEREF, c.info->TypeOf_( cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) ) ), Tko.TYPE_NONE )
         dim as Tko.NodeId vt = cast( Tko.NodeId, c.ast->ChildSlot( cp->first + 1 ) )
         if c.ast->Kind( vt ) <> Tko.N_TYPEREF then return Tko.TYPE_NONE
-        return c.info->TypeOf_( vt )
+        return TypeOf_( c, vt )
     end if
 
     '' PEEK IS UBYTE UNLESS IT IS TOLD OTHERWISE. Measured: 'peek( p )' prints through
@@ -1209,7 +1209,7 @@ private function IntrinsicTableType_ _
     if ((nm = "cast") orelse (nm = "cptr")) andalso (cp->count = 2) then
         dim as Tko.NodeId ta = cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) )
         if c.ast->Kind( ta ) <> Tko.N_TYPEREF then return Tko.TYPE_NONE
-        dim as Tko.TypeId rt = c.info->TypeOf_( ta )
+        dim as Tko.TypeId rt = TypeOf_( c, ta )   '' 'cast( typeof( 1 ), 3 )': typed here, not by Resolve
         if rt = Tko.TYPE_NONE then return Tko.TYPE_NONE
         dim as Tko.NodeId sn = cast( Tko.NodeId, c.ast->ChildSlot( cp->first + 1 ) )
         dim as Tko.TypeId st = TypeOf_( c, sn )

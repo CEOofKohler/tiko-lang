@@ -120,7 +120,7 @@ private function BareTypeLiteralArg_ _
         tinit.kind = cast( uint8, MV_LOCAL )
         tinit.ty = cast( uint8, MT_PTR )
         tinit.id = tslot
-        if TypeNeedsInit_( c, dt ) then CallImplicitCtor_( c, dt, tinit )
+        if TypeNeedsInit_( c, dt ) andalso (LitIsCopy_( c, argNode, dt ) = false) then CallImplicitCtor_( c, dt, tinit )
         if LowerUdtParenInit_( c, tslot, dt, argNode ) = false then return false
     end if
     if TypeNeedsDtor_( c, dt ) then
@@ -1244,7 +1244,7 @@ function ByvalUdtCopyArg_ _   '' not private: an operator's operand takes it too
         dim as int32 fslot = NewTempLocal( c, MT_AGG, sz )
         if fslot < 0 then return false
         outa.kind = cast( uint8, MV_LOCAL ) : outa.ty = cast( uint8, MT_PTR ) : outa.id = fslot
-        if TypeNeedsInit_( c, upt ) andalso (InitArgCount_( c, argNode ) > 0) then CallImplicitCtor_( c, upt, outa )   '' an empty one is that call
+        if TypeNeedsInit_( c, upt ) andalso (InitArgCount_( c, argNode ) > 0) andalso (LitIsCopy_( c, argNode, upt ) = false) then CallImplicitCtor_( c, upt, outa )   '' an empty one is that call
         if LowerUdtParenInit_( c, fslot, upt, argNode ) then
             if TypeNeedsDtor_( c, pt ) then outSlot = fslot : outType = pt
             return true

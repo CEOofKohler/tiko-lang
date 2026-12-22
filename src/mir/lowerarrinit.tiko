@@ -598,7 +598,7 @@ function LowerUdtElemInit_ _
     '' constructor first, as every other paren-list path does.
     select case c.ast->Kind( e )
     case Tko.N_TUPLE, Tko.N_PAREN
-        if TypeNeedsInit_( c, et ) andalso (StructorOf( c, et, "__ctor" ) = Tko.SYMBOL_NONE) then
+        if TypeNeedsInit_( c, et ) andalso (StructorOf( c, et, "__ctor" ) = Tko.SYMBOL_NONE) andalso (LitIsCopy_( c, e, et ) = false) then
             CallImplicitCtor_( c, et, dst )
         end if
         if LowerUdtParenInit_( c, -1, et, e, @dst ) then return true

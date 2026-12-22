@@ -283,6 +283,11 @@ private sub InitTooMany_ _
         if a = Tko.TYPE_NONE then return
         lt = a
     end if
+    '' 'type( @l, 1 )' OVER A TYPE WITH A CONSTRUCTOR is its arguments, not its fields
+    '' (ctorargs.tiko TypeLitCtorArgs_); a bare '( @l, 1 )' is not, and is fbc's 7.
+    if (c.ast->Flags( init ) and Tko.NF_TYPE_LITERAL) <> 0 then
+        if Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, c.types->Unqualify( lt ), "__ctor" ) <> Tko.SYMBOL_NONE then return
+    end if
 
     dim as int32 slots = SlotsOfType_( c, lt, 0 )
     if slots < 0 then return

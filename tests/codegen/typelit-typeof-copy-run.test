@@ -1,0 +1,22 @@
+'' 'typeof( expr )' as the type of 'type<>', 'cast' and 'cptr'; 'type<W1>( w )' copy-constructs, and
+'' nothing else is built; a type literal's values are its constructor's arguments.
+'' Values and constructor counts are fbc's (1.10.1 and 1.20) but for 'function=' and 'assign', which
+'' it builds through one temporary more: 2/2 and 1/1.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/typelit-typeof-copy-run.bas -o tests/codegen/typelittypeofcopy.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/typelittypeofcopy.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  3 4-27680 4464
+'' EXPECT-RUN-OUT:  2 5 3
+'' EXPECT-RUN-OUT: start 2 0
+'' EXPECT-RUN-OUT:  5 read 1 1
+'' EXPECT-RUN-OUT:  6 derived 1 1
+'' EXPECT-RUN-OUT:  5 byref 1 1
+'' EXPECT-RUN-OUT:  5 byval 1 1
+'' EXPECT-RUN-OUT:  5 dim 1 1
+'' EXPECT-RUN-OUT:  5 return 1 1
+'' EXPECT-RUN-OUT:  5 function= 1 1
+'' EXPECT-RUN-OUT:  6 assign 0 0
+'' EXPECT-RUN-OUT:  6 7 22 8
