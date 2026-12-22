@@ -1,0 +1,31 @@
+'' RUN: 'byref r as T = type<T>( )' in a generic procedure, T a scalar, a string, a plain UDT, one holding a
+'' string and one with a constructor. It was TKO0755 whatever T is. The output is fbc-modern 1.20's, byte
+'' for byte (2026-12-22): each temporary is built for its call and destroyed once after it.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/generic-default-byref.bas -o tests/codegen/genericdefaultbyref.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/genericdefaultbyref.exe
+'' RUN: tests/codegen/genericdefaultbyref.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: C0+
+'' EXPECT-RUN-OUT: in 7
+'' EXPECT-RUN-OUT: C0-
+'' EXPECT-RUN-OUT: D0+
+'' EXPECT-RUN-OUT: in hi
+'' EXPECT-RUN-OUT: D0- hi
+'' EXPECT-RUN-OUT: D0+
+'' EXPECT-RUN-OUT: in hi
+'' EXPECT-RUN-OUT: D0- hi
+'' EXPECT-RUN-OUT: D0+
+'' EXPECT-RUN-OUT: in hi
+'' EXPECT-RUN-OUT: D0- hi
+'' EXPECT-RUN-OUT: in 
+'' EXPECT-RUN-OUT: in 5
+'' EXPECT-RUN-OUT: in 5
+'' EXPECT-RUN-OUT: in ab
+'' EXPECT-RUN-OUT: in 1 2
+'' EXPECT-RUN-OUT: C0+
+'' EXPECT-RUN-OUT: in 3
+'' EXPECT-RUN-OUT: end
+'' EXPECT-RUN-OUT: C0-

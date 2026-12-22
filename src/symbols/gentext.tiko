@@ -1,7 +1,9 @@
 '' gentext.tiko -- 'new T0( )' AND 'type<T0>( )' IN A GENERIC'S OWN TEXT, reported through an instance.
 ''
-'' T0 a type with nothing to construct: TKO1418 and TKO0911. fbc-modern 1.20 judges no generic's body
-'' until something instantiates it, and then each instance (2026-12-22):
+'' T0 a type with nothing to construct: TKO1418 and TKO0911. N1, with a constructor that needs an
+'' argument, is the same: TKO0657 for 'new N1( )', 'new N1' and 'new N1[n]', TKO0775 or TKO0632 for
+'' 'type<N1>( )'. fbc-modern 1.20 judges no generic's body until something instantiates it, and then
+'' each instance (2026-12-22):
 ''
 ''     sub f( of T )( ) : dim p as T0 ptr = new T0( ) : end sub      nothing
 ''     ...and 'f( of long )( )', 'f( of single )( )'                 error 9 in each
@@ -25,34 +27,55 @@ namespace Tko.Sem
 #include once "symbols/visctx.ti"
 #include once "symbols/semcalls.ti"
 
-'' Has the generic type 'gn' an instance? One is named by its key, 'box<6>'.
-private function HasInstance_ ( byref c as Ctx, byval gn as NodeId ) as boolean
-    dim as string key = lcase( c.names->Spelling( c.ast->StmtOf( gn )->name ) ) & "<"
-    for i as int32 = 0 to c.syms->symbols.Count - 1
-        dim as Symbol ptr s = @c.syms->symbols[i]
-        if s->kind <> cast( uint8, SYM_UDT ) then continue for
-        if lcase( left( c.names->Spelling( s->name ), len( key ) ) ) = key then return true
-    next
-    return false
-end function
-
-'' Is what the N_PROC or N_TYPE 'id' holds a generic's own text? An instance's body is a fresh N_PROC
+'' What of a generic's own text the N_PROC or N_TYPE 'id' holds. An instance's body is a fresh N_PROC
 '' without the flag, walked from no template. A plain type nested in a generic one is shared by the
-'' instances, not read again for each, so it is judged where it is written once there is one.
-function InGenText_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind ) as boolean
+'' instances, not read again for each -- but a type local to one of its methods is that body's.
+function InGenText_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind ) as int32
     dim as StmtPayload ptr sp = c.ast->StmtOf( id )
     if k = N_PROC then
         if (sp->extra and PF_GENERIC_PROC) = 0 then return c.inGenText
-        c.genTextType = NODE_NONE
-        return true
+        if c.inGenText = GTEXT_NONE then c.genTextType = NODE_NONE
+        return GTEXT_GENERIC
     end if
     if sp->b <> NODE_NONE then
         c.genTextType = id
-        return true
+        return GTEXT_GENERIC
     end if
-    if c.inGenText andalso (c.genTextType <> NODE_NONE) then return (HasInstance_( c, c.genTextType ) = false)
+    if (c.inGenText = GTEXT_GENERIC) andalso (c.genTextType <> NODE_NONE) andalso (c.curProc = NODE_NONE) then return GTEXT_NESTED
     return c.inGenText
 end function
+
+'' A REPORT THAT WAITS FOR AN INSTANCE: made as it is in plain code or an instance's body, not at
+'' all in a generic's own text, and in a plain type nested in a generic one once for each instance,
+'' in its frame -- fbc-modern 1.20 repeats 'as N1 ptr p = new N1( )' there for 'Box( of long )' and
+'' 'Box( of single )' (2026-12-22). The engine keeps one, with a note for each.
+sub GenTextReport_ _
+    ( byref c as Ctx, byval did as DiagId, byval at as NodeId, _
+      byval a0 as string, byval a1 as string = "", byval a2 as string = "" )
+    if c.inGenText = GTEXT_NONE then c.diags->Report( did, PointRange( c.ast->Loc( at ) ), a0, a1, a2 )
+    if c.inGenText <> GTEXT_NESTED then return
+    for i as int32 = 0 to c.info->typeInst.Count - 2 step 2
+        if cast( NodeId, c.info->typeInst[i] ) <> c.genTextType then continue for
+        dim as int32 fr = cast( int32, c.info->typeInst[i + 1] )
+        c.diags->EnterInst( fr )
+        c.diags->Report( did, PointRange( c.ast->Loc( at ) ), a0, a1, a2 )
+        c.diags->LeaveInst( fr )
+    next
+end sub
+
+'' 'new T', 'new T( )' AND 'new T[n]' over a type with constructors, none of them for no argument.
+'' The placement buffer is not a constructor argument.
+sub NewNoDefaultCtor_ ( byref c as Ctx, byval id as NodeId )
+    dim as ListPayload ptr lp = c.ast->ListOf( id )
+    if lp->target = NODE_NONE then return
+    dim as TypeId u = c.types->Unqualify( c.info->TypeOf_( lp->target ) )
+    if (u = TYPE_NONE) orelse (c.types->Kind( u ) <> TK_UDT) then return
+    dim as int32 nArgs = lp->count
+    if (c.ast->Flags( id ) and NF_PLACEMENT) <> 0 then nArgs -= 1
+    if ((c.ast->Flags( id ) and NF_ARRAY) = 0) andalso (nArgs > 0) then return
+    if HasDefaultCtor_( c, u, false ) then return
+    GenTextReport_( c, TKO0657, id, c.names->Spelling( c.types->NameOf( u ) ) )
+end sub
 
 '' AN INSTANCE'S FIELD INITIALISERS: read again for each instance (geninit.tiko, which marks them with
 '' its frame) and under neither walk. 'as T ptr p = new T( )' over T0 compiled, and 'as T v =
@@ -74,7 +97,9 @@ sub JudgeInstFields_ ( byref c as Ctx )
             dim as NodeKind k = c.ast->Kind( id )
             if (k = N_FIELD) orelse (k = N_PROC) orelse (k = N_TYPE) then exit for
             if c.info->InstFrameOf( id ) <> fr then exit for
-            if k = N_NEW then EmptyNewBad_( c, id )
+            if k = N_NEW then
+                if EmptyNewBad_( c, id ) = false then NewNoDefaultCtor_( c, id )
+            end if
             if (k = N_TUPLE) andalso EmptyTypeLit_( c, id ) then CheckTypeLiteral_( c, id )
         next
         c.diags->LeaveInst( fr )
