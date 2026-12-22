@@ -800,6 +800,20 @@ private function KeywordNamesProc_( byref p as Tko.ParserState, byval k as Tko.T
     return KnownProc_( p, true, nm )
 end function
 
+declare function KeywordAsCall_( byref p as Tko.ParserState, byval k as Tko.TokenKind ) as Tko.NodeId
+
+'' ...AND A FUNCTION'S KEYWORD, which opens no statement of its own: 'len 5' beside the
+'' namespace's or the type's own 'sub len' calls it, as 'len( 5 )' does. NODE_NONE, and nothing
+'' read, when no procedure here has the name.
+function FunctionKeywordCall( byref p as Tko.ParserState, byval k as Tko.TokenKind ) as Tko.NodeId
+    if KeywordNamesProc_( p, k ) = false then return Tko.NODE_NONE
+    select case k
+    case Tko.KW_LEN, Tko.KW_SIN, Tko.KW_MID, Tko.KW_ERR
+        return KeywordAsCall_( p, k )
+    end select
+    return Tko.NODE_NONE
+end function
+
 '' A STATEMENT KEYWORD THAT NAMES A PROCEDURE, WHERE THE STATEMENT'S OWN GRAMMAR REFUSES THE LINE.
 '' fbc looks the name up before it tries the statement (cProcCallOrAssign, then cQuirkStmt), so
 '' a method called Get, Put, Line, Name, Swap ... is a plain call from a sibling. Measured on
@@ -827,8 +841,13 @@ function IntrinsicOrCall( byref p as Tko.ParserState ) as Tko.NodeId
     p.errors = errors0
     p.silent = silent0
     p.pos = tok0
-    p.toks->At( tok0 ).literal = cast( uint32, p.names->GetString( Tko.Text.LowerAscii( Tko.TokenKindText( k ) ) ) )
-    p.toks->At( tok0 ).kind = cast( uint16, Tko.TK_IDENT )
+    return KeywordAsCall_( p, k )
+end function
+
+'' ...the keyword read as the name it spells, and the statement as a call of it.
+private function KeywordAsCall_( byref p as Tko.ParserState, byval k as Tko.TokenKind ) as Tko.NodeId
+    p.toks->At( p.pos ).literal = cast( uint32, p.names->GetString( Tko.Text.LowerAscii( Tko.TokenKindText( k ) ) ) )
+    p.toks->At( p.pos ).kind = cast( uint16, Tko.TK_IDENT )
     dim as Tko.NodeId callN = CallStatement( p )
     if (callN <> Tko.NODE_NONE) andalso (p.ast->Kind( callN ) = Tko.N_AMBIGUOUS) then
         dim as Tko.NodeId callee = p.ast->StmtOf( callN )->a
@@ -836,6 +855,23 @@ function IntrinsicOrCall( byref p as Tko.ParserState ) as Tko.NodeId
         if (callee <> Tko.NODE_NONE) andalso (p.ast->Kind( callee ) = Tko.N_IDENT) then p.ast->OrFlags( callee, Tko.NF_KW_CALLEE )
     end if
     return callN
+end function
+
+'' A STATEMENT THAT NEEDS SOMETHING AFTER IT, AND HAS NOTHING -- 'erase', '.get', 'poke' alone.
+'' Measured 2026-12-22, both fbcs: 14 for erase, input, read and swap, 6, 9 or 327 for the rest.
+'' tiko took each and stopped in lowering (TKO0994). The cursor is past the keyword.
+private function BareStatementErr_( byref p as Tko.ParserState, byval k as Tko.TokenKind ) as Tko.DiagId
+    dim as Tko.DiagId d = Tko.DIAG_NONE
+    select case k
+    case Tko.KW_ERASE, Tko.KW_INPUT, Tko.KW_READ, Tko.KW_SWAP, Tko.KW_LSET, Tko.KW_RSET
+        d = Tko.TKO0406
+    case Tko.KW_GET, Tko.KW_PUT, Tko.KW_ERROR, Tko.KW_POKE, Tko.KW_DRAW, Tko.KW_SEEK, Tko.KW_LOCK, Tko.KW_UNLOCK
+        d = Tko.TKO0400
+    case else
+        return d
+    end select
+    if (Peek( p ) = Tko.TK_EOL) orelse (Peek( p ) = Tko.TK_COLON) orelse AtEnd( p ) orelse EndsSingleLineStmt( p ) then return d
+    return Tko.DIAG_NONE
 end function
 
 '' The entry point: dispatch on the registry.
@@ -857,6 +893,8 @@ function ParseIntrinsic( byref p as Tko.ParserState ) as Tko.NodeId
         form = Tko.IntrinsicFormOf( k )
     end if
     Advance( p ) : if p.inAsync orelse p.inGen then AsyncIntrinsic( p, k, t )   '' TKO1396: async.tiko
+    dim as Tko.DiagId bare = BareStatementErr_( p, k )
+    if bare <> Tko.DIAG_NONE then return ErrorNode( p, bare )
 
     select case form
     case Tko.IFORM_PRINT    : IntrPrint( p, sp )
@@ -969,6 +1007,16 @@ function ParseIntrinsic( byref p as Tko.ParserState ) as Tko.NodeId
         if (k = Tko.KW_WIDTH) andalso Accept( p, Tko.TK_HASH ) then sp.extra = 1   '' 'width #n [, w]', the file form: fbc #517
         dim as Tko.NodeIdVec items
         IntrArgList( p, items )
+        '' 'erase a,' -- the list goes on, and nothing is there: fbc's 14.
+        if k = Tko.KW_ERASE then
+            dim as boolean bad = (cast( Tko.TokenKind, p.toks->At( p.pos - 1 ).kind ) = Tko.TK_COMMA)
+            for i as int32 = 0 to items.Count - 1
+                select case p.ast->Kind( cast( Tko.NodeId, items[i] ) )
+                case Tko.N_INT_LIT, Tko.N_FLOAT_LIT, Tko.N_STRING_LIT : bad = true     '' 'erase 5'
+                end select
+            next
+            if bad then ErrorNode( p, Tko.TKO0406 )
+        end if
         sp.first = p.ast->ChildPoolCount( )
         sp.count = items.Count
         for i as int32 = 0 to items.Count - 1
@@ -1033,6 +1081,15 @@ function TypeofArgCallee( byref p as Tko.ParserState, byval callee as Tko.NodeId
     dim as string nm = Tko.Text.LowerAscii( _
         p.names->Spelling( p.ast->IdentOf( callee )->name ) )
     return (nm = "peek")
+end function
+
+'' ...AND 'offsetof' NAMES A TYPE FIRST: 'offsetof( typeof( v ), a )' is its field's offset.
+'' ASKED is how many arguments were read before this one.
+function OffsetofTypeArg _
+    ( byref p as Tko.ParserState, byval callee as Tko.NodeId, byval asked as int32 ) as boolean
+    if (asked > 0) orelse (p.ast->Kind( callee ) <> Tko.N_IDENT) then return false
+    if (Peek( p ) <> Tko.KW_TYPEOF) andalso (Tko.IsTypeKeyword( Peek( p ) ) = false) then return false
+    return Tko.Text.LowerAscii( p.names->Spelling( p.ast->IdentOf( callee )->name ) ) = "offsetof"
 end function
 
 end namespace

@@ -1,0 +1,30 @@
+'' Names that are also runtime procedures or keywords, as fbc 1.10.1 and 1.20 bind them: a class's or
+'' namespace's own 'deallocate', 'close', 'len', and the builtin past a USING; '.k' for a procedure's own
+'' constant, enum and type; 'for .y'; INTEGER<n> over a constant; '.open(' and '..hex(' in an expression;
+'' RESTORE and READ in a program with no DATA. The expected output is fbc's.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/own-builtin-names.bas -o tests/codegen/ownbuiltinnames.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-MAX-DIAG: 0
+'' RUN: tests/codegen/ownbuiltinnames.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: N.deallocate
+'' EXPECT-RUN-OUT:  6
+'' EXPECT-RUN-OUT: N.close 6
+'' EXPECT-RUN-OUT: N.len 7
+'' EXPECT-RUN-OUT: N.deallocate
+'' EXPECT-RUN-OUT: N.close 8
+'' EXPECT-RUN-OUT: T.deallocate
+'' EXPECT-RUN-OUT: N.deallocate
+'' EXPECT-RUN-OUT: T.kill a
+'' EXPECT-RUN-OUT: T.deallocate
+'' EXPECT-RUN-OUT: imported-1
+'' EXPECT-RUN-OUT:  4 4 9 9 8 8
+'' EXPECT-RUN-OUT:  1 2 3 4 5 6
+'' EXPECT-RUN-OUT:  8 4 2 44647 5 1
+'' EXPECT-RUN-OUT:  8
+'' EXPECT-RUN-OUT: -1 1 3FF
+'' EXPECT-RUN-OUT:  0
+'' EXPECT-RUN-OUT: fffff
+'' EXPECT-RUN-OUT: done

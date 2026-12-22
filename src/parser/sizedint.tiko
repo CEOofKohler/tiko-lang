@@ -1,0 +1,93 @@
+'' sizedint.tiko -- 'integer<EXPR>' AND 'uinteger<EXPR>', the width a constant expression.
+''
+'' Measured 2026-12-22, fbc 1.10.1 and fbc-modern 1.20 agreeing: the width of the sized integer
+'' spellings is any constant expression -- a CONST, an enum member, 'N.k', 'sizeof( long ) * 8',
+'' 'iif( ... )', '32.0' -- wherever a type may be written, and in 'cint<k>( x )' and
+'' 'cuint<k>( x )'. Its value must be 8, 16, 32 or 64 (error 310). typeref.tiko reads a literal
+'' width itself, as before, since the type is then known here; any other is an expression only
+'' Resolve can value, kept in the N_TYPEREF's 'c', where 'zstring * N' keeps its N.
+
+#import "std/containers"
+#include once "parser/expr.ti"
+#include once "parser/parser.ti"
+
+namespace Tko.Parse
+
+'' The '>' that ends the width opened at p.pos: the first one outside parentheses, which is
+'' fbc's -- 'integer<a>b>' ends at 'a'. A '>=' holds one ('as integer<w>= 3'), and so does the
+'' '=' a parse that backtracked had already split from it. -1 when the statement has none.
+private function WidthEnd_( byref p as Tko.ParserState ) as int32
+    dim as int32 depth = 0, i = p.pos + 1
+    do while HasTok( p, i )
+        select case cast( Tko.TokenKind, p.toks->At( i ).kind )
+        case Tko.TK_EOL, Tko.TK_EOF : return -1
+        case Tko.TK_LPAREN, Tko.TK_LBRACKET : depth += 1
+        case Tko.TK_RPAREN, Tko.TK_RBRACKET
+            depth -= 1
+            if depth < 0 then return -1
+        case Tko.TK_GT, Tko.TK_GE
+            if depth = 0 then return i
+        case Tko.TK_EQ
+            if (depth = 0) andalso ((p.toks->At( i ).flags and Tko.TF_SPLIT_GE) <> 0) then return i
+        end select
+        i += 1
+    loop
+    return -1
+end function
+
+'' The cursor is on the '<'. The width's expression, with the cursor past the '>'; or NODE_NONE,
+'' and the cursor where it was, when nothing closes it.
+function SizedWidthExpr( byref p as Tko.ParserState ) as Tko.NodeId
+    dim as int32 at = WidthEnd_( p )
+    if at < 0 then return Tko.NODE_NONE
+    dim as Tko.TokenKind ck = cast( Tko.TokenKind, p.toks->At( at ).kind )
+    '' The expression stops at the '>', which would otherwise be its comparison.
+    p.toks->At( at ).kind = cast( uint16, Tko.TK_EOL )
+    Advance( p )
+    dim as Tko.NodeId w = Expression( p )
+    if p.pos <> at then ErrorNode( p, Tko.TKO0401, ">" ) : p.pos = at
+    if ck = Tko.TK_GE then
+        dim as Tko.Token ptr gt = @(*p.toks)[at]
+        gt->kind = cast( uint16, Tko.TK_EQ )
+        gt->length = 1
+        gt->loc += 1
+        gt->flags or= Tko.TF_SPLIT_GE
+    else
+        p.toks->At( at ).kind = cast( uint16, ck )
+        if ck = Tko.TK_GT then Advance( p )
+    end if
+    return w
+end function
+
+'' 'cint<k>( x )' and 'cuint<k>( x )': 'cast( integer<k>, x )', which is what they are. NODE_NONE,
+'' and nothing read, when no '<...>(' follows the keyword. T is the keyword, under the cursor.
+function SizedConvExpr _
+    ( byref p as Tko.ParserState, byref t as Tko.Token, byval k as Tko.TokenKind ) as Tko.NodeId
+    if HasTok( p, p.pos + 1 ) = false then return Tko.NODE_NONE
+    if cast( Tko.TokenKind, p.toks->At( p.pos + 1 ).kind ) <> Tko.TK_LT then return Tko.NODE_NONE
+    dim as int32 save = p.pos
+    Advance( p )
+    dim as int32 at = WidthEnd_( p )
+    dim as boolean ok = (at >= 0) andalso HasTok( p, at + 1 )
+    if ok then ok = (p.toks->At( at ).kind = cast( uint16, Tko.TK_GT )) andalso _
+                    (p.toks->At( at + 1 ).kind = cast( uint16, Tko.TK_LPAREN ))
+    if ok = false then
+        p.pos = save
+        return Tko.NODE_NONE
+    end if
+    dim as Tko.StmtPayload tp
+    tp.op = cast( uint16, iif( k = Tko.KW_CUINT, Tko.KW_UINTEGER, Tko.KW_INTEGER ) )
+    tp.name = p.names->GetString( iif( k = Tko.KW_CUINT, "uinteger", "integer" ) )
+    tp.c = SizedWidthExpr( p )
+    Advance( p )
+    dim as Tko.NodeIdVec items
+    items.Push( cast( uint32, MakeStmt( p, Tko.N_TYPEREF, t.loc, tp ) ) )
+    items.Push( cast( uint32, Expression( p ) ) )
+    if Accept( p, Tko.TK_RPAREN ) = false then ErrorNode( p, Tko.TKO0401, ")" )
+    dim as Tko.Token ct = t
+    ct.kind = cast( uint16, Tko.KW_CAST )
+    dim as Tko.NodeId callee = MakeIdent( p, ct )
+    return MakeList( p, Tko.N_CALL, t.loc, callee, items )
+end function
+
+end namespace

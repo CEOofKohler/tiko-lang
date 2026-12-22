@@ -469,7 +469,9 @@ function LowerRestore( byref c as Ctx, byval id as Tko.NodeId ) as boolean
         if target < 0 then return false
     end if
 
-    if target < 0 then return false
+    '' A BARE 'restore' IN A MODULE WITH NO DATA has nothing to go back to: fbc compiles it, and a
+    '' READ after it gives 0 or "" (measured, 1.10.1 and 1.20).
+    if target < 0 then return true
     dim as MirValue g
     g.kind = cast( uint8, MV_GLOBAL )
     g.ty = cast( uint8, MT_PTR )

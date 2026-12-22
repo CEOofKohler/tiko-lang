@@ -1402,9 +1402,10 @@ function Statement( byref p as Tko.ParserState ) as Tko.NodeId
         elseif k = Tko.TK_QUESTION then
             n = ParseIntrinsic( p )       '' '?' is PRINT
         else
-            n = ErrorNode( p, Tko.TKO0408 )
-            Sync( p )
-            return n
+            n = FunctionKeywordCall( p, k )   '' 'len 5' over an own 'len': intrinsics.tiko
+            if n = Tko.NODE_NONE then
+                n = ErrorNode( p, Tko.TKO0408 ) : Sync( p ) : return n
+            end if
         end if
     end select
 

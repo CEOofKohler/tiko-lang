@@ -1,0 +1,124 @@
+'' builtinvalue.tiko -- IS A BUILTIN'S VALUE A CALL, OR WORKED OUT IN PLACE: CalledValue_, asked by
+'' valuestmt.tiko of a value alone on a line.
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "symbols/sumshape.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+private function KnownNow_ ( byref c as Ctx, byval e as NodeId ) as boolean
+    if c.ast->Kind( e ) = N_STRING_LIT then return true
+    if Check.ConstOf( *c.ast, e, *c.srcMgr, *c.names, 64, c.syms, SCOPE_GLOBAL, 0, c.types, c.info ).known then return true
+    dim as float64 d
+    return Check.ConstFloatOf( *c.ast, e, d, 0, c.syms, SCOPE_GLOBAL, c.names )
+end function
+
+'' A FUNCTION fbc's PARSER READS BY NAME, ALONE ON A LINE, IS A STATEMENT WHEN IT CALLS THE RUNTIME
+'' and no statement when its value is folded or worked out in line -- error 24, or 119 over a
+'' string, or 10 for MID, PEEK and RGB. Measured 2026-12-22 on fbc-modern 1.20, 220 calls:
+''
+''     refused     len( 5 )  len( n )  sin( d )  abs( n )  int( d )  cint( d )  chr( 65 )  strptr( s )
+''                 mid( s, 1 )  peek( p )  rgb( 1, 2, 3 )  ubound( fixed )  asc( "ab" )  str( s )
+''     accepted    len( s )  asc( s )  cvi( s )  sgn( n )  fix( d )  chr( n )  str( n )  cint( s )
+''                 cint( f( ) )  cast( long, f( ) )  ubound( dynamic )
+''
+'' The runtime's own procedures -- 'space( 2 )', 'hex( n )', 'timer( )' -- are not asked: any call.
+private function BuiltinIsValue_ ( byref c as Ctx, byval cl as NodeId, byref nm as string, byval depth as int32 ) as boolean
+    dim as ListPayload ptr lp = c.ast->ListOf( cl )
+    if lp->count = 0 then return false              '' TKO0872's
+    dim as NodeId a = c.ast->ChildAt( lp->first, 0 )
+    dim as NodeId z = c.ast->ChildAt( lp->first, lp->count - 1 )
+    if (a = NODE_NONE) orelse (z = NODE_NONE) then return false
+    dim as TypeId t = c.info->TypeOf_( z )
+    dim as boolean text = IsStringyType_( c, t )
+    select case nm
+    case "sizeof", "offsetof", "abs", "int", "sin", "cos", "tan", "atn", "asin", "acos", "exp", "log", _
+         "sqr", "strptr", "sadd", "varptr", "procptr", "rgb", "rgba", "bit", "bitset", "bitreset", _
+         "mid", "peek"
+        return true
+    case "cbyte", "cubyte", "cshort", "cushort", "clng", "culng", "cint", "cuint", "clngint", "culngint", _
+         "csng", "cdbl", "cbool"
+        if text then return KnownNow_( c, z )
+        return (CalledValue_( c, z, depth + 1 ) = false)
+    case "csign", "cunsg", "cast", "cptr"
+        return (CalledValue_( c, z, depth + 1 ) = false)
+    case "len"
+        if (text = false) orelse (c.ast->Kind( z ) = N_TYPEREF) then return true
+        '' a fixed-length string's is its declared one
+        dim as TypeId u = c.types->Unqualify( t )
+        if c.types->Kind( u ) = TK_BUILTIN then
+            if (c.types->BuiltinOf( u ) = TY_FIXSTR) orelse (c.types->BuiltinOf( u ) = TY_FIXUSTR) then return true
+        end if
+        return KnownNow_( c, z )
+    case "asc", "cvi", "cvl", "cvshort", "cvlongint"
+        if (nm <> "asc") andalso (nm <> "cvshort") then return false
+        for i as int32 = 0 to lp->count - 1
+            if KnownNow_( c, c.ast->ChildAt( lp->first, i ) ) = false then return false
+        next
+        return true
+    case "sgn", "chr", "wchr", "atan2", "str", "wstr"
+        if text andalso (CalledValue_( c, z, depth + 1 ) = false) then
+            '' STR of a WSTRING and WSTR of a STRING convert; the same kind of text is itself.
+            dim as TypeId u = c.types->Unqualify( t )
+            while c.types->Kind( u ) = TK_ARRAY
+                u = c.types->Unqualify( c.types->Inner( u ) )
+            wend
+            dim as boolean wide = (c.types->BuiltinOf( u ) = TY_WSTRING) orelse (c.types->BuiltinOf( u ) = TY_USTRING)
+            if wide = (nm = "wstr") then return true
+        end if
+        for i as int32 = 0 to lp->count - 1
+            if KnownNow_( c, c.ast->ChildAt( lp->first, i ) ) = false then return false
+        next
+        return true
+    case "fix", "frac"
+        if c.types->Kind( c.types->Unqualify( t ) ) <> TK_BUILTIN then return false
+        select case c.types->BuiltinOf( c.types->Unqualify( t ) )
+        case TY_SINGLE, TY_DOUBLE : return KnownNow_( c, z )
+        end select
+        return true
+    case "lbound", "ubound"
+        if (lp->count > 1) andalso (KnownNow_( c, z ) = false) then return false
+        if (c.ast->Kind( a ) <> N_IDENT) andalso (c.ast->Kind( a ) <> N_MEMBER) then return false
+        dim as TypeId at = c.info->TypeOf_( a )
+        if at = TYPE_NONE then return false
+        return (c.types->IsDynArray( c.types->Unqualify( at ) ) = false) andalso (c.types->Kind( c.types->Unqualify( at ) ) = TK_ARRAY)
+    end select
+    return false
+end function
+
+'' Does E's value come from a call made at run time? Parentheses and conversions are looked through.
+function CalledValue_ ( byref c as Ctx, byval e as NodeId, byval depth as int32 = 0 ) as boolean
+    if (e = NODE_NONE) orelse (depth > 32) then return true
+    select case c.ast->Kind( e )
+    case N_PAREN
+        dim as ListPayload ptr pp = c.ast->ListOf( e )
+        if pp->count <> 1 then return false
+        return CalledValue_( c, c.ast->ChildAt( pp->first, 0 ), depth + 1 )
+    case N_CALL
+        dim as NodeId tgt = c.ast->ListOf( e )->target
+        if tgt = NODE_NONE then return true
+        dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( tgt ) )
+        if s <> nullptr then
+            select case cast( SymbolKind, s->kind )
+            case SYM_VARIABLE, SYM_PARAMETER, SYM_FIELD : return (ValueIsArray_( c, s, tgt ) = false)
+            end select
+            return true
+        end if
+        if c.ast->Kind( tgt ) <> N_IDENT then return true
+        return (BuiltinIsValue_( c, e, lcase( c.names->Spelling( c.ast->IdentOf( tgt )->name ) ), depth ) = false)
+    case N_IDENT, N_MEMBER
+        dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( e ) )
+        if s = nullptr then return true
+        return (s->kind = cast( uint8, SYM_PROC ))
+    end select
+    return false
+end function
+
+end namespace

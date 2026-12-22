@@ -19,7 +19,7 @@
 '' IS THIS VARIABLE, PARAMETER OR FIELD AN ARRAY. The spellings CheckCalledExpr_ accepts
 '' (latechecks.tiko): declared with dimensions, made by REDIM, or typed as one -- where an array
 '' of a character builtin is a fixed-length string, not an array.
-private function ValueIsArray_ ( byref c as Ctx, byval vs as Symbol ptr, byval tgt as NodeId ) as boolean
+function ValueIsArray_ ( byref c as Ctx, byval vs as Symbol ptr, byval tgt as NodeId ) as boolean
     if (vs->flags and SYMF_REDIM) <> 0 then return true
     dim as NodeId dn = cast( NodeId, vs->payload )
     if (dn > 0) andalso (dn <= c.ast->Count( )) then
@@ -89,8 +89,10 @@ private sub CheckValueStmt_ ( byref c as Ctx, byval id as NodeId )
     case N_STRING_LIT
         c.diags->Report( TKO0652, PointRange( c.ast->Loc( a ) ) )
         return
-    case N_INDEX, N_DEREF, N_PAREN, N_INT_LIT, N_FLOAT_LIT
+    case N_INDEX, N_DEREF, N_INT_LIT, N_FLOAT_LIT
         bad = true
+    case N_PAREN
+        bad = (CalledValue_( c, a ) = false)       '' '(f( ))' is a call
     case N_IDENT, N_MEMBER
         dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( a ) )
         if s = nullptr then return
@@ -104,13 +106,17 @@ private sub CheckValueStmt_ ( byref c as Ctx, byval id as NodeId )
         if tgt = NODE_NONE then return
         if (c.ast->Kind( tgt ) <> N_IDENT) andalso (c.ast->Kind( tgt ) <> N_MEMBER) then return
         dim as Symbol ptr vs = c.syms->SymbolAt( c.info->RefOf( tgt ) )
-        if vs = nullptr then return
-        select case cast( SymbolKind, vs->kind )
-        case SYM_VARIABLE, SYM_PARAMETER, SYM_FIELD
-        case else
-            return
-        end select
-        bad = ValueIsArray_( c, vs, tgt )
+        if vs = nullptr then
+            if c.ast->Kind( tgt ) <> N_IDENT then return
+            bad = (CalledValue_( c, a ) = false)
+        else
+            select case cast( SymbolKind, vs->kind )
+            case SYM_VARIABLE, SYM_PARAMETER, SYM_FIELD
+            case else
+                return
+            end select
+            bad = ValueIsArray_( c, vs, tgt )
+        end if
     end select
     if bad = false then return
     c.diags->Report( TKO0874, PointRange( c.ast->Loc( id ) ) )

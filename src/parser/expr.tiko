@@ -745,6 +745,8 @@ function PostfixChain _
                         Advance( p )
                         items.Push( cast( uint32, MakeUnary( p, Tko.KW_ANY, anyTok.loc, _
                                                             Expression( p ) ) ) )
+                    elseif OffsetofTypeArg( p, result, items.Count ) then
+                        items.Push( cast( uint32, TypeRef( p ) ) )
                     else
                         items.Push( cast( uint32, ArgOrElided( p, closer, TypeofArgCallee( p, result ) ) ) )
                     end if
@@ -1256,10 +1258,8 @@ function Primary( byref p as Tko.ParserState ) as Tko.NodeId
     '' Measured: fbc accepts '..x', '..f( )', a chain '..a.b.v', an assignment target,
     '' and the prefix at module level where it means nothing extra.
     if k = Tko.TK_DOT then
-        dim as boolean twoDots = false
-        if HasTok( p, p.pos + 1 ) then
-            twoDots = (cast( Tko.TokenKind, p.toks->At( p.pos + 1 ).kind ) = Tko.TK_DOT)
-        end if
+        dim as Tko.NodeId dk = DotKeyword( p ) : if dk <> Tko.NODE_NONE then return PostfixChain( p, dk )   '' '.close( 1 )', '..abs( x )': dotstmt.tiko
+        dim as boolean twoDots = HasTok( p, p.pos + 1 ) andalso (cast( Tko.TokenKind, p.toks->At( p.pos + 1 ).kind ) = Tko.TK_DOT)
         if twoDots then
             Advance( p )
             Advance( p )
@@ -1303,10 +1303,10 @@ function Primary( byref p as Tko.ParserState ) as Tko.NodeId
     if (k = Tko.KW_CINT) orelse (k = Tko.KW_CUINT) then
         dim as Tko.TokenKind wk = SizedConvKeyword_( p, k )
         if wk <> cast( Tko.TokenKind, 0 ) then
-            dim as Tko.Token wt = t
-            wt.kind = cast( uint16, wk )
+            dim as Tko.Token wt = t : wt.kind = cast( uint16, wk )
             return PostfixChain( p, MakeIdent( p, wt ) )
         end if
+        dim as Tko.NodeId szn = SizedConvExpr( p, t, k ) : if szn <> Tko.NODE_NONE then return PostfixChain( p, szn )
     end if
 
     '' 'cvi<16>( s )' and 'mki<32>( n )' -- the same shape over the CV/MK family, and

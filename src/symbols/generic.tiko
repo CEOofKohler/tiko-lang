@@ -324,6 +324,8 @@ function RewriteShadowedIntrinsic_ _
     end if
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
     if s = nullptr then return false
+    '' NOT ONE ONLY A 'using' SHOWS (resolveusing.tiko), nor one declared further down.
+    if ViaUsing_( c, sid, scope_ ) orelse DeclaredBelow_( c, sid, id, scope_ ) then return false
     '' ...OR, FOR 'err = n', A FIELD: 'err' in a method of a type with that field is the field (fbc).
     dim as boolean errField = (kw = Tko.KW_ERR) andalso (s->kind = cast( uint8, Tko.SYM_FIELD ))
     if (s->kind <> cast( uint8, Tko.SYM_PROC )) andalso (errField = false) then return false
@@ -349,7 +351,7 @@ function RewriteShadowedIntrinsic_ _
     q.names = c.names
     q.diags = c.diags
     q.pos = t0
-    q.lambdaSeq = p0->lambdaSeq
+    q.lambdaSeq = p0->lambdaSeq : q.withDepth = c.withSubject.Count
     q.procNames = p0->procNames           '' 'name :' is a label only if no procedure
     q.memberProcNames = p0->memberProcNames : q.ifaceChains = p0->ifaceChains : q.selfChain = p0->selfChain   '' the chains: AsyncTaskRef (0022 P7)
     dim as Tko.NodeId fresh

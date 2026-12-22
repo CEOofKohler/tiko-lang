@@ -269,6 +269,7 @@ declare sub NoteUsingVis( byref p as Tko.ParserState, byref q as string )
 declare function BodyNsOf( byref p as Tko.ParserState, byval owner as Tko.InternId ) as string
 declare function CloseExprCall( byref p as Tko.ParserState ) as Tko.NodeId
 '' Defined in intrinsics.tiko -- see there.
+declare function FunctionKeywordCall( byref p as Tko.ParserState, byval k as Tko.TokenKind ) as Tko.NodeId
 declare function IntrinsicOrCall( byref p as Tko.ParserState ) as Tko.NodeId
 declare function WidthFileAhead_( byref p as Tko.ParserState ) as boolean   '' parserend.tiko, fbc #517
 declare function BuiltinNameRead_( byref p as Tko.ParserState, byval k as Tko.TokenKind ) as boolean   '' parserend.tiko
@@ -314,7 +315,14 @@ declare function ArgOrElided _
     declare function IsGenericArgs( byref p as Tko.ParserState ) as boolean
     '' 'peek( T, p )' and 'poke T, p, v' over more than a scalar keyword -- see peektype.tiko.
     declare function PeekTyped( byref p as Tko.ParserState, byref t as Tko.Token, byval k as Tko.TokenKind ) as Tko.NodeId
+    '' The width of 'integer<EXPR>', and 'cint<EXPR>( x )' -- sizedint.tiko.
+    declare function SizedWidthExpr( byref p as Tko.ParserState ) as Tko.NodeId
+    declare function SizedConvExpr( byref p as Tko.ParserState, byref t as Tko.Token, byval k as Tko.TokenKind ) as Tko.NodeId
+    '' A keyword after a leading '.' or '..' in an expression -- dotstmt.tiko.
+    declare function DotKeyword( byref p as Tko.ParserState ) as Tko.NodeId
     declare function PokeTyped( byref p as Tko.ParserState, byref t as Tko.Token ) as Tko.NodeId
+    declare function OffsetofTypeArg _
+        ( byref p as Tko.ParserState, byval callee as Tko.NodeId, byval asked as int32 ) as boolean
     declare function TypeofArgCallee( byref p as Tko.ParserState, byval callee as Tko.NodeId ) as boolean
     '' Lives in decltype.tiko: a calling convention, and with 'nameless' the
     '' OVERLOAD and ALIAS that may sit where a CONSTRUCTOR's name would be.

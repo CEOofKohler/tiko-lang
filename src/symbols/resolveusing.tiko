@@ -1,0 +1,69 @@
+'' resolveusing.tiko -- A BUILTIN'S NAME THAT A 'using' ALSO SHOWS: the builtin wins.
+''
+'' Its own unit: resolve.tiko's is at the size cap.
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+
+namespace Tko.Resolve
+
+'' Does the scope chain from sc pass through 'ns'? A procedure defined 'sub N.s( )' has the
+'' file for its parent scope, so its owner's own chain is asked too.
+private function EnclosedBy_ _
+    ( byref c as Ctx, byval sc as Tko.ScopeId, byval ns as Tko.ScopeId, _
+      byval depth as int32 = 0 ) as boolean
+    for guard as int32 = 0 to Tko.SCOPE_WALK_MAX - 1
+        if sc = Tko.SCOPE_NONE then return false
+        if sc = ns then return true
+        dim as Tko.SymScope ptr s = c.syms->ScopeAt( sc )
+        if s = nullptr then return false
+        if (s->kind = cast( uint8, Tko.SCOPEK_PROC )) andalso (depth < 8) then
+            dim as Tko.Symbol ptr os = c.syms->SymbolAt( s->owner )
+            if os <> nullptr then
+                if EnclosedBy_( c, os->parent, ns, depth + 1 ) then return true
+            end if
+        end if
+        sc = s->parent
+    next
+    return false
+end function
+
+'' IS THIS NAME ONE ONLY A 'using' SHOWS HERE? fbc's own names are in its global table, which its
+'' lookup reaches after everything enclosing the use and before the namespaces a 'using' imports.
+'' Measured 2026-12-22, fbc 1.10.1 and fbc-modern 1.20 agreeing, every statement keyword and
+'' runtime procedure over a namespace N with a procedure of that name:
+''
+''     'close 5' and 'kill "f"' inside N, or in 'sub N.s'     N's
+''     ...in a namespace nested in N                          N's
+''     ...after 'using N', in another namespace too           fbc's own
+''
+'' A MODULE's names are not a namespace's: 'using' over an import keeps showing them.
+function ViaUsing_ _
+    ( byref c as Ctx, byval sid as Tko.SymbolId, byval scope_ as Tko.ScopeId ) as boolean
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return false
+    if (s->flags and (Tko.SYMF_IMPORTED or Tko.SYMF_MODSRC)) <> 0 then return false
+    dim as Tko.SymScope ptr ns = c.syms->ScopeAt( s->parent )
+    if ns = nullptr then return false
+    if ns->kind <> cast( uint8, Tko.SCOPEK_NAMESPACE ) then return false
+    if (ns->owner <> Tko.SYMBOL_NONE) andalso c.syms->IsImportNs( ns->owner ) then return false
+    return (EnclosedBy_( c, scope_, s->parent ) = false)
+end function
+
+'' 'deallocate p' under 'using N' is the runtime's: the name is left unbound, as it is with no N.
+'' SID is what the lookup found, and is answered unchanged for any other name.
+function RuntimeOverUsing_ _
+    ( byref c as Ctx, byval sid as Tko.SymbolId, byval nm as Tko.InternId, _
+      byval scope_ as Tko.ScopeId ) as Tko.SymbolId
+    if sid = Tko.SYMBOL_NONE then return sid
+    if ViaUsing_( c, sid, scope_ ) = false then return sid
+    dim as string sp = Tko.Text.LowerAscii( c.names->Spelling( nm ) )
+    dim as boolean over
+    if (RtlProcName_( sp, over ) = false) andalso (left( sp, 3 ) <> "fb_") then return sid
+    dim as Tko.SymbolId g = c.syms->LookupLocal( Tko.SCOPE_GLOBAL, nm )
+    '' 'FB_RND_AUTO', an enum's: no name of the prelude's, so no name of fbc's own.
+    if (g = Tko.SYMBOL_NONE) andalso (left( sp, 3 ) = "fb_") then return sid
+    return g
+end function
+
+end namespace
