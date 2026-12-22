@@ -1,0 +1,20 @@
+'' EVERY 'const zstring * N' AND 'const string * N' HAS ITS OWN N -- a variable's, an array element's, a
+'' field's and a TYPEOF's. The type table told const arrays apart by rank alone, so 'b' had a's 40 bytes, a
+'' first one inside a TYPE had 1, and the size of 'extern x as const zstring * 1' depended on what the
+'' modules compiled before it had declared. Output: fbc-modern 1.20's (2026-12-22); 1.10.1's sizeof
+'' of a 'string * N' is N + 1. TypeContext.Reflag_, src/types/type.tiko.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/const-fixstr-size.bas -o tests/codegen/constfixstrsize.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-MAX-DIAG: 0
+'' RUN: tests/codegen/constfixstrsize.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  40 5 20 4 6 12
+'' EXPECT-RUN-OUT:  5 4 20 4[yy  ] 4
+'' EXPECT-RUN-OUT: onetwothreealphabeta
+'' EXPECT-RUN-OUT:  20 4 13 16
+'' EXPECT-RUN-OUT: qabc 7
+'' EXPECT-RUN-OUT: forty 5
+'' EXPECT-RUN-OUT: five 4
+'' EXPECT-RUN-OUT: ababcdefghijcd 3 11 3

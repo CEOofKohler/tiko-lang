@@ -306,7 +306,9 @@ function BuildImports _
             end if
         end if
     next
-    if storeKeys.Count > 0 then
+    '' ...AND NOT BEFORE privDir GOES: with nothing to store (--no-module-cache), the clang runs
+    '' still going had their '.ll' files deleted under them -- TKO0113 and TKO0962.
+    if (storeKeys.Count > 0) orelse (len( privDir ) > 0) then
         dim as int32 drained = Tko.Driver.DrainObjects( ctx )
         if (drained <> Tko.EXIT_OK) andalso (toolExit = Tko.EXIT_OK) then toolExit = drained
         if toolExit = Tko.EXIT_OK then
@@ -368,6 +370,9 @@ function BuildForInterface( byref ctx as Tko.CompilerContext, byref dir_ as stri
     dim as Tko.StrVec linkObjs, tempObjs
     dim as int32 toolExit = Tko.EXIT_OK
     dim as boolean ok = BuildImports( ctx, 1, linkObjs, tempObjs, toolExit )
+    '' No clang may still be writing where these are deleted (as in BuildImports).
+    dim as int32 drained = Tko.Driver.DrainObjects( ctx )
+    if drained <> Tko.EXIT_OK then ok = false : if toolExit = Tko.EXIT_OK then toolExit = drained
     for each t as string in tempObjs
         if fs.IsFile( t ) then kill( t )
     next

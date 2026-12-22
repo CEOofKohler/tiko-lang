@@ -1382,7 +1382,9 @@ sub WalkStmt _
     case Tko.N_PROC
         dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
         dim as Tko.SymbolId saved = c.currentProc
+        dim as boolean savedGen = c.inGenProc
         c.currentProc = c.info->RefOf( id )
+        c.inGenProc = ((sp->extra and Tko.PF_GENERIC_PROC) <> 0)
         '' The RETURN type belongs on the procedure's symbol, or a call to it can
         '' never be typed. Parameters are bound by the N_PARAM case below.
         dim as Tko.NodeId retRef = sp->a
@@ -1411,7 +1413,7 @@ sub WalkStmt _
         next
         CheckAsyncProc_( c, id )   '' resolveasync.tiko: the parameters are bound now
         WalkStmt( c, pBody, here )
-        c.currentProc = saved
+        c.currentProc = saved : c.inGenProc = savedGen
         return
     end select
 

@@ -11,6 +11,7 @@
 ''     the same with T for T0, T = T0                                9; T with a constructor is fine
 ''
 '' (Its error 14, "Expected identifier, found 'T'", is 'type<T>( )' written OUTSIDE a generic.)
+'' A WRONG COUNT is the same: 'new N1( 1, 2 )', 'N1( 1, 2 )', 'type<N1>( 1, 2 )' (its 1, 99, 67 or 7).
 '' tiko judged the generic's own text, instances or none. The two walks that ask -- Walk_ and BrWalk_ --
 '' keep Ctx.inGenText for the reports to read. Every other check of a generic's text is as it was.
 
@@ -63,6 +64,44 @@ sub GenTextReport_ _
     next
 end sub
 
+'' WHETHER WHAT THE WALK IS IN WAITS FOR AN INSTANCE THERE IS NOT, for a report that names no type
+'' argument. A procedure's body is read again for each instance; a field, a method's declaration and
+'' a plain type nested in a generic one are not, so they are judged here once the type has one.
+function GenTextQuiet_ ( byref c as Ctx ) as boolean
+    if c.inGenText = GTEXT_NONE then return false
+    dim as boolean shared_ = (c.inGenText = GTEXT_NESTED)
+    if (shared_ = false) andalso (c.genTextType <> NODE_NONE) then
+        shared_ = (c.curProc = NODE_NONE)
+        if shared_ = false then shared_ = (c.ast->StmtOf( c.curProc )->b = NODE_NONE)
+    end if
+    if shared_ = false then return true
+    for i as int32 = 0 to c.info->typeInst.Count - 2 step 2
+        if cast( NodeId, c.info->typeInst[i] ) = c.genTextType then return false
+    next
+    return true
+end function
+
+'' ...AND THE SAME FOR THE SWEEPS THAT READ THE NODE POOL FLAT, after the walk (CheckIncompleteObjects_,
+'' CheckByrefResultCalls_): 'dim as FF v', 'byref r as FF = 0', 'new FF', 'sizeof( FF )' and 'delete p'
+'' over a forward type are fbc-modern 1.20's 71 in an instance and nothing without one (2026-12-22).
+sub NoteGenText_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+    select case k
+    case N_TYPEREF, N_CALL, N_DELETE_STMT
+    case N_NEW : id = c.ast->ListOf( id )->target        '' the walk stops above it
+    case else  : return
+    end select
+    if (id = NODE_NONE) orelse (GenTextQuiet_( c ) = false) then return
+    c.genTextNodes.Add( cast( uint32, id ) )
+    '' ...and a procedure type's parameters, which the walk does not enter.
+    if (c.ast->Kind( id ) <> N_TYPEREF) orelse ((c.ast->Flags( id ) and NF_PROC_TYPE) = 0) then return
+    dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+    if sp->a <> NODE_NONE then c.genTextNodes.Add( cast( uint32, sp->a ) )
+    for i as int32 = 0 to sp->count - 1
+        dim as NodeId p = c.ast->ChildAt( sp->first, i )
+        if (p <> NODE_NONE) andalso (c.ast->Kind( p ) = N_PARAM) then NoteGenText_( c, c.ast->StmtOf( p )->a, N_TYPEREF )
+    next
+end sub
+
 '' 'new T', 'new T( )' AND 'new T[n]' over a type with constructors, none of them for no argument.
 '' The placement buffer is not a constructor argument.
 sub NewNoDefaultCtor_ ( byref c as Ctx, byval id as NodeId )
@@ -99,6 +138,9 @@ sub JudgeInstFields_ ( byref c as Ctx )
             if c.info->InstFrameOf( id ) <> fr then exit for
             if k = N_NEW then
                 if EmptyNewBad_( c, id ) = false then NewNoDefaultCtor_( c, id )
+                dim as int32 first, count
+                NewCtorArgs_( c, id, first, count )
+                if count > 0 then CheckCtorArity_( c, c.info->TypeOf_( c.ast->ListOf( id )->target ), first, count, id )
             end if
             if (k = N_TUPLE) andalso EmptyTypeLit_( c, id ) then CheckTypeLiteral_( c, id )
         next

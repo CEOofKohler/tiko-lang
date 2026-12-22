@@ -1021,7 +1021,7 @@ sub CheckForPtrFwd_ ( byref c as Ctx, byval id as NodeId )
     if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
     if c.types->Kind( t ) <> TK_POINTER then return
     dim as TypeId pt = c.types->Unqualify( c.types->Inner( t ) )
-    if c.types->Kind( pt ) <> TK_FORWARD then return
+    if (c.types->Kind( pt ) <> TK_FORWARD) orelse GenTextQuiet_( c ) then return
     dim as NodeId at_ = iif( sp->b <> NODE_NONE, sp->b, id )
     c.diags->Report( TKO0810, PointRange( c.ast->Loc( at_ ) ), c.names->Spelling( c.types->NameOf( pt ) ) )
 end sub

@@ -1417,7 +1417,7 @@ private sub CheckIncompleteObjects_ ( byref c as Ctx )
     for i as int32 = 1 to total
         dim as NodeId n = cast( NodeId, i )
         if c.ast->Kind( n ) <> N_TYPEREF then continue for
-        if mark[i] <> 0 then continue for
+        if (mark[i] <> 0) orelse c.genTextNodes.Contains( cast( uint32, i ) ) then continue for
         if (c.ast->Flags( i ) and (NF_PTR or NF_PROC_TYPE)) <> 0 then continue for
         dim as TypeId t = c.info->TypeOf_( n )
         if t = TYPE_NONE then continue for
@@ -1447,7 +1447,7 @@ private sub CheckIncompleteObjects_ ( byref c as Ctx )
         if c.ast->Kind( lp->target ) <> N_IDENT then continue for
         if c.info->RefOf( lp->target ) <> SYMBOL_NONE then continue for
         dim as string fnm = lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
-        if (fnm <> "sizeof") andalso (fnm <> "len") then continue for
+        if ((fnm <> "sizeof") andalso (fnm <> "len")) orelse c.genTextNodes.Contains( cast( uint32, i ) ) then continue for
         dim as NodeId an = cast( NodeId, c.ast->ChildSlot( lp->first ) )
         dim as TypeId t = TYPE_NONE
         dim as Symbol ptr asy = c.syms->SymbolAt( c.info->RefOf( an ) )
@@ -1468,7 +1468,7 @@ private sub CheckIncompleteObjects_ ( byref c as Ctx )
     for i as int32 = 1 to total
         if c.ast->Kind( cast( NodeId, i ) ) <> N_DELETE_STMT then continue for
         dim as NodeId dn = c.ast->StmtOf( i )->a
-        if dn = NODE_NONE then continue for
+        if (dn = NODE_NONE) orelse c.genTextNodes.Contains( cast( uint32, i ) ) then continue for
         dim as TypeId t = c.info->TypeOf_( dn )
         if t = TYPE_NONE then continue for
         t = c.types->Unqualify( t )

@@ -286,7 +286,8 @@ private sub InitTooMany_ _
 
     dim as int32 slots = SlotsOfType_( c, lt, 0 )
     if slots < 0 then return
-    if lp->count <= slots then return
+    '' A GENERIC'S OWN TEXT waits for an instance, which is resolved again (gentext.tiko).
+    if (lp->count <= slots) orelse c.inGenProc then return
 
     c.diags->Report( Tko.TKO0618, Tko.PointRange( c.ast->Loc( init ) ), _
                      c.names->Spelling( nm ) )
