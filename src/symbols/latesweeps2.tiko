@@ -338,11 +338,15 @@ private sub CheckUdtAssign_ ( byref c as Ctx, byval id as NodeId )
     '' ONLY A PLAIN LVALUE ON THE LEFT: 'let( a, b ) = x' unpacks and is its own rule,
     '' and 'this = other' assigns the object, which tiko-lang types as a POINTER.
     select case c.ast->Kind( sp->a )
-    case N_IDENT, N_MEMBER, N_INDEX, N_CALL, N_UNARY
+    case N_IDENT, N_MEMBER, N_INDEX, N_CALL, N_UNARY, N_DEREF
     case else
         return
     end select
     if EitherIsThis_( c, sp->a, sp->b ) then return
+    '' A CONSTANT TARGET IS fbc's 119 AND NOTHING ELSE -- '*cptr( const T ptr, p ) = 123', 'pc[0] = 1':
+    '' CheckConstWriteTarget_'s (latesweeps3.tiko), whatever is on the right.
+    dim as boolean pointee = (c.ast->Kind( sp->a ) = N_DEREF) orelse (c.ast->Kind( sp->a ) = N_INDEX)
+    if pointee andalso c.types->IsConst( c.info->TypeOf_( sp->a ) ) then return
     '' AN INTRINSIC ON THE RIGHT -- 'iif( cond, base, derived )' -- has a type of its own
     '' making, judged by the iif rule; a call that binds no symbol is not this question.
     if c.ast->Kind( sp->b ) = N_CALL then

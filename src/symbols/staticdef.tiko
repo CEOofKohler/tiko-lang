@@ -340,6 +340,32 @@ sub CheckBoundOperand_ ( byref c as Ctx, byval id as NodeId )
     c.diags->Report( TKO1023, PointRange( c.ast->Loc( arg ) ), nm, c.types->Name( at ) )
 end sub
 
+'' 'cast( T, x )' TO A UDT CONVERTS NOTHING -- fbc's error 20. Measured on fbc 1.10.1 and
+'' fbc-modern 1.20, the same on both, 2026-12-22, x taken only as
+''
+''     a T itself -- a variable, '*p', a literal, a call's result, 'this', through a typedef
+''     a type that EXTENDS T, which is the base slice
+''     a type whose OWN 'operator cast' yields exactly T, by value or byref
+''
+'' and refused as a number, a string, an enum, a pointer, another UDT, a T's base, a type that
+'' only INHERITS such a cast, a cast yielding a type that extends T -- and whatever a
+'' CONSTRUCTOR of T takes: 'cast( K1, 5 )' beside 'constructor( as long )' is 20 too. tiko took
+'' them all and read the operand's bytes as a T. Asked by CheckCastPtrPair_ (latesweeps4.tiko)
+'' with both types unwrapped; TRUE when it reported. 'cptr' to a UDT is fbc's 28 for the same.
+function CastToUdtBad_ _
+    ( byref c as Ctx, byval id as NodeId, byref cn as string, byval tgt as TypeId, byval ot as TypeId ) as boolean
+
+    if (c.types->Kind( tgt ) <> TK_UDT) orelse c.types->IsDelegate( tgt ) then return false
+    '' A tuple or another type the compiler names: element by element, not this rule.
+    if instr( "($~", left( c.names->Spelling( c.types->NameOf( tgt ) ), 1 ) ) > 0 then return false
+    if (tgt = ot) orelse (c.types->BaseDistance( ot, tgt ) >= 0) then return false
+    if c.types->Kind( ot ) = TK_UDT then
+        if Tko.Check.UdtCastSymTo( *c.syms, *c.types, *c.names, ot, tgt ) <> SYMBOL_NONE then return false
+    end if
+    c.diags->Report( TKO1009, PointRange( c.ast->Loc( id ) ), c.types->Name( ot ), c.types->Name( tgt ), "" )
+    return true
+end function
+
 sub CheckConvIntrinsic_ ( byref c as Ctx, byval id as NodeId )
     dim as ListPayload ptr lp = c.ast->ListOf( id )
     if (lp->target = NODE_NONE) orelse (lp->count < 1) then return

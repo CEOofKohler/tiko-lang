@@ -1,0 +1,33 @@
+'' resolvepeek.tiko -- 'peek( T, p )' and 'poke T, p, v' over a NAMED type, now that the symbol
+'' table can say 'peek' is the builtin. The parser kept both readings (parser/peektype.tiko);
+'' the typed one replaces the node in place, so its parent and the side tables are undisturbed.
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+
+namespace Tko.Resolve
+
+'' True when 'id' was 'peek( T, p )' and is now '*cptr( T ptr, p )'.
+function PeekTyped_( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId ) as boolean
+    if c.ast->Kind( id ) <> Tko.N_CALL then return false
+    if (c.ast->Flags( id ) and Tko.NF_PEEK_TYPED) = 0 then return false
+    dim as Tko.InternId nm = c.names->Fold( c.names->GetString( "peek" ) )
+    if c.syms->Lookup( scope_, nm ) <> Tko.SYMBOL_NONE then return false
+    dim as Tko.SymbolId inh
+    if InheritedMember_( c, scope_, nm, inh ) then return false
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( id )
+    *c.ast->NodeAt( id ) = *c.ast->NodeAt( cast( Tko.NodeId, c.ast->ChildSlot( lp->first + 2 ) ) )
+    return true
+end function
+
+'' True when 'id' was 'poke T, p, v' and is now the assignment '*cptr( T ptr, p ) = v'. Asked
+'' after RewriteShadowedIntrinsic_, which has taken a program's own 'poke'.
+function PokeTyped_( byref c as Ctx, byval id as Tko.NodeId ) as boolean
+    if c.ast->Kind( id ) <> Tko.N_INTRINSIC then return false
+    dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
+    if (sp->op <> cast( uint16, Tko.KW_POKE )) orelse (sp->b = Tko.NODE_NONE) then return false
+    *c.ast->NodeAt( id ) = *c.ast->NodeAt( sp->b )
+    return true
+end function
+
+end namespace
