@@ -1288,8 +1288,11 @@ private function IntrinsicTableType_ _
             end if
         end if
         if nm = "cptr" then
-            if CptrIsUdtCast_( c, cp->target, rt, st ) = false then return Tko.TYPE_NONE
-            return rt
+            if CptrIsUdtCast_( c, cp->target, rt, st ) then return rt
+            '' 'cptr( long, i )' IS A 'cast': fbc takes it, with its warning 27 for the types under 32
+            '' bits, the floats and boolean (boolcheck.tiko).
+            if c.types->Kind( st ) = Tko.TK_UDT then return Tko.TYPE_NONE
+            if (c.types->Kind( rt ) <> Tko.TK_BUILTIN) andalso (c.types->Kind( rt ) <> Tko.TK_ENUM) then return Tko.TYPE_NONE
         end if
         '' A pointer reaches a numeric destination only when that destination is
         '' POINTER-WIDTH: 'cast( long, p )' is refused on win64 and accepted on win32,

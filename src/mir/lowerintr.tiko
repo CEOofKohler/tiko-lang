@@ -695,6 +695,7 @@ function LowerIif _
     dim as MirValue cond = LowerCondition( c, condE )
     if cond.kind = cast( uint8, MV_NONE ) then return false
 
+    dim as Tko.TypeId boolT = BoolDst_( c, ft )   '' a boolean arm is stored as a boolean: true is 1
     dim as int32 slot = NewTempLocal( c, rt, c.types->Layout( ft ).size )
     if slot < 0 then return false
     dim as MirValue taddr
@@ -734,7 +735,7 @@ function LowerIif _
         ts.op = cast( uint16, M_STORE )
         ts.ty = cast( uint8, MT_VOID )
         ts.a = taddr
-        ts.b = CoerceTy( c, tv, rt, c.info->TypeOf_( thenE ))
+        ts.b = CoerceTy( c, tv, rt, c.info->TypeOf_( thenE ), boolT )
         Emit( c, ts )
     end if
     ReleaseUdtTemps_( c, tmark )
@@ -752,7 +753,7 @@ function LowerIif _
         es.op = cast( uint16, M_STORE )
         es.ty = cast( uint8, MT_VOID )
         es.a = taddr
-        es.b = CoerceTy( c, ev, rt, c.info->TypeOf_( elseE ))
+        es.b = CoerceTy( c, ev, rt, c.info->TypeOf_( elseE ), boolT )
         Emit( c, es )
     end if
     ReleaseUdtTemps_( c, emark )

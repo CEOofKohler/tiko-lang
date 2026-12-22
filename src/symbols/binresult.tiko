@@ -154,11 +154,11 @@ function BinaryResult _
     '' linux-x86_64 -- every 4-byte-wchar target -- and 16 bits on Windows.
     scope
         dim as Tko.BuiltinType wch = iif( types.target.wcharBytes = 4, Tko.TY_ULONG, Tko.TY_USHORT )
-        if lBare andalso rNum then
+        if lBare andalso (rNum orelse rBool) then       '' a boolean too: 'b = *z' is INTEGER, 'b and *z' 97
             lb = iif( lb = Tko.TY_WSTRING, wch, Tko.TY_UBYTE )
             lStr = false
             lNum = true
-        elseif rBare andalso lNum then
+        elseif rBare andalso (lNum orelse lBool) then
             rb = iif( rb = Tko.TY_WSTRING, wch, Tko.TY_UBYTE )
             rStr = false
             rNum = true

@@ -910,7 +910,12 @@ private function CaseCompare_ _
     dim as MirType pmt = subj.mt
     dim as boolean puns = subj.isUns
     dim as boolean mixed = false
-    CasePromote_( c, subj.ty, c.info->TypeOf_( val ), pmt, puns, mixed, val )
+    dim as Tko.TypeId valT = c.info->TypeOf_( val )
+    if IsBooleanType( c, subj.ty ) then
+        '' 'case *z' OVER A BOOLEAN is the character's code beside -1 or 0: fbc takes it for "" alone.
+        valT = CharCodeType_( c, valT )
+    end if
+    CasePromote_( c, subj.ty, valT, pmt, puns, mixed, val )
     dim as Tko.TypeId sDst = Tko.TYPE_NONE, vDst = subj.ty
     if mixed then sDst = c.types->Builtin( Tko.TY_LONGINT ) : vDst = sDst
 
@@ -919,7 +924,7 @@ private function CaseCompare_ _
     dim as MirInst ins
     dim as boolean loadFirst = isRel andalso (CaseCalls_( c, val ) = false)
     if loadFirst then ins.a = CoerceTy( c, LoadSubject_( c, subj ), pmt, subj.ty, sDst )
-    ins.b = CoerceTy( c, LowerExpr( c, val ), pmt, c.info->TypeOf_( val ), vDst )
+    ins.b = CoerceTy( c, LowerExpr( c, val ), pmt, valT, vDst )
     if ins.b.kind = cast( uint8, MV_NONE ) then return none_
     ins.op = cast( uint16, BinOpFor( op, pmt, puns ) )
     ins.ty = cast( uint8, MT_I8 )

@@ -47,7 +47,7 @@ function LowerCompoundAssign _
         if sv.kind = cast( uint8, MV_NONE ) then return false
         dim as MirValue sa = LowerAddr( c, target )
         if sa.kind = cast( uint8, MV_NONE ) then return false
-        StoreThrough( c, sa, CoerceTy( c, sv, smt, stt) )
+        StoreThrough( c, sa, CoerceTy( c, sv, smt, stt, BoolDst_( c, stt ) ) )
         return true
     end if
 
@@ -138,6 +138,7 @@ function LowerCompoundAssign _
     end if
     dim as MirValue cur = LowerExprLoad( c, addr, smt )
     if cur.kind = cast( uint8, MV_NONE ) then return false
+    if IsBooleanType( c, tt ) andalso (sct = Tko.TYPE_NONE) then MarkBoolByte_( c, cur )
     if smt <> mt then cur = CoerceTy( c, cur, mt, sct, tt )
     cur = CoerceTy( c, cur, wt, tt)
     if rhsFirst = false then
@@ -159,7 +160,7 @@ function LowerCompoundAssign _
     else
         rhs = CoerceTy( c, rhs, wt, c.info->TypeOf_( value ))
     end if
-    if IsBooleanType( c, rt ) andalso IsBooleanType( c, c.info->TypeOf_( value ) ) then rhs = NormaliseBool( c, rhs )   '' 0/1 as the loaded target is: 'true' is -1, so 'b xor= true' stored -2 (fbc: false)
+    dim as boolean twoBools = IsBooleanType( c, rt ) andalso IsBooleanType( c, c.info->TypeOf_( value ) )
 
     '' POINTER ARITHMETIC IS SCALED BY THE POINTEE HERE TOO. 'p += 1' over a
     '' 'short ptr' is '(uint8*)P$0 + 2ll' to fbc and was a one-BYTE add here --
@@ -201,7 +202,9 @@ function LowerCompoundAssign _
     end if
 
     dim as MirValue res
-    if bop = Tko.TK_CARET then
+    if twoBools andalso BoolOp_( c, bop, cur, rhs, res, true ) then
+        '' the bytes themselves: lowerutil.tiko
+    elseif bop = Tko.TK_CARET then
         dim as containers.Array( of uint32 ) pa
         pa.Push( cast( uint32, cur.kind ) ) : pa.Push( cast( uint32, cur.id ) )
         pa.Push( cast( uint32, rhs.kind ) ) : pa.Push( cast( uint32, rhs.id ) )

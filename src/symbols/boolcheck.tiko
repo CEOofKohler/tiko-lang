@@ -1,0 +1,104 @@
+'' boolcheck.tiko -- WHAT A BOOLEAN, AND A STRING, MAY BE COMPARED WITH.
+''
+'' Measured on fbc 1.10.1 and fbc-modern 1.20, the same on both, 2026-12-22:
+''
+''     b < b2    b <= true    b < 1    i > b                     error 20; '=' and '<>' are fine
+''     b = "a"    i = s    "a" <> i    z = "a" (a pointer)       error 20
+''     b = *z    i = z[0]    *z = "a"                            fine: a character is both
+''     select case b : case false to true    case is < true      error 24, and so over an integer
+''     select case i : case b to 5    case is < b                when a bound is a boolean
+''     select case *z : case b                                   error 24
+''     select case b : case is = true    case *z                 fine
+''
+'' 'cptr( byte, i )', and so for short, single, double and boolean, is a 'cast' with fbc's warning 27;
+'' for long, integer and an enum it is one with none.
+''
+'' Under SELECT CASE AS CONST a range is 'case a to b' over constants, and has its own rules.
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+private function BcValueType_ ( byref c as Ctx, byval n as NodeId ) as TypeId
+    if n = NODE_NONE then return TYPE_NONE
+    dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( n ) )
+    if t = TYPE_NONE then return TYPE_NONE
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    return t
+end function
+
+private function BcIsBool_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    if t = TYPE_NONE then return false
+    return (c.types->Kind( t ) = TK_BUILTIN) andalso (c.types->BuiltinOf( t ) = TY_BOOLEAN)
+end function
+
+private function BcIsString_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    if c.types->Kind( t ) = TK_ARRAY then t = c.types->Unqualify( c.types->Inner( t ) )
+    return (c.types->Kind( t ) = TK_BUILTIN) andalso IsStringyType_( c, t )
+end function
+
+'' A comparison of an 'lt' and an 'rt', neither of them a UDT, that no operator takes.
+function ScalarCompareBad_ ( byref c as Ctx, byval bp as BinaryPayload ptr, byval lt as TypeId, byval rt as TypeId ) as boolean
+    select case cast( TokenKind, bp->op )
+    case TK_LT, TK_GT, TK_LE, TK_GE
+        if BcIsBool_( c, lt ) orelse BcIsBool_( c, rt ) then return true
+    end select
+    if StrNumMismatch_( c, lt, rt, bp->lhs, bp->rhs ) then return true
+    dim as TypeKind lk = c.types->Kind( lt ), rk = c.types->Kind( rt )
+    if (lk = TK_POINTER) orelse (lk = TK_ENUM) then return BcIsString_( c, rt )
+    if (rk = TK_POINTER) orelse (rk = TK_ENUM) then return BcIsString_( c, lt )
+    return false
+end function
+
+'' Warning 27.
+sub CheckCptrTarget_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+    if c.inGenText orelse (k <> N_CALL) then return
+    dim as ListPayload ptr lp = c.ast->ListOf( id )
+    if (lp->target = NODE_NONE) orelse (lp->count <> 2) orelse (c.ast->Kind( lp->target ) <> N_IDENT) then return
+    if (c.ast->Flags( lp->target ) and NF_PEEK_CAST) <> 0 then return
+    if Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) ) <> "cptr" then return
+    dim as TypeId t = BcValueType_( c, id )
+    if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_BUILTIN) then return
+    select case c.types->BuiltinOf( t )
+    case TY_LONG, TY_ULONG, TY_INTEGER, TY_UINTEGER, TY_LONGINT, TY_ULONGINT
+    case else : c.diags->Report( TKO1427, PointRange( c.ast->Loc( id ) ), c.types->Name( t ) )
+    end select
+end sub
+
+'' The CASE values of a plain SELECT over a 'su': an ordering test has no boolean in it, and a
+'' character read through a pointer is a string there.
+sub CheckBoolCases_ ( byref c as Ctx, byval sp as StmtPayload ptr, byval su as TypeId )
+    if (cast( TokenKind, sp->op ) = KW_CONST) orelse (sp->b = NODE_NONE) then return
+    dim as boolean sBool = BcIsBool_( c, su ), sChar = CharAccess_( c, sp->a, su )
+    dim as ListPayload ptr lp = c.ast->ListOf( sp->b )
+    for i as int32 = 0 to lp->count - 1
+        dim as NodeId cs = c.ast->ChildAt( lp->first, i )
+        if c.ast->Kind( cs ) <> N_CASE then continue for
+        dim as StmtPayload ptr csp = c.ast->StmtOf( cs )
+        for j as int32 = 0 to csp->count - 1
+            dim as NodeId v = c.ast->ChildAt( csp->first, j )
+            if v = NODE_NONE then continue for
+            dim as boolean bad = false
+            if c.ast->Kind( v ) = N_CASE_RANGE then
+                dim as StmtPayload ptr rp = c.ast->StmtOf( v )
+                select case cast( TokenKind, rp->op )
+                case TK_EQ, TK_NE
+                case else
+                    bad = sBool orelse BcIsBool_( c, BcValueType_( c, rp->a ) ) orelse BcIsBool_( c, BcValueType_( c, rp->b ) )
+                end select
+            elseif sChar then
+                bad = BcIsBool_( c, BcValueType_( c, v ) )
+            end if
+            if bad then c.diags->Report( TKO0714, PointRange( c.ast->Loc( v ) ) )
+        next
+    next
+end sub
+
+end namespace

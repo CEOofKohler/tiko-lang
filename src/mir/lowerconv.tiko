@@ -258,6 +258,9 @@ function LowerConvIntrinsic _
     dim as string nm = ConvName_( c, cp )
     if len( nm ) = 0 then return v
 
+    '' 'cptr( long, v )', to what is no pointer, is a 'cast': intrinsics.tiko.
+    if (nm = "cptr") andalso (LowerType( c.info->TypeOf_( id ), *c.types ) <> MT_PTR) then nm = "cast"
+
     '' CAST and CPTR take the TYPE first, so the value is the second argument.
     dim as int32 vi = 0
     if (nm = "cast") orelse (nm = "cptr") then
@@ -587,6 +590,8 @@ function LowerConvIntrinsic _
 
     '' CBOOL is a COMPARISON, not a narrowing: fbc emits '(boolean)(V != 0)', so
     '' cbool( 256 ) is true where a truncation to one byte would make it false.
+    if ((nm = "cbool") orelse (nm = "cast")) andalso IsBooleanType( c, c.info->TypeOf_( arg ) ) andalso _
+       IsBooleanType( c, c.info->TypeOf_( id ) ) then return StoredBool_( c, x )   '' no conversion: the byte it is
     if nm = "cbool" then
         dim as MirInst ins
         ins.op = cast( uint16, iif( IsFloatTy( cast( MirType, x.ty ) ), _

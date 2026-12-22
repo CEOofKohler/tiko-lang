@@ -301,42 +301,6 @@ function NormaliseBool _
     return Emit( c, ne )
 end function
 
-'' A BOOLEAN READ THROUGH A POINTER IS THE BYTE IT IS, not 0 or 1. '*cptr( boolean ptr, @x )',
-'' '*pb', 'pb[0]', 'peek( boolean, p )': measured on fbc 1.10.1 and fbc-modern 1.20 over a byte 5,
-''
-''     b = *q            copies the 5                    cint( *q )       -5
-''     if *q             true                            if *q = true     false: 5 is not 1
-''     select case *q : case true                        not taken
-''
-'' so such a load is copied, negated and compared as it is, and any other value -- the constant 'true'
-'' is -1 here, and an 'iif' keeps it in its temporary -- is brought to 0 or 1 first. A variable is one
-'' of the others: fbc reads the 5 back out of 'b' too. LowerExpr marks the load (MirInst.immHi),
-'' which is the instruction that made 'v', a few back in this block at most.
-sub MarkStoredBool_( byref c as Ctx, byval id as Tko.NodeId, byref v as MirValue )
-    if (v.kind <> cast( uint8, MV_TEMP )) orelse (v.ty <> cast( uint8, MT_I8 )) orelse (c.curBlock < 0) then return
-    if IsBooleanType( c, c.info->TypeOf_( id ) ) = false then return
-    if c.ast->Kind( id ) = Tko.N_INDEX then
-        if c.types->Kind( c.types->Unqualify( c.info->TypeOf_( c.ast->ListOf( id )->target ) ) ) <> Tko.TK_POINTER then return
-    end if
-    dim as MirBlock ptr b = @c.f->blocks[c.curBlock]
-    dim as int32 n = b->insts.Count - 1
-    if n < 0 then return
-    if (b->insts[n].result = v.id) andalso (b->insts[n].op = cast( uint16, M_LOAD )) then b->insts[n].immHi = 1
-end sub
-
-function StoredBool_( byref c as Ctx, byref v as MirValue ) as MirValue
-    if (v.kind = cast( uint8, MV_TEMP )) andalso (v.ty = cast( uint8, MT_I8 )) andalso (c.curBlock >= 0) then
-        dim as MirBlock ptr b = @c.f->blocks[c.curBlock]
-        dim as int32 n = b->insts.Count
-        for i as int32 = n - 1 to iif( n > 32, n - 32, 0 ) step -1
-            if b->insts[i].result <> v.id then continue for
-            if (b->insts[i].op = cast( uint16, M_LOAD )) andalso (b->insts[i].immHi = 1) then return v
-            exit for
-        next
-    end if
-    return NormaliseBool( c, v )
-end function
-
 '' 'this' AS A VALUE: the ADDRESS OF THE OBJECT and the object's TYPE.
 ''
 '' 'this' is bound as a POINTER -- that is what makes every member access a load
@@ -415,8 +379,8 @@ function CoerceTy _
     ''
     ''     BV$0 = (boolean)1ll;    J$0 = (int64)-BV$0;
     ''
-    '' Applied to every value but a boolean read through a POINTER, which is copied as the
-    '' byte it is (StoredBool_).
+    '' Applied to every value but a boolean read from where it is kept, which is copied as
+    '' the byte it is (StoredBool_).
     dim as boolean narrow = dstBool andalso haveVal
     if narrow then
         dim as MirType ht = cast( MirType, v.ty )

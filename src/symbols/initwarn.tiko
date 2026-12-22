@@ -37,7 +37,7 @@ namespace Tko.Sem
 
 '' The value 'v' stored into a field, an element or a parameter of type 't'. A list, and a slot
 '' that holds no pointer and no number, are not this question.
-sub SlotWarn_ ( byref c as Ctx, byval v as NodeId, byval t as TypeId )
+sub SlotWarn_ ( byref c as Ctx, byval v as NodeId, byval t as TypeId, byval judged as boolean )
     if (v = NODE_NONE) orelse (t = TYPE_NONE) orelse c.inGenText then return
     while c.ast->Kind( v ) = N_PAREN
         dim as ListPayload ptr pl = c.ast->ListOf( v )
@@ -48,6 +48,13 @@ sub SlotWarn_ ( byref c as Ctx, byval v as NodeId, byval t as TypeId )
     t = c.types->Unqualify( t )
     if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
     dim as TypeId vt = ThisValueType_( c, v, c.info->TypeOf_( v ) )
+    '' A STRING FOR A NUMBER OR A BOOLEAN, and the reverse: fbc's 24 in a parameter's default, a
+    '' field's and an array's '{ "a" }', as in an assignment. tiko took it, or stopped on TKO0994.
+    '' 'judged': the caller refuses the whole list for it.
+    if (judged = false) andalso StrNumMismatch_( c, t, vt, NODE_NONE, v ) then
+        c.diags->Report( TKO0702, PointRange( c.ast->Loc( v ) ) )
+        return
+    end if
     select case c.types->Kind( t )
     case TK_POINTER : PtrWarn_( c, v, t, vt, v )
     case TK_BUILTIN : if PtrSlotBad_( c, v, t, vt ) = false then IntFromPtrWarn_( c, v, t, vt, v )
