@@ -1,0 +1,21 @@
+'' Two declarations that differ in cdecl alone, inside a procedure pointer's type or on the procedure:
+'' fbc's 58 (TKO0795), 40 (TKO0793), 158 (TKO0796), 223 (TKO0621), 20 (TKO1421) and 41 (TKO0603), its
+'' 1.10.1 and 1.20 alike. tiko took all but the last, and gave that one for a cdecl constructor and for a
+'' body inside 'extern "c"' as well, which fbc takes. See symbols/procconv.tiko.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 --dump-ir tests/diagnostics/src/procptr-conv-mismatch.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: procptr-conv-mismatch.bas(6,1): error TKO0795
+'' EXPECT-OUT: procptr-conv-mismatch.bas(8,1): error TKO0793
+'' EXPECT-OUT: procptr-conv-mismatch.bas(10,1): error TKO0795
+'' EXPECT-OUT: procptr-conv-mismatch.bas(24,12): error TKO1421
+'' EXPECT-OUT: procptr-conv-mismatch.bas(25,1): error TKO0796
+'' EXPECT-OUT: procptr-conv-mismatch.bas(26,1): error TKO0793
+'' EXPECT-OUT: procptr-conv-mismatch.bas(27,1): error TKO0796
+'' EXPECT-OUT: procptr-conv-mismatch.bas(29,1): error TKO0603
+'' EXPECT-OUT: procptr-conv-mismatch.bas(33,13): error TKO0621
+'' EXPECT-OUT: procptr-conv-mismatch.bas(39,12): error TKO1421
+'' EXPECT-OUT: procptr-conv-mismatch.bas(41,8): error TKO1421
+'' EXPECT-OUT: procptr-conv-mismatch.bas(43,14): error TKO1421
+'' EXPECT-OUT: procptr-conv-mismatch.bas(47,1): error TKO0603
+'' EXPECT-MAX-DIAG: 13

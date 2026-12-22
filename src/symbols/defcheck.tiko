@@ -34,7 +34,8 @@
 '' own those statements; both sides variadic is held to the rules above -- a generic, a
 '' BYREF RESULT that differs (TKO0651, fbc's 20), and any type that cannot be compared by
 '' identity: a procedure type, whose table entry is patched after the fact
-'' (SetProcResult), and a name not yet resolved to a type. Those answer 'the same'.
+'' (SetProcResult), and a name not yet resolved to a type. Those answer 'the same' -- but for a
+'' procedure type's CONVENTION, which is read from the two declarations (procconv.tiko).
 
 private function DefStmt_ ( byref c as Ctx, byval id as NodeId ) as StmtPayload ptr
     return c.ast->StmtOf( id )
@@ -102,9 +103,9 @@ private function DefSameType_ _
     if DefSameSpelling_( c, a, b ) then return true
     dim as TypeId ta = c.info->TypeOf_( a )
     dim as TypeId tb = c.info->TypeOf_( b )
-    if ta = tb then return true
-    if DefTypeComparable_( c, ta ) = false then return true
-    if DefTypeComparable_( c, tb ) = false then return true
+    if ta = tb then return SameTypeConv_( c, a, b )     '' 'sub( )' and 'sub cdecl( )' are one TypeId
+    if DefTypeComparable_( c, ta ) = false then return SameTypeConv_( c, a, b )
+    if DefTypeComparable_( c, tb ) = false then return SameTypeConv_( c, a, b )
     return false
 end function
 
@@ -380,4 +381,8 @@ sub CheckDefinitionAgrees_ ( byref c as Ctx, byval id as NodeId )
             end if
         end if
     next
+    if (qualified = false) orelse (sp->op = cast( uint16, KW_CONSTRUCTOR )) orelse (sp->op = cast( uint16, KW_DESTRUCTOR )) then return
+    if SameOwnConv_( c, decl, id ) then return
+    c.diags->Report( TKO0603, PointRange( c.ast->Loc( id ) ), DefName_( c, sp ) )
+    c.diags->AddNote( TKO0901, PointRange( c.ast->Loc( decl ) ) )
 end sub

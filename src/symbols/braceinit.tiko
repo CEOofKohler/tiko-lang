@@ -145,6 +145,10 @@ private sub BrTuple_ _
         BrJudge_( c, map, n, vals, pt, nm )
         return
     end if
+    '' A type with a constructor: 'type( @d )' is its arguments (initwarn.tiko).
+    if (k = N_TUPLE) andalso ((c.ast->Flags( n ) and NF_TYPE_LITERAL) <> 0) then
+        CtorArgWarns_( c, n, ValueType_( c, t ), c.ast->ListOf( n )->first, c.ast->ListOf( n )->count )
+    end if
     dim as ListPayload ptr lp = c.ast->ListOf( n )
     dim as int32 first_ = lp->first
     dim as int32 count_ = lp->count
@@ -214,6 +218,7 @@ private sub BrArrayList_ _
             if ObjectListBad_( c, elemT, el ) then return
             BrTuple_( c, map, el, elemT, nm )
         end select
+        SlotWarn_( c, el, elemT )                '' '{ @d }' for a 'long ptr': initwarn.tiko
     next
 end sub
 
@@ -247,7 +252,12 @@ private sub BrDeclInit_ _
         BrArrayList_( c, map, init, 0, dims, c.types->Unqualify( c.types->Inner( u ) ), u, nm, byCtor )
         return
     end if
-    if TcNeedsCtor_( c, u, 0 ) then return           '' collinit.tiko, TKO0757
+    if TcNeedsCtor_( c, u, 0 ) then           '' collinit.tiko, TKO0757
+        if ik = N_TUPLE then
+            if (c.ast->Flags( init ) and NF_TYPE_LITERAL) <> 0 then CtorArgWarns_( c, init, u, c.ast->ListOf( init )->first, c.ast->ListOf( init )->count )
+        end if
+        return
+    end if
     select case ik
     case N_INITIALIZER
         c.diags->Report( TKO0845, PointRange( c.ast->Loc( init ) ), c.names->Spelling( nm ) )
@@ -433,6 +443,7 @@ private function BrFillSlot_ _
             end select
         end if
         BrFillValue_( c, map, v )
+        if (c.brMode and BRM_TRIAL) = 0 then SlotWarn_( c, v, t )        '' initwarn.tiko
         ci += 1
         return true
     end if
@@ -819,6 +830,19 @@ sub BrWalk_ _
         dim as boolean byCtor = false
         if s <> nullptr then byCtor = ((s->flags and (SYMF_SHARED or SYMF_STATIC or SYMF_EXTERN or SYMF_IMPORTED or SYMF_COMMON)) = 0)
         if (s <> nullptr) orelse isVar then BrDeclInit_( c, map, init, t, nm, isVar, declDims, byCtor )
+        '' 'dim u as U' CALLS U's constructor, with its defaults (initwarn.tiko).
+        if (init = NODE_NONE) andalso (s <> nullptr) andalso (isVar = false) then
+            if ((s->flags and (SYMF_EXTERN or SYMF_EXTERN_DEF or SYMF_IMPORTED or SYMF_COMMON)) = 0) andalso (c.types->IsDynArray( t ) = false) then
+                dim as TypeId ct = c.types->Unqualify( t )
+                if c.types->Kind( ct ) = TK_ARRAY then ct = c.types->Inner( ct )
+                CtorArgWarns_( c, id, ct, 0, 0 )
+            end if
+        end if
+        '' A STATIC MEMBER'S ARRAY, 'dim U.p( 1 ) as long ptr = { @d }': its symbol is the one in U.
+        if (s = nullptr) andalso (isVar = false) andalso (init <> NODE_NONE) andalso (ip->a <> NODE_NONE) then
+            if (c.ast->Flags( id ) and NF_QUALIFIED) <> 0 then ListSlotWarns_( c, init, c.info->TypeOf_( ip->a ) )
+        end if
+        TypeParamWarns_( c, ip->a )
         '' ...AND AN ORDINARY INITIALIZER IS AN EXPRESSION like any other: 'f( { 1 } )'.
         if init <> NODE_NONE then
             select case c.ast->Kind( init )
@@ -833,12 +857,15 @@ sub BrWalk_ _
         dim as Symbol ptr fs = BrSymOf_( c, map, id )
         if fs = nullptr then return
         dim as StmtPayload ptr fp = c.ast->StmtOf( id )
+        TypeParamWarns_( c, fp->a )
         BrDeclInit_( c, map, fp->c, fs->type_, fp->name, false )
         ObjectListBad_( c, fs->type_, fp->c )            '' tupleconv.tiko
+        SlotWarn_( c, fp->c, fs->type_ )                 '' initwarn.tiko
         return
     case N_PARAM
         '' NO PARAMETER TAKES ONE: an array parameter has no default at all.
         dim as StmtPayload ptr pp = c.ast->StmtOf( id )
+        TypeParamWarns_( c, pp->a )
         if pp->b <> NODE_NONE then
             if c.ast->Kind( pp->b ) = N_INITIALIZER then
                 c.diags->Report( TKO0845, PointRange( c.ast->Loc( pp->b ) ), c.names->Spelling( pp->name ) )
@@ -850,6 +877,7 @@ sub BrWalk_ _
                 BrWalk_( c, map, pp->b, false, false )
             end if
             ObjectListBad_( c, c.info->TypeOf_( pp->a ), pp->b )   '' tupleconv.tiko
+            SlotWarn_( c, pp->b, c.info->TypeOf_( pp->a ) )        '' initwarn.tiko
         end if
         return
     case N_PROC
@@ -932,6 +960,7 @@ sub BrWalk_ _
             if nt <> TYPE_NONE then
                 BrJudge_( c, map, id, vals, nt, 0 )
             else
+                if (ncount = 1) andalso (ntgt <> NODE_NONE) then SlotWarn_( c, cast( NodeId, vals[0] ), c.info->TypeOf_( ntgt ) )
                 for i as int32 = 0 to ncount - 1
                     if c.ast->Kind( cast( NodeId, vals[i] ) ) <> N_INITIALIZER then BrWalk_( c, map, cast( NodeId, vals[i] ), arrRes, false )
                 next
@@ -964,6 +993,7 @@ sub BrWalk_ _
         end select
         return
     case NCAT_TYPE
+        TypeParamWarns_( c, id )                 '' a typedef's
         return
     end select
 

@@ -488,6 +488,7 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
             if CheckCtorArity_( c, c.info->TypeOf_( lp->target ), first, count, id ) then return
         end if
         CheckCtorArgsOf_( c, c.info->TypeOf_( lp->target ), first, count )
+        CtorArgWarns_( c, id, c.info->TypeOf_( lp->target ), first, count )   '' initwarn.tiko
         return
     end if
     '' ...OR A QUALIFIED ONE (T87): 'chrono.TimeSpan( 0, 1, 30, 0 )', 'FB.TimeSpan( ... )',
@@ -504,4 +505,5 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
     if (ts->kind <> cast( uint8, SYM_UDT )) andalso (ts->kind <> cast( uint8, SYM_TYPEDEF )) then return
     if CheckCtorArity_( c, c.info->TypeOf_( id ), lp->first, lp->count, id ) then return
     CheckCtorArgsOf_( c, c.info->TypeOf_( id ), lp->first, lp->count )
+    CtorArgWarns_( c, id, c.info->TypeOf_( id ), lp->first, lp->count )
 end sub

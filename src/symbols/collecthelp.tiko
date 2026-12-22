@@ -274,9 +274,21 @@ end function
 '' and anything else contradicts it. fbc reports the same error on win64, where the
 '' convention has no effect on any emitted name at all, so this is a syntactic rule and
 '' not a target one.
-private function Effective_( byval c as Tko.CallConv ) as Tko.CallConv
-    if c = Tko.CC_NONE then return Tko.CC_STDCALL
-    return c
+''
+'' "Stdcall" is Windows' default. Measured 2026-12-22, 1.10.1 and 1.20: with '-target linux-x86_64'
+'' the default is cdecl, so there 'definition cdecl' is accepted and 'definition stdcall' is 41 --
+'' and a constructor, a destructor and what an 'extern "c++"' block declares are cdecl anywhere.
+private function Effective_( byref w as Walker, byval s as Tko.Symbol ptr, byval sp as Tko.StmtPayload ptr ) as Tko.CallConv
+    if s->callConv <> cast( uint8, Tko.CC_NONE ) then return cast( Tko.CallConv, s->callConv )
+    if (sp->op = cast( uint16, Tko.KW_CONSTRUCTOR )) orelse (sp->op = cast( uint16, Tko.KW_DESTRUCTOR )) then return Tko.CC_CDECL
+    if w.types->target.isWindows = false then return Tko.CC_CDECL
+    if s->payload <> 0 then
+        dim as Tko.NodeId dn = cast( Tko.NodeId, s->payload )
+        if w.ast->Kind( dn ) = Tko.N_PROC then
+            if (w.ast->StmtOf( dn )->extra and Tko.PF_CXX) <> 0 then return Tko.CC_CDECL
+        end if
+    end if
+    return Tko.CC_STDCALL
 end function
 
 private sub BindCallConv _
@@ -290,8 +302,10 @@ private sub BindCallConv _
         s->callConv = cast( uint8, here )
         return
     end if
-    dim as Tko.CallConv had = cast( Tko.CallConv, s->callConv )
-    if Effective_( had ) = here then
+    '' THE BLOCK'S OWN CONVENTION IS NOT WRITTEN: 'declare sub f( )' and a plain 'sub f( )' inside
+    '' 'extern "c"' agree, for fbc.
+    if (sp->extra and Tko.PF_FOREIGN) <> 0 then return
+    if Effective_( w, s, sp ) = here then
         s->callConv = cast( uint8, here )
         return
     end if

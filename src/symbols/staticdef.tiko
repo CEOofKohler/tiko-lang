@@ -72,6 +72,16 @@ sub CheckStaticMemberDef_ ( byref c as Ctx, byval id as NodeId )
             if vt = TYPE_NONE then continue for
             bad = (c.types->Unqualify( vt ) <> c.types->Unqualify( dt ))
         end if
+        if (bad = false) andalso (ip->a <> NODE_NONE) andalso (ms->payload <> 0) then
+            dim as NodeId mn = cast( NodeId, ms->payload )
+            if (c.ast->Kind( mn ) = N_VAR_ITEM) orelse (c.ast->Kind( mn ) = N_FIELD) then
+                if SameTypeConv_( c, c.ast->StmtOf( mn )->a, ip->a ) = false then
+                    c.diags->Report( TKO1421, PointRange( c.ast->Loc( item ) ), _
+                                     c.names->Spelling( ip->ownerName ) & "." & c.names->Spelling( ip->name ) )
+                    continue for
+                end if
+            end if
+        end if
         if bad then
             c.diags->Report( TKO0889, PointRange( c.ast->Loc( item ) ), _
                              c.names->Spelling( ip->ownerName ) & "." & c.names->Spelling( ip->name ) )

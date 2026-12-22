@@ -389,7 +389,7 @@ sub WalkExpr _
     case Tko.N_UNARY, Tko.N_ADDROF, Tko.N_DEREF, Tko.N_AWAIT, Tko.N_YIELD
         if n->kind = Tko.N_AWAIT then AwaitSpawn_( c, id, scope_ )   '' 'await spawn f( ... )': resolvesynth.tiko
         WalkExpr( c, c.ast->UnaryAt( cast( int32, n->data ) )->operand, scope_ )
-
+        if c.ast->Kind( id ) = Tko.N_ADDROF then AddrOfNamedCall_( c, id )   '' '@F( )' is '@F': addrcall.tiko
     case Tko.N_BINARY
         '' BOTH OPERANDS READ BEFORE EITHER IS WALKED. A payload pointer points INTO
         '' the AST arena and resolving a generic RE-PARSES its members into fresh
@@ -663,7 +663,7 @@ sub WalkExpr _
         next
         if c.ast->Kind( id ) = Tko.N_INDEX then GenericIndexAsCall_( c, id, scope_ ) : lp = ListOf( c, id )   '' genericop.tiko
         if c.ast->Kind( id ) = Tko.N_CALL then
-            LenOperandPrefix_( c, id, scope_ )   '' 'len( NS.f( ) )' is f in view -- see there
+            AddrOfNamedCall_( c, id ) : LenOperandPrefix_( c, id, scope_ )   '' 'len( NS.f( ) )' is f in view -- see there
             '' 'Ok( of Decimal, FinanceError )( v )' -- A GENERIC PROCEDURE, whose type
             '' arguments the parser recorded against this node. Tried BEFORE the
             '' ordinary binding below: the target names the GENERIC, and copying that

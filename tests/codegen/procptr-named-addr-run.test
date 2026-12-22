@@ -1,0 +1,17 @@
+'' RUN: '@B.F( )', '@B.R( )', '@N.C.G( )' and 'procptr( B.F( ) )' over instance methods are the methods'
+'' addresses ('@B.R' ran R and stored what it returned: src/mir/lowerexpr.tiko), and a byref function's
+'' address goes into a generic 'f as T' (TKO0632). Output is fbc-modern 1.20's. symbols/addrcall.tiko.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/procptr-named-addr.bas -o tests/codegen/procptrnamedaddr.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: procptr-named-addr.bas(23,5): note TKO0315: #print FUNCTION() BYREF AS LONG
+'' EXPECT-FILE: tests/codegen/procptrnamedaddr.exe
+'' RUN: tests/codegen/procptrnamedaddr.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  42
+'' EXPECT-RUN-OUT:  8             21
+'' EXPECT-RUN-OUT: true          true
+'' EXPECT-RUN-OUT:  8 10
+'' EXPECT-RUN-OUT:  8 11
+'' EXPECT-RUN-OUT:  5
