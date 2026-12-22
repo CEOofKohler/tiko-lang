@@ -182,3 +182,40 @@ function LowerBaseFieldInit_ _
     end if
     return true
 end function
+
+'' 'type<W1>( w )': is the literal over a whole object, which the synthesised copy constructs?
+function LitIsCopy_ ( byref c as Ctx, byval id as Tko.NodeId, byval t as Tko.TypeId, byval from as Tko.NodeId ptr = nullptr ) as boolean
+    t = c.types->Unqualify( t )
+    if NeedsLetBody_( c, t ) = false then return false
+    id = Unparen_( c, id )
+    for guard as int32 = 0 to 63
+        if from <> nullptr then *from = id
+        if (c.ast->Kind( id ) <> Tko.N_TUPLE) orelse ((c.ast->Flags( id ) and Tko.NF_TYPE_LITERAL) = 0) then return cbool( guard > 0 )
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( id )
+        '' 'type<W2>( w2 )' into its base is a W2 first.
+        if (lp->target <> Tko.NODE_NONE) andalso (c.types->Unqualify( c.info->TypeOf_( lp->target ) ) <> t) then return false
+        if lp->count = 0 then return cbool( guard > 0 )   '' 'type<W1>( type<W1>( ) )'
+        if lp->count <> 1 then return false
+        dim as Tko.NodeId e = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
+        dim as Tko.TypeId et = c.types->Unqualify( c.info->TypeOf_( e ) )
+        if et = Tko.TYPE_NONE then return false
+        id = Unparen_( c, e )
+        if et <> t then
+            if from <> nullptr then *from = id
+            return (c.types->BaseDistance( et, t ) > 0)
+        end if
+    next
+    return false
+end function
+
+'' 'type<long>( 2.7 )' IS 3: over a NUMBER the literal is the identity only for a value of its own
+'' type. 'print type<short>( 300000 )' printed 300000, where fbc prints -27680 (2026-12-22).
+function TypeLitConverts_( byref c as Ctx, byval tt as Tko.TypeId, byval e as Tko.NodeId ) as boolean
+    if c.types->Kind( tt ) <> Tko.TK_BUILTIN then return false
+    select case c.types->BuiltinOf( tt )
+    case Tko.TY_STRING, Tko.TY_ZSTRING, Tko.TY_WSTRING, Tko.TY_USTRING, Tko.TY_FIXSTR, Tko.TY_ANY : return false
+    end select
+    dim as Tko.TypeId et = c.types->Unqualify( c.info->TypeOf_( e ) )
+    if c.types->Kind( et ) = Tko.TK_REFERENCE then et = c.types->Unqualify( c.types->Inner( et ) )
+    return (et <> Tko.TYPE_NONE) andalso (et <> tt)
+end function

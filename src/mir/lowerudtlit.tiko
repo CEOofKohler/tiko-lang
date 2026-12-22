@@ -115,7 +115,8 @@ function UdtLiteralSlot_ _
     '' LowerUdtParenInit_ makes: running the implicit one first constructed the object twice --
     '' 'with type<UDT>( 123 )' counted 2 constructors and 1 destructor where fbc counts 1 and 1
     '' (fbc's compound/with.bas).
-    if (lp->count > 0) andalso TypeNeedsInit_( c, lt ) andalso (StructorOf( c, lt, "__ctor" ) = Tko.SYMBOL_NONE) then
+    '' ...NOR FOR 'type<W1>( w )', w a W1 or an object extending it: the copy constructs it.
+    if (lp->count > 0) andalso (LitIsCopy_( c, id, lt ) = false) andalso TypeNeedsInit_( c, lt ) andalso (StructorOf( c, lt, "__ctor" ) = Tko.SYMBOL_NONE) then
         dim as MirValue cselfv
         cselfv.kind = cast( uint8, MV_LOCAL )
         cselfv.ty = cast( uint8, MT_PTR )

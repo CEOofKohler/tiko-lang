@@ -147,7 +147,7 @@ private sub BrTuple_ _
     end if
     '' A type with a constructor: 'type( @d )' is its arguments (initwarn.tiko).
     if (k = N_TUPLE) andalso ((c.ast->Flags( n ) and NF_TYPE_LITERAL) <> 0) then
-        CtorArgWarns_( c, n, ValueType_( c, t ), c.ast->ListOf( n )->first, c.ast->ListOf( n )->count )
+        TypeLitCtorArgs_( c, n, ValueType_( c, t ) )          '' ctorargs.tiko
     end if
     dim as ListPayload ptr lp = c.ast->ListOf( n )
     dim as int32 first_ = lp->first
@@ -254,7 +254,7 @@ private sub BrDeclInit_ _
     end if
     if TcNeedsCtor_( c, u, 0 ) then           '' collinit.tiko, TKO0757
         if ik = N_TUPLE then
-            if (c.ast->Flags( init ) and NF_TYPE_LITERAL) <> 0 then CtorArgWarns_( c, init, u, c.ast->ListOf( init )->first, c.ast->ListOf( init )->count )
+            if (c.ast->Flags( init ) and NF_TYPE_LITERAL) <> 0 then TypeLitCtorArgs_( c, init, u )
         end if
         return
     end if
@@ -878,6 +878,7 @@ sub BrWalk_ _
                 BrWalk_( c, map, pp->b, false, false )
             end if
             ObjectListBad_( c, c.info->TypeOf_( pp->a ), pp->b )   '' tupleconv.tiko
+            CheckCtorParenInit_( c, c.info->TypeOf_( pp->a ), pp->b, pp->b )   '' ctorargs.tiko
             SlotWarn_( c, pp->b, c.info->TypeOf_( pp->a ) )        '' initwarn.tiko
         end if
         return

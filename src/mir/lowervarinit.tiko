@@ -515,7 +515,8 @@ sub LowerVarItem_ _
             '' called FBSTRING that nothing defines.
             if c.types->Kind( vs->type_ ) = Tko.TK_UDT then
                 if TypeNeedsInit_( c, vs->type_ ) andalso cbool( (IsAnyInit_( c, ip->b ) = false) orelse (StructorOf( c, vs->type_, "__ctor" ) = Tko.SYMBOL_NONE) ) then
-                    CallImplicitCtor_( c, vs->type_, va )
+                    '' 'dim x as W1 = type( w )' is copy-constructed below, once.
+                    if (ip->b = Tko.NODE_NONE) orelse (LitIsCopy_( c, ip->b, vs->type_ ) = false) then CallImplicitCtor_( c, vs->type_, va )
                 end if
             elseif ArrayElemNeedsInit_( c, vs->type_ ) then
                 '' AN ELEMENT A BRACE INITIALISER BUILDS IS NOT DEFAULT-CONSTRUCTED FIRST.

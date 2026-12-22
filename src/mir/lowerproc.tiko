@@ -884,6 +884,20 @@ function LowerSretResult _
     if valueE = Tko.NODE_NONE then return false
     if c.types->IsDynArray( c.resultType ) then return LowerArrayResult_( c, valueE )   '' lowerarrret.tiko
 
+    '' 'return type( w )' over a whole object copy-constructs the caller's storage; 'function =
+    '' type( w )' is 'function = w'.
+    dim as Tko.NodeId copied = Tko.NODE_NONE
+    if (c.resultType <> Tko.TYPE_NONE) andalso LitIsCopy_( c, valueE, c.resultType, @copied ) then
+        if isReturn then
+            dim as MirValue csa
+            csa.kind = cast( uint8, MV_LOCAL ) : csa.ty = cast( uint8, MT_PTR ) : csa.id = c.sretParam
+            dim as MirValue cdst = LowerExprLoad( c, csa, MT_PTR )
+            if LowerUdtParenInit_( c, -1, c.types->Unqualify( c.resultType ), valueE, @cdst ) then return true
+        elseif IsMoveCall_( c, copied ) = false then
+            valueE = copied
+        end if
+    end if
+
     '' A UDT RESULT WITH A COPY CONSTRUCTOR IS COPY-CONSTRUCTED INTO, not stored.
     ''
     '' Measured: 'return t' out of a function returning a type that holds a string is

@@ -387,9 +387,19 @@ function ResultValueRefused_ _
     return (StructorChainFit_( c, t, v, "let" ) = 1)
 end function
 
+'' '( v )' IS v WHERE T HAS A CONSTRUCTOR, never a list of one field: 'dim as T x = ( @d )',
+'' '{ ( @d ) }' and a parameter's '= ( @d )' are fbc's 24 when no constructor takes a pointer,
+'' as '= @d' is (1.10.1 and 1.20, 2026-12-22). tiko stored it in the first field.
+sub CheckCtorParenInit_ ( byref c as Ctx, byval t as TypeId, byval init as NodeId, byval at_ as NodeId )
+    if c.ast->Kind( init ) <> N_PAREN then return
+    init = Unparen3_( c, init )
+    if (init = NODE_NONE) orelse (c.ast->Kind( init ) = N_PAREN) orelse (c.ast->Kind( init ) = N_TUPLE) then return
+    if CtorInitRefused_( c, t, init ) then c.diags->Report( TKO0738, PointRange( c.ast->Loc( at_ ) ) )
+end sub
+
 '' ...AND EACH ELEMENT OF AN ARRAY'S BRACE LIST: 'dim as T a( 0 to 1 ) = { 1, "x" }' is 24 for
-'' the "x", a nested list one level per dimension. A paren list builds a UDT element field by
-'' field and is braceinit.tiko's.
+'' the "x", a nested list one level per dimension. A list of several values builds a UDT element
+'' field by field and is braceinit.tiko's.
 private sub CheckCtorInitList_ _
     ( byref c as Ctx, byval n as NodeId, byval elemT as TypeId, byval depth as int32 )
     if depth > 16 then return
@@ -401,7 +411,9 @@ private sub CheckCtorInitList_ _
         select case c.ast->Kind( el )
         case N_INITIALIZER
             CheckCtorInitList_( c, el, elemT, depth + 1 )
-        case N_TUPLE, N_PAREN, N_ELIDED
+        case N_TUPLE, N_ELIDED
+        case N_PAREN
+            CheckCtorParenInit_( c, elemT, el, el )
         case else
             if CtorInitRefused_( c, elemT, el ) then c.diags->Report( TKO0738, PointRange( c.ast->Loc( el ) ) )
         end select
@@ -472,6 +484,65 @@ function EmptyNewBad_ ( byref c as Ctx, byval id as NodeId ) as boolean
     GenTextReport_( c, TKO1418, id, c.types->Name( nt ) )
     return true
 end function
+
+'' Does no constructor of an overloaded set take these arguments, by the rule of an initialiser
+'' (InitArgFit_)? FALSE when one may: a UDT or untyped argument is not judged.
+private function CtorSetRefused_ _
+    ( byref c as Ctx, byval t as TypeId, byval first as int32, byval count as int32 ) as boolean
+    for i as int32 = 0 to count - 1
+        dim as NodeId arg = cast( NodeId, c.ast->ChildSlot( first + i ) )
+        if (c.ast->Kind( arg ) = N_ELIDED) orelse (StructorJudged_( c, t, arg ) = false) then return false
+    next
+    dim as Symbol ptr s = StructorOf_( c, t, "__ctor" )
+    if s = nullptr then return false
+    if s->nextOverload = SYMBOL_NONE then return false            '' one: CheckCtorArgsOf_'s 58
+    for guard as int32 = 0 to 4095
+        if s = nullptr then exit for
+        if s->kind <> cast( uint8, SYM_PROC ) then return false
+        dim as NodeId decl = cast( NodeId, s->payload )
+        if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return false
+        dim as StmtPayload ptr pp = c.ast->StmtOf( decl )
+        if (pp->extra and PF_GENERIC_PROC) <> 0 then return false
+        dim as int32 np = 0
+        dim as boolean fits = true
+        for i as int32 = 0 to pp->count - 1
+            dim as NodeId prm = c.ast->ChildAt( pp->first, i )
+            if c.ast->Kind( prm ) <> N_PARAM then continue for
+            dim as StmtPayload ptr psp = c.ast->StmtOf( prm )
+            if (psp->op = cast( uint16, TK_ELLIPSIS )) orelse ((c.ast->Flags( prm ) and NF_VARIADIC) <> 0) then return false
+            if np >= count then
+                if psp->b = NODE_NONE then fits = false
+            else
+                dim as int32 fit = InitArgFit_( c, t, prm, cast( NodeId, c.ast->ChildSlot( first + np ) ) )
+                if fit = -1 then return false
+                if fit = 1 then fits = false
+            end if
+            np += 1
+        next
+        if fits andalso (np >= count) then return false
+        s = c.syms->SymbolAt( s->nextOverload )
+    next
+    return true
+end function
+
+'' 'type<T>( ... )', OR 'type( ... )' WHERE A T IS WANTED, over a T with a constructor: 'n' is a
+'' call of it. fbc's 1 or 99 for a count none takes, and 58 for an argument the only one cannot
+'' (1.10.1 and 1.20, 2026-12-22). A count above the fields' was TKO0618, right or wrong, and one
+'' below was built. An empty one is CheckTypeLiteral_'s.
+sub TypeLitCtorArgs_ ( byref c as Ctx, byval n as NodeId, byval t as TypeId )
+    if c.inGenText then return
+    dim as ListPayload ptr lp = c.ast->ListOf( n )
+    dim as int32 first = lp->first, count = lp->count
+    if count > 0 then
+        if CheckCtorArity_( c, t, first, count, n ) then return
+        if CtorSetRefused_( c, t, first, count ) then
+            c.diags->Report( TKO0632, PointRange( c.ast->Loc( n ) ), c.types->Name( t ) & ".constructor" )
+            return
+        end if
+        CheckCtorArgsOf_( c, t, first, count )
+    end if
+    CtorArgWarns_( c, n, t, first, count )   '' initwarn.tiko
+end sub
 
 '' 'T( ... )' naming the type, and 'new T( ... )'.
 sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )

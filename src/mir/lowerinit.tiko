@@ -127,6 +127,18 @@ private function ResultFieldListInit_ _
         ra.kind = cast( uint8, MV_LOCAL ) : ra.ty = cast( uint8, MT_PTR ) : ra.id = c.resultSlot
         return AssignEmptyLit_( c, rt, ra, e )
     end if
+    '' 'function = type( w )' over a whole object: the result was constructed at entry, so it is
+    '' ASSIGNED. Copy-constructing over it lost what it held.
+    dim as Tko.NodeId src = Tko.NODE_NONE
+    if LitIsCopy_( c, e, rt, @src ) then
+        dim as MirValue sa = InitSourceAddr_( c, src )
+        if sa.kind <> cast( uint8, MV_NONE ) then
+            dim as MirValue da
+            da.kind = cast( uint8, MV_LOCAL ) : da.ty = cast( uint8, MT_PTR ) : da.id = c.resultSlot
+            CallImplicitLet_( c, rt, da, sa )
+            return true
+        end if
+    end if
     return LowerUdtParenInit_( c, c.resultSlot, c.resultType, e )
 end function
 
@@ -635,6 +647,7 @@ function Unparen_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.NodeId
             dim as Tko.TypeId tt = c.types->Unqualify( c.info->TypeOf_( n ) )
             if tt = Tko.TYPE_NONE then return n
             if c.types->Kind( tt ) = Tko.TK_UDT then return n
+            if TypeLitConverts_( c, tt, cast( Tko.NodeId, c.ast->ChildSlot( tp->first ) ) ) then return n
             '' ...EXCEPT OVER A WIDE OR UTF-16 OPERAND, where it is a real conversion --
             '' see NarrowingTypeLitOperand_.
             if NarrowingTypeLitOperand_( c, n ) <> Tko.NODE_NONE then return n

@@ -646,17 +646,13 @@ private function TypeOfUncached_ _
     '' finished the job for 'dim x as typeof( EXPR )' and nothing did for any other
     '' position, so the sizeof came out untyped and its statement declined.
     case Tko.N_TYPEREF
+        '' A bare 'zstring' stays one here: the repair makes it a variable's 'zstring * 1'.
         dim as Tko.StmtPayload ptr trp = StmtOf( c, id )
-        if cast( Tko.TokenKind, trp->op ) = Tko.KW_TYPEOF then
-            if trp->b <> Tko.NODE_NONE then
-                t = TypeOf_( c, trp->b )
-                '' A REFERENCE is transparent, as it is in an expression.
-                if t <> Tko.TYPE_NONE then
-                    if c.types->Kind( t ) = Tko.TK_REFERENCE then
-                        t = c.types->Inner( t )
-                    end if
-                end if
-            end if
+        if ((c.ast->Flags( id ) and Tko.NF_PTR) = 0) andalso (cast( Tko.TokenKind, trp->op ) = Tko.KW_TYPEOF) andalso (trp->b <> Tko.NODE_NONE) then
+            t = TypeOf_( c, trp->b )
+            if (t <> Tko.TYPE_NONE) andalso (c.types->Kind( t ) = Tko.TK_REFERENCE) then t = c.types->Inner( t )
+        else
+            t = RepairTypeofRef_( c, id, 0 )
         end if
 
     case Tko.N_IDENT
@@ -749,7 +745,7 @@ private function TypeOfUncached_ _
             c.ast->ListOf( id )
         if tl->target <> Tko.NODE_NONE then
             if c.ast->Kind( tl->target ) = Tko.N_TYPEREF then
-                t = c.info->TypeOf_( tl->target )
+                t = TypeOf_( c, tl->target )   '' 'type<typeof( 1 )>( 3 )': typed here, not by Resolve
             end if
         elseif tl->count > 0 then
             '' A BARE TUPLE LITERAL -- '(1, 2)' -- HAS A TYPE, and this is the first
