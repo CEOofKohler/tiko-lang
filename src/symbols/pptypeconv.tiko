@@ -1,0 +1,251 @@
+'' pptypeconv.tiko -- THE CALLING CONVENTION IN A PROCEDURE TYPE'S TEXT: 'FUNCTION CDECL(AS LONG)
+'' AS LONG'. Its own unit (build/sources.txt), called from pptypeof.tiko.
+''
+'' Measured on fbc 1.10.1 and 1.20, 2026-12-22. The convention written is the one that is NOT the
+'' target's default: on Windows, whose default is stdcall, 'cdecl' prints CDECL and 'stdcall'
+'' nothing; on Linux (-target linux-x86_64) 'stdcall' prints STDCALL and 'cdecl' nothing. An
+'' 'extern "c"' or "c++" block makes cdecl the default of what is written in it, and a
+'' constructor or destructor is always cdecl.
+''
+'' THE TYPES CHECK WORKS WITH DO NOT CARRY IT, on purpose. fbc 1.20 matches 'function cdecl( as
+'' long ) as long' and 'function( as long ) as long' as one type: no warning in any position, the
+'' same overload taken ('sub ow( p as TD )' beside 'sub ow( p as long )' takes a default pointer),
+'' one mangled name, and 'ambiguous' for two overloads apart only in it. (1.10.1 warns 4 or 3 and
+'' 42, and refuses the overload; where the two disagree tiko follows 1.20.) Two TypeIds for that
+'' pair would be two everywhere a TypeId is compared -- PASCAL's are, and 'ow( d )' over a pascal
+'' parameter is TKO0632. So the marked type (TF_ALTCONV) is built HERE, from the declaration the
+'' operand names, only to be printed, and never reaches Check, the mangler or a generic's key.
+''
+'' The answer is the operand's own type with conventions added, or that type unchanged: Pcv_
+'' refuses a marked type that differs in anything else (PcvSame_).
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "symbols/check.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+const PCV_DEPTH = 32
+
+declare function PcvExpr_ ( byref c as Ctx, byval e as NodeId, byval t as TypeId, byval depth as int32 ) as TypeId
+declare function PcvRef_ ( byref c as Ctx, byval tr as NodeId, byval t as TypeId, byval depth as int32 ) as TypeId
+
+'' Does 't' reach a procedure type at all? Everything else is answered unchanged.
+private function PcvHasProc_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    for guard as int32 = 0 to PCV_DEPTH
+        t = c.types->Unqualify( t )
+        select case c.types->Kind( t )
+        case TK_PROC : return true
+        case TK_POINTER, TK_REFERENCE, TK_ARRAY : t = c.types->Inner( t )
+        case else : return false
+        end select
+    next
+    return false
+end function
+
+'' Two types that are one but for TF_ALTCONV.
+private function PcvSame_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId, byval depth as int32 ) as boolean
+    if a = b then return true
+    if (a = TYPE_NONE) orelse (b = TYPE_NONE) orelse (depth > PCV_DEPTH) then return false
+    if c.types->IsConst( a ) <> c.types->IsConst( b ) then return false
+    dim as TypeKind k = c.types->Kind( a )
+    if k <> c.types->Kind( b ) then return false
+    select case k
+    case TK_POINTER, TK_REFERENCE
+        return PcvSame_( c, c.types->Inner( a ), c.types->Inner( b ), depth + 1 )
+    case TK_PROC
+        if c.types->IsPascal( a ) <> c.types->IsPascal( b ) then return false
+        if c.types->IsVariadic( a ) <> c.types->IsVariadic( b ) then return false
+        if c.types->IsTypedVariadic( a ) <> c.types->IsTypedVariadic( b ) then return false
+        if c.types->ProcParamCount( a ) <> c.types->ProcParamCount( b ) then return false
+        if PcvSame_( c, c.types->Inner( a ), c.types->Inner( b ), depth + 1 ) = false then return false
+        for i as int32 = 0 to c.types->ProcParamCount( a ) - 1
+            if PcvSame_( c, c.types->ProcParam( a, i ), c.types->ProcParam( b, i ), depth + 1 ) = false then return false
+        next
+        return true
+    end select
+    return false
+end function
+
+'' Is a convention written as 'extra' says the one the target does not default to?
+private function PcvAlt_ ( byref c as Ctx, byval extra as uint32, byval structor as boolean ) as boolean
+    dim as boolean cdecl_ = ((extra and PF_CDECL) <> 0) orelse structor
+    '' A procedure of an 'extern "c++"' block writes none and is cdecl.
+    if ((extra and PF_CXX) <> 0) andalso ((extra and (PF_STDCALL or PF_PASCAL)) = 0) then cdecl_ = true
+    if c.types->target.isWindows then return cdecl_
+    return (cdecl_ = false) andalso ((extra and PF_STDCALL) <> 0)
+end function
+
+'' The procedure type 'pt' with the convention and the parameter and result types that 'sp' -- a
+'' procedure TYPEREF's payload or an N_PROC's -- writes. A method's receiver has no N_PARAM.
+private function PcvProc_ _
+    ( byref c as Ctx, byval sp as StmtPayload ptr, byval pt as TypeId, byval structor as boolean, _
+      byval depth as int32 ) as TypeId
+
+    dim as int32 written = 0
+    for i as int32 = 0 to sp->count - 1
+        dim as NodeId prm = c.ast->ChildAt( sp->first, i )
+        if c.ast->Kind( prm ) <> N_PARAM then continue for
+        if c.ast->StmtOf( prm )->op <> cast( uint16, TK_ELLIPSIS ) then written += 1
+    next
+    dim as int32 n = c.types->ProcParamCount( pt )
+    dim as TypeIdVec2 ps
+    for i as int32 = 0 to n - written - 1
+        ps.Push( cast( uint32, c.types->ProcParam( pt, i ) ) )
+    next
+    for i as int32 = 0 to sp->count - 1
+        dim as NodeId prm = c.ast->ChildAt( sp->first, i )
+        if c.ast->Kind( prm ) <> N_PARAM then continue for
+        dim as StmtPayload ptr pp = c.ast->StmtOf( prm )
+        if pp->op = cast( uint16, TK_ELLIPSIS ) then continue for
+        if ps.Count >= n then return pt
+        ps.Push( cast( uint32, PcvRef_( c, pp->a, c.types->ProcParam( pt, ps.Count ), depth + 1 ) ) )
+    next
+    dim as TypeId ret = c.types->Inner( pt )
+    if sp->a <> NODE_NONE then ret = PcvRef_( c, sp->a, ret, depth + 1 )
+    return c.types->ProcType( ret, ps, c.types->IsVariadic( pt ), c.types->IsPascal( pt ), _
+                              c.types->IsTypedVariadic( pt ), PcvAlt_( c, sp->extra, structor ) )
+end function
+
+'' 't' is what the symbol 's' has as a value: its declaration's type, a call's result for a
+'' procedure, an element for an array.
+private function PcvSym_ ( byref c as Ctx, byval s as Symbol ptr, byval t as TypeId, byval depth as int32 ) as TypeId
+    if (s = nullptr) orelse (depth > PCV_DEPTH) then return t
+    dim as NodeId n = cast( NodeId, s->payload )
+    if n = NODE_NONE then return t
+    select case c.ast->Kind( n )
+    case N_TYPEREF              '' a typedef's payload is its target
+        return PcvRef_( c, n, t, depth + 1 )
+    case N_VAR_ITEM
+        dim as StmtPayload ptr ip = c.ast->StmtOf( n )
+        if ip->a <> NODE_NONE then return PcvRef_( c, ip->a, t, depth + 1 )
+        return PcvExpr_( c, ip->b, t, depth + 1 )         '' 'var v = @fc'
+    case N_PARAM, N_FIELD, N_PROC
+        return PcvRef_( c, c.ast->StmtOf( n )->a, t, depth + 1 )
+    end select
+    return t
+end function
+
+'' 't' as the type reference 'tr' writes it. A reference, an array and a const are 't's own.
+function PcvRef_ ( byref c as Ctx, byval tr as NodeId, byval t as TypeId, byval depth as int32 ) as TypeId
+    if (tr = NODE_NONE) orelse (depth > PCV_DEPTH) then return t
+    if PcvHasProc_( c, t ) = false then return t
+    if c.ast->Kind( tr ) <> N_TYPEREF then return t
+    if c.types->Kind( t ) = TK_REFERENCE then return c.types->Reference( PcvRef_( c, tr, c.types->Inner( t ), depth + 1 ) )
+    if c.types->Kind( t ) = TK_ARRAY then return PcvRef_( c, tr, c.types->Inner( t ), depth + 1 )
+    if c.types->Kind( t ) <> TK_POINTER then return t
+
+    dim as StmtPayload ptr sp = c.ast->StmtOf( tr )
+    dim as uint16 fl = c.ast->Flags( tr )
+    dim as TypeId r = t
+    if (fl and NF_PTR) <> 0 then
+        r = c.types->Pointer_( PcvRef_( c, sp->a, c.types->Inner( t ), depth + 1 ) )
+    elseif (fl and NF_PROC_TYPE) <> 0 then
+        dim as TypeId pt = c.types->Inner( t )
+        if c.types->Kind( pt ) <> TK_PROC then return t
+        r = c.types->Pointer_( PcvProc_( c, sp, pt, false, depth + 1 ) )
+    elseif (sp->op = cast( uint16, KW_TYPEOF )) andalso (sp->b <> NODE_NONE) then
+        r = PcvExpr_( c, sp->b, t, depth + 1 )
+    else
+        r = PcvSym_( c, c.syms->SymbolAt( c.info->RefOf( tr ) ), t, depth + 1 )
+    end if
+    if c.types->IsConst( t ) then r = c.types->Qualify( r, TF_CONST )
+    return r
+end function
+
+'' '@o', 'varptr( o )', 'procptr( o )': a PROCEDURE's own type, or the address of a value.
+private function PcvAddr_ ( byref c as Ctx, byval o as NodeId, byval t as TypeId, byval depth as int32 ) as TypeId
+    if c.types->Kind( t ) <> TK_POINTER then return t
+    dim as TypeId pt = c.types->Inner( t )
+    if c.types->Kind( pt ) <> TK_PROC then return c.types->Pointer_( PcvExpr_( c, o, pt, depth + 1 ) )
+    if o = NODE_NONE then return t
+    dim as NodeId tgt = o
+    if c.ast->Kind( o ) = N_CALL then tgt = c.ast->ListOf( o )->target      '' '@GF( )' is the procedure
+    if tgt = NODE_NONE then return t
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( tgt ) )
+    if s = nullptr then return t
+    if s->kind <> cast( uint8, SYM_PROC ) then return t
+    dim as NodeId pn = cast( NodeId, s->payload )
+    if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return t
+    dim as StmtPayload ptr sp = c.ast->StmtOf( pn )
+    dim as TokenKind k = cast( TokenKind, sp->op )
+    return c.types->Pointer_( PcvProc_( c, sp, pt, (k = KW_CONSTRUCTOR) orelse (k = KW_DESTRUCTOR), depth + 1 ) )
+end function
+
+'' 't' as the value of the expression 'e'.
+function PcvExpr_ ( byref c as Ctx, byval e as NodeId, byval t as TypeId, byval depth as int32 ) as TypeId
+    if (e = NODE_NONE) orelse (depth > PCV_DEPTH) then return t
+    if PcvHasProc_( c, t ) = false then return t
+    select case c.ast->Kind( e )
+    case N_TYPEREF
+        return PcvRef_( c, e, t, depth + 1 )
+
+    case N_IDENT, N_MEMBER
+        dim as SymbolId sid = c.info->RefOf( e )
+        if (sid = SYMBOL_NONE) andalso (c.ast->Kind( e ) = N_MEMBER) then sid = c.info->RefOf( c.ast->BinaryOf( e )->rhs )
+        return PcvSym_( c, c.syms->SymbolAt( sid ), t, depth + 1 )
+
+    case N_PAREN
+        dim as ListPayload ptr pp = c.ast->ListOf( e )
+        if pp->count = 1 then return PcvExpr_( c, cast( NodeId, c.ast->ChildSlot( pp->first ) ), t, depth + 1 )
+
+    case N_ADDROF
+        return PcvAddr_( c, c.ast->UnaryOf( e )->operand, t, depth + 1 )
+
+    case N_DEREF                                        '' '*pp' is what pp points at
+        return c.types->Inner( PcvExpr_( c, c.ast->UnaryOf( e )->operand, c.types->Pointer_( t ), depth + 1 ) )
+
+    case N_INDEX                                        '' 'pp[ 0 ]', the same
+        dim as ListPayload ptr xp = c.ast->ListOf( e )
+        if c.types->Kind( c.types->Unqualify( c.info->TypeOf_( xp->target ) ) ) <> TK_POINTER then return t
+        return c.types->Inner( PcvExpr_( c, xp->target, c.types->Pointer_( t ), depth + 1 ) )
+
+    case N_NEW
+        if c.types->Kind( t ) <> TK_POINTER then return t
+        return c.types->Pointer_( PcvRef_( c, c.ast->ListOf( e )->target, c.types->Inner( t ), depth + 1 ) )
+
+    case N_TUPLE                                        '' 'type<T>( x )'
+        return PcvRef_( c, c.ast->ListOf( e )->target, t, depth + 1 )
+
+    case N_CALL
+        dim as ListPayload ptr cp = c.ast->ListOf( e )
+        if cp->target = NODE_NONE then return t
+        dim as NodeId a0 = NODE_NONE
+        if cp->count > 0 then a0 = cast( NodeId, c.ast->ChildSlot( cp->first ) )
+        dim as SymbolId sid = c.info->RefOf( cp->target )
+        if (sid = SYMBOL_NONE) andalso (c.ast->Kind( cp->target ) = N_IDENT) then
+            select case lcase( c.names->Spelling( c.ast->IdentOf( cp->target )->name ) )
+            case "varptr", "procptr" : return PcvAddr_( c, a0, t, depth + 1 )
+            case "cast", "cptr"      : return PcvRef_( c, a0, t, depth + 1 )
+            end select
+        end if
+        '' A CALL THROUGH A POINTER answers what the pointer's type says; an array's element and a
+        '' named procedure's result are the declaration's.
+        dim as TypeId ct = c.types->Unqualify( c.info->TypeOf_( cp->target ) )
+        dim as Symbol ptr s = c.syms->SymbolAt( sid )
+        if (s <> nullptr) andalso (s->kind = cast( uint8, SYM_PROC )) then return PcvSym_( c, s, t, depth + 1 )
+        if (c.types->Kind( ct ) = TK_POINTER) andalso (c.types->Kind( c.types->Inner( ct ) ) = TK_PROC) then
+            dim as TypeId rt = c.types->Inner( c.types->Inner( PcvExpr_( c, cp->target, ct, depth + 1 ) ) )
+            if c.types->Kind( rt ) = TK_REFERENCE then rt = c.types->Inner( rt )
+            return rt
+        end if
+        return PcvSym_( c, s, t, depth + 1 )
+    end select
+    return t
+end function
+
+'' 't', the type of a '#print typeof( )' whose TYPEREF is 'tr', with the conventions its
+'' declarations write.
+function PpConvType_ ( byref c as Ctx, byval tr as NodeId, byval t as TypeId ) as TypeId
+    if PcvHasProc_( c, t ) = false then return t
+    if c.types->Kind( t ) = TK_ARRAY then t = c.types->Inner( t )     '' an array prints its element
+    dim as TypeId r = PcvRef_( c, tr, t, 0 )
+    if PcvSame_( c, r, t, 0 ) then return r
+    return t
+end function
+
+end namespace

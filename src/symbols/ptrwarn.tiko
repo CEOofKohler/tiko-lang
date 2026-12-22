@@ -20,8 +20,8 @@
 ''   udt ptr = long ptr, unrelated udt ptrs      adding or dropping a pointee's const
 ''   a procedure pointer of another signature:   cdecl = stdcall of one signature
 ''     a parameter's type or byref-ness, the     a parameter ulong against long
-''     result's size, sub against function,      a procedure pointer = any ptr, and back
-''     the arity, pascal against the rest
+''     result's size or byref-ness, sub against  a procedure pointer = any ptr, and back
+''     function, the arity, pascal against rest
 ''   'return @d' and 'function = @d' from a function 'as long ptr'
 ''
 '' So: 'any' is compatible unless it has MORE levels of pointer than the other side; below
@@ -62,21 +62,15 @@ private function PwNorm_ ( byref c as Ctx, byval t as TypeId ) as TypeId
     return u
 end function
 
-'' Two RESULTS: a byref result is compared by its referent -- tiko's '@f' does not carry a
-'' byref result the way a written 'function( ) byref as long' does.
-private function PwResult_ ( byref c as Ctx, byval t as TypeId ) as TypeId
-    dim as TypeId u = c.types->Unqualify( t )
-    if c.types->Kind( u ) = TK_REFERENCE then return c.types->Inner( u )
-    return u
-end function
-
 private function PwProcMatch_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId, byval depth as int32 ) as boolean
     if c.types->IsPascal( a ) <> c.types->IsPascal( b ) then return false
     if c.types->IsVariadic( a ) <> c.types->IsVariadic( b ) then return false
     if c.types->IsTypedVariadic( a ) <> c.types->IsTypedVariadic( b ) then return false
     dim as int32 n = c.types->ProcParamCount( a )
     if n <> c.types->ProcParamCount( b ) then return false
-    if PwMatch_( c, PwResult_( c, c.types->Inner( a ) ), PwResult_( c, c.types->Inner( b ) ), depth + 1 ) = false then return false
+    '' ...A BYREF RESULT AGAINST A BYVAL ONE TOO, which PwMatch_ says of two TK_REFERENCEs: fbc's
+    '' warnings 4 (3 for an argument) and 28, 'dim f as function( ) as long = @GR'.
+    if PwMatch_( c, c.types->Inner( a ), c.types->Inner( b ), depth + 1 ) = false then return false
     for i as int32 = 0 to n - 1
         if PwMatch_( c, c.types->ProcParam( a, i ), c.types->ProcParam( b, i ), depth + 1 ) = false then return false
     next

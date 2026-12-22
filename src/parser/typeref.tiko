@@ -239,6 +239,8 @@ function TypeRef( byref p as Tko.ParserState ) as Tko.NodeId
         if ptConv = Tko.CC_PASCAL then sp.extra or= Tko.PF_PASCAL
         '' ...and CDECL and STDCALL, which only '#if typeof( )' reads: fbc spells them in the type's
         '' text, 'SUB CDECL(AS T)' (pptypenote.tiko).
+        '' An 'extern "c"' or "windows" block supplies the one not written, as it does a procedure's.
+        if ptConv = Tko.CC_NONE then ptConv = cast( Tko.CallConv, p.externConv )
         if ptConv = Tko.CC_CDECL then sp.extra or= Tko.PF_CDECL
         if ptConv = Tko.CC_STDCALL then sp.extra or= Tko.PF_STDCALL
         dim as Tko.NodeId pn = MakeStmt( p, Tko.N_TYPEREF, t.loc, sp )
