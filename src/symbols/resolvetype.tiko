@@ -1063,9 +1063,9 @@ function ResolveTypeRefAt_ _
         '' unresolved-type pass does not also call it undeclared (TKO0808).
         if sid <> Tko.SYMBOL_NONE then
             dim as Tko.Symbol ptr ps_ = c.syms->SymbolAt( sid )
-            '' ...NOR IS A NAMESPACE: 'dim as N q' is fbc's 120, in every type position.
+            '' ...NOR IS A NAMESPACE: 'dim as N q' is fbc's 120, in every type position. An '#import' alias may be a C type's name.
             dim as boolean isNs = false
-            if ps_ <> nullptr then isNs = (ps_->kind = cast( uint8, Tko.SYM_NAMESPACE ))
+            if ps_ <> nullptr then isNs = (ps_->kind = cast( uint8, Tko.SYM_NAMESPACE )) andalso (ModuleView_( c, sid ) = false)
             if (ps_ <> nullptr) andalso (isNs orelse (ps_->kind = cast( uint8, Tko.SYM_PROC ))) then
                 '' Once: a declaration's type is resolved more than once. NOT by the ref set
                 '' below, which outlives the discovery pass of a unit that declares a generic
