@@ -815,12 +815,6 @@ function CharAccess_ _
     return false
 end function
 
-declare function StrNumMismatch_ _
-    ( byref c as Ctx, byval lt as TypeId, byval rt as TypeId, _
-      byval ln as NodeId, byval rn as NodeId ) as boolean
-declare function StrPtrMismatch_ _
-    ( byref c as Ctx, byval lt as TypeId, byval rt as TypeId, byval rn as NodeId ) as boolean
-
 '' AN UNTARGETED 'type( ... )' TAKES ITS DESTINATION'S TYPE -- the result, for 'function ='
 '' and 'return', and the target for '=' -- as an argument already takes its parameter's
 '' (overload.tiko). Check types it bottom-up as an anonymous TUPLE, so a destination with a
@@ -926,7 +920,7 @@ end sub
 
 '' Would storing a value of type rt into lt cross between a string and a number? ln and rn
 '' are the two nodes, for the character-access rule below; NODE_NONE when there is none.
-private function StrNumMismatch_ _
+function StrNumMismatch_ _
     ( byref c as Ctx, byval lt as TypeId, byval rt as TypeId, _
       byval ln as NodeId, byval rn as NodeId ) as boolean
     if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return false
@@ -959,7 +953,7 @@ private function StrNumMismatch_ _
     select case c.types->BuiltinOf( num )
     case TY_BYTE, TY_UBYTE, TY_SHORT, TY_USHORT, TY_LONG, TY_ULONG, _
          TY_INTEGER, TY_UINTEGER, TY_LONGINT, TY_ULONGINT, TY_SINGLE, TY_DOUBLE, _
-         TY_INT128, TY_UINT128
+         TY_INT128, TY_UINT128, TY_BOOLEAN   '' 'b = "a"' is 181 too, and only 'cbool( "a" )' reads a string
     case else
         return false
     end select
@@ -974,7 +968,7 @@ end function
 '' whatever the literal's address made of it -- and declined to lower the rest, which
 '' surfaced as internal compiler error TKO0994. A character reached through a dereference
 '' or an index is StrNumMismatch_'s question, and is left to it.
-private function StrPtrMismatch_ _
+function StrPtrMismatch_ _
     ( byref c as Ctx, byval lt as TypeId, byval rt as TypeId, byval rn as NodeId ) as boolean
     if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return false
     dim as TypeId lu = c.types->Unqualify( lt )

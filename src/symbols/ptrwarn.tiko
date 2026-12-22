@@ -118,6 +118,13 @@ end function
 '' Is 'n' the constant zero? A literal, in parentheses or signed, or a constant naming one.
 private function PwZero_ ( byref c as Ctx, byval n as NodeId, byval depth as int32 ) as boolean
     if (n = NODE_NONE) orelse (depth > 16) then return false
+    '' A BOOLEAN: 'p = false' and 'p = not true'. 'true' and 'false' carry a value where every other
+    '' constant carries a node.
+    dim as TypeId nt = c.info->TypeOf_( n )
+    if (nt <> TYPE_NONE) andalso (c.types->Unqualify( nt ) = c.types->Builtin( TY_BOOLEAN )) then
+        dim as Check.ConstVal cv = Check.ConstOf( *c.ast, n, *c.srcMgr, *c.names, 64, c.syms, SCOPE_GLOBAL, 0, c.types, c.info )
+        return cv.known andalso (cv.value = 0)
+    end if
     select case c.ast->Kind( n )
     case N_INT_LIT
         return (c.ast->LiteralOf( n )->intValue = 0)
@@ -133,7 +140,7 @@ private function PwZero_ ( byref c as Ctx, byval n as NodeId, byval depth as int
     case N_IDENT
         dim as Symbol ptr sy = c.syms->SymbolAt( c.info->RefOf( n ) )
         if sy = nullptr then return false
-        if sy->kind <> cast( uint8, SYM_CONSTANT ) then return false
+        if (sy->kind <> cast( uint8, SYM_CONSTANT )) orelse ((sy->flags and SYMF_BUILTIN) <> 0) then return false
         dim as NodeId item = cast( NodeId, sy->payload )
         if item = NODE_NONE then return false
         if c.ast->Kind( item ) <> N_VAR_ITEM then return false
@@ -277,11 +284,43 @@ private function PtrSuspicious_ _
     return (PwMatch_( c, lu, ru, 0 ) = false)
 end function
 
+'' AN INTEGER THAT IS NOT POINTER-SIZED IS NO ADDRESS: 'p = v' over a LONG v is fbc's error 181,
+'' 24 in a 'dim' or a 'poke long ptr, @p, v', and not its warning 4. Measured on fbc 1.10.1 and
+'' fbc-modern 1.20, 2026-12-22, over 'p as long ptr' and 'as any ptr':
+''
+''   REFUSED   a byte, short, long, ulong or boolean variable; clng( 5 ), 5l, 5ul, true;
+''             'const as long K = 5'; iif( c, 1l, 0l ); a function's LONG; asc( s ); s[0]
+''   WARNED    5, an integer, longint or enum; v + 1, -v, 3 + sh (each an INTEGER); len( u ),
+''             sizeof( u ); asc( "a" ), which fbc folds
+''   NEITHER   any constant zero, clng( 0 ) and false among them
+function IntPtrNarrow_ ( byref c as Ctx, byval lt as TypeId, byval rt as TypeId, byval rn as NodeId ) as boolean
+    if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return false
+    if c.types->Kind( c.types->Unqualify( lt ) ) <> TK_POINTER then return false
+    dim as TypeId ru = c.types->Unqualify( rt )
+    if c.types->Kind( ru ) = TK_REFERENCE then ru = c.types->Unqualify( c.types->Inner( ru ) )
+    dim as int32 sz = PwIntSize_( c, ru )
+    if (sz = 0) orelse (sz = c.types->target.pointerBits \ 8) orelse PwZero_( c, rn, 0 ) then return false
+    dim as NodeId n = Unparen3_( c, rn )
+    if (n <> NODE_NONE) andalso (c.ast->Kind( n ) = N_CALL) then
+        dim as ListPayload ptr cp = c.ast->ListOf( n )
+        if (cp->count = 1) andalso (cp->target <> NODE_NONE) andalso (c.ast->Kind( cp->target ) = N_IDENT) then
+            if lcase( SpellOf_( c, cp->target ) ) = "asc" then
+                if c.ast->Kind( cast( NodeId, c.ast->ChildSlot( cp->first ) ) ) = N_STRING_LIT then return false
+            end if
+        end if
+    end if
+    return true
+end function
+
 private sub PtrWarn_ _
     ( byref c as Ctx, byval at_ as NodeId, byval lt as TypeId, byval rt as TypeId, byval rn as NodeId )
     if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return
     if PtrSuspicious_( c, lt, rt, rn ) = false then return
     if PwOverloadedAddr_( c, rn ) then return
+    if IntPtrNarrow_( c, lt, rt, rn ) then
+        c.diags->Report( TKO0738, PointRange( c.ast->Loc( at_ ) ) )
+        return
+    end if
     c.diags->Report( TKO0830, PointRange( c.ast->Loc( at_ ) ), c.types->Name( lt ), c.types->Name( rt ) )
 end sub
 

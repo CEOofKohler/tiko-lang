@@ -459,7 +459,12 @@ function EmptyNewBad_ ( byref c as Ctx, byval id as NodeId ) as boolean
     dim as NodeId tgt = c.ast->ListOf( id )->target
     if (count > 0) orelse (tgt = NODE_NONE) then return false
     dim as TypeId nt = c.types->Unqualify( c.info->TypeOf_( tgt ) )
-    if (nt = TYPE_NONE) orelse (c.types->Kind( nt ) <> TK_UDT) then return false
+    if nt = TYPE_NONE then return false
+    if NoCtorScalar_( c, nt ) then      '' 'new long( )', in a generic's instance too
+        if c.inGenText = false then c.diags->Report( TKO1418, PointRange( c.ast->Loc( id ) ), c.types->Name( nt ) )
+        return true
+    end if
+    if c.types->Kind( nt ) <> TK_UDT then return false
     dim as InternId ntn = JudgedUdtName_( c, nt, true )
     if ntn = 0 then return false
     if left( lcase( c.names->Spelling( ntn ) ), 6 ) = "__tko_" then return false

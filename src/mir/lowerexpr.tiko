@@ -1354,15 +1354,14 @@ function LowerExprIn_ _
         ''
         '' NormaliseBool is what the STORE path already applies for the same reason,
         '' and its comment says so; this is that rule on the comparison side. Both
-        '' operands are normalised rather than just the constant, because a loaded
-        '' boolean is already 0 or 1 and the redundant compare is the cheap half of
-        '' the trade -- the same bargain the store path struck.
+        '' operands are asked rather than just the constant; one read through a
+        '' pointer is compared as the byte it is, as fbc does (StoredBool_).
         if isCmp then
             dim as boolean lBool = IsBooleanType( c, lt )
             dim as boolean rBool = IsBooleanType( c, rt )
             if lBool andalso rBool then
-                l = NormaliseBool( c, l )
-                r = NormaliseBool( c, r )
+                l = StoredBool_( c, l )
+                r = StoredBool_( c, r )
                 if l.kind = cast( uint8, MV_NONE ) then return v
                 if r.kind = cast( uint8, MV_NONE ) then return v
             end if

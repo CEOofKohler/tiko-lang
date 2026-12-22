@@ -424,6 +424,12 @@ function LowerUdtParenInit_ _
                 dim as boolean srcIsLocal = (ssrc.kind = cast( uint8, MV_LOCAL ))
                 if srcIsLit andalso srcIsLocal then
                 end if
+                '' A BASE THAT HOLDS A STRING IS COPIED FIELD BY FIELD: its bytes alone would be
+                '' two owners of one buffer. 'type<S1>( x )' over an x that extends S1.
+                if NeedsLetBody_( c, t ) then
+                    CallImplicitCopy_( c, t, self_, ssrc )
+                    return true
+                end if
                 dim as containers.Array( of uint32 ) mca
                 mca.Push( cast( uint32, self_.kind ) )
                 mca.Push( cast( uint32, self_.id ) )
@@ -1457,6 +1463,11 @@ function FoldAggInit_ _
             bitsHi = cast( int64, Tko.Check.Const128Wide( cv ).hi )   '' an int128 field's high bytes
             '' ...ZERO-EXTENDED when it is an unsigned 32-bit one -- see InitSharedGlobal.
             if cv.uns andalso (cv.bits = 32) then bits = bits and &hFFFFFFFFll
+            '' A BOOLEAN IS THE BYTE 1, as a store at run time leaves it: 'true' folds to -1.
+            dim as Tko.TypeId lbt = c.types->Unqualify( t )
+            if c.types->Kind( lbt ) = Tko.TK_ARRAY then lbt = c.types->Inner( lbt )
+            if i < cast( int32, fFt.Count ) then lbt = cast( Tko.TypeId, fFt[i] )
+            if IsBooleanType( c, lbt ) andalso (bits <> 0) then bits = 1
         end if
 
         if (off < 0) orelse (off + wid > size_) then return false

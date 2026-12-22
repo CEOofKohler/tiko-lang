@@ -144,6 +144,47 @@ function SubjectVar_( byref c as Ctx, byval e as Tko.NodeId ) as Tko.NodeId
     return Tko.NODE_NONE
 end function
 
+'' THE NUMBER BEHIND A BOOLEAN VIEW OF ONE: 'select case *cptr( boolean ptr, @x )', x a plain
+'' variable. fbc folds the cast away and its SELECT compares x itself, in x's own type, so 'case
+'' true' is x = -1. Measured on fbc 1.10.1 and fbc-modern 1.20, the same on both:
+''
+''     x                     1       5       0       ubyte 255   byte -1   long -1
+''     case true / false     else    else    false   else        true      true
+''     case x's value        taken, as over x
+''
+'' 'peek( boolean, @x )' and a 'cptr( any ptr, @x )' in between are the same. A pointer VARIABLE, an
+'' array element, a field and a byref parameter are read as the boolean they are named as. So is
+'' x under -exx, whose null check fbc puts in the way, and under AS CONST, which converts the
+'' subject to an integer first: 1 is 'true' again in both, there and here.
+function BoolViewVar_( byref c as Ctx, byval e as Tko.NodeId ) as Tko.NodeId
+    if (c.errFlags and 16) <> 0 then return Tko.NODE_NONE
+    e = InParens_( c, e )
+    if e = Tko.NODE_NONE then return Tko.NODE_NONE
+    if (c.ast->Kind( e ) <> Tko.N_DEREF) orelse (c.info->RefOf( e ) <> Tko.SYMBOL_NONE) then return Tko.NODE_NONE
+    if IsBooleanType( c, c.info->TypeOf_( e ) ) = false then return Tko.NODE_NONE
+    dim as Tko.NodeId a = InParens_( c, c.ast->UnaryOf( e )->operand )
+    for guard as int32 = 0 to 7
+        if a = Tko.NODE_NONE then return Tko.NODE_NONE
+        if c.ast->Kind( a ) <> Tko.N_CALL then exit for
+        dim as string nm = CallNamed_( c, a )
+        if (nm <> "cptr") andalso (nm <> "cast") then return Tko.NODE_NONE
+        dim as Tko.ListPayload ptr cp = c.ast->ListOf( a )
+        a = InParens_( c, c.ast->ChildAt( cp->first, cp->count - 1 ) )
+    next
+    if a = Tko.NODE_NONE then return Tko.NODE_NONE
+    if c.ast->Kind( a ) <> Tko.N_ADDROF then return Tko.NODE_NONE
+    dim as Tko.NodeId x = SubjectVar_( c, c.ast->UnaryOf( a )->operand )
+    if x = Tko.NODE_NONE then return Tko.NODE_NONE
+    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( x ) )
+    if c.types->Kind( t ) <> Tko.TK_BUILTIN then return Tko.NODE_NONE
+    select case c.types->BuiltinOf( t )
+    case Tko.TY_BYTE, Tko.TY_UBYTE, Tko.TY_SHORT, Tko.TY_USHORT, Tko.TY_LONG, Tko.TY_ULONG, _
+         Tko.TY_INTEGER, Tko.TY_UINTEGER, Tko.TY_LONGINT, Tko.TY_ULONGINT, Tko.TY_SINGLE, Tko.TY_DOUBLE
+        return x
+    end select
+    return Tko.NODE_NONE
+end function
+
 '' A WIDE SUBJECT IN A BUFFER OF ITS OWN, with the statement's other wide temporaries:
 '' 'tt.w' and '*pw' are compared in place otherwise, and show what a CASE value's call did.
 function CopyWideSubject_( byref c as Ctx, byref v as MirValue ) as boolean
