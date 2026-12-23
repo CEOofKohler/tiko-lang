@@ -447,7 +447,13 @@ private function ExprIntrinsicType_ _
             if c.types->Kind( lu ) = Tko.TK_UDT then
                 '' WHICH ONE is checkdecide.tiko's, and recorded for LowerLen on the argument.
                 dim as Tko.SymbolId lop = LenOperatorFor_( c, lu )
-                if lop <> Tko.SYMBOL_NONE then c.info->SetDecision( cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) ), lop ) : return c.syms->SymbolAt( lop )->type_
+                if lop <> Tko.SYMBOL_NONE then
+                    c.info->SetDecision( cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) ), lop )
+                    '' One answering TEXT or a record is lowered as the call it is: LowerLen returns a number.
+                    dim as Tko.TypeId lrt = c.types->Unqualify( c.syms->SymbolAt( lop )->type_ )
+                    if (c.types->Kind( lrt ) = Tko.TK_UDT) orelse ((c.types->Kind( lrt ) = Tko.TK_BUILTIN) andalso IsStringy_( c.types->BuiltinOf( lrt ) )) then c.info->SetRef( cp->target, lop )
+                    return c.syms->SymbolAt( lop )->type_
+                end if
             end if
         end if
         return c.types->Builtin( Tko.TY_INTEGER )
