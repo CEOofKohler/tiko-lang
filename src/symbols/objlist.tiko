@@ -159,10 +159,24 @@ private function ObLetHolds_ ( byref c as Ctx, byval t as TypeId ) as boolean
     return DeclaresAnywhere_( c, t, "let" )
 end function
 
+'' 'arr( )', a whole array: no value for a field or an element that is none.
+private function ObWholeArray_ ( byref c as Ctx, byval v as NodeId ) as boolean
+    if c.ast->Kind( v ) <> N_CALL then return false
+    dim as ListPayload ptr lp = c.ast->ListOf( v )
+    if (lp->count <> 0) orelse (lp->target = NODE_NONE) then return false
+    if c.ast->Kind( lp->target ) = N_PAREN then return false
+    return (c.types->Kind( c.types->Unqualify( c.info->TypeOf_( lp->target ) ) ) = TK_ARRAY)
+end function
+
 '' One field or element that is no array.
 private function ObSlot_ ( byref c as Ctx, byval t as TypeId, byref lst as ObList, byval depth as int32, byval place as int32 = OB_FIELD ) as boolean
     dim as NodeId v = c.ast->ChildAt( lst.first, lst.ci )
     if c.ast->Kind( v ) = N_INITIALIZER then return false
+    if ObWholeArray_( c, v ) then
+        '' fbc 1.10.1's 7 or 181; 1.20 takes it and stores nothing. It was TKO0994 (2026-12-23).
+        c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
+        return false
+    end if
     dim as boolean isUdt = (c.types->Kind( t ) = TK_UDT)
     if lst.cover then lst.cover = (ObStopsPairing_( c, ValueType_( c, c.info->TypeOf_( v ) ) ) = false)
     if isUdt andalso ObLetHolds_( c, t ) then
@@ -221,9 +235,9 @@ private function ObSlot_ ( byref c as Ctx, byval t as TypeId, byref lst as ObLis
         '' A STRING FOR A NUMBER, or a number for a fixed-length string, in any field: fbc's 24 (or 7,
         '' for the list's first value). tiko stored garbage -- the string's address -- or stopped on
         '' TKO0994; only a 'dim' variable's own fields were refused (TKO0653, udtinitstr.tiko, and
-        '' 'cover' leaves those to it). '*zp' is its first character to fbc. A var-len string field is
-        '' tiko's to fill by code (discussion #9) and takes the number's text.
-        if (lst.cover = false) andalso (c.ast->Kind( v ) <> N_DEREF) andalso ObStrNumBad_( c, t, v ) then
+        '' 'cover' leaves those to it). '*zp' and 'zp[ 0 ]' are a character to fbc. A var-len string
+        '' field is tiko's to fill by code (discussion #9) and takes the number's text.
+        if (lst.cover = false) andalso (CharAccess_( c, v, c.types->Unqualify( c.info->TypeOf_( v ) ) ) = false) andalso ObStrNumBad_( c, t, v ) then
             c.diags->Report( TKO0738, PointRange( c.ast->Loc( v ) ) )
             return false
         end if

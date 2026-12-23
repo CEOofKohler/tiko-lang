@@ -205,7 +205,7 @@ private function CtorArgValue_ _
     if pt <> Tko.TYPE_NONE then
         dim as MirType pmt = LowerType( pt, *c.types )
         if (pmt <> MT_VOID) andalso (pmt <> MT_AGG) then
-            outv = CoerceTy( c, outv, pmt, pt, BoolDst_( c, pt ) )
+            outv = CoerceArg_( c, outv, pmt, argNode, pt )
         end if
     end if
     return (outv.kind <> cast( uint8, MV_NONE ))
@@ -795,7 +795,7 @@ function LowerCtorInit _
     '' The shape answers for itself, which is what lets this run before the overload is
     '' picked: 'garr( )' is an empty call over a name whose type is an ARRAY, and
     '' nothing else is.
-    dim as containers.Array( of uint32 ) argDesc
+    dim as containers.Array( of uint32 ) argDesc, argMt
     '' ...AND THE NODES THEY CAME FROM, because a byval STRING parameter needs the
     '' argument again once the overload is known: see the temporary below.
     dim as containers.Array( of uint32 ) argNode
@@ -810,19 +810,19 @@ function LowerCtorInit _
             argT.Push( cast( uint32, CtorArgTypeOf_( c, a ) ) )
             argKind.Push( cast( uint32, adv.kind ) )
             argId.Push( cast( uint32, adv.id ) )
-            argDesc.Push( 1 )
+            argDesc.Push( 1 ) : argMt.Push( 0 )
             continue for
         end if
         '' A LITERAL FOR A BYREF WSTRING WAITS FOR ITS PARAMETER -- CtorLitArgIsWide_.
         if CtorLitArgIsWide_( c, ctors, cp->first, cp->count, i ) then
-            argT.Push( cast( uint32, CtorArgTypeOf_( c, a ) ) ) : argKind.Push( cast( uint32, MV_NONE ) ) : argId.Push( 0 ) : argDesc.Push( 0 )
+            argT.Push( cast( uint32, CtorArgTypeOf_( c, a ) ) ) : argKind.Push( cast( uint32, MV_NONE ) ) : argId.Push( 0 ) : argDesc.Push( 0 ) : argMt.Push( 0 )
             continue for
         end if
         '' ...AND SO DOES A STRING, OR A CALL RETURNING A UDT -- CtorArgLowersLate_. The loop
         '' below lowers it again from its node for the parameter it binds; a value taken here
         '' was dead, and for a call it was a second evaluation.
         if r2l orelse CtorArgLowersLate_( c, a ) then
-            argT.Push( cast( uint32, CtorArgTypeOf_( c, a ) ) ) : argKind.Push( cast( uint32, MV_NONE ) ) : argId.Push( 0 ) : argDesc.Push( 0 )
+            argT.Push( cast( uint32, CtorArgTypeOf_( c, a ) ) ) : argKind.Push( cast( uint32, MV_NONE ) ) : argId.Push( 0 ) : argDesc.Push( 0 ) : argMt.Push( 0 )
             continue for
         end if
         dim as MirValue av = LowerExpr( c, a )
@@ -832,7 +832,7 @@ function LowerCtorInit _
         argT.Push( cast( uint32, CtorArgTypeOf_( c, a ) ) )
         argKind.Push( cast( uint32, av.kind ) )
         argId.Push( cast( uint32, av.id ) )
-        argDesc.Push( 0 )
+        argDesc.Push( 0 ) : argMt.Push( ArgMirType_( c, av, cast( Tko.TypeId, argT[i] ) ) )
     next
 
     dim as Tko.SymbolId pick = PickCtor( c, ctors, argT )
@@ -864,7 +864,7 @@ function LowerCtorInit _
         if argDesc[ai2] <> 0 then continue for
         dim as MirValue av
         av.kind = cast( uint8, argKind[ai2] )
-        av.ty = cast( uint8, LowerType( cast( Tko.TypeId, argT[ai2] ), *c.types ) )
+        av.ty = cast( uint8, argMt[ai2] )
         av.id = argId[ai2]
         dim as Tko.StmtPayload ptr sp3 = StmtOf( c, prm )
         dim as Tko.TypeId pty = c.info->TypeOf_( sp3->a )
@@ -992,10 +992,11 @@ function LowerCtorInit _
                 continue for
             end if
         end scope
-        if av.kind = cast( uint8, MV_NONE ) then av = LowerExpr( c, cast( Tko.NodeId, argNode[ai2] ) ) : av.ty = cast( uint8, LowerType( cast( Tko.TypeId, argT[ai2] ), *c.types ) )
+        if av.kind = cast( uint8, MV_NONE ) then av = LowerExpr( c, cast( Tko.NodeId, argNode[ai2] ) ) : av.ty = ArgMirType_( c, av, cast( Tko.TypeId, argT[ai2] ) )
         if av.kind = cast( uint8, MV_NONE ) then return false   '' a deferred argument that did not lower
         dim as MirValue cv = av
-        if IsBooleanType( c, pty ) then cv = CoerceTy( c, av, MT_I8, cast( Tko.TypeId, argT[ai2] ), pty ) else cv = Coerce( c, av, LowerType( pty, *c.types ) )
+        dim as MirType cvt = LowerType( pty, *c.types )
+        if cvt = MT_AGG then cv = Coerce( c, av, cvt ) else cv = CoerceArg_( c, av, cvt, cast( Tko.NodeId, argNode[ai2] ), pty )
         argKind[ai2] = cv.kind
         argId[ai2] = cv.id
         '' ...AND THE RECORDED TYPE MOVES WITH THE VALUE. The declaration emitted
@@ -1181,7 +1182,7 @@ function EmitTypeCtorInto_ _
     '' constructor that takes arguments -- 'P( 3 ).getv( )' -- worked all along, which
     '' is what kept it looking like a member-call problem rather than an empty-list one.
     if ctor = Tko.SYMBOL_NONE then
-        if cp->count <> 0 then return false
+        if cp->count <> 0 then return TypeCtorCopy_( c, t, slot, cp )   '' lowernew.tiko
         if TypeNeedsInit_( c, t ) = false then return false
         dim as MirValue sa
         sa.kind = cast( uint8, MV_LOCAL )

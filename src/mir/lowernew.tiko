@@ -516,6 +516,10 @@ function LowerNew_ _
             ctArgT.Push( cast( uint32, at3 ) )
         next
         if ctTyped then ctor = PickCtor( c, StructorOf( c, el, "__ctor" ), ctArgT )
+        if ctTyped andalso (ctor = Tko.SYMBOL_NONE) andalso (c.info->DecisionOf( id ) <> Tko.SYMBOL_NONE) then
+            '' Check's: a lone one that takes x by a cast, or what makes a placed copy (PlacedCopy_).
+            ctor = Tko.Check.LoneCastStructor( *c.ast, *c.syms, *c.types, *c.names, *c.info, StructorOf( c, el, "__ctor" ), cast( Tko.TypeId, ctArgT[0] ) )
+        end if
         '' ONE ARGUMENT THAT IS A T and no constructor of T's own takes it: the implicit copy below,
         '' not CtorOf_'s first one-parameter constructor -- 'new( p ) NDC( k )' over a 'constructor(
         '' byval as long )' picked that, could not pass k to it, and the statement went out as
@@ -671,7 +675,7 @@ function LowerNew_ _
             EmitStructorCall( c, ctor, -1, @pv, @cargs )
             FlushStrCopyBacks( c, sbMark )
         elseif implCopy then
-            CallImplicitCopy_( c, el, pv, copySrc )
+            if PlacedCopy_( c, id, el, pv, argFirst, copySrc ) = false then CallImplicitCopy_( c, el, pv, copySrc )
         elseif upCopy then
             dim as containers.Array( of uint32 ) ua
             if isPlace then
@@ -728,6 +732,76 @@ function LowerNew_ _
 
     outv = LowerExprLoad( c, saddr, MT_PTR )
     return (outv.kind <> cast( uint8, MV_NONE ))
+end function
+
+'' A SUM'S PAYLOAD FIELD OF A TYPE WITH A DEFAULT CONSTRUCTOR AND NO COPY CONSTRUCTOR is what 'dim b
+'' as T = a' makes: constructed, then assigned, by T's own 'let' if it has one. Copied as bytes, the
+'' payload's destructor ran once more than any constructor. A T with no default constructor still is.
+'' So is any 'new( p ) T( x )' over a T that fbc gives no copy constructor.
+function PlacedCopy_ _
+    ( byref c as Ctx, byval id as Tko.NodeId, byval el as Tko.TypeId, byref pv as MirValue, _
+      byval argFirst as int32, byref src as MirValue ) as boolean
+    dim as Tko.SymbolId z = c.info->DecisionOf( id )      '' 'new( p ) T( x )', from ctorargs.tiko
+    if z = Tko.SYMBOL_NONE then
+        if Tko.IsSumPlacement( *c.ast, *c.names, id ) = false then return false
+        '' ...with a destructor written, on it or a base: nothing counts the others.
+        dim as Tko.TypeId dt = el
+        while dt <> Tko.TYPE_NONE
+            if StructorOf( c, dt, "__dtor" ) <> Tko.SYMBOL_NONE then exit while
+            dt = c.types->BaseOf( dt )
+        wend
+        if dt = Tko.TYPE_NONE then return false
+        z = StructorWithArity( c, StructorOf( c, el, "__ctor" ), 0 )
+    end if
+    if z = Tko.SYMBOL_NONE then return false
+    EmitStructorCall( c, z, -1, @pv )
+    dim as containers.Array( of uint32 ) argT, args
+    argT.Push( cast( uint32, el ) )
+    dim as Tko.SymbolId lt = PickCtor( c, StructorOf( c, el, "let" ), argT )
+    if lt <> Tko.SYMBOL_NONE then
+        if PushCtorArgs_( c, lt, argFirst, 1, args ) then
+            EmitStructorCall( c, lt, -1, @pv, @args )
+            return true
+        end if
+    end if
+    CallImplicitLet_( c, el, pv, src )
+    return true
+end function
+
+'' 'T( x )' OVER AN x THAT IS A T, OR DERIVED FROM IT, that no constructor takes: fbc's implicit copy
+'' constructor, run on the call's own object (1.10.1 and 1.20, 2026-12-23). Check refuses a T without
+'' one (ctorargs.tiko CtorUdtArgBad_). It was TKO0994.
+function TypeCtorCopy_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval slot as int32, byval cp as Tko.ListPayload ptr ) as boolean
+    if (cp->count <> 1) orelse (slot < 0) then return false
+    t = c.types->Unqualify( t )
+    dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) )
+    dim as Tko.TypeId at = c.types->Unqualify( c.info->TypeOf_( a ) )
+    if c.types->Kind( at ) = Tko.TK_REFERENCE then at = c.types->Unqualify( c.types->Inner( at ) )
+    if IsThisPointerIdent_( c, a ) then at = c.types->Unqualify( c.types->Inner( at ) )
+    if c.types->BaseDistance( at, t ) < 0 then return false
+    dim as MirValue src = InitSourceAddr_( c, a )
+    if src.kind = cast( uint8, MV_NONE ) then return false
+    dim as MirValue dst
+    dst.kind = cast( uint8, MV_LOCAL )
+    dst.ty = cast( uint8, MT_PTR )
+    dst.id = slot
+    CallImplicitCopy_( c, t, dst, src )
+    return true
+end function
+
+'' 'type<T>( x )' WHOSE LONE CONSTRUCTOR TAKES x THROUGH x's OWN CAST, as Check recorded it on the
+'' literal (LoneCastStructor, structpick.tiko): the constructor's call, not a copy of x.
+function LoneCastCtor_ _
+    ( byref c as Ctx, byval lit as Tko.NodeId, byref self_ as MirValue ) as boolean
+    dim as Tko.SymbolId ctor = c.info->DecisionOf( lit )
+    if ctor = Tko.SYMBOL_NONE then return false
+    dim as containers.Array( of uint32 ) args
+    dim as int32 sbMark = c.strTemps.Count
+    if PushCtorArgs_( c, ctor, c.ast->ListOf( lit )->first, 1, args ) = false then return false
+    EmitStructorCall( c, ctor, -1, @self_, @args )
+    FlushStrCopyBacks( c, sbMark )
+    return true
 end function
 
 '' 'delete[] p' OVER A TYPE WITH A DESTRUCTOR (T37) -- the other half of the cookie

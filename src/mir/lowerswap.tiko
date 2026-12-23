@@ -629,7 +629,7 @@ private function PushPropIndexArgs_ _
             if (psk = 0) andalso (av.kind <> cast( uint8, MV_NONE )) then
                 dim as MirType pmt = LowerType( pt, *c.types )
                 if (pmt <> MT_VOID) andalso (pmt <> MT_AGG) then
-                    av = CoerceTy( c, av, pmt, c.info->TypeOf_( a ), BoolDst_( c, pt ) )
+                    av = CoerceArg_( c, av, pmt, a, pt )
                 end if
             end if
         end if
@@ -1343,7 +1343,7 @@ private function OperandValue_ _
             tmp.kind = cast( uint8, MV_LOCAL )
             tmp.ty = cast( uint8, MT_PTR )
             tmp.id = slot
-            if pmt <> MT_AGG then rv = CoerceTy( c, rv, pmt, pt, BoolDst_( c, pt ) )
+            if pmt <> MT_AGG then rv = CoerceArg_( c, rv, pmt, e, pt )
             StoreThrough( c, tmp, rv )
             v = tmp
         end if
@@ -1374,7 +1374,7 @@ private function OperandValue_ _
         end if
         if v.kind = cast( uint8, MV_NONE ) then return false
         if (pmt <> MT_VOID) andalso (pmt <> MT_AGG) then
-            v = CoerceTy( c, v, pmt, pt, BoolDst_( c, pt ) )
+            v = CoerceArg_( c, v, pmt, e, pt )
         end if
     end if
     if v.kind = cast( uint8, MV_NONE ) then return false

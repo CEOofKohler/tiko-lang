@@ -55,6 +55,10 @@ sub SlotWarn_ ( byref c as Ctx, byval v as NodeId, byval t as TypeId, byval judg
         c.diags->Report( TKO0702, PointRange( c.ast->Loc( v ) ) )
         return
     end if
+    if (judged = false) andalso PtrStrMismatch_( c, t, v ) then
+        c.diags->Report( TKO1428, PointRange( c.ast->Loc( v ) ) )
+        return
+    end if
     select case c.types->Kind( t )
     case TK_POINTER : PtrWarn_( c, v, t, vt, v )
     case TK_BUILTIN : if PtrSlotBad_( c, v, t, vt ) = false then IntFromPtrWarn_( c, v, t, vt, v )

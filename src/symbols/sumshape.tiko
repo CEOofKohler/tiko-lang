@@ -18,6 +18,21 @@ function IsSumStoreName( byref names as Interner, byval nm as InternId ) as bool
     return left( names.Spelling( nm ), 8 ) = "__tko_sv"
 end function
 
+function IsSumPlacement( byref ast as AstArena, byref names as Interner, byval id as NodeId ) as boolean
+    if (ast.Kind( id ) <> N_NEW) orelse ((ast.Flags( id ) and NF_PLACEMENT) = 0) then return false
+    dim as NodeId n = ast.ChildAt( ast.ListOf( id )->first, 0 )
+    if ast.Kind( n ) <> N_ADDROF then return false
+    n = ast.UnaryOf( n )->operand
+    while (n <> NODE_NONE) andalso (ast.Kind( n ) = N_MEMBER)
+        dim as NodeId r = ast.BinaryOf( n )->rhs
+        if (r <> NODE_NONE) andalso (ast.Kind( r ) = N_IDENT) then
+            if IsSumStoreName( names, ast.IdentOf( r )->name ) then return true
+        end if
+        n = ast.BinaryOf( n )->lhs
+    wend
+    return false
+end function
+
 '' A storage field '__tko_sv<k>' of a UNION: its type is variant k's payload. Generic templates and
 '' their instances alike -- an instance's union has its own fields, of its own payload instances.
 sub SumPayloads _

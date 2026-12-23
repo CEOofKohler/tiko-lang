@@ -525,6 +525,104 @@ private function CtorSetRefused_ _
     return true
 end function
 
+'' DOES fbc WRITE T A COPY CONSTRUCTOR? For a T whose base or a field has a constructor, its own or
+'' an implicit one: a string, a dynamic array, 'object', a UDT or an array of one. A destructor, a
+'' 'let' or T's own '= value' does not ask for it (1.10.1 and 1.20 over 25 shapes, 2026-12-23).
+function HasImplicitCopy_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    dim as Symbol ptr us = UdtSymbolOf_( c, t )
+    if (us = nullptr) orelse (us->inner = SCOPE_NONE) then return true      '' cannot tell
+    dim as TypeId b = BaseOf_( c, t )
+    if (b <> TYPE_NONE) andalso (TcNeedsCtor_( c, b, 0 ) orelse HasImplicitCtor_( c, b, 0 )) then return true
+    dim as SymScope ptr sc = c.syms->ScopeAt( us->inner )
+    dim as SymbolId cur = iif( sc <> nullptr, sc->firstSym, SYMBOL_NONE )
+    for guard as int32 = 0 to 99999
+        dim as Symbol ptr f = c.syms->SymbolAt( cur )
+        if f = nullptr then exit for
+        if (f->kind = cast( uint8, SYM_FIELD )) andalso ((f->flags and (SYMF_STATIC or SYMF_BITFIELD)) = 0) then
+            dim as TypeId ft = c.types->Unqualify( f->type_ )
+            if c.types->IsDynArray( ft ) then return true
+            while c.types->Kind( ft ) = TK_ARRAY
+                ft = c.types->Unqualify( c.types->Inner( ft ) )
+            wend
+            if TcNeedsCtor_( c, ft, 0 ) orelse HasImplicitCtor_( c, ft, 0 ) then return true
+        end if
+        cur = f->nextInScope
+    next
+    return false
+end function
+
+'' ONE UDT VALUE THAT NONE OF T's CONSTRUCTORS TAKES: 'new T( x )', 'type<T>( x )' and 'T( x )' are
+'' calls of them, and x a T, or derived from it, is no exception -- where T has a constructor, but no
+'' copy constructor of its own or implicit (HasImplicitCopy_). fbc's 7 or 58 over one constructor, 99
+'' over a set (1.10.1 and 1.20, 2026-12-23). tiko copied x's bytes, so the destructor ran once more
+'' than any constructor; and gave the constructor an unrelated x's bytes, or stopped on TKO0994.
+private function CtorUdtArgBad_ _
+    ( byref c as Ctx, byval id as NodeId, byval t as TypeId, byval first as int32, byval count as int32 ) as boolean
+    if count <> 1 then return false
+    t = ValueType_( c, t )
+    if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_UDT) then return false
+    dim as InternId tn = JudgedUdtName_( c, t, true )
+    if tn = 0 then return false
+    if left( lcase( c.names->Spelling( tn ) ), 6 ) = "__tko_" then return false
+    dim as Symbol ptr ct = StructorOf_( c, t, "__ctor" )
+    dim as NodeId arg = cast( NodeId, c.ast->ChildSlot( first ) )
+    dim as TypeId at = ValueType_( c, ThisValueType_( c, arg, c.info->TypeOf_( arg ) ) )
+    if (at = TYPE_NONE) orelse (c.types->Kind( at ) <> TK_UDT) then return false
+    if JudgedUdtName_( c, at, true ) = 0 then return false
+    '' NONE WRITTEN, but one implied by a base or a field: it takes no value, so an object of T's own
+    '' base is refused too -- a plain T takes it as its base part.
+    if ct = nullptr then
+        if c.types->BaseDistance( t, at ) <= 0 then return false
+        if (HasImplicitCopy_( c, t ) = false) orelse Tko.IsSumPlacement( *c.ast, *c.names, id ) then return false
+        GenTextReport_( c, TKO0632, id, c.types->Name( t ) & ".constructor" )
+        return true
+    end if
+    dim as SymbolId head = Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, t, "__ctor" )
+    '' A generic constructor's parameter is not known here.
+    for guard as int32 = 0 to 4095
+        if ct = nullptr then exit for
+        dim as NodeId cd = cast( NodeId, ct->payload )
+        if (cd = NODE_NONE) orelse (c.ast->Kind( cd ) <> N_PROC) then return false
+        if (c.ast->StmtOf( cd )->extra and PF_GENERIC_PROC) <> 0 then return false
+        ct = c.syms->SymbolAt( ct->nextOverload )
+    next
+    dim as boolean isT = (c.types->BaseDistance( at, t ) >= 0)
+    if isT andalso HasImplicitCopy_( c, t ) then return false
+    dim as containers.Array( of uint32 ) one
+    one.Push( cast( uint32, at ) )
+    dim as int32 ties = 0
+    dim as SymbolId pick = Tko.Check.PickStructor( *c.ast, *c.syms, *c.types, *c.names, *c.info, head, one, @ties )
+    if pick <> SYMBOL_NONE then
+        '' Through x's own cast, and not a copy: 'type<T>( x )' copied x.
+        if isT andalso (c.ast->Kind( id ) = N_TUPLE) andalso (HasCopyCtor_( c, t ) = false) andalso _
+           (HasCopyCtor_( c, t, false ) = false) then c.info->SetDecision( id, pick )
+        return false
+    end if
+    if ties > 0 then return false
+    if Tko.Check.LoneCastStructor( *c.ast, *c.syms, *c.types, *c.names, *c.info, head, at ) <> SYMBOL_NONE then
+        c.info->SetDecision( id, head )                                 '' for lowering
+        return false
+    end if
+    if Tko.IsSumPlacement( *c.ast, *c.names, id ) then return false
+    '' PLACEMENT, 'new( p ) T( x )', IS A COPY IN TIKO (tests/mir/sumplace-run uses it), over
+    '' a T fbc refuses. T's default constructor makes the object first (lowernew.tiko PlacedCopy_), so
+    '' the destructor has its constructor; a T with a destructor and no such one is refused.
+    if isT andalso ((c.ast->Flags( id ) and NF_PLACEMENT) <> 0) then
+        for guard as int32 = 0 to 4095
+            dim as Symbol ptr zs = c.syms->SymbolAt( head )
+            if zs = nullptr then exit for
+            if RequiredParams_( c, cast( NodeId, zs->payload ) ) = 0 then
+                c.info->SetDecision( id, head )
+                return false
+            end if
+            head = zs->nextOverload
+        next
+        if DeclaresAnywhere_( c, t, "__dtor" ) = false then return false
+    end if
+    GenTextReport_( c, TKO0632, id, c.types->Name( t ) & ".constructor" )
+    return true
+end function
+
 '' 'type<T>( ... )', OR 'type( ... )' WHERE A T IS WANTED, over a T with a constructor: 'n' is a
 '' call of it. fbc's 1 or 99 for a count none takes, and 58 for an argument the only one cannot
 '' (1.10.1 and 1.20, 2026-12-22). A count above the fields' was TKO0618, right or wrong, and one
@@ -535,6 +633,7 @@ sub TypeLitCtorArgs_ ( byref c as Ctx, byval n as NodeId, byval t as TypeId )
     dim as int32 first = lp->first, count = lp->count
     if count > 0 then
         if CheckCtorArity_( c, t, first, count, n ) then return
+        if CtorUdtArgBad_( c, n, t, first, count ) then return
         if CtorSetRefused_( c, t, first, count ) then
             c.diags->Report( TKO0632, PointRange( c.ast->Loc( n ) ), c.types->Name( t ) & ".constructor" )
             return
@@ -555,6 +654,7 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
         '' 'new T' with no list is a default construction, judged elsewhere.
         if count > 0 then
             if CheckCtorArity_( c, c.info->TypeOf_( lp->target ), first, count, id ) then return
+            if CtorUdtArgBad_( c, id, c.info->TypeOf_( lp->target ), first, count ) then return
         end if
         CheckCtorArgsOf_( c, c.info->TypeOf_( lp->target ), first, count )
         CtorArgWarns_( c, id, c.info->TypeOf_( lp->target ), first, count )   '' initwarn.tiko
@@ -573,6 +673,13 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
     if ts = nullptr then return
     if (ts->kind <> cast( uint8, SYM_UDT )) andalso (ts->kind <> cast( uint8, SYM_TYPEDEF )) then return
     if CheckCtorArity_( c, c.info->TypeOf_( id ), lp->first, lp->count, id ) then return
+    '' An x that is no T is checkdecide.tiko's (DecideCtorCall_).
+    if lp->count = 1 then
+        dim as NodeId a0 = cast( NodeId, c.ast->ChildSlot( lp->first ) )
+        if c.types->BaseDistance( ValueType_( c, ThisValueType_( c, a0, c.info->TypeOf_( a0 ) ) ), ValueType_( c, c.info->TypeOf_( id ) ) ) >= 0 then
+            if CtorUdtArgBad_( c, id, c.info->TypeOf_( id ), lp->first, 1 ) then return
+        end if
+    end if
     CheckCtorArgsOf_( c, c.info->TypeOf_( id ), lp->first, lp->count )
     CtorArgWarns_( c, id, c.info->TypeOf_( id ), lp->first, lp->count )
 end sub

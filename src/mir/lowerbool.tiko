@@ -40,6 +40,26 @@ function BoolDst_( byref c as Ctx, byval t as Tko.TypeId ) as Tko.TypeId
     return Tko.TYPE_NONE
 end function
 
+'' v, LOWERED FROM THE NODE 'e', AS A 'pt': an argument, whose conversion starts from its own type.
+'' Constructor, 'let', property and operator arguments named the parameter's as both, so a boolean
+'' went into a number as its stored 1 and a 'ulong' into a 'longint' sign-extended. fbc 1.10.1 and
+'' 1.20 pass 'true' as -1 (255 to a ubyte) and 4000000000ul as itself.
+function CoerceArg_ _
+    ( byref c as Ctx, byref v as MirValue, byval mt as MirType, byval e as Tko.NodeId, byval pt as Tko.TypeId ) as MirValue
+    dim as Tko.TypeId st = Tko.TYPE_NONE
+    if e <> Tko.NODE_NONE then st = c.types->Unqualify( c.info->TypeOf_( e ) )
+    if (st <> Tko.TYPE_NONE) andalso (c.types->Kind( st ) = Tko.TK_REFERENCE) then st = c.types->Unqualify( c.types->Inner( st ) )
+    return CoerceTy( c, v, mt, iif( st = Tko.TYPE_NONE, pt, st ), pt )
+end function
+
+'' The MIR type of an argument's value: its own, for a number -- 'f( ) <> ""' is an INTEGER to Check
+'' and one byte here -- and what the frontend type 't' makes of it for the rest.
+function ArgMirType_ ( byref c as Ctx, byref v as MirValue, byval t as Tko.TypeId ) as uint8
+    dim as MirType mt = cast( MirType, v.ty )
+    if (v.kind <> cast( uint8, MV_NONE )) andalso (IsFloatTy( mt ) orelse (mt = MT_I8) orelse (mt = MT_I16) orelse (mt = MT_I32) orelse (mt = MT_I64)) then return v.ty
+    return cast( uint8, LowerType( t, *c.types ) )
+end function
+
 private function MakerOf_( byref c as Ctx, byref v as MirValue ) as MirInst ptr
     if (v.kind <> cast( uint8, MV_TEMP )) orelse (v.ty <> cast( uint8, MT_I8 )) orelse (c.curBlock < 0) then return nullptr
     dim as MirBlock ptr b = @c.f->blocks[c.curBlock]

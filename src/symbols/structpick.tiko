@@ -726,6 +726,35 @@ function LoneScalarStructor _
     return first_
 end function
 
+'' ...AND OVER ONE UDT ARGUMENT, AN 'operator cast' OF ITS OWN THAT REACHES THE PARAMETER. A set
+'' refuses a cast to the parameter's very type (StructorCastCost); a lone constructor is an
+'' ordinary call and takes it: 'new N( n1 )', 'N( n1 )' and 'type<N>( n1 )' over 'constructor( byval
+'' v as long )' and 'cast( ) as long' run [cast][ctor] (fbc 1.10.1 and 1.20, 2026-12-23). For a
+'' type with no copy constructor, its own or the implicit one: that one is a second candidate.
+function LoneCastStructor _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byref info as Tko.SemanticInfo, _
+      byval first_ as Tko.SymbolId, byval at as Tko.TypeId ) as Tko.SymbolId
+
+    dim as Tko.Symbol ptr s = syms.SymbolAt( first_ )
+    if s = nullptr then return Tko.SYMBOL_NONE
+    if s->nextOverload <> Tko.SYMBOL_NONE then return Tko.SYMBOL_NONE
+    if (s->flags and Tko.SYMF_OVERLOAD) <> 0 then return Tko.SYMBOL_NONE
+    if SkipGenericProcs( ast, syms, first_ ) <> first_ then return Tko.SYMBOL_NONE
+    if StructorTakesOne( ast, syms, first_ ) = false then return Tko.SYMBOL_NONE
+    dim as Tko.TypeId a = types.Unqualify( at )
+    if types.Kind( a ) = Tko.TK_REFERENCE then a = types.Unqualify( types.Inner( a ) )
+    if types.Kind( a ) <> Tko.TK_UDT then return Tko.SYMBOL_NONE
+    dim as Tko.TypeId p = types.Unqualify( SpParamType_( ast, syms, info, first_, 0 ) )
+    if types.Kind( p ) = Tko.TK_REFERENCE then p = types.Unqualify( types.Inner( p ) )
+    if types.Kind( p ) = Tko.TK_POINTER then
+        return iif( PtrCastFit( ast, syms, types, names, a, p ) = 0, first_, Tko.SYMBOL_NONE )
+    end if
+    if NumericCastRank( types, p ) = 0 then return Tko.SYMBOL_NONE
+    if NumericCastPick( syms, types, names, a, p ) = Tko.SYMBOL_NONE then return Tko.SYMBOL_NONE
+    return first_
+end function
+
 '' WHICH NUMERIC 'operator cast' A UDT VALUE TAKES (overload re-pick refactor, Phase 4). Measured on
 '' fbc-modern, over a type casting to BYTE (100) and DOUBLE (2.75), in either declaration order:
 ''

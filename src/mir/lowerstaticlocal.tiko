@@ -316,6 +316,9 @@ function LowerStaticLocalInit_ _
     if (constructed = false) andalso isUdt andalso (init_ <> Tko.NODE_NONE) then
         dim as Tko.NodeKind ik = c.ast->Kind( init_ )
         if LitOtherType_( c, t, init_ ) <> Tko.TYPE_NONE then ik = Tko.N_IDENT   '' a value, not t's list
+        '' ...AND A CALL THAT IS NOT 'T( ... )' IS ITS RESULT, a function's or a builtin's: 'static as W1
+        '' x = cint( n )' stopped on TKO0994, and '= str( 5 )' was default-constructed in silence.
+        if (ik = Tko.N_CALL) andalso (TypeCtorTypeOf_( c, init_ ) = Tko.TYPE_NONE) then ik = Tko.N_IDENT
         select case ik
         case Tko.N_CALL, Tko.N_TUPLE, Tko.N_INITIALIZER
         case else

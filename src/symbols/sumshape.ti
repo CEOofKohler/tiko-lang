@@ -14,12 +14,15 @@
 #include once "symbols/symbol.ti"
 #include once "types/type.ti"
 #include once "support/intern.ti"
+#include once "ast/nodes.ti"
 
 namespace Tko
 
     declare function IsSumUdt( byref syms as SymbolTable, byref names as Interner, byval s as Symbol ptr ) as boolean
     '' '__tko_sv' or '__tko_sv<k>': storage only the sum's own structors touch.
     declare function IsSumStoreName( byref names as Interner, byval nm as InternId ) as boolean
+    '' Is 'id' the 'new( @this.__tko_sv... ) T( x )' sumdecl.tiko writes to store or copy a payload?
+    declare function IsSumPlacement( byref ast as AstArena, byref names as Interner, byval id as NodeId ) as boolean
     '' Every payload type in the program -> its variant's index k (the tag value).
     declare sub SumPayloads _
         ( byref syms as SymbolTable, byref names as Interner, byref types as TypeContext, _

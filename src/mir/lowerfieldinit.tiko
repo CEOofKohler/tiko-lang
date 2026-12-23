@@ -158,6 +158,7 @@ private function CtorArgsOnAddr_ _
     dim as containers.Array( of uint32 ) argId
     dim as containers.Array( of uint32 ) strTemps
     dim as containers.Array( of uint32 ) strTempTypes
+    dim as containers.Array( of uint32 ) argMt    '' its MIR type
     dim as containers.Array( of uint32 ) argOwn   '' 1: a string's own descriptor, not a copy
     '' With a call among them the arguments go RIGHT TO LEFT, as a call's do; a number waits, its
     '' own calls made, for the loop below, which reads it after every call.
@@ -168,7 +169,7 @@ private function CtorArgsOnAddr_ _
             if HasCall_( c, cast( Tko.NodeId, args[i] ) ) then r2l = true
         next
     end if
-    for i as int32 = 0 to args.Count - 1 : argT.Push( 0 ) : argKind.Push( 0 ) : argId.Push( 0 ) : argOwn.Push( 0 ) : next
+    for i as int32 = 0 to args.Count - 1 : argT.Push( 0 ) : argKind.Push( 0 ) : argId.Push( 0 ) : argOwn.Push( 0 ) : argMt.Push( 0 ) : next
     for n as int32 = 0 to args.Count - 1
         dim as int32 i = iif( r2l, args.Count - 1 - n, n )
         dim as Tko.NodeId a = cast( Tko.NodeId, args[i] )
@@ -216,6 +217,7 @@ private function CtorArgsOnAddr_ _
         argKind[i] = cast( uint32, av.kind )
         argId[i] = cast( uint32, av.id )
         argOwn[i] = iif( own, 1u, 0u )
+        argMt[i] = ArgMirType_( c, av, at )
     next
 
     dim as Tko.SymbolId pick = PickCtor( c, ctors, argT )
@@ -236,7 +238,7 @@ private function CtorArgsOnAddr_ _
         if ai >= argT.Count then exit for
         dim as MirValue av
         av.kind = cast( uint8, argKind[ai] )
-        av.ty = cast( uint8, LowerType( cast( Tko.TypeId, argT[ai] ), *c.types ) )
+        av.ty = cast( uint8, argMt[ai] )
         av.id = argId[ai]
         dim as Tko.TypeId pt = c.info->TypeOf_( StmtOf( c, prm )->a )
         '' A BYVAL UDT THE ARGUMENT ONLY CASTS TO: its cast, then this constructor, as the
@@ -331,7 +333,7 @@ private function CtorArgsOnAddr_ _
                 continue for
             end if
         end if
-        dim as MirValue cv = CoerceTy( c, av, LowerType( pt, *c.types ), pt, BoolDst_( c, pt ) )
+        dim as MirValue cv = CoerceArg_( c, av, LowerType( pt, *c.types ), cast( Tko.NodeId, args[ai] ), pt )
         if cv.kind = cast( uint8, MV_NONE ) then return false
         cargs.Push( cast( uint32, cv.kind ) ) : cargs.Push( cast( uint32, cv.id ) )
         ai += 1
@@ -350,6 +352,18 @@ private function CtorArgsOnAddr_ _
     return true
 end function
 
+'' Is 'init', a call, the type's own 'T( ... )'?
+private function CallOfType_ ( byref c as Ctx, byval ut as Tko.TypeId, byval init as Tko.NodeId ) as boolean
+    if TypeCtorTypeOf_( c, init ) = ut then return true
+    dim as Tko.NodeId tg = c.ast->ListOf( init )->target
+    if (tg = Tko.NODE_NONE) orelse (c.ast->Kind( tg ) <> Tko.N_IDENT) then return false
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( tg ) )
+    if s <> nullptr then
+        if (s->kind = cast( uint8, Tko.SYM_PROC )) orelse (s->kind = cast( uint8, Tko.SYM_VARIABLE )) then return false
+    end if
+    return (c.ast->IdentOf( tg )->name = c.types->NameOf( ut ))
+end function
+
 function CtorCallOnAddr_ _
     ( byref c as Ctx, byref addr as MirValue, byval ft as Tko.TypeId, _
       byval init as Tko.NodeId ) as boolean
@@ -366,13 +380,9 @@ function CtorCallOnAddr_ _
         c.ast->ListOf( init )
     '' ...ONLY A CALL OF THE TYPE ITSELF. A FUNCTION returning it -- 'dim shared as Q g = mk( 5 )' --
     '' had its ARGUMENTS handed to Q's constructors: g was Q( 5 ) where fbc copies mk( 5 )'s result,
-    '' and it verified (found beside fbc-examples r3ice08).
-    if cp->target <> Tko.NODE_NONE then
-        dim as Tko.Symbol ptr tsy = c.syms->SymbolAt( c.info->RefOf( cp->target ) )
-        if tsy <> nullptr then
-            if tsy->kind = cast( uint8, Tko.SYM_PROC ) then return false
-        end if
-    end if
+    '' and it verified (found beside fbc-examples r3ice08). Nor a builtin or an element: 'as W1 w =
+    '' cbool( 5 )' and '= a( 1 )' were W1( 5 ) and W1( 1 ), where fbc converts the value.
+    if CallOfType_( c, ut, init ) = false then return false
     dim as containers.Array( of uint32 ) args
     for i as int32 = 0 to cp->count - 1
         args.Push( cast( uint32, c.ast->ChildSlot( cp->first + i ) ) )
@@ -568,7 +578,10 @@ function FieldConvCtorPick_ _
         if NoCopyRoute_( c, ut ) = false then return Tko.SYMBOL_NONE
     else
         select case c.ast->Kind( init )
-        case Tko.N_CALL, Tko.N_TUPLE, Tko.N_PAREN
+        case Tko.N_CALL
+            '' ANY OTHER CALL IS ITS RESULT -- a function's, a builtin's, an element: 'as W1 w = fb( )'.
+            if CallOfType_( c, ut, init ) then return Tko.SYMBOL_NONE
+        case Tko.N_TUPLE, Tko.N_PAREN
             if LitOtherType_( c, ft, init ) = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
         end select
     end if
@@ -588,14 +601,9 @@ private function ConvCtorOnAddr_ _
       byval init as Tko.NodeId ) as boolean
 
     if FieldConvCtorPick_( c, ft, init ) = Tko.SYMBOL_NONE then return false
-    '' A VALUE OF THE TYPE ITSELF reaches its constructor through an 'operator cast', which the
-    '' declaration path converts (lowerctor.tiko LowerConvCtorInit_, onto the field's address).
-    if FieldSameTypeInit_( c, ft, init ) orelse (LitOtherType_( c, ft, init ) <> Tko.TYPE_NONE) then
-        return LowerConvCtorInit_( c, -1, c.types->Unqualify( ft ), init, @addr )
-    end if
-    dim as containers.Array( of uint32 ) args
-    args.Push( cast( uint32, init ) )
-    return CtorArgsOnAddr_( c, addr, StructorOf( c, c.types->Unqualify( ft ), "__ctor" ), args )
+    '' The declaration's own path, onto the field's address (lowerctor.tiko): a string for a 'zstring
+    '' ptr' passes its text and not its descriptor, and an object goes through its 'operator cast'.
+    return LowerConvCtorInit_( c, -1, c.types->Unqualify( ft ), init, @addr )
 end function
 
 '' The '= value' stored into one field, after that field's default initialisation.

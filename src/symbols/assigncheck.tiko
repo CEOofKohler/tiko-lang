@@ -870,6 +870,8 @@ sub CheckStringNumberAssign_ _
             c.diags->Report( TKO0702, PointRange( c.ast->Loc( id ) ) )
         elseif StrPtrMismatch_( c, resultType, c.info->TypeOf_( yv ), yv ) then
             c.diags->Report( TKO0689, PointRange( c.ast->Loc( id ) ) )
+        elseif PtrStrMismatch_( c, resultType, yv ) then
+            c.diags->Report( TKO1428, PointRange( c.ast->Loc( id ) ) )
         else
             CheckPtrReturn_( c, id, resultType )   '' ptrwarn.tiko: a UDT, a pointer, a tuple
         end if
@@ -895,6 +897,7 @@ sub CheckStringNumberAssign_ _
     end if
     if tgt = NODE_NONE then
         if (resultType = TYPE_NONE) orelse (v = NODE_NONE) then return
+        if PtrStrMismatch_( c, resultType, v ) then c.diags->Report( TKO1428, PointRange( c.ast->Loc( id ) ) ) : return
         if c.types->Kind( resultType ) = TK_REFERENCE then return
         '' An ARRAY result is CheckArrayAssign_'s and CheckArrayReturn_'s (TKO0838).
         if c.types->Kind( c.types->Unqualify( resultType ) ) = TK_ARRAY then return
@@ -917,8 +920,26 @@ sub CheckStringNumberAssign_ _
         c.diags->Report( TKO0702, PointRange( c.ast->Loc( id ) ) )
     elseif StrPtrMismatch_( c, c.info->TypeOf_( sp->a ), c.info->TypeOf_( sp->b ), sp->b ) then
         c.diags->Report( TKO0689, PointRange( c.ast->Loc( id ) ) )
+    elseif PtrStrMismatch_( c, c.info->TypeOf_( sp->a ), sp->b ) then
+        c.diags->Report( TKO1428, PointRange( c.ast->Loc( id ) ) )
     end if
 end sub
+
+'' A POINTER, OF ANY KIND, INTO A STRING OF ANY KIND: fbc's 181 (24 in a default), a 'zstring ptr'
+'' included -- 's = zp', 'x.f = zp', 'a( 1 ) = zp', '*ps = zp', 'return zp' (fbc 1.10.1 and 1.20,
+'' 2026-12-23, zstring, wstring, long, any, UDT, string and procedure pointers over 'string',
+'' 'string * 8', 'zstring * 8' and 'wstring * 8'). tiko stored the address as text. A
+'' 'ustring' is refused as a 'string' is; 1.20 reads the pointer as its descriptor. '*zp' is the text.
+function PtrStrMismatch_ ( byref c as Ctx, byval lt as TypeId, byval rn as NodeId ) as boolean
+    if (lt = TYPE_NONE) orelse (rn = NODE_NONE) then return false
+    dim as TypeId rt = ThisValueType_( c, rn, c.info->TypeOf_( rn ) )
+    if rt = TYPE_NONE then return false
+    lt = c.types->Unqualify( lt )
+    rt = c.types->Unqualify( rt )
+    if c.types->Kind( lt ) = TK_REFERENCE then lt = c.types->Unqualify( c.types->Inner( lt ) )
+    if c.types->Kind( rt ) = TK_REFERENCE then rt = c.types->Unqualify( c.types->Inner( rt ) )
+    return (c.types->Kind( rt ) = TK_POINTER) andalso TcString_( c, lt )
+end function
 
 '' Would storing a value of type rt into lt cross between a string and a number? ln and rn
 '' are the two nodes, for the character-access rule below; NODE_NONE when there is none.

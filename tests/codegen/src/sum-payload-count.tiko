@@ -1,0 +1,87 @@
+'' A SUM'S PAYLOAD OF A TYPE WITH A DEFAULT CONSTRUCTOR AND NO COPY CONSTRUCTOR is constructed, then
+'' assigned (by its own 'let'), as 'dim b as T = a' is, so constructors and destructors balance. It
+'' was copied as bytes: one construction, three destructions.
+dim shared nc as int32, nd as int32
+type W1
+ v as int32
+ declare constructor( )
+ declare constructor( byval n as int32 )
+ declare destructor( )
+end type
+constructor W1( ) : nc += 1 : v = 3 : end constructor
+constructor W1( byval n as int32 ) : nc += 1 : v = n : end constructor
+destructor W1( ) : nd += 1 : end destructor
+enum Opt
+ None
+ Some( w as W1 )
+end enum
+scope
+ dim as W1 a = W1( 7 )
+ dim as Opt o = Opt.Some( a )
+ print "made"; nc; nd
+ dim as Opt o2 = o
+ print "copied"; nc; nd
+end scope
+print "end"; nc; nd
+scope
+ dim as W1 a = W1( 7 )
+ dim as W1 b = a
+end scope
+print "plain"; nc; nd
+type L1
+ v as int32
+ declare constructor( )
+ declare destructor( )
+ declare operator let( byref r as const L1 )
+ declare operator let( byval r as int32 )
+end type
+constructor L1( ) : nc += 1 : v = 3 : end constructor
+destructor L1( ) : nd += 1 : end destructor
+operator L1.let( byref r as const L1 ) : v = r.v + 100 : end operator
+operator L1.let( byval r as int32 ) : v = r : end operator
+type S1
+ v as int32
+ s as string
+ declare constructor( )
+ declare destructor( )
+end type
+constructor S1( ) : nc += 1 : s = "dflt" : end constructor
+destructor S1( ) : nd += 1 : end destructor
+enum Ob( of T )
+ Nil
+ Has( w as T )
+ Two( x as T, y as T )
+end enum
+nc = 0 : nd = 0
+scope
+ dim as L1 a
+ a = 5
+ dim as Ob( of L1 ) o = Ob( of L1 ).Has( a )
+ match o
+ case Has( w ) : print "let"; w.v; nc; nd
+ case else
+ end match
+end scope
+print nc; nd
+scope
+ dim as S1 a
+ a.s = "hello"
+ dim as Ob( of S1 ) o = Ob( of S1 ).Two( a, a )
+ dim as Ob( of S1 ) o2
+ o2 = o
+ match o2
+ case Two( x, y ) : print x.s; y.s
+ case else
+ end match
+end scope
+print nc; nd
+'' 'new( p ) T( x )' written by hand, the same.
+nc = 0 : nd = 0
+scope
+ dim as W1 a = W1( 7 )
+ dim as ubyte buf( 0 to 15 )
+ dim as W1 ptr p = new( @buf( 0 ) ) W1( a )
+ print p->v; nc; nd
+ p->destructor( )
+end scope
+print nc; nd
