@@ -106,6 +106,8 @@ extern "rtlib"
 	declare function tkrt_DelTemp alias "fb_hStrDelTemp" ( byval s as FBSTRING ptr ) as int32
 	declare sub tkrt_PrintFixString alias "fb_PrintFixString" _
 		( byval fnum as int32, byval s as zstring ptr, byval mask as int32 )
+	declare sub tkrt_PrintString alias "fb_PrintString" _
+		( byval fnum as int32, byval s as FBSTRING ptr, byval mask as int32 )
 	declare sub tkrt_PrintVoid alias "fb_PrintVoid" ( byval fnum as int32, byval mask as int32 )
 	declare sub tkrt_PrintWstr alias "fb_PrintWstr" _
 		( byval fnum as int32, byval s as wstring ptr, byval mask as int32 )
@@ -272,6 +274,23 @@ end function
 
 end extern
 
+'' A string's bytes up to its first NUL OR ITS LENGTH, whichever comes first. A full
+'' STRING * N has no terminator, so walking it to a NUL alone printed the memory after it
+'' (fbc's io_printusg.c does).
+private sub hPrintText( byval fnum as int32, byval s as FBSTRING ptr )
+	dim as FBSTRING d = any
+	dim as integer n = 0
+	if( s->data = nullptr ) then exit sub
+	while( n < FB_STRSIZE( s ) )
+		if( s->data[n] = 0 ) then exit while
+		n += 1
+	wend
+	d.data = s->data
+	d.len = n               '' no temp bit: fb_PrintString must not free it
+	d.size = n
+	tkrt_PrintString( fnum, @d, 0 )
+end sub
+
 extern "rtlib"
 
 '' The narrow string field. THREE FIELD SHAPES:
@@ -326,7 +345,7 @@ function tkort_PrintUsingStr alias "fb_PrintUsingStr" _
 			ctx->chars -= 1
 
 		case 38                             '' '&'
-			tkrt_PrintFixString( fnum, s->data, 0 )
+			hPrintText( fnum, s )
 			ctx->ptr_ += 1
 			ctx->chars -= 1
 
@@ -343,7 +362,7 @@ function tkort_PrintUsingStr alias "fb_PrintUsingStr" _
 					if( FB_STRSIZE( s ) < strchars ) then
 						'' Shorter than the field: print it, then pad the
 						'' remainder with spaces in a SECOND write.
-						tkrt_PrintFixString( fnum, s->data, 0 )
+						hPrintText( fnum, s )
 						strchars -= FB_STRSIZE( s )
 						for i = 0 to strchars - 1
 							buffer[i] = 32
