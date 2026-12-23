@@ -127,7 +127,7 @@ public type TKBUTTON_STATE
     tip             as TKTIPHOST_STATE     ' the tooltip, created with the button (tkTipHost)
     bColorsPinned   as boolean             ' the host set colours itself: themes leave them alone
     bShapePinned   as boolean                ' a shape setter ran: the theme's shape leaves it alone
-    bClearCorners  as boolean                ' SetTransparentCorners: the client is not filled
+    bClearCorners  as boolean                ' SetTransparentCorners: the client outside the body is not filled
     isEnabled       as boolean = true
     isHot           as boolean
     isFocused       as boolean
@@ -433,15 +433,15 @@ private sub tkButton_OnPaint( byval pBtn as TKBUTTON_STATE ptr, byval b as TK_PA
     dim as long nMood = tkButton_ResolveMood( pBtn->isEnabled, pBtn->isPressed, pBtn->isHot )
     dim as ulong clrFill, clrFore, clrBorder, clrIcon
     tkButton_ResolveColors( @pBtn->colors, nMood, pBtn->isDefault, clrFill, clrFore, clrBorder, clrIcon )
-    ' Unlike an HWND the widget has no opaque client of its own: what is under the rounded
-    ' corners is the FORM. Win32 PsButton painted the client in the mood colour, which reads as
-    ' square corners on a contrasting form. Kept, for parity -- see FINDINGS -- unless
-    ' tkButton_SetTransparentCorners: then what is under the corners is the parent's paint.
+    ' The fill has the focus ring's outer shape, so the button is rounded alike in every mood and
+    ' the parent shows at its corners. Win32 PsButton filled the whole client, which on a pressed
+    ' button read as a square block (issue #19). Curvature 0 is still a full rectangle. With
+    ' tkButton_SetTransparentCorners nothing is filled outside the body.
     if pBtn->bClearCorners = false then
         b->SetBackColor( clrFill )
         dim as TKRECT rcC
         tkRect_Set( rcC, 0, 0, pBtn->hWin->cw, pBtn->hWin->ch )
-        b->PaintRect( @rcC )
+        b->PaintRoundRect( @rcC, iif( pBtn->nCurvature > 0, pBtn->nCurvature + (2 * pBtn->RingPad()), 0 ) )
     end if
 
     dim as TKBUTTON_PAINTINFO p
@@ -890,9 +890,9 @@ public sub tkButton_SetCornerCurvature( byval hButton as TK_WIDGET ptr, byval nC
     tkWidget_Invalidate( hButton )
 end sub
 
-' True: the client outside the rounded body is not painted, so the corners show what the parent
-' painted under the button -- a rounded button on a card or a tinted strip. False (the default):
-' the whole client takes the mood colour, as PsButton's did.
+' True: the client outside the rounded body is not painted, so the focus-ring band too shows what
+' the parent painted under the button -- a rounded button on a card or a tinted strip. False (the
+' default): the mood colour fills out to the focus ring's rounded shape.
 public sub tkButton_SetTransparentCorners( byval hButton as TK_WIDGET ptr, byval bClear as boolean )
     dim as TKBUTTON_STATE ptr pBtn = GetButtonPointer( hButton )
     if pBtn = 0 then exit sub

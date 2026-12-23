@@ -711,11 +711,12 @@ private sub CbOnPaint( byval p as TKCOMBOBOX_STATE ptr, byval b as TK_PAINT ptr 
     if p->bLayoutDirty then CbLayout( p )
     dim as TKCOMBOBOX_PAINTINFO pi
     CbFillPaintInfo( p, b, @pi )
-    ' the client takes the mood's background, as vendor's did (see tkButton/FINDINGS)
+    ' the mood's background, out to the focus ring's rounded shape: the parent shows at the corners,
+    ' as tkButton's do (issue #19). Vendor filled the whole client; curvature 0 still does.
     dim as ulong cBack, cFore, cBorder, cChev
     CbMoodColors( p, @pi, cBack, cFore, cBorder, cChev )
     b->SetBackColor( cBack )
-    b->PaintRect( @pi.rcClient )
+    b->PaintRoundRect( @pi.rcClient, iif( p->nCurvature > 0, p->nCurvature + (2 * CbRingPad( p )), 0 ) )
     if p->PaintCallback then p->PaintCallback( @pi ) else CbRenderDefault( p, b, @pi )
 end sub
 

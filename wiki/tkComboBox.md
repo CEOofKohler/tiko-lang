@@ -316,7 +316,7 @@ The border comes from `BorderColorHot` rather than `BorderColor` because the lat
 
 ### What the painter draws
 
-Before the button is drawn — by the built-in painter or by a paint callback — the whole client area is filled with the current mood's `BackColor`.
+Before the button is drawn — by the built-in painter or by a paint callback — the current mood's `BackColor` is painted out to the focus ring's rounded shape, so the parent shows at the corners. At curvature `0` the whole client area is filled.
 
 | Part | Shape |
 |---|---|
@@ -371,7 +371,7 @@ type CBO_PaintCallbackSub as sub( byval p as TKCOMBOBOX_PAINTINFO ptr )
 
 Draws the whole **button** instead of the built-in painter. Paint through `p->b`, the control's `TK_PAINT` for this repaint (add `using tkPaint`). This callback owns the button only; the list is painted by the control.
 
-The control has already filled the client with the current mood's `BackColor` before calling you. To add to the stock look rather than replace it, call `tkComboBox_PaintDefault( p )` first and draw on top.
+The control has already painted the current mood's `BackColor`, out to the focus ring's rounded shape, before calling you. To add to the stock look rather than replace it, call `tkComboBox_PaintDefault( p )` first and draw on top.
 
 Draw with the **same font** the control uses (`tkComboBox_GetFont`, or the window's default font when that is 0): the button's width was measured with it, and a different font means the width lies.
 
