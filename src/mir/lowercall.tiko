@@ -1089,8 +1089,11 @@ private function LowerCallPartsBody_ _
         '' It only became reachable when the sret temporary stopped being pushed for
         '' a byref return: before that byrefRet was never computed here at all, and
         '' the arity mismatch meant the program did not link in the first place.
-        if cs <> nullptr then
-            if c.types->Kind( cs->type_ ) = Tko.TK_UDT then
+        '' Through a pointer the referent is the SIGNATURE's: 'cs' is the pointer's variable or none.
+        dim as Tko.TypeId refT = iif( cs <> nullptr, cs->type_, Tko.TYPE_NONE )
+        if viaPointer then refT = iif( calleeSigT <> Tko.TYPE_NONE, c.types->Unqualify( c.types->Inner( c.types->Inner( calleeSigT ) ) ), Tko.TYPE_NONE )
+        if refT <> Tko.TYPE_NONE then
+            if c.types->Kind( refT ) = Tko.TK_UDT then
                 byrefRet = false
                 byrefUdtRef = true
             end if
@@ -1109,7 +1112,7 @@ private function LowerCallPartsBody_ _
             '' b.RefStr( )' printed an EMPTY string where fbc prints 'boom', and the
             '' byref-LONG twin beside it was right -- which is what kept this looking
             '' like a string problem rather than a byref one.
-            if IsStringType( c, cs->type_ ) then byrefRet = false
+            if IsStringType( c, refT ) then byrefRet = false
         end if
         '' ...and a DISCARDED result has nothing to read through. 'f1( 123 )' as a
         '' statement asks for no type, and loading MT_VOID answers with nothing --
@@ -1219,6 +1222,8 @@ private function LowerCallPartsBody_ _
         if wantRef then return iv
         return LowerExprLoad( c, iv, mt )
     end if
+        '' ...and a record behind one, asked for as a value: as the direct call below.
+        if byrefUdtRef andalso cbool( mt = MT_AGG ) andalso (wantRef = false) then return LowerExprLoad( c, iv, MT_AGG, SizeOfType( c, c.types->Inner( c.types->Inner( calleeSigT ) ) ) )
         return SretOrResult_( c, sretTmp, iv, mt )
     end if
 

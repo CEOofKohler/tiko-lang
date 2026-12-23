@@ -1,0 +1,28 @@
+'' RUN: a variable, an array or a procedure only measured in a constant ('sizeof', 'len', 'lbound', 'ubound',
+'' 'offsetof'), alone, in arithmetic and as the condition of 'iif': shared, static, array, record, field
+'' default, const, enum, array bound, 'case', parameter default, 'string * N'. TKO0994 or 0 for most.
+'' Output is fbc 1.10.1's and 1.20's. See src/symbols/constsize.tiko.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/const-measure.bas -o tests/codegen/constmeasure.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/constmeasure.exe
+'' EXPECT-MAX-DIAG: 0
+'' RUN: tests/codegen/constmeasure.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: 58
+'' EXPECT-RUN-OUT: 4 8 8 2 13 24 16 4 8
+'' EXPECT-RUN-OUT: 2 8 2 0-1 11 7 5-1
+'' EXPECT-RUN-OUT: 4398046511104
+'' EXPECT-RUN-OUT[windows]: 20
+'' EXPECT-RUN-OUT[linux]: 40
+'' EXPECT-RUN-OUT: 4 8.5-1 6 1.58
+'' EXPECT-RUN-OUT: 538 3
+'' EXPECT-RUN-OUT: 8 6 5 4 4 1
+'' EXPECT-RUN-OUT: 5 8 4 5 40 8
+'' EXPECT-RUN-OUT: 4 8 10
+'' EXPECT-RUN-OUT: case 4
+'' EXPECT-RUN-OUT: 5 8
+'' EXPECT-RUN-OUT: 4 5
+'' EXPECT-RUN-OUT: 123 124 11 123
+'' EXPECT-RUN-OUT: case PC

@@ -135,20 +135,61 @@ private function ProcHasReceiver_( byref c as Ctx, byval sid as Tko.SymbolId ) a
     return (osc <> nullptr) andalso (osc->kind = cast( uint8, Tko.SCOPEK_TYPE ))
 end function
 
+declare sub DecideListAddrs_( byref c as Ctx, byval v as Tko.NodeId, byval t as Tko.TypeId )
+
+'' IS THIS CALL 'nm( ... )', with 'n' arguments?
+private function CallsNamed_( byref c as Ctx, byval lp as Tko.ListPayload ptr, byref nm as const string, byval n as int32 ) as boolean
+    if (lp->count <> n) orelse (lp->target = Tko.NODE_NONE) then return false
+    if c.ast->Kind( lp->target ) <> Tko.N_IDENT then return false
+    return Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) ) = nm
+end function
+
 private sub DecideProcAddr_( byref c as Ctx, byval v as Tko.NodeId, byval wantT as Tko.TypeId )
     if (v = Tko.NODE_NONE) orelse (wantT = Tko.TYPE_NONE) then return
     dim as Tko.NodeId fnE = Tko.NODE_NONE
     select case c.ast->Kind( v )
+    case Tko.N_INITIALIZER, Tko.N_TUPLE
+        DecideListAddrs_( c, v, wantT )
+        return
+    case Tko.N_PAREN
+        '' '( @f )' is '@f', and typed as it; '( @f )' may be a record's list of one too.
+        dim as Tko.ListPayload ptr pp = c.ast->ListOf( v )
+        dim as Tko.TypeId pu = c.types->Unqualify( wantT )
+        if c.types->Kind( pu ) = Tko.TK_REFERENCE then pu = c.types->Unqualify( c.types->Inner( pu ) )
+        if (c.types->Kind( pu ) = Tko.TK_UDT) orelse (c.types->Kind( pu ) = Tko.TK_ARRAY) then
+            DecideListAddrs_( c, v, wantT )
+            return
+        end if
+        if pp->count <> 1 then return
+        dim as Tko.NodeId e = cast( Tko.NodeId, c.ast->ChildSlot( pp->first ) )
+        dim as Tko.TypeId was = c.info->TypeOf_( e )
+        DecideProcAddr_( c, e, wantT )
+        if c.info->TypeOf_( v ) = was then c.info->SetType( v, c.info->TypeOf_( e ) )
+        return
     case Tko.N_ADDROF
         fnE = c.ast->UnaryOf( v )->operand
     case Tko.N_CALL
         dim as Tko.ListPayload ptr lp = c.ast->ListOf( v )
-        if (lp->count <> 1) orelse (lp->target = Tko.NODE_NONE) then return
+        if CallsNamed_( c, lp, "iif", 3 ) then
+            '' EACH BRANCH IS GIVEN THE TARGET'S TYPE: 'p = iif( k, @f, @g )'.
+            dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( lp->first + 1 ) )
+            dim as Tko.NodeId b = cast( Tko.NodeId, c.ast->ChildSlot( lp->first + 2 ) )
+            dim as Tko.TypeId was = c.info->TypeOf_( a )
+            DecideProcAddr_( c, a, wantT )
+            DecideProcAddr_( c, b, wantT )
+            if (was <> Tko.TYPE_NONE) andalso (c.info->TypeOf_( v ) = was) then c.info->SetType( v, c.info->TypeOf_( a ) )
+            return
+        end if
+        if CallsNamed_( c, lp, "procptr", 1 ) = false then return
         fnE = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
     case else
         return
     end select
-    if fnE = Tko.NODE_NONE then return
+    if (fnE = Tko.NODE_NONE) orelse (c.info->CoercionKindOf( v ) = Tko.COER_PROCADDR) then return
+    if RuntimeProcPick_( c, fnE, wantT ) then    '' '@reset': bareruntime.tiko
+        c.info->SetType( v, RuntimeProcType_( c, fnE ) )
+        return
+    end if
     dim as Tko.SymbolId first_ = c.info->RefOf( fnE )
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( first_ )
     if s = nullptr then return
@@ -207,9 +248,76 @@ private sub DecideProcAddr_( byref c as Ctx, byval v as Tko.NodeId, byval wantT 
     wend
 end sub
 
-'' EVERY CONTEXT THAT GIVES A VALUE A TARGET TYPE, as lowering's LowerExprWant_ callers do: an
-'' initialiser (the variable's type), an assignment (the target's), and a call's arguments
-'' (each parameter's). Run once the whole unit is typed.
+'' A LIST: each value against its own element's or field's type, '{ @f, @f }' and '( 1, @f )'. Fields
+'' pair in the order they are declared, and the pairing stops at one that is a record or an array
+'' given no list of its own, whose fields a flat list may be filling. A type with a constructor
+'' takes its list as arguments instead.
+sub DecideListAddrs_( byref c as Ctx, byval v as Tko.NodeId, byval t as Tko.TypeId )
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( v )
+    if c.types->Kind( t ) = Tko.TK_ARRAY then
+        dim as Tko.TypeId et = t
+        while c.types->Kind( et ) = Tko.TK_ARRAY
+            et = c.types->Unqualify( c.types->Inner( et ) )
+        wend
+        for i as int32 = 0 to lp->count - 1
+            dim as Tko.NodeId e = cast( Tko.NodeId, c.ast->ChildSlot( lp->first + i ) )
+            if e = Tko.NODE_NONE then continue for
+            DecideProcAddr_( c, e, iif( c.ast->Kind( e ) = Tko.N_INITIALIZER, t, et ) )
+        next
+        return
+    end if
+    if c.types->Kind( t ) <> Tko.TK_UDT then
+        if (lp->count = 1) andalso (c.ast->Kind( v ) = Tko.N_INITIALIZER) then DecideProcAddr_( c, cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) ), t )
+        return
+    end if
+    if Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, t, "__ctor" ) <> Tko.SYMBOL_NONE then return
+    dim as Tko.ScopeId ds = cast( Tko.ScopeId, c.types->DeclScopeOf( t ) )
+    dim as Tko.SymbolId us = c.syms->LookupLocalTyped( ds, c.types->NameOf( t ), true )
+    if us = Tko.SYMBOL_NONE then us = c.syms->LookupTyped( ds, c.types->NameOf( t ), true )
+    dim as Tko.Symbol ptr ts = c.syms->SymbolAt( us )
+    if ts = nullptr then return
+    dim as Tko.SymScope ptr sc = c.syms->ScopeAt( ts->inner )
+    if sc = nullptr then return
+    dim as Tko.SymbolId cur = sc->firstSym
+    dim as int32 k = 0
+    while (cur <> Tko.SYMBOL_NONE) andalso (k < lp->count)
+        dim as Tko.Symbol ptr f = c.syms->SymbolAt( cur )
+        if f = nullptr then return
+        cur = f->nextInScope
+        if (f->kind <> cast( uint8, Tko.SYM_FIELD )) orelse ((f->flags and Tko.SYMF_STATIC) <> 0) then continue while
+        dim as Tko.NodeId e = cast( Tko.NodeId, c.ast->ChildSlot( lp->first + k ) )
+        k += 1
+        if e = Tko.NODE_NONE then return
+        dim as Tko.TypeKind fk = c.types->Kind( c.types->Unqualify( f->type_ ) )
+        dim as Tko.NodeKind en = c.ast->Kind( e )
+        if (fk = Tko.TK_UDT) andalso (en <> Tko.N_TUPLE) andalso (en <> Tko.N_PAREN) then
+            if c.types->Unqualify( c.info->TypeOf_( e ) ) <> c.types->Unqualify( f->type_ ) then return
+        end if
+        if (fk = Tko.TK_ARRAY) andalso (en <> Tko.N_INITIALIZER) then return
+        DecideProcAddr_( c, e, f->type_ )
+    wend
+end sub
+
+'' The result type of the procedure a statement is in, for 'return @f' and 'function = @f'.
+private function ResultTypeAround_( byref c as Ctx, byval n as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.ScopeId sc = c.info->ScopeOf( n )
+    for guard as int32 = 0 to 1023
+        dim as Tko.SymScope ptr sp = c.syms->ScopeAt( sc )
+        if sp = nullptr then return Tko.TYPE_NONE
+        if sp->kind = cast( uint8, Tko.SCOPEK_PROC ) then
+            dim as Tko.Symbol ptr ps = c.syms->SymbolAt( sp->owner )
+            return iif( ps = nullptr, Tko.TYPE_NONE, ps->type_ )
+        end if
+        sc = sp->parent
+    next
+    return Tko.TYPE_NONE
+end function
+
+'' EVERY CONTEXT THAT GIVES A VALUE A TARGET TYPE: an initialiser (the variable's type, a field's, a
+'' parameter's default, 'new T( )'), an assignment (the target's), a result, and a call's arguments
+'' (each parameter's), through a procedure pointer too. Run once the whole unit is typed.
 private sub DecideProcAddrs_( byref c as Ctx )
     for i as int32 = 1 to c.ast->Count( )
         dim as Tko.NodeId n = cast( Tko.NodeId, i )
@@ -227,9 +335,28 @@ private sub DecideProcAddrs_( byref c as Ctx )
                 dim as Tko.Symbol ptr vs = c.syms->SymbolAt( c.syms->LookupLocalTyped( c.info->ScopeOf( n ), ip->name, false ) )
                 if vs <> nullptr then DecideProcAddr_( c, ip->b, vs->type_ )
             next
+        case Tko.N_PARAM
+            if StmtOf( c, n )->a <> Tko.NODE_NONE then DecideProcAddr_( c, StmtOf( c, n )->b, c.info->TypeOf_( StmtOf( c, n )->a ) )
+        case Tko.N_FIELD
+            if (StmtOf( c, n )->a <> Tko.NODE_NONE) andalso (StmtOf( c, n )->c <> Tko.NODE_NONE) then
+                DecideProcAddr_( c, StmtOf( c, n )->c, c.info->TypeOf_( StmtOf( c, n )->a ) )
+            end if
+        case Tko.N_RETURN
+            DecideProcAddr_( c, StmtOf( c, n )->a, ResultTypeAround_( c, n ) )
+        case Tko.N_NEW
+            dim as Tko.ListPayload ptr np = c.ast->ListOf( n )
+            if (np->count = 1) andalso (np->target <> Tko.NODE_NONE) then
+                dim as Tko.TypeId nt = c.types->Unqualify( c.info->TypeOf_( np->target ) )
+                if c.types->Kind( nt ) = Tko.TK_POINTER then DecideProcAddr_( c, cast( Tko.NodeId, c.ast->ChildSlot( np->first ) ), nt )
+            end if
+        case Tko.N_TUPLE
+            '' 'type<T>( 1, @f )', wherever it is.
+            if ((c.ast->Flags( n ) and Tko.NF_TYPE_LITERAL) <> 0) andalso (c.ast->ListOf( n )->target <> Tko.NODE_NONE) then DecideListAddrs_( c, n, c.info->TypeOf_( n ) )
         case Tko.N_AMBIGUOUS
             dim as Tko.StmtPayload ptr ap = StmtOf( c, n )
-            if c.info->AmbiguousOf( n ) = Tko.AMB_ASSIGN then
+            if c.info->AmbiguousOf( n ) = Tko.AMB_RESULT then
+                DecideProcAddr_( c, ap->b, ResultTypeAround_( c, n ) )
+            elseif c.info->AmbiguousOf( n ) = Tko.AMB_ASSIGN then
                 if (ap->a <> Tko.NODE_NONE) andalso (ap->b <> Tko.NODE_NONE) then DecideProcAddr_( c, ap->b, c.info->TypeOf_( ap->a ) )
             elseif c.info->AmbiguousOf( n ) = Tko.AMB_CALL then
                 '' ...A PROCEDURE'S, as the N_CALL arm below asks. 'true 1' heads the call with
@@ -254,8 +381,17 @@ private sub DecideProcAddrs_( byref c as Ctx )
                     for k as int32 = 0 to lp->count - 1
                         DecideProcAddr_( c, c.ast->ChildAt( lp->first, k ), ProcParamTypeAt_( c, cal, k ) )
                     next
+                    continue for
                 end if
             end if
+            if lp->target = Tko.NODE_NONE then continue for
+            dim as Tko.TypeId ft = c.types->Unqualify( c.info->TypeOf_( lp->target ) )
+            if c.types->Kind( ft ) = Tko.TK_REFERENCE then ft = c.types->Unqualify( c.types->Inner( ft ) )
+            if c.types->Kind( ft ) = Tko.TK_POINTER then ft = c.types->Unqualify( c.types->Inner( ft ) )
+            if c.types->Kind( ft ) <> Tko.TK_PROC then continue for
+            for k as int32 = 0 to iif( lp->count < c.types->ProcParamCount( ft ), lp->count, c.types->ProcParamCount( ft ) ) - 1
+                DecideProcAddr_( c, c.ast->ChildAt( lp->first, k ), c.types->ProcParam( ft, k ) )
+            next
         end select
     next
 end sub

@@ -725,13 +725,11 @@ function ReadBytes_( byval p as string, byref b as string ) as boolean
     return true
 end function
 
-'' DOES THIS FILE EXIST. An open-for-input probe rather than a length test: a
-'' zero-byte golden is a legitimate expectation and must not read as absent.
+'' DOES THIS FILE EXIST. Not a length test: a zero-byte golden is a legitimate expectation.
+'' AND NOT AN OPEN: two workers could get one number from FREEFILE, the second OPEN failed,
+'' and a target's own golden read as absent (CI, wide-rvalue-temp against the shared one).
 function FileExists_( byval p as string ) as boolean
-    dim as int32 f = freefile
-    if open( p for input as #f ) <> 0 then return false
-    close #f
-    return true
+    return fs.IsFile( p )
 end function
 
 '' DOES A NAME MATCH A PATTERN in which '*' is any run of characters, none included.

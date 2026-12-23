@@ -254,7 +254,12 @@ private sub BrDeclInit_ _
     end if
     if TcNeedsCtor_( c, u, 0 ) then           '' collinit.tiko, TKO0757
         if ik = N_TUPLE then
-            if (c.ast->Flags( init ) and NF_TYPE_LITERAL) <> 0 then TypeLitCtorArgs_( c, init, u )
+            '' 'type<W2>( v )' over a W1 is judged as a W2's, and JudgeConversion_ judges the rest.
+            if OtherTypeLit_( c, u, init ) then
+                BrTuple_( c, map, init, u, nm )
+            elseif (c.ast->Flags( init ) and NF_TYPE_LITERAL) <> 0 then
+                TypeLitCtorArgs_( c, init, u )
+            end if
         end if
         return
     end if

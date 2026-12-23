@@ -1,0 +1,26 @@
+'' RUN: a call through an expression -- 'cptr( pt, p )( 4 )', 'cast', '( q )', '( *pq )', an element, a
+'' result -- with string, zstring, record, destructor and byref results, stored to, bound byref, dropped,
+'' and with the defaults its type declares. Most stopped on TKO0994, and a record's string was freed
+'' twice. Output is fbc 1.10.1's and 1.20's. See src/symbols/ptrcallsym.tiko.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/call-expr-callee.bas -o tests/codegen/callexprcallee.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/callexprcallee.exe
+'' EXPECT-MAX-DIAG: 0
+'' RUN: tests/codegen/callexprcallee.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: s4! 3 S5
+'' EXPECT-RUN-OUT: s6            s7            zed
+'' EXPECT-RUN-OUT:  3 2.5 9
+'' EXPECT-RUN-OUT: st1           t2            gst
+'' EXPECT-RUN-OUT: gst           t5            gt            gst+          gst
+'' EXPECT-RUN-OUT: gst!
+'' EXPECT-RUN-OUT: gst
+'' EXPECT-RUN-OUT: sub 8
+'' EXPECT-RUN-OUT:  12           new           set
+'' EXPECT-RUN-OUT: t1            t2            t3            t4
+'' EXPECT-RUN-OUT:  5             6
+'' EXPECT-RUN-OUT:  15            18
+'' EXPECT-RUN-OUT:  1
+'' EXPECT-RUN-OUT: st9           t9             1

@@ -12,13 +12,13 @@
 #import "std/containers"
 #include once "symbols/check.ti"
 #include once "symbols/fold128.ti"
-#include once "types/udtlayout.ti"
+#include once "symbols/constsize.ti"
 #include once "support/text.ti"
 
 namespace Tko.Check
 
 '' A TYPE (or, 'wantType' false, a NAMESPACE) named by an identifier or a dotted path of them.
-private function QualifiedTypeSym_ _
+function QualifiedTypeSym_ _
     ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byval scope_ as Tko.ScopeId, _
       byval n as Tko.NodeId, byval wantType as boolean, byval depth as int32 ) as Tko.SymbolId
     if (n = Tko.NODE_NONE) orelse (depth > 16) then return Tko.SYMBOL_NONE
@@ -202,6 +202,31 @@ private function DottedScope_ _
     return Tko.SCOPE_NONE
 end function
 
+'' 'Child.K' AND A CONSTANT ITS BASE DECLARES: each base's own scope, nearest first. An enum's values and
+'' array bounds are folded before Check binds the name, and 'enum : e = Child.K' took 0.
+private function InheritedConst_ _
+    ( byval syms as Tko.SymbolTable ptr, byval types as Tko.TypeContext ptr, byref names as Tko.Interner, _
+      byval qs as Tko.ScopeId, byval nm as Tko.InternId ) as Tko.SymbolId
+    if types = nullptr then return Tko.SYMBOL_NONE
+    dim as Tko.InternId baseNm = names.GetString( "base" )
+    for guard as int32 = 0 to 31
+        '' The base is a field of that name: the type table has it only from Check on (RecordUdtBases_).
+        dim as Tko.Symbol ptr bf = syms->SymbolAt( syms->LookupLocal( qs, baseNm ) )
+        if (bf = nullptr) orelse (bf->kind <> cast( uint8, Tko.SYM_FIELD )) orelse (bf->type_ = Tko.TYPE_NONE) then return Tko.SYMBOL_NONE
+        dim as Tko.TypeId bt = types->Unqualify( bf->type_ )
+        if types->Kind( bt ) <> Tko.TK_UDT then return Tko.SYMBOL_NONE
+        dim as Tko.ScopeId ds = cast( Tko.ScopeId, types->DeclScopeOf( bt ) )
+        dim as Tko.SymbolId ts = syms->LookupLocalTyped( ds, types->NameOf( bt ), true )
+        if ts = Tko.SYMBOL_NONE then ts = syms->LookupTyped( ds, types->NameOf( bt ), true )
+        dim as Tko.Symbol ptr us = syms->SymbolAt( ts )
+        if (us = nullptr) orelse (us->inner = Tko.SCOPE_NONE) then return Tko.SYMBOL_NONE
+        qs = us->inner
+        dim as Tko.SymbolId got = syms->LookupLocal( qs, nm )
+        if got <> Tko.SYMBOL_NONE then return got
+    next
+    return Tko.SYMBOL_NONE
+end function
+
 private function CVNone_( ) as ConstVal
     dim as ConstVal r
     return r
@@ -326,7 +351,8 @@ end function
 function ConstFloatOf _
     ( byref ast as Tko.AstArena, byval id as Tko.NodeId, byref outd as float64, _
       byval depth as int32 = 0, byval syms as Tko.SymbolTable ptr = nullptr, _
-      byval scope_ as Tko.ScopeId = 0, byval names as Tko.Interner ptr = nullptr ) as boolean
+      byval scope_ as Tko.ScopeId = 0, byval names as Tko.Interner ptr = nullptr, _
+      byval sized as FloatSizes ptr = nullptr ) as boolean
 
     if id = Tko.NODE_NONE then return false
     if depth > 32 then return false
@@ -340,7 +366,7 @@ function ConstFloatOf _
             ast.ListOf( id )
         if pp->count <> 1 then return false
         return ConstFloatOf( ast, cast( Tko.NodeId, ast.ChildSlot( pp->first ) ), _
-                             outd, depth + 1, syms, scope_, names )
+                             outd, depth + 1, syms, scope_, names, sized )
 
     '' ...and 'type<double>( 2.5 )', a one-element literal of a builtin type, is its element.
     case Tko.N_TUPLE
@@ -350,12 +376,12 @@ function ConstFloatOf _
         if (tl->count <> 1) orelse (tl->target = Tko.NODE_NONE) then return false
         if ast.Kind( tl->target ) <> Tko.N_TYPEREF then return false
         return ConstFloatOf( ast, cast( Tko.NodeId, ast.ChildSlot( tl->first ) ), _
-                             outd, depth + 1, syms, scope_, names )
+                             outd, depth + 1, syms, scope_, names, sized )
 
     case Tko.N_UNARY
         dim as Tko.UnaryPayload ptr up = _
             ast.UnaryOf( id )
-        if ConstFloatOf( ast, up->operand, outd, depth + 1, syms, scope_, names ) = false then
+        if ConstFloatOf( ast, up->operand, outd, depth + 1, syms, scope_, names, sized ) = false then
             return false
         end if
         select case cast( Tko.TokenKind, up->op )
@@ -369,10 +395,10 @@ function ConstFloatOf _
         dim as Tko.BinaryPayload ptr bp = _
             ast.BinaryOf( id )
         dim as float64 l, r
-        if ConstFloatOf( ast, bp->lhs, l, depth + 1, syms, scope_, names ) = false then
+        if ConstFloatOf( ast, bp->lhs, l, depth + 1, syms, scope_, names, sized ) = false then
             return false
         end if
-        if ConstFloatOf( ast, bp->rhs, r, depth + 1, syms, scope_, names ) = false then
+        if ConstFloatOf( ast, bp->rhs, r, depth + 1, syms, scope_, names, sized ) = false then
             return false
         end if
         select case cast( Tko.TokenKind, bp->op )
@@ -416,7 +442,7 @@ function ConstFloatOf _
         if ast.Kind( citem ) <> Tko.N_VAR_ITEM then return false
         dim as Tko.StmtPayload ptr cip = _
             ast.StmtOf( citem )
-        if ConstFloatOf( ast, cip->b, outd, depth + 1, syms, cs->parent, names ) = false then
+        if ConstFloatOf( ast, cip->b, outd, depth + 1, syms, cs->parent, names, sized ) = false then
             return false
         end if
         '' 'const KS as single = 1.1' holds the SINGLE value: 'fa * KS * 2.4f * 5.4f'
@@ -438,19 +464,32 @@ function ConstFloatOf _
         if names = nullptr then return false
         dim as Tko.ListPayload ptr cp = _
             ast.ListOf( id )
-        if (cp->target = Tko.NODE_NONE) orelse (cp->count <> 1) then return false
+        if (cp->target = Tko.NODE_NONE) orelse (cp->count < 1) then return false
         if ast.Kind( cp->target ) <> Tko.N_IDENT then return false
         dim as Tko.IdentPayload ptr ip = _
             ast.IdentOf( cp->target )
         dim as string nm = Tko.Text.LowerAscii( names->Spelling( ip->name ) )
         select case nm
         case "abs", "sgn", "int", "fix", "frac", "sqr", "csng", "cdbl", "cint", "clng", "clngint", "atn"
+        '' AN INTEGER AMONG THE FLOATS, 'sizeof( v ) * 1.5', for a caller that hands over the types.
+        case "sizeof", "len", "offsetof", "lbound", "ubound"
+            if sized = nullptr then return false
+            dim as ConstVal iv = ConstOf128( ast, id, *sized->src, *names, sized->types->target.pointerBits, syms, scope_, depth, sized->types, sized->info )
+            outd = iv.value
+            return iv.known
+        case "iif"
+            if (sized = nullptr) orelse (cp->count <> 3) then return false
+            dim as ConstVal cc = ConstOf128( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), *sized->src, *names, _
+                                             sized->types->target.pointerBits, syms, scope_, depth, sized->types, sized->info )
+            if cc.known = false then return false
+            return ConstFloatOf( ast, ast.ChildAt( cp->first, iif( cc.value <> 0, 1, 2 ) ), outd, depth + 1, syms, scope_, names, sized )
         case else
             return false
         end select
+        if cp->count <> 1 then return false
         dim as float64 x
         if ConstFloatOf( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), x, _
-                         depth + 1, syms, scope_, names ) = false then
+                         depth + 1, syms, scope_, names, sized ) = false then
             return false
         end if
         select case nm
@@ -642,34 +681,6 @@ private function ConstStrLen_ _
     return -1
 end function
 
-'' THE TYPE 'sizeof' AND 'len' ACTUALLY MEASURE. For an ARRAY it is the ELEMENT:
-'' measured on fbc-modern 1.20.0, 'dim b( 0 to 3 ) as ubyte' gives 1 and not 4, and
-'' the rule holds for a CONST and for an array BOUND built out of one.
-''
-'' A FIXED-LENGTH STRING IS AN ARRAY IN THE TYPE MODEL AND NOT ONE HERE -- fbc
-'' answers 16 for 'sizeof( zstring * 16 )', which is the whole thing, and the array
-'' bound this arm exists for is written with exactly that. mir/lowerterm.tiko holds
-'' the same rule for the lowered form, with the full measurement.
-private function MeasuredTypeOf_ _
-    ( byval types as Tko.TypeContext ptr, byval t as Tko.TypeId ) as Tko.TypeId
-
-    dim as Tko.TypeId tu = t
-    dim as int32 guard = 0
-    while (types->Kind( tu ) = Tko.TK_ARRAY) andalso (guard < 16)
-        guard += 1
-        dim as Tko.TypeId el = types->Inner( tu )
-        if el = Tko.TYPE_NONE then exit while
-        if types->Kind( el ) = Tko.TK_BUILTIN then
-            select case types->BuiltinOf( el )
-            case Tko.TY_ZSTRING, Tko.TY_WSTRING, Tko.TY_FIXSTR, Tko.TY_FIXUSTR
-                exit while
-            end select
-        end if
-        tu = el
-    wend
-    return tu
-end function
-
 private function ConstCall_ _
     ( byref ast as Tko.AstArena, byval id as Tko.NodeId, _
       byref src as Tko.SourceManager, byref names as Tko.Interner, _
@@ -725,72 +736,27 @@ private function ConstCall_ _
         end if
     end if
 
-    '' 'len' OF A COMPILE-TIME STRING. See ConstStrLen_ above for why -- 'string *
-    '' len( K )' had no constant length and the field got a 24-byte descriptor.
-    '' 'len' of a NUMBER is its type's size and folds too ('len( 1 )' is 8 on win64);
-    '' that needs the operand's TYPE, which this routine is not given, and is left out.
-    '' 'sizeof( T )' AND 'len( T )' OVER A TYPE. The argument is an N_TYPEREF, and Resolve
-    '' has already given it a TypeId -- so the size is a table lookup, not a computation.
-    ''
-    '' IT EXISTS FOR THE ARRAY BOUND. 'dim shared as zstring * 16 t( 0 to LIMIT \
-    '' sizeof( zstring * 16 ) )' is how the corpus writes an array at the size limit, and
-    '' without this the bound was not constant, so the declaration silently became a
-    '' DYNAMIC array and the size check had nothing to check.
-    ''
-    '' A UDT IS LAID OUT HERE, ON DEMAND. Its layout is otherwise computed after Resolve, and
-    '' Layout would report 0 for one this early -- a wrong number rather than no number. So
-    '' 'sizeof( UDT )' did not fold, and an array bounded by it -- 'dim shared as UDT t( 0 to
-    '' 64 \ sizeof( UDT ) )', a field 'f( 0 to 64 \ sizeof( UDT ) )' -- silently became a
-    '' DYNAMIC array: ubound -1 for the shared one, a 72-byte Container where fbc has 96, and
-    '' dim/array-too-big-udt-1..4 never reached the size check. ComputeUdtLayouts reports
-    '' nothing and lays out whatever is complete so far; a UDT still waiting on a field is
-    '' not found, and stays unanswered as before.
-    if ((nm = "sizeof") orelse (nm = "len")) andalso (cp->count = 1) andalso _
-       (types <> nullptr) andalso (info <> nullptr) then
-        dim as Tko.NodeId ta = cast( Tko.NodeId, ast.ChildSlot( cp->first ) )
-        if ast.Kind( ta ) = Tko.N_TYPEREF then
-            dim as Tko.TypeId tt = info->TypeOf_( ta )
-            if tt <> Tko.TYPE_NONE then
-                dim as Tko.TypeId tu = _
-                    MeasuredTypeOf_( types, types->Unqualify( tt ) )
-                if types->Kind( tu ) <> Tko.TK_UDT then
-                    dim as int32 sz = types->Layout( tu ).size
-                    if sz > 0 then return CVW_( cast( int64, sz ), 32 )
-                elseif syms <> nullptr then
-                    dim as Tko.UdtLayouts ls
-                    Tko.ComputeUdtLayouts( *syms, *types, ls )
-                    dim as int32 ix = ls.Find( tu )
-                    if ix >= 0 then
-                        if ls.udts[ix].size > 0 then return CVW_( cast( int64, ls.udts[ix].size ), 32 )
-                    end if
-                end if
-            end if
-            return CVNone_( )
+    '' 'sizeof', 'len' AND 'offsetof' EVALUATE NOTHING, so they are constants over any operand
+    '' (constsize.tiko): a type here, a compile-time string next, and any other expression after.
+    '' INTEGERs, folded at its width: 'sizeof( long ) shl 40' is 4398046511104.
+    dim as SizeCtx zc
+    dim as int64 zb = -1
+    if (nm = "sizeof") orelse (nm = "len") orelse (nm = "offsetof") then
+        zc.ast = @ast : zc.src = @src : zc.names = @names : zc.syms = syms : zc.types = types : zc.info = info
+        zc.intBits = intBits : zc.scope_ = scope_ : zc.depth = depth
+        if nm = "offsetof" then
+            zb = ConstOffsetOf( zc, id )
+            return iif( zb >= 0, CVW_( zb, intBits ), CVNone_( ) )
         end if
-        '' ...AND A UDT NAMED BARE -- 'sizeof( UDT )'. Only a type KEYWORD makes the operand
-        '' a TYPEREF; a UDT's name parses as an identifier, so it is looked up here.
-        '' ...OR QUALIFIED -- 'sizeof( fb.Image )', an N_MEMBER through namespaces. Unfolded, a
-        '' field 'array( 0 to sizeof( fb.Image ) + 1023 ) as ubyte' became a DYNAMIC array: a
-        '' 72-byte UDT where fbc has 1056, and a memcpy into it smashed the stack
-        '' (gfx/image-expr.bas).
-        if ((ast.Kind( ta ) = Tko.N_IDENT) orelse (ast.Kind( ta ) = Tko.N_MEMBER)) andalso (syms <> nullptr) then
-            dim as Tko.Symbol ptr us = syms->SymbolAt( QualifiedTypeSym_( ast, *syms, scope_, ta, true, 0 ) )
-            if us <> nullptr then
-                if (us->kind = cast( uint8, Tko.SYM_UDT )) andalso (us->type_ <> Tko.TYPE_NONE) then
-                    dim as Tko.TypeId ut = types->Unqualify( us->type_ )
-                    if types->Kind( ut ) = Tko.TK_UDT then
-                        dim as Tko.UdtLayouts ls2
-                        Tko.ComputeUdtLayouts( *syms, *types, ls2 )
-                        dim as int32 ix2 = ls2.Find( ut )
-                        if ix2 >= 0 then
-                            if ls2.udts[ix2].size > 0 then return CVW_( cast( int64, ls2.udts[ix2].size ), 32 )
-                        end if
-                    end if
-                end if
-            end if
+        if (cp->count = 1) andalso (types <> nullptr) andalso (info <> nullptr) then
+            zb = ConstTypeSize( zc, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ) )
+            if zb >= 0 then return CVW_( zb, intBits )
+            if ast.Kind( cast( Tko.NodeId, ast.ChildSlot( cp->first ) ) ) = Tko.N_TYPEREF then return CVNone_( )
         end if
     end if
 
+    '' 'len' OF A COMPILE-TIME STRING. See ConstStrLen_ above for why -- 'string *
+    '' len( K )' had no constant length and the field got a 24-byte descriptor.
     if (nm = "len") andalso (cp->count = 1) then
         '' A STRING CONSTANT COMPUTED WHILE COMPILING (H5 stages 2 and 4): its text is in the table.
         if (info <> nullptr) andalso (syms <> nullptr) andalso (info->ctfeNode.Count > 0) then
@@ -816,7 +782,8 @@ private function ConstCall_ _
         dim as int32 sl = ConstStrLen_( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), _
                                        src, names, syms, scope_, depth )
         if sl >= 0 then return CVW_( cast( int64, sl ), 32 )
-        return CVNone_( )
+        zb = ConstOperandSize( zc, id, false )
+        return iif( zb >= 0, CVW_( zb, intBits ), CVNone_( ) )
     end if
 
     '' 'sizeof' OF A COMPILE-TIME STRING IS ITS BYTES AND THE NUL. Measured: 'sizeof( "://" )'
@@ -829,7 +796,9 @@ private function ConstCall_ _
     if (nm = "sizeof") andalso (cp->count = 1) then
         dim as int32 zl = ConstStrLen_( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), _
                                        src, names, syms, scope_, depth )
-        if zl >= 0 then return CVW_( cast( int64, zl + 1 ), 32 )
+        if zl >= 0 then return CVW_( cast( int64, zl + 1 ) * ConstTextUnit( zc, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ) ), 32 )
+        zb = ConstOperandSize( zc, id, true )
+        return iif( zb >= 0, CVW_( zb, intBits ), CVNone_( ) )
     end if
 
     '' 'lbound( a [, d] )' AND 'ubound( a [, d] )' OF A FIXED ARRAY ARE ITS DECLARED BOUNDS.
@@ -838,32 +807,11 @@ private function ConstCall_ _
     '' into the image (quirk/lubound.bas). tiko had no fold, so that shared initialiser
     '' declined. Only with the type table, over a VARIABLE with a fixed rank, and a
     '' dimension from 1 to the rank; anything else stays unknown.
-    if ((nm = "lbound") orelse (nm = "ubound")) andalso (types <> nullptr) andalso (syms <> nullptr) then
-        if (cp->count < 1) orelse (cp->count > 2) then return CVNone_( )
-        dim as Tko.NodeId ba = cast( Tko.NodeId, ast.ChildSlot( cp->first ) )
-        if ast.Kind( ba ) <> Tko.N_IDENT then return CVNone_( )
-        dim as Tko.Symbol ptr bs = syms->SymbolAt( syms->Lookup( scope_, _
-            ast.IdentOf( ba )->name ) )
-        if bs = nullptr then return CVNone_( )
-        if bs->kind <> cast( uint8, Tko.SYM_VARIABLE ) then return CVNone_( )
-        dim as Tko.TypeId bt = types->Unqualify( bs->type_ )
-        if bt = Tko.TYPE_NONE then return CVNone_( )
-        if types->Kind( bt ) <> Tko.TK_ARRAY then return CVNone_( )
-        if types->IsDynArray( bt ) then return CVNone_( )
-        dim as int32 rank = types->types[cast( int32, bt )].dims
-        if rank < 1 then return CVNone_( )
-        dim as int64 bd = 1
-        if cp->count = 2 then
-            dim as ConstVal dv = ConstOf128( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first + 1 ) ), _
-                                          src, names, intBits, syms, scope_, depth + 1, types, info )
-            if dv.known = false then return CVNone_( )
-            bd = dv.value
-        end if
-        if (bd < 1) orelse (bd > rank) then return CVNone_( )
-        dim as boolean bk = false
-        dim as int64 bv = types->ArrayBound( bt, cast( int32, bd - 1 ), (nm = "ubound"), bk )
-        if bk = false then return CVNone_( )
-        return CV_( bv )
+    if (nm = "lbound") orelse (nm = "ubound") then
+        zc.ast = @ast : zc.src = @src : zc.names = @names : zc.syms = syms : zc.types = types : zc.info = info
+        zc.intBits = intBits : zc.scope_ = scope_ : zc.depth = depth
+        dim as int64 bv
+        return iif( ConstBoundOf( zc, id, nm = "ubound", bv ), CV_( bv ), CVNone_( ) )
     end if
 
     if (nm = "iif") andalso (cp->count = 3) then
@@ -1239,6 +1187,7 @@ function ConstOf128 _
         dim as Tko.SymbolId qsid
         if qs <> Tko.SCOPE_NONE then
             qsid = syms->LookupLocal( qs, ast.IdentOf( qm->rhs )->name )
+            if qsid = Tko.SYMBOL_NONE then qsid = InheritedConst_( syms, types, names, qs, ast.IdentOf( qm->rhs )->name )
         elseif info <> nullptr then
             qsid = info->RefOf( qm->rhs )     '' '.k' and '..k', bound by resolvedotname.tiko
         end if

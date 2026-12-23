@@ -100,6 +100,8 @@ function ProcPtrDeclOf_ _
             if dn = Tko.NODE_NONE then return Tko.NODE_NONE
             if ast->Kind( dn ) <> Tko.N_PROC then return Tko.NODE_NONE
             return dn
+        case Tko.SYM_TYPEDEF
+            nx = cast( Tko.NodeId, s->payload )
         case Tko.SYM_VARIABLE, Tko.SYM_FIELD
             dn = cast( Tko.NodeId, s->payload )
             if dn = Tko.NODE_NONE then return Tko.NODE_NONE
@@ -146,10 +148,12 @@ function ProcPtrDeclOf_ _
         if ast->Kind( tgt ) = Tko.N_IDENT then
             dim as Tko.InternId inm = _
                 ast->IdentOf( tgt )->name
-            if Tko.Text.LowerAscii( names->Spelling( inm ) ) = "procptr" then
+            '' ...and 'cptr( FP, p )' and 'cast( FP, p )' are what their type declares.
+            select case Tko.Text.LowerAscii( names->Spelling( inm ) )
+            case "procptr", "cptr", "cast", "typeof"
                 if ast->ListAt( dat )->count < 1 then return Tko.NODE_NONE
                 nx = cast( Tko.NodeId, ast->ChildSlot( ast->ListAt( dat )->first ) )
-            end if
+            end select
         end if
         if nx = Tko.NODE_NONE then
             '' AN ARRAY ELEMENT has the array's own declaration: 'fa( 0 )( 1 )'.

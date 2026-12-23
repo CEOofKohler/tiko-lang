@@ -316,10 +316,11 @@ function tkort_DtCpuProcessTime alias "fb_DtCpuProcessTime" _
 		*kernel = cast( int64, ru.ru_stime.tv_sec ) * FB_DT_TICKS_PER_SECOND _
 		        + cast( int64, ru.ru_stime.tv_usec ) * FB_DT_TICKS_PER_MICROSECOND
 	end if
-#ifdef __FB_ANDROID__
-	'' ON ANDROID'S KERNEL getrusage's TOTAL TRAILS THE PRECISE CLOCKS: the stdsuite's
+#ifndef __FB_DARWIN__
+	'' ON A LINUX KERNEL getrusage's TOTAL TRAILS THE PRECISE CLOCKS: the stdsuite's
 	'' chrono/clocks saw a thread's own CLOCK_THREAD_CPUTIME_ID ahead of this process's
-	'' rusage total in 3 runs of 8 on the emulator (docs/tiko-android FACTS A2), and a
+	'' rusage total in 3 runs of 8 on the Android emulator (docs/tiko-android FACTS A2) and
+	'' 13 of 40 on x86-64 Linux, and a
 	'' process's CPU time can never be less than one of its threads'. So the total is
 	'' CLOCK_PROCESS_CPUTIME_ID's when that is ahead, the excess going to user time --
 	'' the split stays rusage's, which is the only one there is.

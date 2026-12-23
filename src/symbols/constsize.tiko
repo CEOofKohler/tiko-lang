@@ -1,0 +1,493 @@
+'' constsize.tiko -- 'sizeof', 'len' AND 'offsetof' AS CONSTANTS. Its own unit (build/sources.txt),
+'' called from the folder (constfold.tiko ConstCall_).
+''
+'' NONE OF THE THREE EVALUATES ITS OPERAND, so each is a constant whatever the operand is:
+'' 'sizeof( v )', 'len( @v )', 'len( cuint( @F ) )', 'sizeof( p->b )', 'sizeof( f( ) )'. Measured on
+'' fbc 1.10.1 and 1.20, 2026-12-23, over some 90 operands, in a shared, static, array, record and
+'' field initialiser, an array bound, a const, an enum, a 'case' of 'select case as const' and an
+'' optional parameter's default. The folder knew only 'sizeof' of a TYPE, so a shared initialiser
+'' over a variable's size stopped on TKO0994 and an enum member silently took the running value.
+''
+'' WHAT 'len' DOES EVALUATE, and fbc refuses with error 11: a STRING, ZSTRING, WSTRING or USTRING --
+'' a 'string * N' is its N -- a slice or span, and a type with an 'operator len'.
+''
+'' BEFORE CHECK there is no type on an expression: Resolve folds an enum member, a 'case' and a
+'' bound. EarlyType_ types there what needs no overload and no conversion: names, fields, elements,
+'' pointers, conversions and arithmetic.
+
+#import "std/containers"
+#include once "symbols/constsize.ti"
+#include once "symbols/checkslice.ti"
+#include once "types/udtlayout.ti"
+#include once "support/text.ti"
+
+namespace Tko.Check
+
+declare function OperandType_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32 ) as Tko.TypeId
+declare function StringElem_( byref c as SizeCtx, byval t as Tko.TypeId ) as Tko.BuiltinType
+
+private function SzUnparen_( byref c as SizeCtx, byval e as Tko.NodeId ) as Tko.NodeId
+    while (e <> Tko.NODE_NONE) andalso (c.ast->Kind( e ) = Tko.N_PAREN) andalso (c.ast->ListOf( e )->count = 1)
+        e = cast( Tko.NodeId, c.ast->ChildSlot( c.ast->ListOf( e )->first ) )
+    wend
+    return e
+end function
+
+private function SzValueType_( byref c as SizeCtx, byval t as Tko.TypeId ) as Tko.TypeId
+    if t = Tko.TYPE_NONE then return t
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    return t
+end function
+
+'' The symbol a name is bound to, or finds in the folder's scope.
+private function SzSym_( byref c as SizeCtx, byval e as Tko.NodeId ) as Tko.Symbol ptr
+    dim as Tko.SymbolId sid = c.info->RefOf( e )
+    if (sid = Tko.SYMBOL_NONE) andalso (c.ast->Kind( e ) = Tko.N_MEMBER) then sid = c.info->RefOf( c.ast->BinaryOf( e )->rhs )
+    if (sid = Tko.SYMBOL_NONE) andalso (c.ast->Kind( e ) = Tko.N_IDENT) then sid = c.syms->Lookup( c.scope_, c.ast->IdentOf( e )->name )
+    return c.syms->SymbolAt( sid )
+end function
+
+private function SzBuiltinName_( byref c as SizeCtx, byval callE as Tko.NodeId ) as string
+    dim as Tko.NodeId tg = c.ast->ListOf( callE )->target
+    if (tg = Tko.NODE_NONE) orelse (c.ast->Kind( tg ) <> Tko.N_IDENT) then return ""
+    if c.info->RefOf( tg ) <> Tko.SYMBOL_NONE then return ""
+    return Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( tg )->name ) )
+end function
+
+'' THE CHARACTERS OF 'str( 5 )' AND 'wstr( "ab" )', constant texts ConstStrLen_ does not read, or
+'' -1. A wide literal only in ASCII, where a source byte is a character.
+private function ConvertedChars_( byref c as SizeCtx, byval a as Tko.NodeId ) as int64
+    '' 'const W = wstr( "abc" )' is its initialiser's text.
+    for guard as int32 = 0 to 15
+        a = SzUnparen_( c, a )
+        if (a = Tko.NODE_NONE) orelse (c.ast->Kind( a ) <> Tko.N_IDENT) then exit for
+        dim as Tko.Symbol ptr cs = SzSym_( c, a )
+        if (cs = nullptr) orelse (cs->kind <> cast( uint8, Tko.SYM_CONSTANT )) orelse ((cs->flags and Tko.SYMF_BUILTIN) <> 0) orelse (cs->payload = 0) then return -1
+        if c.ast->Kind( cast( Tko.NodeId, cs->payload ) ) <> Tko.N_VAR_ITEM then return -1
+        a = c.ast->StmtOf( cast( Tko.NodeId, cs->payload ) )->b
+    next
+    if a = Tko.NODE_NONE then return -1
+    if (c.ast->Kind( a ) <> Tko.N_CALL) orelse (c.ast->ListOf( a )->count <> 1) then return -1
+    dim as string nm = SzBuiltinName_( c, a )
+    dim as Tko.NodeId n = SzUnparen_( c, cast( Tko.NodeId, c.ast->ChildSlot( c.ast->ListOf( a )->first ) ) )
+    if (nm = "wstr") andalso (c.ast->Kind( n ) = Tko.N_STRING_LIT) then
+        dim as Tko.LiteralPayload ptr lp = c.ast->LiteralOf( n )
+        dim as Tko.SourceFile ptr f = c.src->FileAt( cast( Tko.FileId, lp->strFile ) )
+        if (f = nullptr) orelse (lp->strKind = cast( uint8, Tko.STRK_ESCAPED )) orelse (lp->strOffset < 0) orelse (lp->strOffset + lp->strLength > f->text.Count) then return -1
+        for i as int32 = 0 to lp->strLength - 1
+            if (f->text[lp->strOffset + i] > 127) orelse (f->text[lp->strOffset + i] = 34) then return -1
+        next
+        return lp->strLength
+    end if
+    if (nm <> "str") andalso (nm <> "wstr") then return -1
+    dim as Tko.TypeId t = SzValueType_( c, OperandType_( c, n, 0 ) )
+    if (t = Tko.TYPE_NONE) orelse (c.types->Kind( t ) <> Tko.TK_BUILTIN) orelse (c.types->BuiltinOf( t ) = Tko.TY_BOOLEAN) then return -1
+    dim as ConstVal v = ConstOf( *c.ast, n, *c.src, *c.names, c.intBits, c.syms, c.scope_, c.depth + 1, c.types, c.info )
+    if v.known = false then return -1
+    if v.uns andalso (v.bits = 32) then v.value = v.value and &hFFFFFFFFll
+    if v.uns then return len( str( cast( uint64, v.value ) ) )
+    return len( str( v.value ) )
+end function
+
+'' THE TYPE 'sizeof' AND 'len' ACTUALLY MEASURE. For an ARRAY it is the ELEMENT:
+'' measured on fbc-modern 1.20.0, 'dim b( 0 to 3 ) as ubyte' gives 1 and not 4, and
+'' the rule holds for a CONST and for an array BOUND built out of one.
+''
+'' A FIXED-LENGTH STRING IS AN ARRAY IN THE TYPE MODEL AND NOT ONE HERE -- fbc
+'' answers 16 for 'sizeof( zstring * 16 )', which is the whole thing, and the array
+'' bound this arm exists for is written with exactly that. mir/lowerterm.tiko holds
+'' the same rule for the lowered form, with the full measurement.
+private function MeasuredTypeOf_( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as Tko.TypeId
+    for guard as int32 = 0 to 15
+        if types.Kind( t ) <> Tko.TK_ARRAY then return t
+        if FixedStringElem( t, types ) <> Tko.TYPE_NONE then return t
+        dim as Tko.TypeId el = types.Inner( t )
+        if el = Tko.TYPE_NONE then return t
+        t = types.Unqualify( el )
+    next
+    return t
+end function
+
+'' A UDT IS LAID OUT HERE, ON DEMAND. Its layout is otherwise computed after Resolve, and Layout
+'' would report 0 for one this early. ComputeUdtLayouts reports nothing and lays out whatever is
+'' complete so far; a UDT still waiting on a field is not found, and stays unanswered. Without it
+'' an array bounded by 'sizeof( UDT )' silently became a DYNAMIC array: ubound -1 for a shared one,
+'' a 72-byte Container for a field where fbc has 96 (dim/array-too-big-udt-1..4).
+private function BytesOf_( byref c as SizeCtx, byval t as Tko.TypeId ) as int64
+    if t = Tko.TYPE_NONE then return -1
+    t = MeasuredTypeOf_( *c.types, c.types->Unqualify( t ) )
+    select case c.types->Kind( t )
+    case Tko.TK_BUILTIN, Tko.TK_POINTER, Tko.TK_REFERENCE, Tko.TK_PROC, Tko.TK_ENUM, Tko.TK_ARRAY
+        dim as int32 sz = c.types->Layout( t ).size
+        return iif( sz > 0, sz, -1 )
+    end select
+    dim as Tko.UdtLayouts ls
+    Tko.ComputeUdtLayouts( *c.syms, *c.types, ls )
+    dim as int32 ix = ls.Find( t )
+    if ix < 0 then return -1
+    return iif( ls.udts[ix].size > 0, ls.udts[ix].size, -1 )
+end function
+
+'' 'sizeof( T )' AND 'len( T )' OVER A TYPE, an N_TYPEREF Resolve has typed, or a name. IT EXISTS FOR
+'' THE ARRAY BOUND: 'dim shared as zstring * 16 t( 0 to LIMIT \ sizeof( zstring * 16 ) )' is how the
+'' corpus writes an array at the size limit. Only a type KEYWORD makes the operand a TYPEREF; a
+'' UDT's name parses as an identifier -- 'sizeof( UDT )' -- or an N_MEMBER through namespaces,
+'' 'sizeof( fb.Image )': unfolded, a field sized by one became a dynamic array, and a memcpy into
+'' it smashed the stack (gfx/image-expr.bas).
+function ConstTypeSize( byref c as SizeCtx, byval a as Tko.NodeId ) as int64
+    select case c.ast->Kind( a )
+    case Tko.N_TYPEREF
+        return BytesOf_( c, c.info->TypeOf_( a ) )
+    case Tko.N_IDENT, Tko.N_MEMBER
+        if c.syms = nullptr then return -1
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( QualifiedTypeSym_( *c.ast, *c.syms, c.scope_, a, true, 0 ) )
+        if (s = nullptr) orelse (s->type_ = Tko.TYPE_NONE) then return -1
+        select case s->kind
+        case cast( uint8, Tko.SYM_UDT ), cast( uint8, Tko.SYM_ENUM ), cast( uint8, Tko.SYM_TYPEDEF )
+            return BytesOf_( c, s->type_ )
+        end select
+    end select
+    return -1
+end function
+
+'' WHAT A CONVERSION'S NAME ANSWERS, or TY_ANY.
+private function ConversionTo_( byref nm as string ) as Tko.BuiltinType
+    select case nm
+    case "cbyte"                                    : return Tko.TY_BYTE
+    case "cubyte"                                   : return Tko.TY_UBYTE
+    case "cshort"                                   : return Tko.TY_SHORT
+    case "cushort"                                  : return Tko.TY_USHORT
+    case "clng"                                     : return Tko.TY_LONG
+    case "culng"                                    : return Tko.TY_ULONG
+    case "cint", "sizeof", "len", "offsetof", "lbound", "ubound", "asc" : return Tko.TY_INTEGER
+    case "cuint"                                    : return Tko.TY_UINTEGER
+    case "clngint"                                  : return Tko.TY_LONGINT
+    case "culngint"                                 : return Tko.TY_ULONGINT
+    case "csng"                                     : return Tko.TY_SINGLE
+    case "cdbl"                                     : return Tko.TY_DOUBLE
+    case "cbool"                                    : return Tko.TY_BOOLEAN
+    end select
+    return Tko.TY_ANY
+end function
+
+'' '-by' and 'not by' over a BYTE are INTEGERs, as every narrow operand's result is.
+private function Promoted_( byref c as SizeCtx, byval t as Tko.TypeId ) as Tko.TypeId
+    select case c.types->BuiltinOf( t )
+    case Tko.TY_BYTE, Tko.TY_UBYTE, Tko.TY_SHORT, Tko.TY_USHORT, Tko.TY_LONG, Tko.TY_ULONG
+        return c.types->Builtin( Tko.TY_INTEGER )
+    end select
+    return t
+end function
+
+private function EarlyCallType_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32 ) as Tko.TypeId
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( e )
+    if lp->target = Tko.NODE_NONE then return Tko.TYPE_NONE
+    dim as string nm = SzBuiltinName_( c, e )
+    if nm = "" then
+        '' 'a( 3 )', 'r.arr( 1 )', 'f( )', 'pf( 1 )'.
+        dim as Tko.TypeId tt = SzValueType_( c, OperandType_( c, lp->target, depth ) )
+        if tt = Tko.TYPE_NONE then return tt
+        if (c.types->Kind( tt ) = Tko.TK_ARRAY) andalso (FixedStringElem( tt, *c.types ) = Tko.TYPE_NONE) then return c.types->Inner( tt )
+        dim as Tko.Symbol ptr s = SzSym_( c, lp->target )
+        if (s <> nullptr) andalso (s->kind = cast( uint8, Tko.SYM_PROC )) then return tt
+        return Tko.TYPE_NONE
+    end if
+    dim as Tko.BuiltinType b = ConversionTo_( nm )
+    if b <> Tko.TY_ANY then return c.types->Builtin( b )
+    if lp->count < 1 then return Tko.TYPE_NONE
+    dim as Tko.NodeId a0 = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
+    select case nm
+    case "cast", "cptr"
+        return OperandType_( c, a0, depth )
+    case "str", "chr"
+        return c.types->Builtin( Tko.TY_STRING )
+    case "wstr", "wchr"
+        return c.types->Builtin( Tko.TY_WSTRING )
+    case "abs", "sqr"
+        dim as Tko.TypeId mt = SzValueType_( c, OperandType_( c, a0, depth ) )
+        if (mt = Tko.TYPE_NONE) orelse (c.types->Kind( mt ) <> Tko.TK_BUILTIN) then return Tko.TYPE_NONE
+        if c.types->BuiltinOf( mt ) = Tko.TY_SINGLE then return mt
+        return iif( nm = "sqr", c.types->Builtin( Tko.TY_DOUBLE ), Promoted_( c, mt ) )
+    case "val"
+        return c.types->Builtin( Tko.TY_DOUBLE )
+    case "varptr", "procptr", "strptr", "sadd"
+        return c.types->Pointer_( c.types->Builtin( Tko.TY_ANY ) )      '' only its size is asked
+    case "iif"
+        if lp->count <> 3 then return Tko.TYPE_NONE
+        dim as Tko.TypeId l = SzValueType_( c, OperandType_( c, c.ast->ChildAt( lp->first, 1 ), depth ) )
+        dim as Tko.TypeId r = SzValueType_( c, OperandType_( c, c.ast->ChildAt( lp->first, 2 ), depth ) )
+        if (l = Tko.TYPE_NONE) orelse (r = Tko.TYPE_NONE) then return Tko.TYPE_NONE
+        return iif( l = r, l, IifResult( l, r, *c.types ) )
+    end select
+    return Tko.TYPE_NONE
+end function
+
+private function EarlyMemberType_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32 ) as Tko.TypeId
+    dim as Tko.Symbol ptr s = SzSym_( c, e )
+    if (s <> nullptr) andalso (s->type_ <> Tko.TYPE_NONE) then return s->type_
+    dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( e )
+    if c.ast->Kind( bp->rhs ) <> Tko.N_IDENT then return Tko.TYPE_NONE
+    dim as Tko.TypeId bt = SzValueType_( c, OperandType_( c, bp->lhs, depth ) )
+    if bt = Tko.TYPE_NONE then
+        '' 'T.b', a field through its type's name.
+        dim as Tko.Symbol ptr ts = c.syms->SymbolAt( QualifiedTypeSym_( *c.ast, *c.syms, c.scope_, bp->lhs, true, 0 ) )
+        if ts <> nullptr then bt = SzValueType_( c, ts->type_ )
+        if bt = Tko.TYPE_NONE then return bt
+    end if
+    if c.types->Kind( bt ) = Tko.TK_POINTER then bt = SzValueType_( c, c.types->Inner( bt ) )
+    if c.types->Kind( bt ) <> Tko.TK_UDT then return Tko.TYPE_NONE
+    dim as Tko.UdtLayouts ls
+    Tko.ComputeUdtLayouts( *c.syms, *c.types, ls )
+    dim as boolean found
+    dim as Tko.TypeId ft
+    ls.FieldOffsetType( bt, c.ast->IdentOf( bp->rhs )->name, found, ft )
+    if found = false then return Tko.TYPE_NONE
+    dim as int32 baseOff
+    dim as int32 fi = ls.FieldIndexUp( bt, c.ast->IdentOf( bp->rhs )->name, baseOff )
+    if (fi >= 0) andalso (ls.fields[fi].bitWidth <> 0) then return c.types->Builtin( Tko.TY_INTEGER )      '' a bitfield reads as one
+    return ft
+end function
+
+private function EarlyType_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32 ) as Tko.TypeId
+    select case c.ast->Kind( e )
+    case Tko.N_INT_LIT
+        dim as Tko.LiteralPayload ptr lp = c.ast->LiteralOf( e )
+        return LitClassBuiltin( *c.types, Tko.LiteralClassOf( lp->suffix, lp->radix, lp->intValue, false, c.types->target.pointerBits = 64, lp->intHi ) )
+    case Tko.N_FLOAT_LIT
+        dim as Tko.LiteralPayload ptr fp = c.ast->LiteralOf( e )
+        return LitClassBuiltin( *c.types, Tko.LiteralClassOf( fp->suffix, fp->radix, 0, true, true ) )
+    case Tko.N_IDENT
+        dim as Tko.Symbol ptr s = SzSym_( c, e )
+        if s = nullptr then return Tko.TYPE_NONE
+        '' 'true' and 'false' are predeclared; a constant with no 'as' has its initialiser's type.
+        if (s->kind = cast( uint8, Tko.SYM_CONSTANT )) andalso ((s->flags and Tko.SYMF_BUILTIN) = 0) andalso _
+           (s->type_ = Tko.TYPE_NONE) andalso (s->payload <> 0) then
+            dim as Tko.NodeId item = cast( Tko.NodeId, s->payload )
+            if c.ast->Kind( item ) = Tko.N_VAR_ITEM then return OperandType_( c, c.ast->StmtOf( item )->b, depth )
+        end if
+        return s->type_
+    case Tko.N_MEMBER
+        return EarlyMemberType_( c, e, depth )
+    case Tko.N_CALL
+        return EarlyCallType_( c, e, depth )
+    case Tko.N_ADDROF
+        '' '(@r)->b' asks what it points at; '@F' only its size.
+        dim as Tko.TypeId at = OperandType_( c, c.ast->UnaryOf( e )->operand, depth )
+        return c.types->Pointer_( iif( at = Tko.TYPE_NONE, c.types->Builtin( Tko.TY_ANY ), at ) )
+    case Tko.N_DEREF
+        dim as Tko.NodeId op = SzUnparen_( c, c.ast->UnaryOf( e )->operand )
+        if (op <> Tko.NODE_NONE) andalso (c.ast->Kind( op ) = Tko.N_ADDROF) then return OperandType_( c, c.ast->UnaryOf( op )->operand, depth )
+        dim as Tko.TypeId pt = SzValueType_( c, OperandType_( c, op, depth ) )
+        if (pt = Tko.TYPE_NONE) orelse (c.types->Kind( pt ) <> Tko.TK_POINTER) then return Tko.TYPE_NONE
+        return c.types->Inner( pt )
+    case Tko.N_INDEX
+        '' 'p[2]', and a character: 's[0]' is a UBYTE, 'w[0]' one wchar.
+        dim as Tko.TypeId it = SzValueType_( c, OperandType_( c, c.ast->ListOf( e )->target, depth ) )
+        if it = Tko.TYPE_NONE then return it
+        if c.types->Kind( it ) = Tko.TK_POINTER then return c.types->Inner( it )
+        select case StringElem_( c, it )
+        case Tko.TY_ANY
+        case Tko.TY_WSTRING
+            return c.types->Builtin( iif( c.types->target.wcharBytes = 4, Tko.TY_ULONG, Tko.TY_USHORT ) )
+        case Tko.TY_USTRING, Tko.TY_FIXUSTR
+            return c.types->Builtin( Tko.TY_USHORT )
+        case else
+            return c.types->Builtin( Tko.TY_UBYTE )
+        end select
+    case Tko.N_UNARY
+        dim as Tko.TypeId ut = SzValueType_( c, OperandType_( c, c.ast->UnaryOf( e )->operand, depth ) )
+        if (ut = Tko.TYPE_NONE) orelse (c.types->Kind( ut ) <> Tko.TK_BUILTIN) then return Tko.TYPE_NONE
+        return Promoted_( c, ut )
+    case Tko.N_TUPLE
+        if (c.ast->Flags( e ) and Tko.NF_TYPE_LITERAL) <> 0 then return c.info->TypeOf_( c.ast->ListOf( e )->target )
+    case Tko.N_BINARY
+        dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( e )
+        return BinaryResult( cast( Tko.TokenKind, bp->op ), SzValueType_( c, OperandType_( c, bp->lhs, depth ) ), _
+                             SzValueType_( c, OperandType_( c, bp->rhs, depth ) ), *c.types )
+    end select
+    return Tko.TYPE_NONE
+end function
+
+private function OperandType_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32 ) as Tko.TypeId
+    e = SzUnparen_( c, e )
+    if (e = Tko.NODE_NONE) orelse (depth > 32) then return Tko.TYPE_NONE
+    dim as Tko.TypeId t = c.info->TypeOf_( e )
+    if t = Tko.TYPE_NONE then return EarlyType_( c, e, depth + 1 )
+    '' 'this' IS BOUND AS A POINTER to the enclosing type, and 'sizeof( this )' is the object's size.
+    if (c.ast->Kind( e ) = Tko.N_IDENT) andalso (c.types->Kind( c.types->Unqualify( t ) ) = Tko.TK_POINTER) then
+        if Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( e )->name ) ) = "this" then t = c.types->Inner( c.types->Unqualify( t ) )
+    end if
+    return t
+end function
+
+private function StringElem_( byref c as SizeCtx, byval t as Tko.TypeId ) as Tko.BuiltinType
+    dim as Tko.TypeId fe = FixedStringElem( t, *c.types )
+    if fe <> Tko.TYPE_NONE then return c.types->BuiltinOf( fe )
+    if c.types->Kind( t ) = Tko.TK_BUILTIN then
+        select case c.types->BuiltinOf( t )
+        case Tko.TY_STRING, Tko.TY_USTRING, Tko.TY_ZSTRING, Tko.TY_WSTRING, Tko.TY_FIXSTR, Tko.TY_FIXUSTR
+            return c.types->BuiltinOf( t )
+        end select
+    end if
+    return Tko.TY_ANY
+end function
+
+function ConstTextUnit( byref c as SizeCtx, byval a as Tko.NodeId ) as int32
+    if (c.types = nullptr) orelse (c.info = nullptr) orelse (c.syms = nullptr) then return 1
+    a = SzUnparen_( c, a )
+    if c.ast->Kind( a ) = Tko.N_CALL then
+        select case SzBuiltinName_( c, a )
+        case "wchr", "wstr" : return c.types->target.wcharBytes
+        end select
+    end if
+    dim as Tko.TypeId t = SzValueType_( c, OperandType_( c, a, 0 ) )
+    if t = Tko.TYPE_NONE then return 1
+    return iif( StringElem_( c, t ) = Tko.TY_WSTRING, c.types->target.wcharBytes, 1 )
+end function
+
+'' DOES A TEXT READ ANYTHING AT RUN TIME? One that does is a STRING, its descriptor what 'sizeof'
+'' measures; one that does not is a constant fbc measures as its characters and the NUL.
+private function ReadsRunTime_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32 ) as boolean
+    e = SzUnparen_( c, e )
+    if (e = Tko.NODE_NONE) orelse (depth > 32) then return false
+    select case c.ast->Kind( e )
+    case Tko.N_IDENT, Tko.N_MEMBER
+        dim as Tko.Symbol ptr s = SzSym_( c, e )
+        if s = nullptr then return (c.ast->Kind( e ) = Tko.N_MEMBER)
+        return (s->kind <> cast( uint8, Tko.SYM_CONSTANT )) andalso (s->kind <> cast( uint8, Tko.SYM_ENUMCONST ))
+    case Tko.N_DEREF, Tko.N_INDEX
+        return true
+    case Tko.N_BINARY
+        return ReadsRunTime_( c, c.ast->BinaryOf( e )->lhs, depth + 1 ) orelse ReadsRunTime_( c, c.ast->BinaryOf( e )->rhs, depth + 1 )
+    case Tko.N_UNARY
+        return ReadsRunTime_( c, c.ast->UnaryOf( e )->operand, depth + 1 )
+    case Tko.N_CALL
+        select case SzBuiltinName_( c, e )
+        case "chr", "wchr", "str", "wstr"
+        case else
+            return true         '' 'left( "abc", 2 )' is a call even over constants
+        end select
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( e )
+        for i as int32 = 0 to lp->count - 1
+            if ReadsRunTime_( c, c.ast->ChildAt( lp->first, i ), depth + 1 ) then return true
+        next
+    end select
+    return false
+end function
+
+function OperatorLenOn( byref c as SizeCtx, byval t as Tko.TypeId ) as boolean
+    t = SzValueType_( c, t )
+    if (t = Tko.TYPE_NONE) orelse (c.types->Kind( t ) <> Tko.TK_UDT) then return false
+    dim as Tko.ScopeId sc = cast( Tko.ScopeId, c.types->DeclScopeOf( t ) )
+    if sc = Tko.SCOPE_NONE then return false
+    dim as Tko.SymbolId op = c.syms->Lookup( sc, c.names->Fold( c.names->GetString( "len" ) ) )
+    for guard as int32 = 0 to 4095
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( op )
+        if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) orelse (s->payload = 0) then return false
+        dim as Tko.StmtPayload ptr sp = c.ast->StmtOf( cast( Tko.NodeId, s->payload ) )
+        for i as int32 = 0 to sp->count - 1
+            dim as Tko.NodeId p = c.ast->ChildAt( sp->first, i )
+            if c.ast->Kind( p ) <> Tko.N_PARAM then continue for
+            if (c.ast->StmtOf( p )->a <> Tko.NODE_NONE) andalso (SzValueType_( c, c.info->TypeOf_( c.ast->StmtOf( p )->a ) ) = t) then return true
+            exit for
+        next
+        op = s->nextOverload
+    next
+    return false
+end function
+
+'' IS THIS CALL THE INTRINSIC? Not a procedure of the program's own spelled 'len' -- but an
+'' 'operator len' leaves it one for every type but its own.
+private function IsMeasure_( byref c as SizeCtx, byval callE as Tko.NodeId ) as boolean
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( c.ast->ListOf( callE )->target ) )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) orelse (s->payload = 0) then return (s = nullptr)
+    return (c.ast->StmtOf( cast( Tko.NodeId, s->payload ) )->op = cast( uint16, Tko.KW_OPERATOR ))
+end function
+
+'' 'sizeof( x )' AND 'len( x )' OVER AN EXPRESSION, once it is no constant text.
+function ConstOperandSize( byref c as SizeCtx, byval callE as Tko.NodeId, byval isSizeof as boolean ) as int64
+    if (c.types = nullptr) orelse (c.info = nullptr) orelse (c.syms = nullptr) then return -1
+    if IsMeasure_( c, callE ) = false then return -1
+    dim as Tko.NodeId a = SzUnparen_( c, cast( Tko.NodeId, c.ast->ChildSlot( c.ast->ListOf( callE )->first ) ) )
+    dim as Tko.TypeId t = SzValueType_( c, OperandType_( c, a, 0 ) )
+    if t = Tko.TYPE_NONE then return -1
+    dim as Tko.BuiltinType se = StringElem_( c, t )
+    if se <> Tko.TY_ANY then
+        if (se = Tko.TY_FIXSTR) andalso (c.types->Kind( t ) = Tko.TK_ARRAY) then return c.types->ElemCount( t )
+        if ReadsRunTime_( c, a, 0 ) then return iif( isSizeof, BytesOf_( c, t ), -1 )
+        dim as int64 chars = ConvertedChars_( c, a )
+        if (chars < 0) orelse (isSizeof = false) then return chars
+        return (chars + 1) * ConstTextUnit( c, a )
+    end if
+    if (isSizeof = false) andalso (Tko.Slices.IsBorrowType( *c.types, *c.names, t ) orelse OperatorLenOn( c, t )) then return -1
+    return BytesOf_( c, t )
+end function
+
+'' 'offsetof( T, f )' and 'offsetof( T, f.g )'.
+function ConstOffsetOf( byref c as SizeCtx, byval callE as Tko.NodeId ) as int64
+    if (c.types = nullptr) orelse (c.info = nullptr) orelse (c.syms = nullptr) then return -1
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( callE )
+    if (lp->count <> 2) orelse (c.info->RefOf( lp->target ) <> Tko.SYMBOL_NONE) then return -1
+    dim as Tko.NodeId tn = SzUnparen_( c, cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) ) )
+    dim as Tko.TypeId cur = Tko.TYPE_NONE
+    if c.ast->Kind( tn ) = Tko.N_TYPEREF then
+        cur = c.info->TypeOf_( tn )
+    else
+        dim as Tko.Symbol ptr ts = c.syms->SymbolAt( QualifiedTypeSym_( *c.ast, *c.syms, c.scope_, tn, true, 0 ) )
+        if ts <> nullptr then cur = ts->type_
+    end if
+    dim as containers.Array( of uint32 ) path
+    dim as Tko.NodeId f = c.ast->ChildAt( lp->first, 1 )
+    while c.ast->Kind( f ) = Tko.N_MEMBER
+        path.Push( cast( uint32, c.ast->BinaryOf( f )->rhs ) )
+        f = c.ast->BinaryOf( f )->lhs
+    wend
+    path.Push( cast( uint32, f ) )
+    dim as Tko.UdtLayouts ls
+    Tko.ComputeUdtLayouts( *c.syms, *c.types, ls )
+    dim as int64 off = 0
+    for i as int32 = path.Count - 1 to 0 step -1
+        cur = SzValueType_( c, cur )
+        if (cur = Tko.TYPE_NONE) orelse (c.types->Kind( cur ) <> Tko.TK_UDT) then return -1
+        if c.ast->Kind( cast( Tko.NodeId, path[i] ) ) <> Tko.N_IDENT then return -1
+        dim as boolean found
+        dim as Tko.TypeId ft
+        off += ls.FieldOffsetType( cur, c.ast->IdentOf( cast( Tko.NodeId, path[i] ) )->name, found, ft )
+        if found = false then return -1
+        cur = ft
+    next
+    return off
+end function
+
+'' A FIXED ARRAY'S DECLARED BOUND: a variable's by name, and with the types a field's or a namespace's,
+'' 'ubound( r.a )', 'lbound( N.a )'. A dynamic array's is unknown. fbc's 1.20:
+'' dimension 0 is the count of them, 1 to the rank, and one past it 0 to -1.
+function ConstBoundOf( byref c as SizeCtx, byval callE as Tko.NodeId, byval upper as boolean, byref v as int64 ) as boolean
+    if (c.types = nullptr) orelse (c.syms = nullptr) then return false
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( callE )
+    if (lp->count < 1) orelse (lp->count > 2) then return false
+    dim as Tko.NodeId a = SzUnparen_( c, cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) ) )
+    dim as Tko.TypeId t = Tko.TYPE_NONE
+    if c.ast->Kind( a ) = Tko.N_IDENT then
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.syms->Lookup( c.scope_, c.ast->IdentOf( a )->name ) )
+        if (s <> nullptr) andalso (s->kind = cast( uint8, Tko.SYM_VARIABLE )) then t = s->type_
+    end if
+    if (t = Tko.TYPE_NONE) andalso (c.info <> nullptr) then t = OperandType_( c, a, 0 )
+    t = SzValueType_( c, t )
+    if (t = Tko.TYPE_NONE) orelse (c.types->Kind( t ) <> Tko.TK_ARRAY) orelse c.types->IsDynArray( t ) then return false
+    dim as int64 d = 1
+    if lp->count = 2 then
+        dim as ConstVal dv = ConstOf( *c.ast, c.ast->ChildAt( lp->first, 1 ), *c.src, *c.names, c.intBits, c.syms, c.scope_, c.depth + 1, c.types, c.info )
+        if dv.known = false then return false
+        d = dv.value
+    end if
+    dim as int32 rank = c.types->types[cast( int32, t )].dims
+    if d = 0 then v = iif( upper, rank, 1 ) : return true               '' the dimensions themselves
+    if (d < 0) orelse (d > rank) then v = iif( upper, -1, 0 ) : return true
+    dim as boolean known = false
+    v = c.types->ArrayBound( t, cast( int32, d - 1 ), upper, known )
+    return known
+end function
+
+end namespace

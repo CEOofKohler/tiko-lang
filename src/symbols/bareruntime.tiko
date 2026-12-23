@@ -29,85 +29,198 @@ end function
 
 '' THE SIGNATURE '#print typeof( @name )' SAYS, result first, one letter a type:
 ''   v none  p any ptr  k const any ptr  l long  n ulong  i integer  u uinteger  q longint  o ulongint
-''   b ubyte  h ushort  f single  d double  s string  w wide text   y long ptr
-''   S byref const string  A byref any  K byref const any
-'' An overloaded name answers its FIRST overload whatever type is wanted: 'hex' takes a UBYTE.
-private function RuntimeSig_( byref nm as string ) as string
+''   b ubyte  h ushort  t short  f single  d double  B boolean  s string  w wide text
+''   y long ptr  x longint ptr  c before a letter: const
+''   S byref const string  W byref const wstring  A byref any  K byref const any  L byref long  X byref longint
+'' An overloaded name has one signature each, in fbc's order, a '|' between them; ':' and the runtime's
+'' name after one that is not the entry point the name alone stands for (mir/lowerintr.tiko). With no
+'' type wanted, or none that fits, it is the FIRST: 'hex' takes a UBYTE. From
+'' tests/vendor/fbc-tests/warnings/rtl-prototypes.bas, 2026-12-23.
+private function RadixSigs_( byval res as string, byref entry as string ) as string
+    return res & "cb|" & res & "ch:" & entry & "_s|" & res & "cn:" & entry & "_i|" & res & "co:" & entry & "_l|" & res & "k:" & entry & "_p|" & _
+           res & "cbcl:" & entry & "Ex_b|" & res & "chcl:" & entry & "Ex_s|" & res & "cncl:" & entry & "Ex_i|" & res & "cocl:" & entry & "Ex_l|" & res & "kcl:" & entry & "Ex_p"
+end function
+
+private function RuntimeSigs_( byref nm as string ) as string
     select case nm
-    case "allocate"       : return "pu"
-    case "callocate"      : return "puu"
-    case "reallocate"     : return "ppu"
+    case "allocate"       : return "pcu"
+    case "callocate"      : return "pcucu"
+    case "reallocate"     : return "pkcu"
     case "deallocate"     : return "vk"
-    case "clear"          : return "pAlu"
-    case "fb_memcopy", "fb_memmove" : return "pAKu"
-    case "hex", "oct", "bin"        : return "sb"
-    case "whex", "woct", "wbin"     : return "wb"
-    case "space"          : return "si"
-    case "wspace"         : return "wi"
-    case "left", "right"  : return "sSi"
-    case "val"            : return "dS"
-    case "valint"         : return "lS"
-    case "vallng"         : return "qS"
-    case "valuint"        : return "nS"
-    case "valulng"        : return "oS"
-    case "dir"            : return "sy"
-    case "run", "chain"   : return iif( nm = "run", "lSS", "lS" )
-    case "reset"          : return "v"
-    case "stop", "system" : return "vl"
+    case "clear"          : return "pAclcu"
+    case "fb_memcopy", "fb_memmove" : return "pAKcu"
+    case "hex"            : return RadixSigs_( "s", "fb_HEX" )
+    case "oct"            : return RadixSigs_( "s", "fb_OCT" )
+    case "bin"            : return RadixSigs_( "s", "fb_BIN" )
+    case "whex"           : return RadixSigs_( "w", "fb_WstrHex" )
+    case "woct"           : return RadixSigs_( "w", "fb_WstrOct" )
+    case "wbin"           : return RadixSigs_( "w", "fb_WstrBin" )
+    case "space"          : return "sci"
+    case "wspace"         : return "wci"
+    case "left"           : return "sSci|wWci:fb_WstrLeft"
+    case "right"          : return "sSci|wWci:fb_WstrRight"
+    case "val"            : return "dS|dW:fb_WstrVal"
+    case "valint"         : return "lS|lW:fb_WstrValInt"
+    case "vallng"         : return "qS|qW:fb_WstrValLng"
+    case "valuint"        : return "nS|nW:fb_WstrValUInt"
+    case "valulng"        : return "oS|oW:fb_WstrValULng"
+    case "fb_valbool"     : return "BS|BW:fb_WstrValBool"
+    case "dir"            : return "sy|sx:fb_DirNext64|sL:fb_DirNext|sX:fb_DirNext64|sScly:fb_Dir|sSclx:fb_Dir64|sSclL:fb_Dir|sSclX:fb_Dir64"
+    case "run"            : return "lSS"
+    case "chain"          : return "lS"
+    case "reset"          : return "v|vcl:fb_FileResetEx"
+    case "stop", "system" : return "vcl"
     case "getkey"         : return "l"
     case "setdate", "settime" : return "lS"
-    case "out"            : return "lhb"
-    case "wait"           : return "lhll"
-    case "pcopy"          : return "lll"
-    case "pmap"           : return "ffl"
-    case "pointcoord"     : return "fl"
-    case "screenlist"     : return "ll"
+    case "out"            : return "lchcb"
+    case "wait"           : return "lchclcl"
+    case "pcopy"          : return "lclcl"
+    case "pmap"           : return "fcfcl"
+    case "pointcoord"     : return "fcl"
+    case "screenlist"     : return "lcl"
     case "bload"          : return "lSpp"
-    case "bsave"          : return "lSknk"
+    case "bsave"          : return "lSkcnk|lSkcnkcl:fb_GfxBsaveEx"
     case "dylibload"      : return "pS"
-    case "dylibsymbol"    : return "ppS"
+    case "dylibsymbol"    : return "ppS|ppct:fb_DylibSymbolByOrd"
     case "dylibfree"      : return "vp"
     end select
     return ""
 end function
 
-private function SigType_( byref c as Ctx, byval k as ubyte ) as Tko.TypeId
-    dim as Tko.TypeId anyT = c.types->Builtin( Tko.TY_ANY )
+private function SigType_( byref types as Tko.TypeContext, byval k as ubyte ) as Tko.TypeId
+    dim as Tko.TypeId anyT = types.Builtin( Tko.TY_ANY )
     select case k
-    case asc( "p" ) : return c.types->Pointer_( anyT )
-    case asc( "k" ) : return c.types->Pointer_( c.types->Qualify( anyT, Tko.TF_CONST ) )
-    case asc( "l" ) : return c.types->Builtin( Tko.TY_LONG )
-    case asc( "n" ) : return c.types->Builtin( Tko.TY_ULONG )
-    case asc( "i" ) : return c.types->Builtin( Tko.TY_INTEGER )
-    case asc( "u" ) : return c.types->Builtin( Tko.TY_UINTEGER )
-    case asc( "q" ) : return c.types->Builtin( Tko.TY_LONGINT )
-    case asc( "o" ) : return c.types->Builtin( Tko.TY_ULONGINT )
-    case asc( "b" ) : return c.types->Builtin( Tko.TY_UBYTE )
-    case asc( "h" ) : return c.types->Builtin( Tko.TY_USHORT )
-    case asc( "f" ) : return c.types->Builtin( Tko.TY_SINGLE )
-    case asc( "d" ) : return c.types->Builtin( Tko.TY_DOUBLE )
-    case asc( "s" ) : return c.types->Builtin( Tko.TY_STRING )
-    case asc( "w" ) : return c.types->ArrayOf( c.types->Builtin( Tko.TY_WSTRING ), 1, 1 )
-    case asc( "y" ) : return c.types->Pointer_( c.types->Builtin( Tko.TY_LONG ) )
-    case asc( "S" ) : return c.types->Reference( c.types->Qualify( c.types->Builtin( Tko.TY_STRING ), Tko.TF_CONST ) )
-    case asc( "A" ) : return c.types->Reference( anyT )
-    case asc( "K" ) : return c.types->Reference( c.types->Qualify( anyT, Tko.TF_CONST ) )
+    case asc( "p" ) : return types.Pointer_( anyT )
+    case asc( "k" ) : return types.Pointer_( types.Qualify( anyT, Tko.TF_CONST ) )
+    case asc( "l" ) : return types.Builtin( Tko.TY_LONG )
+    case asc( "n" ) : return types.Builtin( Tko.TY_ULONG )
+    case asc( "i" ) : return types.Builtin( Tko.TY_INTEGER )
+    case asc( "u" ) : return types.Builtin( Tko.TY_UINTEGER )
+    case asc( "q" ) : return types.Builtin( Tko.TY_LONGINT )
+    case asc( "o" ) : return types.Builtin( Tko.TY_ULONGINT )
+    case asc( "b" ) : return types.Builtin( Tko.TY_UBYTE )
+    case asc( "h" ) : return types.Builtin( Tko.TY_USHORT )
+    case asc( "t" ) : return types.Builtin( Tko.TY_SHORT )
+    case asc( "B" ) : return types.Builtin( Tko.TY_BOOLEAN )
+    case asc( "f" ) : return types.Builtin( Tko.TY_SINGLE )
+    case asc( "d" ) : return types.Builtin( Tko.TY_DOUBLE )
+    case asc( "s" ) : return types.Builtin( Tko.TY_STRING )
+    case asc( "w" ) : return types.ArrayOf( types.Builtin( Tko.TY_WSTRING ), 1, 1 )
+    case asc( "y" ) : return types.Pointer_( types.Builtin( Tko.TY_LONG ) )
+    case asc( "x" ) : return types.Pointer_( types.Builtin( Tko.TY_LONGINT ) )
+    case asc( "L" ) : return types.Reference( types.Builtin( Tko.TY_LONG ) )
+    case asc( "X" ) : return types.Reference( types.Builtin( Tko.TY_LONGINT ) )
+    case asc( "W" ) : return types.Reference( types.Qualify( types.Builtin( Tko.TY_WSTRING ), Tko.TF_CONST ) )
+    case asc( "S" ) : return types.Reference( types.Qualify( types.Builtin( Tko.TY_STRING ), Tko.TF_CONST ) )
+    case asc( "A" ) : return types.Reference( anyT )
+    case asc( "K" ) : return types.Reference( types.Qualify( anyT, Tko.TF_CONST ) )
     end select
-    return c.types->Builtin( Tko.TY_VOID )
+    return types.Builtin( Tko.TY_VOID )
 end function
 
-'' 'fn', the operand of an '@' or of PROCPTR, AS A PROCEDURE POINTER. A name the program declares is
-'' bound and is its own; under 'using N' Resolve has left it unbound (RuntimeOverUsing_).
-function RuntimeProcType_( byref c as Ctx, byval fn as Tko.NodeId ) as Tko.TypeId
-    if (fn = Tko.NODE_NONE) orelse (c.ast->Kind( fn ) <> Tko.N_IDENT) then return Tko.TYPE_NONE
-    if c.info->RefOf( fn ) <> Tko.SYMBOL_NONE then return Tko.TYPE_NONE
-    dim as string sig = RuntimeSig_( Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( fn )->name ) ) )
-    if len( sig ) = 0 then return Tko.TYPE_NONE
+'' The next signature of 'sigs' as a procedure pointer, and its entry point's name ("" for the
+'' first's). 'at' moves past it; TYPE_NONE at the end.
+private function NextSig_( byref types as Tko.TypeContext, byref sigs as string, byref at as int32, byref entry as string ) as Tko.TypeId
+    entry = ""
+    if at >= len( sigs ) then return Tko.TYPE_NONE
     dim as Tko.TypeIdVec2 ps
-    for i as int32 = 1 to len( sig ) - 1
-        ps.Push( cast( uint32, SigType_( c, sig[i] ) ) )
-    next
-    return c.types->Pointer_( c.types->ProcType( SigType_( c, sig[0] ), ps ) )
+    dim as Tko.TypeId res = SigType_( types, sigs[at] )
+    dim as boolean isConst = false
+    at += 1
+    while at < len( sigs )
+        dim as ubyte k = sigs[at]
+        at += 1
+        if k = asc( "|" ) then exit while
+        if k = asc( ":" ) then
+            while (at < len( sigs )) andalso (sigs[at] <> asc( "|" ))
+                entry += chr( sigs[at] )
+                at += 1
+            wend
+            at += 1
+            exit while
+        end if
+        if k = asc( "c" ) then isConst = true : continue while
+        dim as Tko.TypeId t = SigType_( types, k )
+        if isConst then t = types.Qualify( t, Tko.TF_CONST ) : isConst = false
+        ps.Push( cast( uint32, t ) )
+    wend
+    return types.Pointer_( types.ProcType( res, ps ) )
+end function
+
+'' The procedure type under a pointer, or TYPE_NONE.
+private function ProcUnder_( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as Tko.TypeId
+    if t = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    t = types.Unqualify( t )
+    if types.Kind( t ) = Tko.TK_POINTER then t = types.Unqualify( types.Inner( t ) )
+    return iif( types.Kind( t ) = Tko.TK_PROC, t, Tko.TYPE_NONE )
+end function
+
+'' The runtime's name for the overload of 'nm' whose type is t, "" for the first or for none.
+function RuntimeEntryOf( byref types as Tko.TypeContext, byref nm as string, byval t as Tko.TypeId ) as string
+    if ProcUnder_( types, t ) = Tko.TYPE_NONE then return ""
+    dim as string sigs = RuntimeSigs_( nm ), entry
+    dim as int32 at = 0
+    do
+        dim as Tko.TypeId pt = NextSig_( types, sigs, at, entry )
+        if pt = Tko.TYPE_NONE then return ""
+        if pt = t then return entry
+    loop
+end function
+
+'' The spelling 'fn', the operand of an '@' or of PROCPTR, names a runtime procedure by, or "". A name
+'' the program declares is bound and is its own; under 'using N' Resolve left it unbound (RuntimeOverUsing_).
+private function RuntimeNameOf_( byref c as Ctx, byval fn as Tko.NodeId ) as string
+    if (fn = Tko.NODE_NONE) orelse (c.ast->Kind( fn ) <> Tko.N_IDENT) then return ""
+    if c.info->RefOf( fn ) <> Tko.SYMBOL_NONE then return ""
+    return Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( fn )->name ) )
+end function
+
+'' 'fn' AS A PROCEDURE POINTER: the overload RuntimeProcPick_ chose, or the first.
+function RuntimeProcType_( byref c as Ctx, byval fn as Tko.NodeId ) as Tko.TypeId
+    dim as string nm = RuntimeNameOf_( c, fn )
+    if len( nm ) = 0 then return Tko.TYPE_NONE
+    dim as string sigs = RuntimeSigs_( nm ), entry
+    if len( sigs ) = 0 then return Tko.TYPE_NONE
+    dim as Tko.TypeId had = c.info->TypeOf_( fn )
+    if len( RuntimeEntryOf( *c.types, nm, had ) ) > 0 then return had
+    dim as int32 at = 0
+    return NextSig_( *c.types, sigs, at, entry )
+end function
+
+private function SameProcResult_( byref types as Tko.TypeContext, byval a as Tko.TypeId, byval b as Tko.TypeId ) as boolean
+    if a = Tko.TYPE_NONE then a = types.Builtin( Tko.TY_VOID )
+    if b = Tko.TYPE_NONE then b = types.Builtin( Tko.TY_VOID )
+    return types.Unqualify( a ) = types.Unqualify( b )
+end function
+
+'' THE OVERLOAD A WANTED TYPE NAMES: 'dim p as sub( byval as const long ) = @reset' is fb_FileResetEx,
+'' and tiko always gave fb_FileReset, with a warning that was right. Parameters alone decide, each the
+'' same type; a wanted const may meet a parameter without one, not the reverse, so 'sub( byval as long )'
+'' is the first, with the warning, in fbc too. Recorded as the type of 'fn', which types the '@' and
+'' tells lowering the entry point (RuntimeEntryOf). True when 'fn' is an overloaded one -- or, STRICT, for
+'' 'procptr( reset, sig )', when one matches, the result as well: nothing else is taken there.
+function RuntimeProcPick_( byref c as Ctx, byval fn as Tko.NodeId, byval wantT as Tko.TypeId, byval strict as boolean ) as boolean
+    dim as string sigs = RuntimeSigs_( RuntimeNameOf_( c, fn ) ), entry
+    if (len( sigs ) = 0) orelse ((strict = false) andalso (instr( sigs, "|" ) = 0)) then return false
+    dim as Tko.TypeId w = ProcUnder_( *c.types, wantT )
+    if w = Tko.TYPE_NONE then return false
+    dim as int32 at = 0, want = c.types->ProcParamCount( w )
+    do
+        dim as Tko.TypeId pt = NextSig_( *c.types, sigs, at, entry )
+        if pt = Tko.TYPE_NONE then return (strict = false)
+        dim as Tko.TypeId p = c.types->Inner( pt )
+        dim as boolean ok = (c.types->ProcParamCount( p ) = want)
+        for i as int32 = 0 to want - 1
+            if ok = false then exit for
+            dim as Tko.TypeId wp = c.types->ProcParam( w, i ), dp = c.types->ProcParam( p, i )
+            ok = (wp = dp) orelse (c.types->Unqualify( wp ) = dp)
+        next
+        if ok andalso strict then ok = SameProcResult_( *c.types, c.types->Inner( w ), c.types->Inner( p ) )
+        if ok then
+            if len( entry ) > 0 then c.info->SetType( fn, pt )
+            return true
+        end if
+    loop
 end function
 
 end namespace

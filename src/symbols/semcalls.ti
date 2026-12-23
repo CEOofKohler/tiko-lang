@@ -34,6 +34,7 @@ declare sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeI
 declare sub ScalarArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as SourceLoc = 0 )
 declare function PtrSlotBad_ ( byref c as Ctx, byval v as NodeId, byval t as TypeId, byval vt as TypeId ) as boolean
 declare sub CheckCtorParenInit_ ( byref c as Ctx, byval t as TypeId, byval init as NodeId, byval at_ as NodeId )   '' ctorargs.tiko
+declare function OtherTypeLit_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as boolean   '' declshape.tiko
 declare function OwnTypeLit_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as boolean   '' declshape.tiko
 declare function TypeLitCopies_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as boolean   '' declshape.tiko
 declare sub TypeLitCtorArgs_ ( byref c as Ctx, byval n as NodeId, byval t as TypeId )
@@ -224,6 +225,8 @@ declare sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as
 declare function ValueIsArray_ ( byref c as Ctx, byval vs as Symbol ptr, byval tgt as NodeId ) as boolean
 declare function CalledValue_ ( byref c as Ctx, byval e as NodeId, byval depth as int32 = 0 ) as boolean   '' builtinvalue.tiko
 declare function AssertLayouts_ ( byref c as Ctx ) as UdtLayouts ptr   '' assertlayout.tiko
+declare function IsOperatorLen_ ( byref c as Ctx, byval s as Symbol ptr ) as boolean   '' staticaddrcheck.tiko
+declare function LenReads_ ( byref c as Ctx, byval e as NodeId ) as int32              '' staticaddrcheck.tiko
 declare function CtfeCallable_ ( byref c as Ctx, byval ps as Symbol ptr ) as boolean
 declare sub CheckStaticAddrInit_( byref c as Ctx, byval item as NodeId, byval s as Symbol ptr )   '' staticaddrcheck.tiko
 declare function CtfeStaticInit_ ( byref c as Ctx, byval item as NodeId, byval vt as TypeId ) as boolean
@@ -377,6 +380,8 @@ declare sub RecordChosenOverloads_( byref c as Ctx )
 declare sub RecordPropertyStores_( byref c as Ctx )
 declare sub CheckPropertyUses_( byref c as Ctx )
 declare sub CheckBitfieldAddresses_( byref c as Ctx )   '' bfaddr.tiko
+declare sub BindExprCallees_( byref c as Ctx )   '' ptrcallsym.tiko
+declare function PtrCallByval_( byref c as Ctx, byval id as NodeId ) as boolean
 declare function CompoundSelfName_( byval op as TokenKind ) as string   '' '+=' for TK_PLUSEQ -- proccheck.tiko
 declare function IsInitOnlySetter_( byref c as Ctx, byval sid as SymbolId ) as boolean
 declare function IsStaticSetter_( byref c as Ctx, byval sid as SymbolId ) as boolean
