@@ -1,5 +1,5 @@
 '' The field lists braceinit.tiko BrJudge_ must not refuse. The first part is legal in fbc and prints
-'' what fbc 1.10.1 prints; the part under '#ifdef TIKO_OS_WINDOWS' is tiko's alone.
+'' what fbc 1.10.1 prints; the part under '#if' is tiko's alone.
 type N : a as long : b as long : end type
 type V : x as long : n as N : fx( 0 to 1 ) as long : y as long : end type
 type VV : v as V : t as long : end type
@@ -45,7 +45,7 @@ scope                       '' an object that reaches n by its 'operator cast'
     dim z as V = ( 1, cn1, { k, 4 }, 9 )
     print z.x; z.n.a; z.fx( 0 ); z.fx( 1 ); z.y
 end scope
-#ifdef TIKO_OS_WINDOWS
+#if defined( TIKO_OS_WINDOWS ) or defined( TIKO_OS_LINUX )
 All( V, 1, ( 2, k ), 6, 4, 9 )                      '' an array field without its braces
 All( V, 1, ( 2, k ), ( 6, 4 ), 9 )
 All( W2, ( 1, 2 ), { 3, 4 } )

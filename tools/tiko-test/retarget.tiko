@@ -1,0 +1,132 @@
+'' retarget.tiko -- a test written for Windows, built and run for THIS host.
+'' Included by tikotest.tiko, before ParseTest.
+''
+'' Some 1,300 tests name '-target windows-x86_64' and its runtime because Windows is where they
+'' were written, not because they are about Windows. Off Windows their program was never run --
+'' reported as skipped -- so two bugs that only Linux showed (a wide static in 2-byte units, a
+'' string freed under a pointer into it) passed CI for months. On x86-64 Linux such a test is now
+'' read as if it named linux-x86_64 throughout: ARGS, STEPs, ENV, everything. What differs by
+'' system, and how a test says so:
+''
+''     a program 'tiko build' names itself      'app.exe' is expected as 'app'; a name the test
+''                                              gives with -o or -x is kept
+''     a library's name                         'alpha_windows_x86_64.dll' is read as
+''                                              'alpha_linux_x86_64.so', and a .dll the test
+''                                              builds with -o as a .so
+''     PRINT's comma columns (14 wide on        runs of spaces compare as one space, and NULs
+''     Windows, 8 elsewhere) and wchar units    not at all, on this host only: Windows still
+''     (2 bytes, 4 elsewhere)                   checks them exactly
+''     a value that differs                     'EXPECT-RUN-OUT[linux]:' beside the
+''                                              'EXPECT-RUN-OUT[windows]:' it replaces here
+''     a test about Windows itself              'HOSTS: windows'
+''
+'' x86-64 LINUX ONLY SO FAR: on arm64 and macOS these tests still build for Windows and are
+'' skipped, as before. Widening it is one line in RetargetTo_, and a triage of what fails.
+
+'' The target to read a Windows test as, or "" to leave it alone.
+private function RetargetTo_( ) as string
+    #if defined( __FB_WIN32__ ) orelse defined( __FB_DARWIN__ ) orelse defined( __FB_ARM__ )
+        return ""
+    #else
+        return "linux-x86_64"
+    #endif
+end function
+
+private function ReplaceAll_( byref s as string, byref a as string, byref b as string ) as string
+    dim as string r = ""
+    dim as int32 from_ = 1
+    dim as int32 at = instr( s, a )
+    while at > 0
+        r &= mid( s, from_, at - from_ ) & b
+        from_ = at + len( a )
+        at = instr( from_, s, a )
+    wend
+    return r & mid( s, from_ )
+end function
+
+'' ONE expectation line's program names: '.exe' goes, unless the test names that file with -o or -x.
+'' named is every such operand of the test, each between spaces.
+private function DropExe_( byref ln as string, byref named as string ) as string
+    dim as string r = ln
+    dim as int32 at = instr( r, ".exe" )
+    while at > 0
+        dim as int32 st = at
+        while st > 1 andalso instr( " " & chr( 9 ) & chr( 34 ) & "'", mid( r, st - 1, 1 ) ) = 0
+            st -= 1
+        wend
+        if instr( named, " " & mid( r, st, at + 4 - st ) & " " ) > 0 then
+            at = instr( at + 4, r, ".exe" )
+        else
+            r = left( r, at - 1 ) & mid( r, at + 4 )
+            at = instr( at, r, ".exe" )
+        end if
+    wend
+    return r
+end function
+
+'' THE TEST'S TEXT FOR THIS HOST. done says whether it changed: false for a test with no Windows
+'' runtime to replace, and for one that names its HOSTS, which already says where it runs.
+private function Retarget_( byref text as string, byref done as boolean ) as string
+    done = false
+    dim as string tgt = RetargetTo_( )
+    if len( tgt ) = 0 then return text
+    if instr( text, "TIKO_LIBPATH=build/obj/rtlib/windows-x86_64" ) = 0 then return text
+    if instr( chr( 10 ) & text, chr( 10 ) & "'' HOSTS:" ) > 0 then return text
+    done = true
+
+    dim as string t = ReplaceAll_( text, "-target windows-x86_64", "-target " & tgt )
+    t = ReplaceAll_( t, "rtlib/windows-x86_64", "rtlib/" & tgt )
+    t = ReplaceAll_( t, "tiko-windows/lib/windows-x86_64", "tiko-linux/lib/" & tgt )
+    t = ReplaceAll_( t, "toolchains/tiko-windows/inc", "toolchains/tiko-linux/inc" )
+    t = ReplaceAll_( t, "_windows_x86_64.dll", "_linux_x86_64.so" )
+    t = ReplaceAll_( t, "_windows_x86_64.a", "_linux_x86_64.a" )
+
+    dim as string named = " "
+    for k as int32 = 0 to 1
+        dim as string opt = iif( k = 0, " -o ", " -x " )
+        dim as int32 o = instr( t, opt )
+        while o > 0
+            dim as int32 en = o + 4
+            while en <= len( t ) andalso t[en - 1] > 32
+                en += 1
+            wend
+            dim as string f = mid( t, o + 4, en - o - 4 )
+            named &= f & " "
+            o = instr( en, t, opt )
+            '' A .dll THE TEST BUILDS, wherever else it names it. The text moved, so start over;
+            '' it is a .so by then, so this ends.
+            if right( f, 4 ) = ".dll" then
+                dim as string nm = mid( f, instrrev( f, "/" ) + 1 )
+                t = ReplaceAll_( t, nm, left( nm, len( nm ) - 4 ) & ".so" )
+                o = instr( t, opt )
+            end if
+        wend
+    next
+    if instr( t, ".exe" ) = 0 then return t
+
+    dim as string r = ""
+    dim as int32 at = 1
+    while at <= len( t )
+        dim as int32 nl = instr( at, t, chr( 10 ) )
+        if nl = 0 then nl = len( t ) + 1
+        dim as string ln = mid( t, at, nl - at )
+        dim as boolean expects = StartsWith( ln, "'' RUN:" ) orelse StartsWith( ln, "'' EXPECT-" ) _
+                                 orelse StartsWith( ln, "'' STEP-" )
+        if expects andalso instr( ln, "[linux]:" ) = 0 then ln = DropExe_( ln, named )
+        r &= ln & chr( 10 )
+        at = nl + 1
+    wend
+    return r
+end function
+
+'' Runs of spaces as one space, and no NULs.
+private function Squeeze_( byref s as string ) as string
+    dim as string r = space( len( s ) )
+    dim as int32 n = 0
+    for i as int32 = 0 to len( s ) - 1
+        if s[i] = 0 then continue for
+        if n > 0 andalso s[i] = 32 andalso r[n - 1] = 32 then continue for
+        r[n] = s[i] : n += 1
+    next
+    return left( r, n )
+end function

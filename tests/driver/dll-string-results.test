@@ -2,6 +2,7 @@
 '' result's data and releases the descriptor to its own runtime, so the DLL's pool never got
 '' it back: from the 257th call every result was "" (total 2196 = 1+...+256 with fbc too).
 '' tiko-rt grows a spent pool instead -- a deliberate divergence from fbc -- and says so once.
+'' On Linux the DLL and the program share one runtime, and one pool: nothing is spent.
 '' TEST: cli
 '' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
 '' CLEAN: build/.dls
@@ -11,6 +12,6 @@
 '' EXPECT-EXIT: 0
 '' RUN: build/.dls/src/app.exe
 '' EXPECT-RUN-EXIT: 0
-'' EXPECT-RUN-OUT: tiko-rt: the string temporary pool was exhausted and has grown
+'' EXPECT-RUN-OUT[windows]: tiko-rt: the string temporary pool was exhausted and has grown
 '' EXPECT-RUN-OUT: total 1203
 '' EXPECT-RUN-OUT: empty 0

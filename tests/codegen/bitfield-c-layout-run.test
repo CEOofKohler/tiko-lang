@@ -8,37 +8,59 @@
 '' EXPECT-EXIT: 0
 '' RUN: tests/codegen/bitfieldclayout.exe
 '' EXPECT-RUN-EXIT: 0
-'' EXPECT-RUN-OUT: bf_mixed 8
-'' EXPECT-RUN-OUT: bf_mixed a 0500000000000000 5
-'' EXPECT-RUN-OUT: bf_mixed b 0000000016000000 22
-'' EXPECT-RUN-OUT: bf_mixed all fefffffffbffffff
+'' EXPECT-RUN-OUT[windows]: bf_mixed 8
+'' EXPECT-RUN-OUT[linux]: bf_mixed 4
+'' EXPECT-RUN-OUT[windows]: bf_mixed a 0500000000000000 5
+'' EXPECT-RUN-OUT[linux]: bf_mixed a 05000000 5
+'' EXPECT-RUN-OUT[windows]: bf_mixed b 0000000016000000 22
+'' EXPECT-RUN-OUT[linux]: bf_mixed b b0000000 22
+'' EXPECT-RUN-OUT[windows]: bf_mixed all fefffffffbffffff
+'' EXPECT-RUN-OUT[linux]: bf_mixed all deffffff
 '' EXPECT-RUN-OUT: bf_mixed all.a 6
 '' EXPECT-RUN-OUT: bf_mixed all.b 27
-'' EXPECT-RUN-OUT: bf_short_gap 8
-'' EXPECT-RUN-OUT: bf_short_gap s 0d00000000000000 13
-'' EXPECT-RUN-OUT: bf_short_gap c 0000b60000000000 182
-'' EXPECT-RUN-OUT: bf_short_gap i 000000005b000000 91
-'' EXPECT-RUN-OUT: bf_short_gap all f6ffdbffedffffff
+'' EXPECT-RUN-OUT[windows]: bf_short_gap 8
+'' EXPECT-RUN-OUT[linux]: bf_short_gap 4
+'' EXPECT-RUN-OUT[windows]: bf_short_gap s 0d00000000000000 13
+'' EXPECT-RUN-OUT[linux]: bf_short_gap s 0d000000 13
+'' EXPECT-RUN-OUT[windows]: bf_short_gap c 0000b60000000000 182
+'' EXPECT-RUN-OUT[linux]: bf_short_gap c 00b60000 182
+'' EXPECT-RUN-OUT[windows]: bf_short_gap i 000000005b000000 91
+'' EXPECT-RUN-OUT[linux]: bf_short_gap i 00005b00 91
+'' EXPECT-RUN-OUT[windows]: bf_short_gap all f6ffdbffedffffff
+'' EXPECT-RUN-OUT[linux]: bf_short_gap all f6dbedff
 '' EXPECT-RUN-OUT: bf_short_gap all.s 6
 '' EXPECT-RUN-OUT: bf_short_gap all.c 219
 '' EXPECT-RUN-OUT: bf_short_gap all.i 109
-'' EXPECT-RUN-OUT: bf_wide 16
-'' EXPECT-RUN-OUT: bf_wide q 6ddbb66ddb0000000000000000000000 942438538093
-'' EXPECT-RUN-OUT: bf_wide r 0000000000000000b601000000000000 438
-'' EXPECT-RUN-OUT: bf_wide all b66ddbb66dffffffdbfeffffffffffff
+'' EXPECT-RUN-OUT[windows]: bf_wide 16
+'' EXPECT-RUN-OUT[linux]: bf_wide 8
+'' EXPECT-RUN-OUT[windows]: bf_wide q 6ddbb66ddb0000000000000000000000 942438538093
+'' EXPECT-RUN-OUT[linux]: bf_wide q 6ddbb66ddb000000 942438538093
+'' EXPECT-RUN-OUT[windows]: bf_wide r 0000000000000000b601000000000000 438
+'' EXPECT-RUN-OUT[linux]: bf_wide r 0000000000b60100 438
+'' EXPECT-RUN-OUT[windows]: bf_wide all b66ddbb66dffffffdbfeffffffffffff
+'' EXPECT-RUN-OUT[linux]: bf_wide all b66ddbb66ddbfeff
 '' EXPECT-RUN-OUT: bf_wide all.q 471219269046
 '' EXPECT-RUN-OUT: bf_wide all.r 731
-'' EXPECT-RUN-OUT: bf_after_char 16
-'' EXPECT-RUN-OUT: bf_after_char c 6d000000000000000000000000000000 109
-'' EXPECT-RUN-OUT: bf_after_char q 00000000000000000600000000000000 6
-'' EXPECT-RUN-OUT: bf_after_char all b6fffffffffffffffbffffffffffffff
+'' EXPECT-RUN-OUT[windows]: bf_after_char 16
+'' EXPECT-RUN-OUT[linux]: bf_after_char 8
+'' EXPECT-RUN-OUT[windows]: bf_after_char c 6d000000000000000000000000000000 109
+'' EXPECT-RUN-OUT[linux]: bf_after_char c 6d00000000000000 109
+'' EXPECT-RUN-OUT[windows]: bf_after_char q 00000000000000000600000000000000 6
+'' EXPECT-RUN-OUT[linux]: bf_after_char q 0006000000000000 6
+'' EXPECT-RUN-OUT[windows]: bf_after_char all b6fffffffffffffffbffffffffffffff
+'' EXPECT-RUN-OUT[linux]: bf_after_char all b6fbffffffffffff
 '' EXPECT-RUN-OUT: bf_after_char all.c 182
 '' EXPECT-RUN-OUT: bf_after_char all.q 3
-'' EXPECT-RUN-OUT: bf_tail 8
-'' EXPECT-RUN-OUT: bf_tail x 0500000000000000 5
-'' EXPECT-RUN-OUT: bf_tail y b000000000000000 22
-'' EXPECT-RUN-OUT: bf_tail c 00000000db000000 219
-'' EXPECT-RUN-OUT: bf_tail all deffffff6dffffff
+'' EXPECT-RUN-OUT[windows]: bf_tail 8
+'' EXPECT-RUN-OUT[linux]: bf_tail 4
+'' EXPECT-RUN-OUT[windows]: bf_tail x 0500000000000000 5
+'' EXPECT-RUN-OUT[linux]: bf_tail x 05000000 5
+'' EXPECT-RUN-OUT[windows]: bf_tail y b000000000000000 22
+'' EXPECT-RUN-OUT[linux]: bf_tail y b0000000 22
+'' EXPECT-RUN-OUT[windows]: bf_tail c 00000000db000000 219
+'' EXPECT-RUN-OUT[linux]: bf_tail c 00db0000 219
+'' EXPECT-RUN-OUT[windows]: bf_tail all deffffff6dffffff
+'' EXPECT-RUN-OUT[linux]: bf_tail all de6dffff
 '' EXPECT-RUN-OUT: bf_tail all.x 6
 '' EXPECT-RUN-OUT: bf_tail all.y 27
 '' EXPECT-RUN-OUT: bf_tail all.c 109
@@ -48,64 +70,101 @@
 '' EXPECT-RUN-OUT: bf_overflow all b66ddbf6fbffffff
 '' EXPECT-RUN-OUT: bf_overflow all.a 920350134
 '' EXPECT-RUN-OUT: bf_overflow all.b 27
-'' EXPECT-RUN-OUT: bf_sizes 6
-'' EXPECT-RUN-OUT: bf_sizes a 050000000000 5
-'' EXPECT-RUN-OUT: bf_sizes b 000006000000 6
-'' EXPECT-RUN-OUT: bf_sizes c 000000000300 3
-'' EXPECT-RUN-OUT: bf_sizes all fefffbfffdff
+'' EXPECT-RUN-OUT[windows]: bf_sizes 6
+'' EXPECT-RUN-OUT[linux]: bf_sizes 2
+'' EXPECT-RUN-OUT[windows]: bf_sizes a 050000000000 5
+'' EXPECT-RUN-OUT[linux]: bf_sizes a 0500 5
+'' EXPECT-RUN-OUT[windows]: bf_sizes b 000006000000 6
+'' EXPECT-RUN-OUT[linux]: bf_sizes b 3000 6
+'' EXPECT-RUN-OUT[windows]: bf_sizes c 000000000300 3
+'' EXPECT-RUN-OUT[linux]: bf_sizes c 0003 3
+'' EXPECT-RUN-OUT[windows]: bf_sizes all fefffbfffdff
+'' EXPECT-RUN-OUT[linux]: bf_sizes all defd
 '' EXPECT-RUN-OUT: bf_sizes all.a 6
 '' EXPECT-RUN-OUT: bf_sizes all.b 3
 '' EXPECT-RUN-OUT: bf_sizes all.c 5
-'' EXPECT-RUN-OUT: bf_into_char 8
-'' EXPECT-RUN-OUT: bf_into_char x 6d00000000000000 109
-'' EXPECT-RUN-OUT: bf_into_char a 0000000006000000 6
-'' EXPECT-RUN-OUT: bf_into_char all b6fffffffbffffff
+'' EXPECT-RUN-OUT[windows]: bf_into_char 8
+'' EXPECT-RUN-OUT[linux]: bf_into_char 4
+'' EXPECT-RUN-OUT[windows]: bf_into_char x 6d00000000000000 109
+'' EXPECT-RUN-OUT[linux]: bf_into_char x 6d000000 109
+'' EXPECT-RUN-OUT[windows]: bf_into_char a 0000000006000000 6
+'' EXPECT-RUN-OUT[linux]: bf_into_char a 00060000 6
+'' EXPECT-RUN-OUT[windows]: bf_into_char all b6fffffffbffffff
+'' EXPECT-RUN-OUT[linux]: bf_into_char all b6fbffff
 '' EXPECT-RUN-OUT: bf_into_char all.x 182
 '' EXPECT-RUN-OUT: bf_into_char all.a 3
-'' EXPECT-RUN-OUT: bf_ll_middle 24
-'' EXPECT-RUN-OUT: bf_ll_middle a 050000000000000000000000000000000000000000000000 5
-'' EXPECT-RUN-OUT: bf_ll_middle b 000000000000000006000000000000000000000000000000 6
-'' EXPECT-RUN-OUT: bf_ll_middle c 000000000000000000000000000000000300000000000000 3
-'' EXPECT-RUN-OUT: bf_ll_middle all fefffffffffffffffbfffffffffffffffdffffffffffffff
+'' EXPECT-RUN-OUT[windows]: bf_ll_middle 24
+'' EXPECT-RUN-OUT[linux]: bf_ll_middle 8
+'' EXPECT-RUN-OUT[windows]: bf_ll_middle a 050000000000000000000000000000000000000000000000 5
+'' EXPECT-RUN-OUT[linux]: bf_ll_middle a 0500000000000000 5
+'' EXPECT-RUN-OUT[windows]: bf_ll_middle b 000000000000000006000000000000000000000000000000 6
+'' EXPECT-RUN-OUT[linux]: bf_ll_middle b 3000000000000000 6
+'' EXPECT-RUN-OUT[windows]: bf_ll_middle c 000000000000000000000000000000000300000000000000 3
+'' EXPECT-RUN-OUT[linux]: bf_ll_middle c c000000000000000 3
+'' EXPECT-RUN-OUT[windows]: bf_ll_middle all fefffffffffffffffbfffffffffffffffdffffffffffffff
+'' EXPECT-RUN-OUT[linux]: bf_ll_middle all 5effffffffffffff
 '' EXPECT-RUN-OUT: bf_ll_middle all.a 6
 '' EXPECT-RUN-OUT: bf_ll_middle all.b 3
 '' EXPECT-RUN-OUT: bf_ll_middle all.c 5
-'' EXPECT-RUN-OUT: bf_ull 24
-'' EXPECT-RUN-OUT: bf_ull a 6ddbb66ddbb66d0b00000000000000000000000000000000 823515360433462125
-'' EXPECT-RUN-OUT: bf_ull b 0000000000000000b66ddb36000000000000000000000000 920350134
-'' EXPECT-RUN-OUT: bf_ull c 00000000000000000000000000000000dbb66ddb00000000 3681400539
-'' EXPECT-RUN-OUT: bf_ull all b66ddbb66ddbb6fddbb66ddbffffffff6ddbb66dffffffff
+'' EXPECT-RUN-OUT[windows]: bf_ull 24
+'' EXPECT-RUN-OUT[linux]: bf_ull 16
+'' EXPECT-RUN-OUT[windows]: bf_ull a 6ddbb66ddbb66d0b00000000000000000000000000000000 823515360433462125
+'' EXPECT-RUN-OUT[linux]: bf_ull a 6ddbb66ddbb66d0b0000000000000000 823515360433462125
+'' EXPECT-RUN-OUT[windows]: bf_ull b 0000000000000000b66ddb36000000000000000000000000 920350134
+'' EXPECT-RUN-OUT[linux]: bf_ull b 0000000000000000b66ddb3600000000 920350134
+'' EXPECT-RUN-OUT[windows]: bf_ull c 00000000000000000000000000000000dbb66ddb00000000 3681400539
+'' EXPECT-RUN-OUT[linux]: bf_ull c 0000000000000000000000806ddbb66d 3681400539
+'' EXPECT-RUN-OUT[windows]: bf_ull all b66ddbb66ddbb6fddbb66ddbffffffff6ddbb66dffffffff
+'' EXPECT-RUN-OUT[linux]: bf_ull all b66ddbb66ddbb6fddbb66ddbb66ddbb6
 '' EXPECT-RUN-OUT: bf_ull all.a 988218432520154550
 '' EXPECT-RUN-OUT: bf_ull all.b 1533916891
 '' EXPECT-RUN-OUT: bf_ull all.c 6135667565
 '' EXPECT-RUN-OUT: bf_union 4
 '' EXPECT-RUN-OUT: bf_union a 05000000 5
 '' EXPECT-RUN-OUT: bf_union b 16000000 22
-'' EXPECT-RUN-OUT: bf_pack1 5
-'' EXPECT-RUN-OUT: bf_pack1 a 0500000000 5
-'' EXPECT-RUN-OUT: bf_pack1 b 0016000000 22
-'' EXPECT-RUN-OUT: bf_pack1 all fefbffffff
+'' EXPECT-RUN-OUT[windows]: bf_pack1 5
+'' EXPECT-RUN-OUT[linux]: bf_pack1 1
+'' EXPECT-RUN-OUT[windows]: bf_pack1 a 0500000000 5
+'' EXPECT-RUN-OUT[linux]: bf_pack1 a 05 5
+'' EXPECT-RUN-OUT[windows]: bf_pack1 b 0016000000 22
+'' EXPECT-RUN-OUT[linux]: bf_pack1 b b0 22
+'' EXPECT-RUN-OUT[windows]: bf_pack1 all fefbffffff
+'' EXPECT-RUN-OUT[linux]: bf_pack1 all de
 '' EXPECT-RUN-OUT: bf_pack1 all.a 6
 '' EXPECT-RUN-OUT: bf_pack1 all.b 27
-'' EXPECT-RUN-OUT: bf_pack1_span 7
-'' EXPECT-RUN-OUT: bf_pack1_span p 6d000000000000 109
-'' EXPECT-RUN-OUT: bf_pack1_span a 00b66d0b000000 748982
-'' EXPECT-RUN-OUT: bf_pack1_span b 0000000000db36 14043
-'' EXPECT-RUN-OUT: bf_pack1_span all b6dbb6fdff6ddb
+'' EXPECT-RUN-OUT[windows]: bf_pack1_span 7
+'' EXPECT-RUN-OUT[linux]: bf_pack1_span 6
+'' EXPECT-RUN-OUT[windows]: bf_pack1_span p 6d000000000000 109
+'' EXPECT-RUN-OUT[linux]: bf_pack1_span p 6d0000000000 109
+'' EXPECT-RUN-OUT[windows]: bf_pack1_span a 00b66d0b000000 748982
+'' EXPECT-RUN-OUT[linux]: bf_pack1_span a 00b66d0b0000 748982
+'' EXPECT-RUN-OUT[windows]: bf_pack1_span b 0000000000db36 14043
+'' EXPECT-RUN-OUT[linux]: bf_pack1_span b 000000b06d03 14043
+'' EXPECT-RUN-OUT[windows]: bf_pack1_span all b6dbb6fdff6ddb
+'' EXPECT-RUN-OUT[linux]: bf_pack1_span all b6dbb6ddb6fd
 '' EXPECT-RUN-OUT: bf_pack1_span all.p 182
 '' EXPECT-RUN-OUT: bf_pack1_span all.a 898779
 '' EXPECT-RUN-OUT: bf_pack1_span all.b 7021
-'' EXPECT-RUN-OUT: bf_pack1_end 5
-'' EXPECT-RUN-OUT: bf_pack1_end a 0d00000000 13
-'' EXPECT-RUN-OUT: bf_pack1_end b 00b66d0b00 748982
-'' EXPECT-RUN-OUT: bf_pack1_end all f6dbb6fdff
+'' EXPECT-RUN-OUT[windows]: bf_pack1_end 5
+'' EXPECT-RUN-OUT[linux]: bf_pack1_end 3
+'' EXPECT-RUN-OUT[windows]: bf_pack1_end a 0d00000000 13
+'' EXPECT-RUN-OUT[linux]: bf_pack1_end a 0d0000 13
+'' EXPECT-RUN-OUT[windows]: bf_pack1_end b 00b66d0b00 748982
+'' EXPECT-RUN-OUT[linux]: bf_pack1_end b 60dbb6 748982
+'' EXPECT-RUN-OUT[windows]: bf_pack1_end all f6dbb6fdff
+'' EXPECT-RUN-OUT[linux]: bf_pack1_end all b66ddb
 '' EXPECT-RUN-OUT: bf_pack1_end all.a 6
 '' EXPECT-RUN-OUT: bf_pack1_end all.b 898779
-'' EXPECT-RUN-OUT: bf_pack2 8
-'' EXPECT-RUN-OUT: bf_pack2 a 0500000000000000 5
-'' EXPECT-RUN-OUT: bf_pack2 b 0000160000000000 22
-'' EXPECT-RUN-OUT: bf_pack2 c 000000000000db00 219
-'' EXPECT-RUN-OUT: bf_pack2 all fefffbffffff6dff
+'' EXPECT-RUN-OUT[windows]: bf_pack2 8
+'' EXPECT-RUN-OUT[linux]: bf_pack2 2
+'' EXPECT-RUN-OUT[windows]: bf_pack2 a 0500000000000000 5
+'' EXPECT-RUN-OUT[linux]: bf_pack2 a 0500 5
+'' EXPECT-RUN-OUT[windows]: bf_pack2 b 0000160000000000 22
+'' EXPECT-RUN-OUT[linux]: bf_pack2 b b000 22
+'' EXPECT-RUN-OUT[windows]: bf_pack2 c 000000000000db00 219
+'' EXPECT-RUN-OUT[linux]: bf_pack2 c 00db 219
+'' EXPECT-RUN-OUT[windows]: bf_pack2 all fefffbffffff6dff
+'' EXPECT-RUN-OUT[linux]: bf_pack2 all de6d
 '' EXPECT-RUN-OUT: bf_pack2 all.a 6
 '' EXPECT-RUN-OUT: bf_pack2 all.b 27
 '' EXPECT-RUN-OUT: bf_pack2 all.c 109

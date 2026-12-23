@@ -35,7 +35,9 @@
 ''     '' EXPECT-RUN-OUT: text      required substring of the program's output
 ''                              (repeatable), IN ORDER: each must appear after the
 ''                              previous one's match, so an initialisation order can be
-''                              asserted and not only a set of lines
+''                              asserted and not only a set of lines.
+''                              EXPECT-RUN-OUT[linux]: on that host only (as HOSTS: names
+''                              it); EXPECT-OUT[linux]: too
 ''     '' EXPECT-RUN-NOT: text      forbidden substring of the program's output, anywhere
 ''                              (repeatable) -- a line that must NOT be printed
 ''
@@ -155,6 +157,7 @@ type TestCase
     as Array( of string ) steps
     as Array( of string ) hosts    '' HOSTS[t]: as '<t>' TAB '<hosts>'; '' for the whole test
     as Array( of string ) needs    '' NEEDS: paths
+    as boolean loose               '' read for another host (retarget.tiko): spaces and NULs squeezed
 end type
 
 type Options
@@ -334,6 +337,9 @@ end sub
 
 '' ------------------------------------------------------------------- directives
 
+#include once "hosts.tiko"
+#include once "retarget.tiko"
+
 function ParseTest( byval path as string, byref tc as TestCase ) as boolean
     dim as string text = ReadTextFile( path )
     if len( text ) = 0 then return false
@@ -361,7 +367,7 @@ function ParseTest( byval path as string, byref tc as TestCase ) as boolean
     next
     tc.dir_ = left( path, slash )
 
-    dim as string acc = NormalizeEol( text )
+    dim as string acc = Retarget_( NormalizeEol( text ), tc.loose )
     dim as int32 start = 1
     while start <= len( acc )
         dim as int32 nl = instr( start, acc, chr( 10 ) )
@@ -394,6 +400,8 @@ function ParseTest( byval path as string, byref tc as TestCase ) as boolean
             tc.haveExpectExit = true
         elseif StartsWith( ln, "GOLDEN:" ) then
             tc.golden = Trim_( mid( ln, 8 ) )
+        elseif StartsWith( ln, "EXPECT-OUT[" & HostName_( ) & "]:" ) then
+            tc.expectOut.Push( chr( 9 ) & Trim_( mid( ln, 14 + len( HostName_( ) ) ) ) )
         elseif StartsWith( ln, "EXPECT-OUT[" ) then
             '' A TARGET-QUALIFIED SUBSTRING. Some assertions are about a byte image
             '' whose width IS the target -- 'w size 16 = bytes 61 00 62 00 ...' is
@@ -436,6 +444,8 @@ function ParseTest( byval path as string, byref tc as TestCase ) as boolean
             tc.runExit = valint( Trim_( mid( ln, 17 ) ) )
         elseif StartsWith( ln, "EXPECT-RUN-OUT:" ) then
             tc.expectRunOut.Push( Trim_( mid( ln, 16 ) ) )
+        elseif StartsWith( ln, "EXPECT-RUN-OUT[" & HostName_( ) & "]:" ) then
+            tc.expectRunOut.Push( Trim_( mid( ln, 18 + len( HostName_( ) ) ) ) )
         elseif StartsWith( ln, "EXPECT-RUN-NOT:" ) then
             tc.expectRunNot.Push( Trim_( mid( ln, 16 ) ) )
         elseif StartsWith( ln, "CLEAN:" ) then
@@ -819,8 +829,6 @@ function TargetGolden_ _
     return ""
 end function
 
-#include once "hosts.tiko"
-
 '' THE RUNNER'S '-target', placed where the command line can take it: first, except after a
 '' SUBCOMMAND ('tiko build ...'), which must itself be first (tiko-build RFC-0001 §4.1).
 function WithTarget_( byval tgt as string, byval rest as string ) as string
@@ -881,8 +889,11 @@ function CheckRun_ _
         why = "RUN: " & tc.runExe & " exited " & rc & ", expected " & tc.runExit
         return false
     end if
+    if tc.loose then outp = Squeeze_( outp )
     dim as int32 from_ = 1
-    for each want as string in tc.expectRunOut
+    for each want0 as string in tc.expectRunOut
+        dim as string want = iif( tc.loose, Squeeze_( want0 ), want0 )
+        if tc.loose andalso len( want ) = 0 then continue for   '' it was all NULs
         dim as int32 at = instr( from_, outp, want )
         if at = 0 then
             why = "RUN: output does not contain, after the previous match: " & want

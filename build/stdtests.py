@@ -382,6 +382,16 @@ def port(text, conv, pub):
     return "\n".join(lines[:at] + imp + lines[at:])
 
 
+# Suites with '#ifdef __FB_WIN32__' checks: asserts and tests on Linux, where all of them pass.
+LINUX_TOTALS = {
+    "filesystem/fsadvanced.bas": (68, 21),
+    "filesystem/fsinfo_dir.bas": (129, 25),
+    "filesystem/fsops_walk.bas": (548, 35),
+    "tui/tuiinput_.bas": (401, 15),
+    "tui/tuiterm_.bas": (70, 11),
+}
+
+
 def test_for(rel, base, has_mod2):
     """The .test for one ported file, from its baseline record."""
     area, fn = rel.split("/")
@@ -419,6 +429,11 @@ def test_for(rel, base, has_mod2):
                         # the counts are the recording machine's; match from the suite name on
                         t.append("'' Host-dependent: %s" % HOST_DEPENDENT[rel])
                         ln = ln[ln.index("fbc_tests."):]
+                    if rel in LINUX_TOTALS:
+                        n, k = LINUX_TOTALS[rel]
+                        t.append("'' EXPECT-RUN-OUT[windows]: %s" % ln.strip())
+                        t.append("'' EXPECT-RUN-OUT[linux]: %d %d 0 %s %d" % (n, n, ln.split()[3], k))
+                        continue
                     t.append("'' EXPECT-RUN-OUT: %s" % ln.strip())
     return "\n".join(t) + "\n"
 
