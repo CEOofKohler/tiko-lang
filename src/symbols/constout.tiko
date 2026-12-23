@@ -101,7 +101,45 @@ private function LineInputDst_ ( byref c as Ctx, byval t as TypeId ) as boolean
     return false
 end function
 
-private sub ConstOutReport_ ( byref c as Ctx, byval n as NodeId )
+'' 'n', WHICH 'verb' WRITES TO, IS A VALUE -- a by-value call (TKO0932), or an operator's, an 'iif''s or
+'' a built-in function's result (TKO1282). Measured on fbc 1.10.1 and 1.20, 2026-12-23: 'swap' and 'read'
+'' over 'abs( i )', 'i + 1' or 'iif( ... )' are error 24, 16 or 3. A string function's result is only
+'' written to and lost there, by 'read', 'input' and 'lset'. tiko stopped on TKO0994.
+''
+'' ONLY WHAT IS SURELY A VALUE: 'swap cint( i ), j' and 'swap str( u ), str( v )' over a record's
+'' 'operator cast( ) byref' exchange the variables, and so does an operator a record overloads.
+private function ValueOutput_ ( byref c as Ctx, byval n as NodeId, byref verb as string ) as boolean
+    if ByvalOutput_( c, n ) then return true
+    n = Unparen3_( c, n )
+    if n = NODE_NONE then return false
+    if c.info->RefOf( n ) <> SYMBOL_NONE then return false
+    dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( n ) )
+    if (c.types->Kind( t ) <> TK_BUILTIN) andalso (c.types->Kind( t ) <> TK_POINTER) then return false
+    select case c.ast->Kind( n )
+    case N_BINARY, N_UNARY, N_ADDROF
+    case N_INT_LIT, N_FLOAT_LIT, N_STRING_LIT, N_STRCAT
+        if (verb = "swap") orelse (verb = "erase") then return false          '' TKO0642's and the parser's
+    case N_CALL
+        dim as NodeId tg = c.ast->ListOf( n )->target
+        if (tg = NODE_NONE) orelse (c.ast->Kind( tg ) <> N_IDENT) then return false
+        if c.info->RefOf( tg ) <> SYMBOL_NONE then return false
+        select case lcase( SpellOf_( c, tg ) )
+        case "abs", "sgn", "int", "fix", "frac", "sqr", "sin", "cos", "tan", "atn", "asin", "acos", "atan2", "exp", "log", _
+             "len", "asc", "instr", "instrrev", "val", "valint", "vallng", "valuint", "valulng", "chr", "wchr", "space", "wspace", _
+             "hex", "oct", "bin", "whex", "woct", "wbin", "trim", "ltrim", "rtrim", "ucase", "lcase", "left", "right", "iif"
+        case else
+            return false
+        end select
+    case else
+        return false
+    end select
+    c.diags->Report( TKO1282, PointRange( c.ast->Loc( n ) ), verb )
+    return true
+end function
+
+'' With no 'verb', only a constant is judged.
+private sub ConstOutReport_ ( byref c as Ctx, byval n as NodeId, byref verb as string )
+    if (len( verb ) > 0) andalso ValueOutput_( c, n, verb ) then return
     if ConstOut_( c, n ) = false then return
     c.diags->Report( TKO0617, PointRange( c.ast->Loc( n ) ), SpellOf_( c, Unparen3_( c, n ) ) )
 end sub
@@ -110,22 +148,31 @@ sub CheckConstOutput_ ( byref c as Ctx, byval id as NodeId )
     dim as StmtPayload ptr sp = c.ast->StmtOf( id )
     if c.ast->Kind( id ) = N_INTRINSIC then
         select case cast( TokenKind, sp->op )
+        case KW_SWAP
+            if ValueOutput_( c, sp->a, "swap" ) = false then ValueOutput_( c, sp->b, "swap" )
+        case KW_ERASE
+            for i as int32 = 0 to sp->count - 1
+                ValueOutput_( c, c.ast->ChildAt( sp->first, i ), "erase" )
+            next
         case KW_INPUT, KW_READ
             for i as int32 = 0 to sp->count - 1
-                ConstOutReport_( c, c.ast->ChildAt( sp->first, i ) )
+                ConstOutReport_( c, c.ast->ChildAt( sp->first, i ), *iif( cast( TokenKind, sp->op ) = KW_READ, @"read", @"input" ) )
             next
         case KW_LINE
             '' LINE INPUT only (bit 1 of 'extra'); the graphics LINE writes nothing.
             if (sp->extra and 1) = 0 then return
-            for i as int32 = 0 to sp->count - 1
-                ConstOutReport_( c, c.ast->ChildAt( sp->first, i ) )
-            next
             '' THE DESTINATION -- TKO0967 -- by LowerLineInput's own rule: the first child, or
             '' the second when a console form's prompt was parsed as a child ('line input ps, s').
             '' A maximum length may follow it ('line input #1, *z, 10').
             dim as int32 ldi = 0
             dim as boolean promptKid = (sp->a = NODE_NONE) andalso (sp->c = NODE_NONE)
             if promptKid andalso (sp->count >= 2) then ldi = 1
+            if ldi < sp->count then
+                if ValueOutput_( c, c.ast->ChildAt( sp->first, ldi ), "line input" ) then return
+            end if
+            for i as int32 = 0 to sp->count - 1
+                ConstOutReport_( c, c.ast->ChildAt( sp->first, i ), "" )
+            next
             if ldi < sp->count then
                 dim as NodeId ld = c.ast->ChildAt( sp->first, ldi )
                 dim as TypeId lt = c.info->TypeOf_( ld )
@@ -139,7 +186,8 @@ sub CheckConstOutput_ ( byref c as Ctx, byval id as NodeId )
             if sp->count < 1 then return
             dim as int32 gi = sp->count - 1
             if ((sp->extra and 1) <> 0) andalso (sp->count >= 2) then gi = 1
-            ConstOutReport_( c, c.ast->ChildAt( sp->first, gi ) )
+            '' The graphics GET takes a buffer's ADDRESS, which a call may return.
+            ConstOutReport_( c, c.ast->ChildAt( sp->first, gi ), *iif( (sp->extra and 1) <> 0, @"get", @"" ) )
             '' Bit 1 of 'extra' is the FILE form; the graphics one alone refuses a call's element.
             if (sp->extra and 1) = 0 then CheckGetElemThroughCall_( c, c.ast->ChildAt( sp->first, gi ) )
         case KW_LSET, KW_RSET
@@ -161,7 +209,7 @@ sub CheckConstOutput_ ( byref c as Ctx, byval id as NodeId )
                 end if
             end if
             if c.ast->Kind( t0 ) = N_BINARY then t0 = c.ast->BinaryOf( t0 )->lhs
-            ConstOutReport_( c, t0 )
+            ConstOutReport_( c, t0, *iif( cast( TokenKind, sp->op ) = KW_RSET, @"rset", @"lset" ) )
         end select
         return
     end if

@@ -118,6 +118,14 @@ private sub DefaultWarns_ _
     next
 end sub
 
+'' Warnings 3 and 2 for one written argument.
+private sub WrittenArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId )
+    if (arg = NODE_NONE) orelse (c.ast->Kind( arg ) = N_ELIDED) orelse (pt = TYPE_NONE) then return
+    dim as TypeId at = c.info->TypeOf_( arg )
+    if c.types->Kind( c.types->Unqualify( pt ) ) = TK_POINTER then PtrArgWarn_( c, arg, pt, at )
+    ScalarArgWarn_( c, arg, pt, ThisValueType_( c, arg, at ) )
+end sub
+
 '' A call of a named SUB or FUNCTION: 'f( )' and 't.f( )', the statement 'f 1', a bare 'f' read -- or
 '' through a procedure pointer, whose DECLARATION has the defaults (procptrdecl.tiko).
 sub CheckDefaultArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
@@ -151,11 +159,25 @@ sub CheckDefaultArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind 
         if c.types->Kind( ct ) = TK_REFERENCE then ct = c.types->Unqualify( c.types->Inner( ct ) )
         if c.types->Kind( ct ) <> TK_POINTER then return
         if c.types->Kind( c.types->Unqualify( c.types->Inner( ct ) ) ) <> TK_PROC then return
+        '' ...and the arguments written to it, by its type's parameters: 'q( @d )'.
+        dim as TypeId sig = c.types->Unqualify( c.types->Inner( ct ) )
+        for i as int32 = 0 to iif( count < c.types->ProcParamCount( sig ), count, c.types->ProcParamCount( sig ) ) - 1
+            WrittenArgWarn_( c, cast( NodeId, c.ast->ChildSlot( first + i ) ), c.types->ProcParam( sig, i ) )
+        next
         DefaultWarns_( c, c.ast->Loc( id ), ProcPtrDeclOf_( c.ast, c.syms, c.types, c.info, c.names, tgt ), first, count )
         return
     end if
     dim as NodeId decl = cast( NodeId, s->payload )
     if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return
+    '' THE STATEMENT 'f @d': 'f( @d )' is judged where its types are (assigncheck.tiko).
+    if (k = N_AMBIGUOUS) andalso (c.info->AmbiguousOf( id ) = AMB_CALL) andalso (s->nextOverload = SYMBOL_NONE) andalso ((s->flags and SYMF_OVERLOAD) = 0) then
+        for i as int32 = 0 to count - 1
+            dim as NodeId prm = ProcDeclParam_( c.ast, decl, i )
+            if prm = NODE_NONE then exit for
+            if ((c.ast->Flags( prm ) and (NF_ARRAY or NF_VARIADIC)) <> 0) orelse (c.ast->StmtOf( prm )->a = NODE_NONE) then continue for
+            WrittenArgWarn_( c, cast( NodeId, c.ast->ChildSlot( first + i ) ), c.info->TypeOf_( c.ast->StmtOf( prm )->a ) )
+        next
+    end if
     select case cast( TokenKind, c.ast->StmtOf( decl )->op )
     case KW_SUB, KW_FUNCTION : DefaultWarns_( c, c.ast->Loc( id ), decl, first, count )
     end select

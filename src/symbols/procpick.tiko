@@ -1,0 +1,85 @@
+'' procpick.tiko -- WHICH OVERLOAD A PROCEDURE TYPE NAMES: '@f' and 'procptr( f )' given to a typed
+'' target, 'procptr( f, sig )', and the runtime's own overloaded names. Its own unit (build/sources.txt).
+''
+'' Measured on fbc 1.10.1 and 1.20, 2026-12-23, which agree, one probe a file. An overload is taken when
+'' it has as many parameters and EVERY ONE IS THE SAME TYPE, const included:
+''
+''   WANTED                        TAKES                            NOT
+''   sub( byval as long )          byval as long, byref as long     byval as const long, ulong, longint
+''   sub( byval as const long )    byval as const long              byval as long
+''   sub( byref as T )             byref as T                       byref as const T
+''   sub( byval as long ptr )      byval as long ptr                const long ptr, long const ptr
+''   sub( a( ) as long )           a( ) and a( any ) as long        a( ) as const long, byval as long
+''   sub( byval as sub( byval as long ) )   ...and with 'sub( byval as const long )' inside it
+''
+'' BYREF OR BYVAL DOES NOT COUNT, NOR DOES THE RESULT (a cast operator has nothing else, and a property's
+'' getter returns something and its setter nothing: ProcPtrPickOverload_). An instance method's receiver
+'' is not one of its parameters, so 'sub( byref as T, byval as long )' never names 'T.m( byval as long )'.
+'' With no match a target takes the overload DECLARED FIRST and the pointer is then judged as any other
+'' is, warning 4 or 3 (ptrwarn.tiko); 'procptr( f, sig )' is error 99, for a lone procedure too.
+''
+'' NOT COPIED: fbc keeps one symbol for all the procedure types of a file that differ in a byval const,
+'' so an unrelated 'sub( byval as long )' written above makes a later 'sub( byval as const long )' it.
+
+#import "std/containers"
+#include once "symbols/procpick.ti"
+
+namespace Tko.Check
+
+'' One type to both? A byval parameter's own const counts for nothing INSIDE a procedure type.
+private function SameParamType_( byref types as Tko.TypeContext, byval a as Tko.TypeId, byval b as Tko.TypeId, byval depth as int32 = 0 ) as boolean
+    if a = b then return true
+    if (a = Tko.TYPE_NONE) orelse (b = Tko.TYPE_NONE) orelse (depth > 32) then return false
+    if types.IsConst( a ) <> types.IsConst( b ) then return false
+    a = types.Unqualify( a ) : b = types.Unqualify( b )
+    if a = b then return true
+    if types.Kind( a ) <> types.Kind( b ) then return false
+    select case types.Kind( a )
+    case Tko.TK_POINTER, Tko.TK_REFERENCE
+        return SameParamType_( types, types.Inner( a ), types.Inner( b ), depth + 1 )
+    case Tko.TK_ARRAY
+        if (types.IsDynArray( a ) = false) orelse (types.IsDynArray( b ) = false) then return false
+        dim as int32 ra = types.DynRank( a ), rb = types.DynRank( b )
+        if (ra > 0) andalso (rb > 0) andalso (ra <> rb) then return false
+        return SameParamType_( types, types.Inner( a ), types.Inner( b ), depth + 1 )
+    case Tko.TK_PROC
+        if types.IsPascal( a ) <> types.IsPascal( b ) then return false
+        if types.IsVariadic( a ) <> types.IsVariadic( b ) then return false
+        if types.IsTypedVariadic( a ) <> types.IsTypedVariadic( b ) then return false
+        dim as int32 n = types.ProcParamCount( a )
+        if n <> types.ProcParamCount( b ) then return false
+        if SameParamType_( types, types.Inner( a ), types.Inner( b ), depth + 1 ) = false then return false
+        for i as int32 = 0 to n - 1
+            dim as Tko.TypeId pa = types.ProcParam( a, i ), pb = types.ProcParam( b, i )
+            if SameParamType_( types, types.Unqualify( pa ), types.Unqualify( pb ), depth + 1 ) = false then return false
+        next
+        return true
+    end select
+    return false
+end function
+
+function ProcUnder( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as Tko.TypeId
+    if t = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    t = types.Unqualify( t )
+    if types.Kind( t ) = Tko.TK_REFERENCE then t = types.Unqualify( types.Inner( t ) )
+    if types.Kind( t ) = Tko.TK_POINTER then t = types.Unqualify( types.Inner( t ) )
+    return iif( types.Kind( t ) = Tko.TK_PROC, t, Tko.TYPE_NONE )
+end function
+
+function ProcParamsFit( byref types as Tko.TypeContext, byval w as Tko.TypeId, byval p as Tko.TypeId, byval skip as int32 = 0, byval loose as boolean = false ) as boolean
+    dim as int32 n = types.ProcParamCount( w )
+    if types.ProcParamCount( p ) - skip <> n then return false
+    if types.IsVariadic( w ) <> types.IsVariadic( p ) then return false
+    if types.IsTypedVariadic( w ) <> types.IsTypedVariadic( p ) then return false
+    for i as int32 = 0 to n - 1
+        dim as Tko.TypeId a = types.ProcParam( w, i ), b = types.ProcParam( p, i + skip )
+        if types.Kind( a ) = Tko.TK_REFERENCE then a = types.Inner( a )
+        if types.Kind( b ) = Tko.TK_REFERENCE then b = types.Inner( b )
+        if SameParamType_( types, a, b ) then continue for
+        if loose andalso SameParamType_( types, types.Unqualify( a ), b ) then continue for
+        return false
+    next
+    return true
+end function
+
+end namespace

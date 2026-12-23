@@ -29,6 +29,17 @@
 '' and boolean count as the integer of their size -- two UDTs match along the hierarchy,
 '' and two procedure types match when their parameters and result do. Anything else,
 '' an enum included, does not. tiko warned about none of it.
+''
+'' INSIDE A PROCEDURE TYPE IT IS STRICTER, each parameter being a value handed on: what the pointer's
+'' type takes must do for what the procedure takes, and the procedure's result for the pointer's. So a
+'' const may be added below a pointer or a reference and never dropped, and a derived object goes where
+'' its base is wanted and not back. Measured on fbc 1.10.1 and 1.20, 2026-12-23:
+''
+''   WARNED  'sub( byref as const long ) = @g', g( byref a as long ); the same over 'const T ptr',
+''           'T const ptr ptr', 'a( ) as const T', 'const any ptr', and a UDT or string by reference
+''           'sub( byref as Base ) = @g', g( byref a as Derived ); 'function( ) as T ptr' from a
+''           'function( ) as const T ptr'
+''   SILENT  each of those the other way round; a byval parameter's or result's own const
 
 '' The size of a builtin that compares as an INTEGER here, or 0.
 private function PwIntSize_ ( byref c as Ctx, byval t as TypeId ) as int32
@@ -45,7 +56,7 @@ private function PwIntSize_ ( byref c as Ctx, byval t as TypeId ) as int32
     return 0
 end function
 
-declare function PwMatch_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId, byval depth as int32 ) as boolean
+declare function PwMatch_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId, byval depth as int32, byval strict as boolean = false ) as boolean
 
 '' A FIXED-LENGTH STRING IS ITS CHARACTER: '@z' over a 'zstring * 8' is a 'zstring ptr' to
 '' fbc, and tiko spells the type as an array of the character.
@@ -62,6 +73,13 @@ private function PwNorm_ ( byref c as Ctx, byval t as TypeId ) as TypeId
     return u
 end function
 
+'' Two RECORDS passed or returned BY VALUE that differ: a derived one is no base's then, its size
+'' being its own (warnings/ptr-udt.bas).
+private function PwRecByval_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId ) as boolean
+    a = PwNorm_( c, a ) : b = PwNorm_( c, b )
+    return (a <> b) andalso (c.types->Kind( a ) = TK_UDT) andalso (c.types->Kind( b ) = TK_UDT)
+end function
+
 private function PwProcMatch_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId, byval depth as int32 ) as boolean
     if c.types->IsPascal( a ) <> c.types->IsPascal( b ) then return false
     if c.types->IsVariadic( a ) <> c.types->IsVariadic( b ) then return false
@@ -70,15 +88,23 @@ private function PwProcMatch_ ( byref c as Ctx, byval a as TypeId, byval b as Ty
     if n <> c.types->ProcParamCount( b ) then return false
     '' ...A BYREF RESULT AGAINST A BYVAL ONE TOO, which PwMatch_ says of two TK_REFERENCEs: fbc's
     '' warnings 4 (3 for an argument) and 28, 'dim f as function( ) as long = @GR'.
-    if PwMatch_( c, c.types->Inner( a ), c.types->Inner( b ), depth + 1 ) = false then return false
+    if PwRecByval_( c, c.types->Inner( a ), c.types->Inner( b ) ) orelse (PwMatch_( c, c.types->Inner( a ), c.types->Inner( b ), depth + 1, true ) = false) then return false
     for i as int32 = 0 to n - 1
-        if PwMatch_( c, c.types->ProcParam( a, i ), c.types->ProcParam( b, i ), depth + 1 ) = false then return false
+        if PwRecByval_( c, c.types->ProcParam( a, i ), c.types->ProcParam( b, i ) ) then return false
+        if PwMatch_( c, c.types->ProcParam( b, i ), c.types->ProcParam( a, i ), depth + 1, true ) = false then return false
     next
     return true
 end function
 
-'' Do two types match, as fbc's typeCalcMatch sees them for a pointer assignment?
-function PwMatch_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId, byval depth as int32 ) as boolean
+'' STRICT, what a pointer, a reference or an array is to: 'b' may not be const where 'a' is not.
+private function PwInner_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId, byval depth as int32, byval strict as boolean ) as boolean
+    a = c.types->Inner( a ) : b = c.types->Inner( b )
+    if strict andalso c.types->IsConst( b ) andalso (c.types->IsConst( a ) = false) then return false
+    return PwMatch_( c, a, b, depth + 1, strict )
+end function
+
+'' Do two types match, as fbc's typeCalcMatch sees them for a pointer assignment, 'a' from 'b'?
+function PwMatch_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId, byval depth as int32, byval strict as boolean = false ) as boolean
     if depth > 32 then return true
     a = PwNorm_( c, a ) : b = PwNorm_( c, b )
     if a = b then return true
@@ -91,10 +117,10 @@ function PwMatch_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId, byval 
     '' their referents.
     if (ka = TK_REFERENCE) orelse (kb = TK_REFERENCE) then
         if ka <> kb then return false
-        return PwMatch_( c, c.types->Inner( a ), c.types->Inner( b ), depth + 1 )
+        return PwInner_( c, a, b, depth, strict )
     end if
     if (ka = TK_POINTER) andalso (kb = TK_POINTER) then
-        return PwMatch_( c, c.types->Inner( a ), c.types->Inner( b ), depth + 1 )
+        return PwInner_( c, a, b, depth, strict )
     end if
     if (ka = TK_POINTER) orelse (kb = TK_POINTER) then return false
     if (ka = TK_BUILTIN) andalso (kb = TK_BUILTIN) then
@@ -102,14 +128,14 @@ function PwMatch_ ( byref c as Ctx, byval a as TypeId, byval b as TypeId, byval 
         return (sa > 0) andalso (sa = PwIntSize_( c, b ))
     end if
     if (ka = TK_UDT) andalso (kb = TK_UDT) then
-        return DerivesFrom_( c, a, b ) orelse DerivesFrom_( c, b, a )
+        return DerivesFrom_( c, b, a ) orelse ((strict = false) andalso DerivesFrom_( c, a, b ))
     end if
     '' A BYDESC ARRAY PARAMETER: its element and its written rank. 'array( )' and
     '' 'array( any )' are two (warnings/ptr-bydescdimensions.bas).
     if (ka = TK_ARRAY) andalso (kb = TK_ARRAY) then
         if c.types->IsDynArray( a ) <> c.types->IsDynArray( b ) then return false
         if c.types->DynRank( a ) <> c.types->DynRank( b ) then return false
-        return PwMatch_( c, c.types->Inner( a ), c.types->Inner( b ), depth + 1 )
+        return PwInner_( c, a, b, depth, strict )
     end if
     if (ka = TK_PROC) andalso (kb = TK_PROC) then return PwProcMatch_( c, a, b, depth )
     return false
@@ -198,9 +224,9 @@ function PtrSlotBad_ ( byref c as Ctx, byval v as NodeId, byval t as TypeId, byv
     return true
 end function
 
-'' '@f' OF AN OVERLOADED PROCEDURE takes the overload the TARGET's type names -- fbc picks
-'' it (overload/addressof.bas, pointers/funptr_fwdbyref.bas) -- and the type tiko gave
-'' the '@' is only one of them, so it is not judged.
+'' '@f' OF AN OVERLOADED PROCEDURE takes the overload the TARGET's type names, or the first with
+'' this warning. Judged once Check settled which (checkdecide.tiko DecideProcAddr_): until then the
+'' '@''s type is only one of them.
 private function PwOverloadedAddr_ ( byref c as Ctx, byval n as NodeId ) as boolean
     for guard as int32 = 0 to 15
         if n = NODE_NONE then return false
@@ -229,6 +255,7 @@ private function PwOverloadedAddr_ ( byref c as Ctx, byval n as NodeId ) as bool
     '' ...and '@T.V', a PROPERTY, is always the accessor declared first (addrcall.tiko).
     dim as NodeId syn = cast( NodeId, sy->payload )
     if (syn <> NODE_NONE) andalso (c.ast->Kind( syn ) = N_PROC) andalso (c.ast->StmtOf( syn )->op = cast( uint16, KW_PROPERTY )) then return false
+    if (c.info->DecisionOf( o ) <> SYMBOL_NONE) andalso ((sy->nextOverload <> SYMBOL_NONE) orelse (c.info->DecisionOf( o ) <> sid)) then return false
     if sy->nextOverload <> SYMBOL_NONE then return true
     '' A RUNTIME PROCEDURE tiko declares in its prelude carries tiko's approximation of
     '' fbc's prototype -- 'getmouse' over long where fbc's are integer -- and judging the
