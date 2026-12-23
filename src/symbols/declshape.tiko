@@ -1077,15 +1077,21 @@ sub CheckForScalarCounter_ ( byref c as Ctx, byval id as NodeId )
     dim as boolean bad = (c.ast->Kind( sp->a ) <> N_IDENT)
     if bad = false then
         dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
-        if s = nullptr then return
+        if s = nullptr then
+            '' 'for rnd = 1 to 2': a built-in's name. Any other is undeclared, and TKO0743's.
+            dim as string bnm = Text.LowerAscii( SpellOf_( c, sp->a ) )
+            if BareBuiltinRefused_( bnm ) orelse (Tko.Check.IsTypedIntrinsicName( bnm ) = false) then return
+            c.diags->Report( TKO0953, PointRange( c.ast->Loc( sp->a ) ) )
+            return
+        end if
         select case cast( SymbolKind, s->kind )
         case SYM_VARIABLE
         case SYM_PARAMETER
             bad = ((s->flags and SYMF_BYREF) <> 0) orelse (c.types->Kind( s->type_ ) = TK_REFERENCE)
-        case SYM_FIELD
-            bad = true
+        case SYM_CONSTANT
+            return                         '' TKO0617, below
         case else
-            return
+            bad = true                     '' a procedure, an enum's member, a type: fbc's 42 (2026-12-23)
         end select
     end if
     if bad then c.diags->Report( TKO0953, PointRange( c.ast->Loc( sp->a ) ) )

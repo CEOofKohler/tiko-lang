@@ -161,7 +161,10 @@ function NoConvOperand_ _
     if c.ast->Kind( id ) <> Tko.N_CALL then return Tko.NODE_NONE
     dim as Tko.NodeId tg = c.ast->ListOf( id )->target
     if (tg = Tko.NODE_NONE) orelse (c.ast->Kind( tg ) <> Tko.N_IDENT) then return Tko.NODE_NONE
-    return Tko.Check.NoConvOperand( *c.ast, *c.info, *c.types, LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( tg )->name ), id )
+    dim as string nm = LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( tg )->name )
+    dim as Tko.NodeId op = Tko.Check.NoConvOperand( *c.ast, *c.info, *c.types, nm, id )
+    if (nm = "str") andalso (op <> Tko.NODE_NONE) andalso (NamesText_( c, Unparen_( c, op ) ) = false) then return Tko.NODE_NONE
+    return op
 end function
 
 function LowerAddr _
@@ -801,7 +804,7 @@ function LowerAddr _
         if ((c.errFlags and 16) <> 0) andalso (strPointee = false) then
             EmitNullCheck_( c, id, pv )
         end if
-        return pv
+        return PunnedAddr_( c, pv, c.info->TypeOf_( id ) )
     end if
 
     '' A UDT 'iif' HAS AN ADDRESS -- the temporary it builds its result in. That is

@@ -24,6 +24,10 @@
 '' AN ENUM IS AN INTEGER, AND A POINTER ONE OF ITS SIZE, in either direction: 'swap cint( e ), i',
 '' 'swap cuint( p ), i' and 'swap cptr( any ptr, i ), p' exchange the variables, and 'clng( e )', of
 '' another size, is error 24 (fbc 1.10.1 and 1.20, 2026-12-23). 'cbool( b )' over a BOOLEAN too.
+''
+'' 'str( s )' OVER A STRING IS s ITSELF, wherever it stands: 'incs str( s )', 'T( str( s ) )', 'v += str( s )',
+'' '@str( s )' and a byref 'return str( s )' all reach s. Over any other text it is a value here, and s only
+'' as an argument: mir/lowerbyref.tiko TextPlace_.
 
 #import "std/containers"
 #include once "symbols/noconv.ti"
@@ -40,7 +44,8 @@ private function ConvFamily_( byref types as Tko.TypeContext, byval t as Tko.Typ
     '' 'cast( string, s )' converts nothing: fbc emits the ordinary byval-string temporary and nothing
     '' else, so every string path looks through it (warnings/const-discard.bas).
     select case types.BuiltinOf( u )
-    case Tko.TY_STRING, Tko.TY_USTRING : return 4
+    case Tko.TY_STRING  : return 4
+    case Tko.TY_USTRING : return 6
     end select
     select case Tko.BuiltinClass( types.BuiltinOf( u ) )
     case Tko.TC_INT, Tko.TC_INTPTR : return 1
@@ -56,7 +61,7 @@ function ConvOperand( byref ast as Tko.AstArena, byref nm as string, byval id as
     case "cast", "cptr"
         if lp->count = 2 then return cast( Tko.NodeId, ast.ChildSlot( lp->first + 1 ) )
     case "cbyte", "cubyte", "cshort", "cushort", "clng", "culng", "cint", _
-         "cuint", "clngint", "culngint", "csng", "cdbl", "csign", "cunsg", "cbool"
+         "cuint", "clngint", "culngint", "csng", "cdbl", "csign", "cunsg", "cbool", "str"
         if lp->count = 1 then return cast( Tko.NodeId, ast.ChildSlot( lp->first ) )
     end select
     return Tko.NODE_NONE

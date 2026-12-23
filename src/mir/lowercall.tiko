@@ -581,7 +581,9 @@ private function LowerCallPartsBody_ _
         dim as boolean wantsZ = false
         if wantsRef then
             dim as Tko.TypeId prt = ArgParamType_( c, callee, calleeSigT, i + pbase )
+            argNode = TextPlace_( c, argNode )        '' 'incz str( z )' is z
             wantsDesc = IsStringType( c, prt )
+            if wantsDesc andalso (IsUStringType( c, prt ) = false) then argNode = UdtTextPlace_( c, argNode )
             '' A BYREF WSTRING IS A uint16*, A BYREF ZSTRING A char*, and neither is a
             '' descriptor or the address of one. Asked for either as an ordinary byref
             '' argument, 'p( wstr( "a" ) )' and 'p( "lit" )' had no address at all.

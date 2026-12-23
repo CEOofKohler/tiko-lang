@@ -743,14 +743,16 @@ sub CheckArgConversions_ ( byref c as Ctx, byval id as NodeId )
         '' string', 'TakeI( *pc )' over 'byref as integer' with a 'const integer ptr'.
         dim as TypeId pu = c.types->Unqualify( pt )
         dim as boolean lvalueArg = false
-        select case c.ast->Kind( arg )
+        dim as NodeId plc = TextArg_( c, arg )            '' 'str( s )' is s
+        select case c.ast->Kind( plc )
         case N_IDENT, N_MEMBER, N_INDEX, N_DEREF : lvalueArg = true
         end select
         if (byvalWritten = false) andalso lvalueArg then
             '' ...A MEMBER OF A CONST OBJECT TOO, 'F( t.a )' over 'byref t as const T': fbc's 181
             '' (fbc-modern 1.20, 2026-10-25); tiko compiled it and wrote through (TS-001's gap).
             dim as boolean constArg = c.types->IsConst( at )
-            if (constArg = false) andalso (c.ast->Kind( arg ) = N_MEMBER) then constArg = Tko.MemberConst.OfConst( *c.ast, *c.syms, *c.types, *c.info, arg )
+            if plc <> arg then constArg = ConstOut_( c, plc )
+            if (constArg = false) andalso (c.ast->Kind( plc ) = N_MEMBER) then constArg = Tko.MemberConst.OfConst( *c.ast, *c.syms, *c.types, *c.info, plc )
             if constArg andalso (c.types->IsConst( pt ) = false) then
                 '' A POINTER COUNTS TOO: 'f( r )' over 'byref l as any ptr' with an 'any
                 '' const ptr' argument binds the reference to a const pointer and drops
