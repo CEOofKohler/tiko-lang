@@ -15,8 +15,10 @@
 #import "../model"
 #import "../codegen"
 #import "../catalog"
+#import "vendor/tkControls/tkMeta"
 using containers
 using model
+using tkMeta
 
 const as string NL = chr( 10 )
 
@@ -103,6 +105,27 @@ public function EnsureImport( byref text as const ustring, byref moduleName as c
         if i = afterUsings then o &= "using " & moduleName & NL
         o &= lines[i]
         if i < lines.Count( ) - 1 then o &= NL
+    next
+    ' the last line is the one to go after, with no line break of its own
+    if afterImports = lines.Count( ) then o &= NL & importLine
+    if afterUsings = lines.Count( ) then o &= NL & "using " & moduleName & NL
+    return o
+end function
+
+' The text with the module of each control in names (every control of doc, when names is empty)
+' imported and in use, so that code can call its functions: tkListTree_AddString. A custom control's
+' module isn't tkControls' and is left alone.
+public function EnsureControlImports( byref text as const ustring, byref doc as const FormDoc, byref names as const Array( of ustring ) ) as ustring
+    dim as ustring o = text
+    for i as long = 0 to doc.Controls.Count( ) - 1
+        dim as boolean wanted = (names.Count( ) = 0)
+        for k as long = 0 to names.Count( ) - 1
+            if lcase( names[k] ) = lcase( doc.Controls[i].Name ) then wanted = true
+        next
+        if wanted = false then continue for
+        dim as TKMETA_CONTROL ptr m = catalog.Find( doc.Controls[i].TypeName )
+        if m = 0 then continue for
+        if len( m->Module_ ) then o = EnsureImport( o, m->Module_ )
     next
     return o
 end function

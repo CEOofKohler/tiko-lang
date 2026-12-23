@@ -120,6 +120,7 @@ public type CanvasRenameSub as sub( byval host_ as any ptr, byval c as FormCanva
 ' the one control's name (count 1) or empty; page is a tab control's page caption, else "".
 public type CanvasParentFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref what as const ustring, _
                                           byval count as long, byref parent as const ustring, byref page as const ustring ) as boolean
+public type CanvasAddedSub as sub( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref names as const Array( of ustring ) )
 public type CanvasGoneFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref handler as const ustring ) as boolean
 public type CanvasHandlerRenameFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref oldName as const ustring, byref newName as const ustring ) as boolean
 public type CanvasMenuSub as sub( byval host_ as any ptr, byval c as FormCanvas_ ptr, byval x as long, byval y as long )
@@ -189,6 +190,7 @@ public type FormCanvas
     Host as any ptr                     ' for the joins to the code
     OnWire as CanvasWireSub             ' give an event a handler; jump: and go to it
     OnRenamed as CanvasRenameSub
+    OnAdded as CanvasAddedSub           ' controls placed from the Toolbox or pasted
     OnEditItems as CanvasWireSub        ' name_: the control whose entries to edit
     OnEditColors as CanvasWireSub       ' name_: the control whose [control.colors] to edit
     OnEditLanguages as CanvasWireSub    ' Translatable's "...": the project's Languages, this form's keys first
@@ -287,6 +289,7 @@ public type FormCanvas
     declare sub Paste( )
     declare sub PasteAt( byval x as long, byval y as long )
     declare sub PasteBeside( )
+    declare sub Pasted( )
     declare sub Align( byval mode as edits.AlignMode )
     declare sub Space( byval down_ as boolean, byval mode as edits.SpaceMode )
     declare sub Center( byval down_ as boolean )
@@ -1510,6 +1513,11 @@ end function
 ' control's Page1) or empty.
 sub FormCanvas.Placed( byval i as long )
     if (i < 0) orelse (i >= Doc.Controls.Count( )) then exit sub
+    if OnAdded then
+        dim as Array( of ustring ) added
+        added.Push( Doc.Controls[i].Name )
+        OnAdded( Host, @this, added )
+    end if
     dim as long kind_ = catalog.ItemsKindOf( Doc.Controls[i].TypeName )
     if kind_ = catalog.ItemsKind.ItemsNone then exit sub
     dim as boolean seeds = catalog.IsMenuKind( kind_ ) orelse (kind_ = catalog.ItemsKind.ItemsToolbar)
@@ -1847,6 +1855,7 @@ sub FormCanvas.PasteAt( byval x as long, byval y as long )
     Selected = added
     this.Rebuild( )
     this.Commit( )
+    this.Pasted( )
 end sub
 
 ' Into the one selected container, else beside what's selected on the form, a grid step along.
@@ -1869,6 +1878,25 @@ sub FormCanvas.PasteBeside( )
     Selected = added
     this.Rebuild( )
     this.Commit( )
+    this.Pasted( )
+end sub
+
+' Tells the host about every control just pasted: the selected ones and what came inside them.
+sub FormCanvas.Pasted( )
+    if OnAdded = 0 then exit sub
+    dim as Array( of ustring ) all = Selected
+    ' a child comes after its parent in the list, so one pass finds them at any depth
+    for i as long = 0 to Doc.Controls.Count( ) - 1
+        dim as ustring pa = lcase( Doc.Controls[i].Parent )
+        if len( pa ) = 0 then continue for
+        for k as long = 0 to all.Count( ) - 1
+            if lcase( all[k] ) = pa then
+                all.Push( Doc.Controls[i].Name )
+                exit for
+            end if
+        next
+    next
+    OnAdded( Host, @this, all )
 end sub
 
 sub FormCanvas.Align( byval mode as edits.AlignMode )

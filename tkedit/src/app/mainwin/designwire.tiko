@@ -135,7 +135,10 @@ end function
 function Window.CodeDocOf( byval formDoc as DocRef ) as DocRef
     dim as ustring path = CodePathOf_( formDoc->Path )
     if (this.FindOpen( path ) = 0) andalso (fs.IsFile( path ) = false) then
-        if fs.WriteAllText( path, reconcile.NewCodeFile( fs.PathStem( formDoc->Path ) ) ).IsOk( ) = false then
+        dim as ustring fresh = reconcile.NewCodeFile( fs.PathStem( formDoc->Path ) )
+        dim as Array( of ustring ) all
+        if formDoc->Designer then fresh = reconcile.EnsureControlImports( fresh, formDoc->Designer->Doc, all )
+        if fs.WriteAllText( path, fresh ).IsOk( ) = false then
             this.SetMessage( fs.PathFileName( path ) & ": " & i18n.Tr( "message.cannot_create", "can't be created" ) )
             return 0
         end if
@@ -1454,6 +1457,32 @@ function Window.HandlerRenamed( byval c as canvas.FormCanvas ptr, byref oldName 
     this.PutCodeText( code, reconcile.RenameInCode( text, oldName, newName, noForm ) )
     return true
 end function
+
+' Controls placed or pasted: the form's code imports their modules, as its generated half does, so a
+' handler can call their functions. A module imported already is left as it is, and one stays when its
+' controls go: the code may use it still. A form with no code file gets them when it gets the file.
+' Code with no unsaved changes is saved again at once: saving the form is then all there is to save.
+sub Window.ControlsAdded( byval c as canvas.FormCanvas ptr, byref names as const Array( of ustring ) )
+    if names.Count( ) = 0 then exit sub
+    dim as DocRef d = this.DocOfCanvas( c )
+    if d = 0 then exit sub
+    dim as ustring path = CodePathOf_( d->Path ), none
+    dim as DocRef code = this.FindOpen( path )
+    if code = 0 then
+        if fs.IsFile( path ) = false then exit sub
+        ' nothing to add: no tab for it
+        dim as ustring onDisk = fs.ReadAllText( path ).ValueOr( none )
+        if reconcile.EnsureControlImports( onDisk, c->Doc, names ) = onDisk then exit sub
+        code = this.OpenQuietly( path )
+        if code = 0 then exit sub
+    end if
+    dim as ustring text = code->Text( )
+    dim as ustring wanted = reconcile.EnsureControlImports( text, c->Doc, names )
+    if wanted = text then exit sub
+    dim as boolean wasSaved = (code->IsModified( ) = false)
+    this.PutCodeText( code, wanted )
+    if wasSaved then discard this.SaveDoc( code, false )
+end sub
 
 sub Window.ControlRenamed( byval c as canvas.FormCanvas ptr, byref oldName as const ustring, byref newName as const ustring )
     dim as DocRef d = this.DocOfCanvas( c )
