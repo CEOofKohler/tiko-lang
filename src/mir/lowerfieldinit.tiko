@@ -360,6 +360,7 @@ function CtorCallOnAddr_ _
 
     dim as Tko.SymbolId ctors = StructorOf( c, ut, "__ctor" )
     if ctors = Tko.SYMBOL_NONE then return false
+    if LitOtherType_( c, ut, init ) <> Tko.TYPE_NONE then return false   '' 'W2( v )': its own arguments
 
     dim as Tko.ListPayload ptr cp = _
         c.ast->ListOf( init )
@@ -386,6 +387,95 @@ end function
 function NoCopyRoute_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
     if InitCopyCtorOf_( c, t ) <> Tko.SYMBOL_NONE then return false
     return (NeedsLetBody_( c, t ) = false)
+end function
+
+'' THE TYPE 'type<U>( ... )' OR 'U( ... )' NAMES, where it is not the 't' it initialises, or
+'' TYPE_NONE. Its arguments are U's constructor's: 'dim x as W1 = type<W2>( v )' handed them to W1's.
+function LitOtherType_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval init as Tko.NodeId ) as Tko.TypeId
+    init = Unparen_( c, init )
+    if (t = Tko.TYPE_NONE) orelse (init = Tko.NODE_NONE) then return Tko.TYPE_NONE
+    dim as Tko.TypeId u = Tko.TYPE_NONE
+    select case c.ast->Kind( init )
+    case Tko.N_TUPLE
+        if (c.ast->Flags( init ) and Tko.NF_TYPE_LITERAL) = 0 then return Tko.TYPE_NONE
+        if c.ast->ListOf( init )->target = Tko.NODE_NONE then return Tko.TYPE_NONE
+        u = c.info->TypeOf_( init )
+    case Tko.N_CALL
+        u = TypeCtorTypeOf_( c, init )
+    end select
+    if u = Tko.TYPE_NONE then return Tko.TYPE_NONE
+    u = c.types->Unqualify( u )
+    if (c.types->Kind( u ) <> Tko.TK_UDT) orelse (u = c.types->Unqualify( t )) then return Tko.TYPE_NONE
+    return u
+end function
+
+'' The value inside 'type<W1>( v )' over a W1 with a copy constructor: v itself is what is copied.
+private function InnerInit_ _
+    ( byref c as Ctx, byval ut as Tko.TypeId, byval init as Tko.NodeId ) as Tko.NodeId
+    init = Unparen_( c, init )
+    if c.ast->Kind( init ) <> Tko.N_TUPLE then return init
+    if (c.ast->Flags( init ) and Tko.NF_TYPE_LITERAL) = 0 then return init
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( init )
+    if (lp->count <> 1) orelse (LitOtherType_( c, ut, init ) <> Tko.TYPE_NONE) then return init
+    dim as Tko.NodeId v = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
+    dim as Tko.TypeId vt = c.info->TypeOf_( v )
+    if vt = Tko.TYPE_NONE then return init
+    if IsBaseOf_( c, ut, c.types->Unqualify( vt ) ) = false then return init
+    if InitCopyCtorOf_( c, ut ) = Tko.SYMBOL_NONE then return init
+    return Unparen_( c, v )
+end function
+
+'' AN OBJECT INITIALISED FROM ONE OF A TYPE THAT EXTENDS ITS OWN -- 'dim x as W1 = type<W2>( v )',
+'' '= W2( v )', '= y'. Types only. Not where a constructor of W1 other than its copy takes a W2.
+function IsDerivedInit_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval init as Tko.NodeId ) as boolean
+    if (t = Tko.TYPE_NONE) orelse (init = Tko.NODE_NONE) then return false
+    dim as Tko.TypeId ut = c.types->Unqualify( t )
+    if c.types->Kind( ut ) <> Tko.TK_UDT then return false
+    init = InnerInit_( c, ut, init )
+    if FieldInitIsAny_( c, init ) orelse IsMoveCall_( c, init ) then return false
+    dim as Tko.TypeId it = InitSourceType_( c, init )
+    if it = Tko.TYPE_NONE then it = UntypedCallResult_( c, init )
+    if it = Tko.TYPE_NONE then return false
+    it = c.types->Unqualify( it )
+    if IsBaseOf_( c, ut, it ) = false then return false
+    dim as Tko.SymbolId ctors = StructorOf( c, ut, "__ctor" )
+    if ctors = Tko.SYMBOL_NONE then return true
+    dim as containers.Array( of uint32 ) argT
+    argT.Push( cast( uint32, it ) )
+    dim as Tko.SymbolId pick = PickCtor( c, ctors, argT )
+    return (pick = Tko.SYMBOL_NONE) orelse (pick = InitCopyCtorOf_( c, ut ))
+end function
+
+'' ...AND ITS CONSTRUCTION, onto raw storage. Measured on fbc 1.10.1 and 1.20: the W2 is built
+'' first, then W1's copy constructor (or the implicit one) runs on it; with neither, W1's bytes are
+'' copied and no constructor of W1's runs, except the implicit one of a W1 that declares none.
+'' The temporary stays registered, so it is destroyed as well: two objects, two destructors.
+function DerivedInit_ _
+    ( byref c as Ctx, byref dst as MirValue, byval t as Tko.TypeId, byval init as Tko.NodeId ) as boolean
+    if IsDerivedInit_( c, t, init ) = false then return false
+    dim as Tko.TypeId ut = c.types->Unqualify( t )
+    dim as MirValue src = InitSourceAddr_( c, InnerInit_( c, ut, init ) )
+    if src.kind = cast( uint8, MV_NONE ) then return false
+    dim as Tko.SymbolId cc = InitCopyCtorOf_( c, ut )
+    if cc <> Tko.SYMBOL_NONE then
+        dim as containers.Array( of uint32 ) ca
+        ca.Push( cast( uint32, src.kind ) ) : ca.Push( cast( uint32, src.id ) )
+        EmitStructorCall( c, cc, -1, @dst, @ca )
+        return true
+    end if
+    if NeedsLetBody_( c, ut ) then
+        CallImplicitCopy_( c, ut, dst, src )
+        return true
+    end if
+    if (StructorOf( c, ut, "__ctor" ) = Tko.SYMBOL_NONE) andalso TypeNeedsInit_( c, ut ) then CallImplicitCtor_( c, ut, dst )
+    dim as int32 sz = SizeOfType( c, ut )
+    if sz <= 0 then return false
+    dim as MirValue v = LowerExprLoad( c, src, MT_AGG, sz )
+    if v.kind = cast( uint8, MV_NONE ) then return false
+    StoreThrough( c, dst, v )
+    return true
 end function
 
 '' A FIELD INITIALISED FROM A VALUE OF ITS OWN TYPE -- 'as P q = pp', 'as V v = mk( 5 )' -- which
@@ -479,7 +569,7 @@ function FieldConvCtorPick_ _
     else
         select case c.ast->Kind( init )
         case Tko.N_CALL, Tko.N_TUPLE, Tko.N_PAREN
-            return Tko.SYMBOL_NONE
+            if LitOtherType_( c, ft, init ) = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
         end select
     end if
 
@@ -500,7 +590,7 @@ private function ConvCtorOnAddr_ _
     if FieldConvCtorPick_( c, ft, init ) = Tko.SYMBOL_NONE then return false
     '' A VALUE OF THE TYPE ITSELF reaches its constructor through an 'operator cast', which the
     '' declaration path converts (lowerctor.tiko LowerConvCtorInit_, onto the field's address).
-    if FieldSameTypeInit_( c, ft, init ) then
+    if FieldSameTypeInit_( c, ft, init ) orelse (LitOtherType_( c, ft, init ) <> Tko.TYPE_NONE) then
         return LowerConvCtorInit_( c, -1, c.types->Unqualify( ft ), init, @addr )
     end if
     dim as containers.Array( of uint32 ) args
@@ -626,7 +716,10 @@ sub EmitFieldInit_ _
         if EmptyLitInit_( c, ft, init ) then
             if LowerCtorInit( c, -1, c.types->Unqualify( ft ), init, @addr ) then return
         end if
-        if LowerUdtParenInit_( c, -1, ft, init, @addr ) then return
+        if DerivedInit_( c, addr, ft, init ) then return
+        if LitOtherType_( c, ft, init ) = Tko.TYPE_NONE then
+            if LowerUdtParenInit_( c, -1, ft, init, @addr ) then return
+        end if
         if CtorCallOnAddr_( c, addr, ft, init ) then return
         if CopyCallResultOnAddr_( c, addr, ft, init ) then return
         if ConvCtorOnAddr_( c, addr, ft, init ) then return

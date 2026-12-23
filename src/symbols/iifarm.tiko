@@ -1,0 +1,342 @@
+'' iifarm.tiko -- THE TYPE OF AN UNTYPED 'type( .. )' THAT IS ONE ARM OF AN 'iif'.
+''
+'' 'q = iif( k, type( 1, 2 ), q )' was TKO0655: the arm has no type of its own, so it read as a
+'' tuple beside a T. Measured on fbc 1.10.1 and 1.20 (2026-12-23), over plain types, types with
+'' constructors, numbers, strings and pointers: the arm takes its type from THE TARGET, never from
+'' the other arm --
+''
+''     q = iif( k, type( 1, 2 ), q )                fine, either arm or both, and through a nested
+''                                                  'iif', parentheses and operators
+''     dim x as T = .. , { .. , iif( .. ) }         fine: the declared or the element type
+''     return .. , function = .. , f( iif( .. ) )   fine: the result's, the parameter's type
+''     u = iif( k, type( 1, 2 ), q )                error 24: 'type<U>( 1, 2 )' beside a T
+''     var x = .. , print .. , an OVERLOADED f      error 71: there is no one target
+''
+'' So the arm is given the type it would have been written with: a TYPEREF, 'typeof( target )',
+'' in the list's target, before anything is typed. What follows sees 'type<T>( 1, 2 )', which has
+'' its own checks and its own lowering, constructors included. Where there is no one target the
+'' arm is left as it was, and refused as it was.
+''
+'' TWO PLACES TAKE A PLAIN 'type( .. )' TOO, no 'iif' needed, because nothing else typed it there:
+'' the argument of 'S( type( 1, 2 ) )' over a type with one constructor (a false TKO0632), and the
+'' value of a property that is only a setter (TKO0994).
+
+#import "std/containers"
+#include once "symbols/checkctx.ti"
+
+namespace Tko.Check
+
+type ArmCtx
+    as Ctx ptr      chk
+    as Tko.NodeId   src         '' what the target's type is read from
+    as Tko.TypeId   known       '' ...or the type itself, where no node has it
+    as boolean      direct      '' a literal with no 'iif' around it is typed too
+end type
+
+private function IsBareLit_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    if c.ast->Kind( n ) <> Tko.N_TUPLE then return false
+    if (c.ast->Flags( n ) and Tko.NF_TYPE_LITERAL) = 0 then return false
+    return (c.ast->ListOf( n )->target = Tko.NODE_NONE)
+end function
+
+private function IsIif_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+    if (lp->count <> 3) orelse (lp->target = Tko.NODE_NONE) then return false
+    if c.ast->Kind( lp->target ) <> Tko.N_IDENT then return false
+    if c.info->RefOf( lp->target ) <> Tko.SYMBOL_NONE then return false
+    return (Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) ) = "iif")
+end function
+
+'' The untyped literals that 'n', a value with a target, hands that target to.
+private sub ArmsIn_ _
+    ( byref c as Ctx, byval n as Tko.NodeId, byval inIif as boolean, byval depth as int32, _
+      byref arms as containers.Array( of uint32 ) )
+    if (n = Tko.NODE_NONE) orelse (depth > 256) then exit sub
+    select case c.ast->Kind( n )
+    case Tko.N_TUPLE
+        if inIif andalso IsBareLit_( c, n ) then arms.Push( cast( uint32, n ) )
+    case Tko.N_PAREN
+        dim as Tko.ListPayload ptr pl = c.ast->ListOf( n )
+        if pl->count = 1 then ArmsIn_( c, c.ast->ChildAt( pl->first, 0 ), inIif, depth + 1, arms )
+    case Tko.N_UNARY
+        ArmsIn_( c, c.ast->UnaryOf( n )->operand, inIif, depth + 1, arms )
+    case Tko.N_BINARY
+        ArmsIn_( c, c.ast->BinaryOf( n )->lhs, inIif, depth + 1, arms )
+        ArmsIn_( c, c.ast->BinaryOf( n )->rhs, inIif, depth + 1, arms )
+    case Tko.N_CALL
+        if IsIif_( c, n ) = false then exit sub
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+        ArmsIn_( c, c.ast->ChildAt( lp->first, 1 ), true, depth + 1, arms )
+        ArmsIn_( c, c.ast->ChildAt( lp->first, 2 ), true, depth + 1, arms )
+    end select
+end sub
+
+'' The value 'n' has the target 'a' names: its untyped arms become 'type<typeof( target )>( .. )'.
+private sub TypeArms_( byref a as ArmCtx, byval n as Tko.NodeId )
+    if (a.src = Tko.NODE_NONE) orelse (n = Tko.NODE_NONE) then exit sub
+    dim byref as Ctx c = *a.chk
+    dim as containers.Array( of uint32 ) arms
+    ArmsIn_( c, n, a.direct, 0, arms )
+    for each arm as uint32 in arms
+        dim as Tko.TypeId t = a.known
+        if (t = Tko.TYPE_NONE) andalso (c.ast->Kind( a.src ) = Tko.N_TYPEREF) then t = c.info->TypeOf_( a.src )
+        if (t <> Tko.TYPE_NONE) andalso (c.types->Kind( t ) = Tko.TK_REFERENCE) then t = c.types->Inner( t )
+        '' No object of an incomplete type, of ANY or of an array is built from a list.
+        if t <> Tko.TYPE_NONE then
+            dim as Tko.TypeId u = c.types->Unqualify( t )
+            select case c.types->Kind( u )
+            case Tko.TK_FORWARD, Tko.TK_ARRAY : continue for
+            case Tko.TK_BUILTIN : if c.types->BuiltinOf( u ) = Tko.TY_ANY then continue for
+            end select
+        end if
+        dim as Tko.StmtPayload sp
+        sp.op = cast( uint16, Tko.KW_TYPEOF )
+        sp.b = a.src
+        c.ast->PushStmt( sp )
+        dim as Tko.AstNode nn
+        nn.kind = cast( uint16, Tko.N_TYPEREF )
+        nn.loc = c.ast->Loc( cast( Tko.NodeId, arm ) )
+        nn.data = cast( uint32, c.ast->StmtPoolCount( ) - 1 )
+        c.ast->PushNode( nn )
+        c.info->Resize( c.ast->NodePoolCount( ) )
+        dim as Tko.NodeId tr = cast( Tko.NodeId, c.ast->NodePoolCount( ) - 1 )
+        c.info->SetScope( tr, c.info->ScopeOf( cast( Tko.NodeId, arm ) ) )
+        if t <> Tko.TYPE_NONE then c.info->SetType( tr, t )
+        c.ast->ListOf( cast( Tko.NodeId, arm ) )->target = tr
+    next
+end sub
+
+private sub TypeArmsFrom_ _
+    ( byref c as Ctx, byval src as Tko.NodeId, byval n as Tko.NodeId, byval direct as boolean = false, _
+      byval known as Tko.TypeId = Tko.TYPE_NONE )
+    dim as ArmCtx a
+    a.chk = @c : a.src = src : a.direct = direct : a.known = known
+    TypeArms_( a, n )
+end sub
+
+private function HasArms_( byref c as Ctx, byval n as Tko.NodeId, byval direct as boolean = false ) as boolean
+    dim as containers.Array( of uint32 ) arms
+    ArmsIn_( c, n, direct, 0, arms )
+    return (arms.Count > 0)
+end function
+
+'' The declared result of the procedure a statement is in, or nothing.
+private function ResultRef_( byref c as Ctx, byval n as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.ScopeId sc = c.info->ScopeOf( n )
+    for guard as int32 = 0 to 1023
+        dim as Tko.SymScope ptr sp = c.syms->ScopeAt( sc )
+        if (sc = Tko.SCOPE_NONE) orelse (sp = nullptr) then exit for
+        if sp->kind = cast( uint8, Tko.SCOPEK_PROC ) then
+            dim as Tko.Symbol ptr ps = c.syms->SymbolAt( sp->owner )
+            if ps = nullptr then return Tko.NODE_NONE
+            dim as Tko.NodeId pn = cast( Tko.NodeId, ps->payload )
+            if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return Tko.NODE_NONE
+            return c.ast->StmtOf( pn )->a
+        end if
+        sc = sp->parent
+    next
+    return Tko.NODE_NONE
+end function
+
+'' The one procedure 'sid' names, as its N_PROC; an overloaded or a generic one gives no target.
+private function OneProc_( byref c as Ctx, byval sid as Tko.SymbolId ) as Tko.NodeId
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) then return Tko.NODE_NONE
+    if (s->nextOverload <> Tko.SYMBOL_NONE) orelse ((s->flags and Tko.SYMF_GENERIC_INST) <> 0) then return Tko.NODE_NONE
+    if c.syms->LookupLocal( s->parent, s->name ) <> sid then return Tko.NODE_NONE
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return Tko.NODE_NONE
+    if (c.ast->StmtOf( pn )->extra and Tko.PF_GENERIC_PROC) <> 0 then return Tko.NODE_NONE
+    return pn
+end function
+
+'' The member 'm.x' names, from the object's type upwards, or nothing.
+private function MemberOf_( byref c as Ctx, byval m as Tko.NodeId ) as Tko.SymbolId
+    dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( m )
+    dim as Tko.NodeId obj = bp->lhs, nmNode = bp->rhs
+    if (nmNode = Tko.NODE_NONE) orelse (c.ast->Kind( nmNode ) <> Tko.N_IDENT) then return Tko.SYMBOL_NONE
+    dim as string nm = c.names->Spelling( c.ast->IdentOf( nmNode )->name )
+    dim as Tko.TypeId t = c.types->Unqualify( TypeOf_( c, obj ) )
+    for guard as int32 = 0 to 255
+        if t = Tko.TYPE_NONE then exit for
+        select case c.types->Kind( t )
+        case Tko.TK_REFERENCE, Tko.TK_POINTER
+            t = c.types->Unqualify( c.types->Inner( t ) )       '' 'p->x' has the same node
+            continue for
+        case Tko.TK_UDT
+        case else
+            exit for
+        end select
+        dim as Tko.SymbolId f = UdtMemberSym_( c, t, nm )
+        if f <> Tko.SYMBOL_NONE then return f
+        t = c.types->BaseOf( t )
+        if t <> Tko.TYPE_NONE then t = c.types->Unqualify( t )
+    next
+    return Tko.SYMBOL_NONE
+end function
+
+'' ARGUMENTS against the parameters of the one procedure 'pn', from argument 'skip' on.
+private sub ArgArms_ _
+    ( byref c as Ctx, byval pn as Tko.NodeId, byval first_ as int32, byval count as int32, _
+      byval skip as int32 = 0, byval direct as boolean = false )
+    if pn = Tko.NODE_NONE then exit sub
+    dim as int32 ai = skip
+    dim as int32 pf = c.ast->StmtOf( pn )->first, pc = c.ast->StmtOf( pn )->count
+    for k as int32 = 0 to pc - 1
+        dim as Tko.NodeId prm = c.ast->ChildAt( pf, k )
+        if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
+        if ai >= count then exit for
+        if (c.ast->Flags( prm ) and Tko.NF_VARIADIC) <> 0 then exit for
+        if c.ast->StmtOf( prm )->op = cast( uint16, Tko.TK_ELLIPSIS ) then exit for
+        if (c.ast->Flags( prm ) and Tko.NF_ARRAY) = 0 then
+            TypeArmsFrom_( c, c.ast->StmtOf( prm )->a, c.ast->ChildAt( first_, ai ), direct )
+        end if
+        ai += 1
+    next
+end sub
+
+private function AnyArgArms_ _
+    ( byref c as Ctx, byval first_ as int32, byval count as int32, byval direct as boolean ) as boolean
+    for i as int32 = 0 to count - 1
+        if HasArms_( c, c.ast->ChildAt( first_, i ), direct ) then return true
+    next
+    return false
+end function
+
+'' The one constructor of 't', or nothing.
+private function OneCtor_( byref c as Ctx, byval t as Tko.TypeId ) as Tko.NodeId
+    if t = Tko.TYPE_NONE then return Tko.NODE_NONE
+    return OneProc_( c, StructorNamed( *c.syms, *c.types, *c.names, c.types->Unqualify( t ), "__ctor" ) )
+end function
+
+private sub CallArms_( byref c as Ctx, byval callee as Tko.NodeId, byval first_ as int32, byval count as int32 )
+    if callee = Tko.NODE_NONE then exit sub
+    if AnyArgArms_( c, first_, count, true ) = false then exit sub
+    dim as Tko.SymbolId sid = c.info->RefOf( callee )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s <> nullptr) andalso (s->kind = cast( uint8, Tko.SYM_UDT )) then
+        ArgArms_( c, OneCtor_( c, s->type_ ), first_, count, 0, true )
+        exit sub
+    end if
+    if AnyArgArms_( c, first_, count, false ) = false then exit sub
+    if (s = nullptr) andalso (c.ast->Kind( callee ) = Tko.N_MEMBER) then
+        sid = MemberOf_( c, callee )
+        s = c.syms->SymbolAt( sid )
+    end if
+    if s = nullptr then exit sub
+    if s->kind = cast( uint8, Tko.SYM_PROC ) then
+        ArgArms_( c, OneProc_( c, sid ), first_, count )
+        exit sub
+    end if
+    '' THROUGH A PROCEDURE POINTER: the parameters are the pointer's type's.
+    dim as Tko.TypeId t = c.types->Unqualify( TypeOf_( c, callee ) )
+    if t = Tko.TYPE_NONE then exit sub
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> Tko.TK_POINTER then exit sub
+    t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) <> Tko.TK_PROC then exit sub
+    for i as int32 = 0 to count - 1
+        if i >= c.types->ProcParamCount( t ) then exit for
+        dim as Tko.TypeId pt = c.types->ProcParam( t, i )
+        if pt <> Tko.TYPE_NONE then TypeArmsFrom_( c, callee, c.ast->ChildAt( first_, i ), false, pt )
+    next
+end sub
+
+'' 'a = v'. A PROPERTY IS A CALL of its setter: one accessor alone is a target, two are not.
+private sub AssignArms_( byref c as Ctx, byval lhs as Tko.NodeId, byval v as Tko.NodeId )
+    if HasArms_( c, v, true ) = false then exit sub
+    dim as Tko.SymbolId sid = c.info->RefOf( lhs )
+    if (sid = Tko.SYMBOL_NONE) andalso (c.ast->Kind( lhs ) = Tko.N_MEMBER) then sid = MemberOf_( c, lhs )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s <> nullptr) andalso (s->kind = cast( uint8, Tko.SYM_PROC )) then
+        dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+        if (pn <> Tko.NODE_NONE) andalso (c.ast->Kind( pn ) = Tko.N_PROC) then
+            if c.ast->StmtOf( pn )->op = cast( uint16, Tko.KW_PROPERTY ) then
+                pn = OneProc_( c, sid )
+                if (pn <> Tko.NODE_NONE) andalso (c.ast->StmtOf( pn )->count = 1) then
+                    dim as Tko.NodeId prm = c.ast->ChildAt( c.ast->StmtOf( pn )->first, 0 )
+                    if c.ast->Kind( prm ) = Tko.N_PARAM then TypeArmsFrom_( c, c.ast->StmtOf( prm )->a, v, true )
+                end if
+                exit sub
+            end if
+        end if
+    end if
+    TypeArmsFrom_( c, lhs, v )
+end sub
+
+private sub BraceArms_( byref c as Ctx, byval src as Tko.NodeId, byval n as Tko.NodeId, byval depth as int32 )
+    if (n = Tko.NODE_NONE) orelse (depth > 16) then exit sub
+    if c.ast->Kind( n ) <> Tko.N_INITIALIZER then
+        TypeArmsFrom_( c, src, n )
+        exit sub
+    end if
+    dim as int32 f = c.ast->ListOf( n )->first, m = c.ast->ListOf( n )->count
+    for i as int32 = 0 to m - 1
+        BraceArms_( c, src, c.ast->ChildAt( f, i ), depth + 1 )
+    next
+end sub
+
+'' EVERY POSITION WITH A TARGET, before the first expression is typed: Check types bottom-up and
+'' remembers, so an arm typed late would leave its 'iif' judged without it.
+sub TypeIifArms_( byref c as Ctx )
+    dim as int32 total = c.ast->Count( )
+    dim as boolean any_ = false
+    for i as int32 = 1 to total
+        if IsBareLit_( c, cast( Tko.NodeId, i ) ) then any_ = true : exit for
+    next
+    if any_ = false then exit sub
+
+    dim as uint32 usePos = c.syms->usePos
+    for i as int32 = 1 to total
+        dim as Tko.NodeId n = cast( Tko.NodeId, i )
+        c.syms->usePos = cast( uint32, i )
+        select case c.ast->Kind( n )
+        case Tko.N_VAR
+            dim as int32 f = c.ast->StmtOf( n )->first, m = c.ast->StmtOf( n )->count
+            for k as int32 = 0 to m - 1
+                dim as Tko.NodeId item = c.ast->ChildAt( f, k )
+                if c.ast->Kind( item ) <> Tko.N_VAR_ITEM then continue for
+                if (c.ast->Flags( item ) and Tko.NF_BYREF) <> 0 then continue for
+                dim as Tko.StmtPayload ptr ip = c.ast->StmtOf( item )
+                if (ip->a = Tko.NODE_NONE) orelse (ip->b = Tko.NODE_NONE) then continue for
+                BraceArms_( c, ip->a, ip->b, 0 )
+            next
+        case Tko.N_PARAM
+            dim as Tko.StmtPayload ptr pp = c.ast->StmtOf( n )
+            TypeArmsFrom_( c, pp->a, pp->b )
+        case Tko.N_RETURN
+            dim as Tko.NodeId rv = c.ast->StmtOf( n )->a
+            if HasArms_( c, rv ) then TypeArmsFrom_( c, ResultRef_( c, n ), rv )
+        case Tko.N_AMBIGUOUS
+            dim as Tko.StmtPayload ptr sp = c.ast->StmtOf( n )
+            if sp->op = 0 then
+                CallArms_( c, sp->a, sp->first, sp->count )
+            elseif c.info->AmbiguousOf( n ) = Tko.AMB_RESULT then
+                if HasArms_( c, sp->b ) then TypeArmsFrom_( c, ResultRef_( c, n ), sp->b )
+            elseif sp->a <> Tko.NODE_NONE then
+                AssignArms_( c, sp->a, sp->b )
+            end if
+        case Tko.N_CALL
+            dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+            CallArms_( c, lp->target, lp->first, lp->count )
+        case Tko.N_NEW
+            '' 'new( place ) T( .. )' keeps the place first; 'new T[n]' has no constructor arguments.
+            if (c.ast->Flags( n ) and Tko.NF_ARRAY) <> 0 then continue for
+            dim as Tko.ListPayload ptr np = c.ast->ListOf( n )
+            dim as int32 at_ = 0
+            if (c.ast->Flags( n ) and Tko.NF_PLACEMENT) <> 0 then at_ = 1
+            if (np->target <> Tko.NODE_NONE) andalso AnyArgArms_( c, np->first + at_, np->count - at_, false ) then
+                ArgArms_( c, OneCtor_( c, c.info->TypeOf_( np->target ) ), np->first + at_, np->count - at_ )
+            end if
+        case Tko.N_TUPLE
+            '' 'type<S>( iif( .. ) )', the same constructor.
+            dim as Tko.ListPayload ptr tp = c.ast->ListOf( n )
+            if (tp->target <> Tko.NODE_NONE) andalso AnyArgArms_( c, tp->first, tp->count, false ) then
+                ArgArms_( c, OneCtor_( c, c.info->TypeOf_( tp->target ) ), tp->first, tp->count )
+            end if
+        end select
+    next
+    c.syms->usePos = usePos
+end sub
+
+end namespace

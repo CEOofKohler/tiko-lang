@@ -1,0 +1,36 @@
+'' 'dim x as W = type<Z>( v )' and 'as W b = Z( v )', W with a 'constructor( byref as Z )': a Z is
+'' built and converted. Z's arguments went to W's own constructors.
+'' Expected output is fbc's, 1.10.1 and 1.20 alike.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/convert-temp-init.bas -o tests/codegen/converttempinit.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/converttempinit.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: Z ctor
+'' EXPECT-RUN-OUT: W Z
+'' EXPECT-RUN-OUT: Z dtor
+'' EXPECT-RUN-OUT: Z ctor
+'' EXPECT-RUN-OUT: W Z
+'' EXPECT-RUN-OUT: Z dtor
+'' EXPECT-RUN-OUT: Z ctor
+'' EXPECT-RUN-OUT: W Z
+'' EXPECT-RUN-OUT: Z dtor
+'' EXPECT-RUN-OUT:  104 105
+'' EXPECT-RUN-OUT: Z ctor
+'' EXPECT-RUN-OUT: W Z
+'' EXPECT-RUN-OUT: Z dtor
+'' EXPECT-RUN-OUT: Z ctor
+'' EXPECT-RUN-OUT: W Z
+'' EXPECT-RUN-OUT: Z dtor
+'' EXPECT-RUN-OUT: Z ctor
+'' EXPECT-RUN-OUT: W Z
+'' EXPECT-RUN-OUT: Z dtor
+'' EXPECT-RUN-OUT:  106 101 102 103
+'' EXPECT-RUN-OUT: W dtor 102
+'' EXPECT-RUN-OUT: W dtor 101
+'' EXPECT-RUN-OUT: W dtor 106
+'' EXPECT-RUN-OUT: W dtor 104
+'' EXPECT-RUN-OUT: W dtor 105
+'' EXPECT-RUN-OUT: W dtor 103
+'' EXPECT-MAX-DIAG: 0

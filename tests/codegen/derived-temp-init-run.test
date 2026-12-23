@@ -1,0 +1,105 @@
+'' 'dim x as W1 = type<W2>( v )', W2 extending W1: the W2 is built, W1's copy constructor runs on it --
+'' or its bytes are taken, with no default constructor of W1's before -- and it is destroyed.
+'' Expected output is fbc's, 1.10.1 and 1.20 alike.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/derived-temp-init.bas -o tests/codegen/derivedtempinit.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/derivedtempinit.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: A1 ctor
+'' EXPECT-RUN-OUT: A2 ctor
+'' EXPECT-RUN-OUT: A1 copy
+'' EXPECT-RUN-OUT: A2 dtor
+'' EXPECT-RUN-OUT: A1 dtor 12
+'' EXPECT-RUN-OUT: B1 ctor
+'' EXPECT-RUN-OUT: B2 ctor
+'' EXPECT-RUN-OUT: B2 dtor
+'' EXPECT-RUN-OUT: B1 dtor 13
+'' EXPECT-RUN-OUT: S2 dtor s14
+'' EXPECT-RUN-OUT: A1 ctor
+'' EXPECT-RUN-OUT: A2 ctor
+'' EXPECT-RUN-OUT: A1 copy
+'' EXPECT-RUN-OUT: A1 ctor
+'' EXPECT-RUN-OUT: A2 dtor
+'' EXPECT-RUN-OUT: A1 dtor 15
+'' EXPECT-RUN-OUT:  12 13 s14 15
+'' EXPECT-RUN-OUT: -- A
+'' EXPECT-RUN-OUT: A1 ctor
+'' EXPECT-RUN-OUT: A2 ctor
+'' EXPECT-RUN-OUT: A1 copy
+'' EXPECT-RUN-OUT: A2 dtor
+'' EXPECT-RUN-OUT: A1 dtor 1
+'' EXPECT-RUN-OUT:  1
+'' EXPECT-RUN-OUT: -- B
+'' EXPECT-RUN-OUT: B1 ctor
+'' EXPECT-RUN-OUT: B2 ctor
+'' EXPECT-RUN-OUT: B2 dtor
+'' EXPECT-RUN-OUT: B1 dtor 2
+'' EXPECT-RUN-OUT:  2
+'' EXPECT-RUN-OUT: -- S
+'' EXPECT-RUN-OUT: S2 dtor s3
+'' EXPECT-RUN-OUT: s3
+'' EXPECT-RUN-OUT: -- F
+'' EXPECT-RUN-OUT: Q ctor
+'' EXPECT-RUN-OUT: F2 ctor
+'' EXPECT-RUN-OUT: Q ctor
+'' EXPECT-RUN-OUT: F2 dtor
+'' EXPECT-RUN-OUT: Q dtor
+'' EXPECT-RUN-OUT:  4 3
+'' EXPECT-RUN-OUT: -- end
+'' EXPECT-RUN-OUT: Q dtor
+'' EXPECT-RUN-OUT: B1 dtor 2
+'' EXPECT-RUN-OUT: A1 dtor 1
+'' EXPECT-RUN-OUT: -- field
+'' EXPECT-RUN-OUT: A1 ctor
+'' EXPECT-RUN-OUT: A2 ctor
+'' EXPECT-RUN-OUT: A1 copy
+'' EXPECT-RUN-OUT: A2 dtor
+'' EXPECT-RUN-OUT: A1 dtor 5
+'' EXPECT-RUN-OUT: B1 ctor
+'' EXPECT-RUN-OUT: B2 ctor
+'' EXPECT-RUN-OUT: B2 dtor
+'' EXPECT-RUN-OUT: B1 dtor 6
+'' EXPECT-RUN-OUT:  5 6
+'' EXPECT-RUN-OUT: -- array
+'' EXPECT-RUN-OUT: A1 ctor
+'' EXPECT-RUN-OUT: A2 ctor
+'' EXPECT-RUN-OUT: A1 copy
+'' EXPECT-RUN-OUT: A1 ctor
+'' EXPECT-RUN-OUT: A2 dtor
+'' EXPECT-RUN-OUT: A1 dtor 7
+'' EXPECT-RUN-OUT:  7
+'' EXPECT-RUN-OUT: -- result
+'' EXPECT-RUN-OUT: A1 ctor
+'' EXPECT-RUN-OUT: A1 ctor
+'' EXPECT-RUN-OUT: A2 ctor
+'' EXPECT-RUN-OUT: A2 dtor
+'' EXPECT-RUN-OUT: A1 dtor 8
+'' EXPECT-RUN-OUT:  8
+'' EXPECT-RUN-OUT: A1 dtor 8
+'' EXPECT-RUN-OUT: -- end
+'' EXPECT-RUN-OUT: A1 dtor 0
+'' EXPECT-RUN-OUT: A1 dtor 7
+'' EXPECT-RUN-OUT: B1 dtor 6
+'' EXPECT-RUN-OUT: A1 dtor 5
+'' EXPECT-RUN-OUT: A1 ctor
+'' EXPECT-RUN-OUT: A2 ctor
+'' EXPECT-RUN-OUT: A1 copy
+'' EXPECT-RUN-OUT: A2 dtor
+'' EXPECT-RUN-OUT: A1 dtor 9
+'' EXPECT-RUN-OUT: B1 ctor
+'' EXPECT-RUN-OUT: B2 ctor
+'' EXPECT-RUN-OUT: B2 dtor
+'' EXPECT-RUN-OUT: B1 dtor 10
+'' EXPECT-RUN-OUT: S2 dtor s11
+'' EXPECT-RUN-OUT:  9 10 s11
+'' EXPECT-RUN-OUT:  9 10 s11
+'' EXPECT-RUN-OUT: -- exit
+'' EXPECT-RUN-OUT: B1 dtor 10
+'' EXPECT-RUN-OUT: A1 dtor 9
+'' EXPECT-RUN-OUT: A1 dtor 0
+'' EXPECT-RUN-OUT: A1 dtor 15
+'' EXPECT-RUN-OUT: B1 dtor 13
+'' EXPECT-RUN-OUT: A1 dtor 12
+'' EXPECT-MAX-DIAG: 0

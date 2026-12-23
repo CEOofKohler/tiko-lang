@@ -703,9 +703,8 @@ function LowerCtorInit _
     '' '_ZN7CTORUDTC1Ei( @a, @$tmp2 )' where 123 belonged. It lowered and it verified.
     dim as boolean isLiteral = false
     if c.ast->Kind( init_ ) = Tko.N_TUPLE then
-        if (c.ast->Flags( init_ ) and Tko.NF_TYPE_LITERAL) = 0 then
-            return false
-        end if
+        if (c.ast->Flags( init_ ) and Tko.NF_TYPE_LITERAL) = 0 then return false
+        if LitOtherType_( c, t, init_ ) <> Tko.TYPE_NONE then return false   '' another type's arguments
         isLiteral = true
     elseif c.ast->Kind( init_ ) <> Tko.N_CALL then
         return false

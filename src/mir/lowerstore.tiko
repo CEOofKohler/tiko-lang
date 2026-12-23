@@ -806,6 +806,7 @@ sub InitSharedGlobal _
             '' and the program printed 0 where fbc prints 7.
             '' ...AND A CONVERTING ONE: 'dim shared as DWSTRING g = "abc"' was default-constructed.
             dim as boolean convInit = false
+            dim as boolean litBuild = false      '' 'type<W2>( v )' over a W1
             if (init <> Tko.NODE_NONE) andalso (c.types->Kind( gs->type_ ) = Tko.TK_UDT) then
                 select case c.ast->Kind( init )
                 case Tko.N_CALL : wants = true
@@ -813,6 +814,7 @@ sub InitSharedGlobal _
                 case else : convInit = (StructorOf( c, gs->type_, "__ctor" ) <> Tko.SYMBOL_NONE)
                 end select
                 if convInit then wants = true
+                if LitNeedsBuild_( c, gs->type_, init ) then wants = true : litBuild = true
             end if
             '' ...AND A FIXED ARRAY GIVEN ONE CONSTRUCTOR CALL PER ELEMENT -- see ArrayCtorList_.
             dim as boolean ctorList = ArrayCtorList_( c, gs->type_, init )
@@ -843,7 +845,7 @@ sub InitSharedGlobal _
                                 ctorCall = init
                             end if
                         end if
-                        if convInit then ctorCall = init
+                        if convInit orelse litBuild then ctorCall = init
                         if ctorList then ctorCall = init
                     end if
                     c.modInitCall.Push( cast( uint32, ctorCall ) )
@@ -854,6 +856,7 @@ sub InitSharedGlobal _
                     if Tko.CollInitOf( *c.ast, ciItem ) = Tko.NODE_NONE then ciItem = Tko.NODE_NONE
                     c.modInitColl.Push( cast( uint32, ciItem ) )
                 end if
+                if litBuild then return
             end if
         end if
     end if
