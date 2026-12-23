@@ -1013,9 +1013,8 @@ sub CheckAssignTempDeref_ ( byref c as Ctx, byval id as NodeId )
 end sub
 
 '' A STRING LITERAL FOR A POINTER IN AN ARRAY'S '{ }' INITIALIZER -- fbc refuses it, with
-'' error 24 for a 'zstring ptr' element and 14 or 3 for a UDT field of one, measured on
-'' fbc-modern 1.20, 2026-09-30 (dim/udt-init-bad-1). '@"a"' is the spelling; and a SCALAR
-'' 'dim u as UDT = ( "a" )' is fine to fbc, so only an array's elements are judged.
+'' error 24, measured on fbc-modern 1.20, 2026-09-30 (dim/udt-init-bad-1). '@"a"' is the
+'' spelling. A UDT's field of one is objlist.tiko's.
 private function PtrStrElemBad_ ( byref c as Ctx, byval el as TypeId, byval e as NodeId ) as NodeId
     if e = NODE_NONE then return NODE_NONE
     if c.types->Kind( el ) = TK_POINTER then
@@ -1023,32 +1022,6 @@ private function PtrStrElemBad_ ( byref c as Ctx, byval el as TypeId, byval e as
         if (e <> NODE_NONE) andalso (c.ast->Kind( e ) = N_STRING_LIT) then return e
         return NODE_NONE
     end if
-    '' A UDT's element is its OWN parenthesised list -- '( "a" )' is one field's value, so
-    '' the parens are not stripped here.
-    if c.types->Kind( el ) <> TK_UDT then return NODE_NONE
-    dim as NodeKind ek = c.ast->Kind( e )
-    if (ek <> N_TUPLE) andalso (ek <> N_PAREN) then
-        return NODE_NONE
-    end if
-    dim as Symbol ptr us = UdtSymbolOf_( c, el )
-    if (us = nullptr) orelse (us->inner = SCOPE_NONE) then return NODE_NONE
-    dim as ListPayload ptr lp = c.ast->ListOf( e )
-    dim as SymScope ptr sc = c.syms->ScopeAt( us->inner )
-    dim as SymbolId cur = iif( sc <> nullptr, sc->firstSym, SYMBOL_NONE )
-    dim as int32 k = 0
-    for guard as int32 = 0 to 9999
-        if (cur = SYMBOL_NONE) orelse (k >= lp->count) then exit for
-        dim as Symbol ptr f = c.syms->SymbolAt( cur )
-        if f = nullptr then exit for
-        if (f->kind = cast( uint8, SYM_FIELD )) andalso ((f->flags and SYMF_STATIC) = 0) andalso (f->name <> c.baseName) then
-            dim as NodeId fe = StripParens_( c, c.ast->ChildAt( lp->first, k ) )
-            k += 1
-            if (fe <> NODE_NONE) andalso (c.ast->Kind( fe ) = N_STRING_LIT) andalso (f->type_ <> TYPE_NONE) then
-                if c.types->Kind( c.types->Unqualify( f->type_ ) ) = TK_POINTER then return fe
-            end if
-        end if
-        cur = f->nextInScope
-    next
     return NODE_NONE
 end function
 
@@ -1066,10 +1039,7 @@ sub CheckPtrStringInit_ ( byref c as Ctx, byval id as NodeId )
         for j as int32 = 0 to lp->count - 1
             dim as NodeId bad = PtrStrElemBad_( c, el, c.ast->ChildAt( lp->first, j ) )
             if bad <> NODE_NONE then
-                '' fbc reports a UDT element's bad field where it chokes: the next element's '('.
-                dim as NodeId at_ = bad
-                if (c.types->Kind( el ) = TK_UDT) andalso (j + 1 < lp->count) then at_ = c.ast->ChildAt( lp->first, j + 1 )
-                c.diags->Report( TKO0653, PointRange( c.ast->Loc( at_ ) ), c.names->Spelling( ip->name ) )
+                c.diags->Report( TKO0653, PointRange( c.ast->Loc( bad ) ), c.names->Spelling( ip->name ) )
                 exit for
             end if
         next

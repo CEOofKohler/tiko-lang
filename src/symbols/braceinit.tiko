@@ -317,6 +317,15 @@ private sub BrTooMany_ ( byref c as Ctx, byval n as NodeId, byval nm as InternId
     c.diags->Report( TKO0618, PointRange( at ), c.names->Spelling( nm ) )
 end sub
 
+'' 'type( ... )' naming no type, and given none: over a record field it is the '( ... )' it holds.
+private function BrInnerLit_ ( byref c as Ctx, byval v as NodeId ) as boolean
+    if c.ast->Kind( v ) <> N_TUPLE then return false
+    if ((c.ast->Flags( v ) and NF_TYPE_LITERAL) = 0) orelse (c.ast->ListOf( v )->target <> NODE_NONE) then return false
+    dim as TypeId lt = ValueType_( c, c.info->TypeOf_( v ) )
+    if lt = TYPE_NONE then return true
+    return (c.types->Kind( lt ) <> TK_UDT) orelse TcTuple_( c, lt )
+end function
+
 '' A value for a field that is no array: no brace list in it fills anything.
 private sub BrFillValue_ _
     ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval v as NodeId )
@@ -455,7 +464,7 @@ private function BrFillSlot_ _
     end if
     if ((c.brMode and BRM_LIST) <> 0) andalso TcTuple_( c, t ) then return BrFillRest_( c, map, vals, ci )
     dim as boolean other = false
-    if BrBareList_( c, v ) then
+    if BrBareList_( c, v ) orelse BrInnerLit_( c, v ) then
         ci += 1
         dim as ListPayload ptr lp = c.ast->ListOf( v )
         dim as int32 count_ = lp->count
@@ -722,6 +731,16 @@ sub BrJudge_ _
     ( byref c as Ctx, byref map as containers.Array( of uint32 ), byval n as NodeId, _
       byref vals as NodeIdVec, byval t as TypeId, byval nm as InternId )
     if vals.Count = 0 then return
+    if vals.Count = 1 then
+        '' 'new T( type( 1, 2 ) )' and 'type<T>( type( 1, 2 ) )' are the list inside.
+        dim as NodeId in_ = cast( NodeId, vals[0] )
+        if BrInnerLit_( c, in_ ) then
+            dim as NodeIdVec own
+            BrValues_( c, in_, false, own )
+            BrJudge_( c, map, n, own, t, nm )
+            return
+        end if
+    end if
     if nm = 0 then nm = c.types->NameOf( t )
     dim as uint32 outer = c.brMode
     c.brMode = BRM_LIST or BRM_TRIAL

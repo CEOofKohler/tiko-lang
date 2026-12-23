@@ -125,19 +125,6 @@ end sub
 
 '' The destination is a SLOT or, for storage with no slot, an ADDRESS -- selfv. A
 '' STATIC local and a UDT FIELD are both storage without a frame slot.
-'' HOW MANY ELEMENTS A FLAT BRACE INITIALISER NAMES -- 0 for anything else, nested lists
-'' included, whose rows are not elements.
-function FlatInitCount_( byref c as Ctx, byval init as Tko.NodeId ) as int32
-    if init = Tko.NODE_NONE then return 0
-    if c.ast->Kind( init ) <> Tko.N_INITIALIZER then return 0
-    dim as Tko.ListPayload ptr lp = _
-        c.ast->ListOf( init )
-    for i as int32 = 0 to lp->count - 1
-        if c.ast->Kind( c.ast->ChildAt( lp->first, i ) ) = Tko.N_INITIALIZER then return 0
-    next
-    return lp->count
-end function
-
 function LowerArrayInit _
     ( byref c as Ctx, byval slot as int32, byval t as Tko.TypeId, _
       byval init as Tko.NodeId, byval selfv as MirValue ptr = nullptr ) as boolean
@@ -618,9 +605,42 @@ function LowerUdtElemInit_ _
     return true
 end function
 
-'' A BRACE INITIALISER OVER AN ARRAY OF UDT, element by element. An element the list
-'' does not name is left as the declaration made it -- default-constructed or zeroed --
-'' which is what fbc does with a short list.
+'' 'n' zero bytes at 'off' in the storage at base_.
+private sub ZeroBytes_( byref c as Ctx, byref base_ as MirValue, byval off as int32, byval n as int32 )
+    dim as MirInst fa
+    fa.op = cast( uint16, M_FIELD_ADDR ) : fa.ty = cast( uint8, MT_PTR ) : fa.a = base_ : fa.imm = off
+    dim as MirValue za = Emit( c, fa )
+    dim as containers.Array( of uint32 ) zz
+    zz.Push( cast( uint32, za.kind ) ) : zz.Push( cast( uint32, za.id ) )
+    zz.Push( cast( uint32, MV_CONST_INT ) ) : zz.Push( 0 )
+    zz.Push( cast( uint32, MV_CONST_INT ) ) : zz.Push( cast( uint32, n ) )
+    EmitRtl( c, RTL_MEMSET, zz )
+end sub
+
+'' ONE ELEMENT THE LIST DOES NOT NAME, over a type that needs construction.
+private sub DefaultElem_( byref c as Ctx, byref ea as MirValue, byval el as Tko.TypeId, byval ct as Tko.SymbolId )
+    if ct <> Tko.SYMBOL_NONE then
+        dim as containers.Array( of uint32 ) none_
+        EmitStructorCall( c, ct, -1, @ea, @none_ )
+    else
+        CallImplicitCtor_( c, el, ea )
+    end if
+end sub
+
+'' DOES A BRACE LIST BUILD THIS FIXED ARRAY OF OBJECTS? Then nothing may default-construct the
+'' elements before it: LowerUdtArrayInit_ constructs every one, listed or not.
+function ListBuildsArray_( byref c as Ctx, byval t as Tko.TypeId, byval init as Tko.NodeId ) as boolean
+    if init = Tko.NODE_NONE then return false
+    if c.ast->Kind( init ) <> Tko.N_INITIALIZER then return false
+    return ArrayElemNeedsInit_( c, t )
+end function
+
+'' A BRACE INITIALISER OVER AN ARRAY OF UDT, ONTO RAW STORAGE: every element is built once, in
+'' index order, from its value or by the default constructor when the list does not name it. fbc
+'' 1.10.1 and 1.20, for 'dim', 'static', 'dim shared' and a field's '= { .. }' alike, over
+'' '( 0 to 1, 0 to 2 ) = { { W1( 1 ) }, { W1( 2 ), W1( 3 ) } }': 1, d, d, 2, 3, d. A 'static'
+'' left the unlisted ones unbuilt -- and destroyed them; a field built the listed ones twice.
+''
 '' The destination is a SLOT or, for a STATIC LOCAL, an ADDRESS -- selfv. A static's
 '' storage is a GLOBAL and has no slot.
 function LowerUdtArrayInit_ _
@@ -636,8 +656,6 @@ function LowerUdtArrayInit_ _
     dim as int32 esz = SizeOfType( c, el )
     if esz <= 0 then return false
     dim as int32 total = c.types->ElemCount( t )
-    dim as Tko.ListPayload ptr lp = _
-        c.ast->ListOf( init )
 
     dim as MirValue base_
     if selfv <> nullptr then
@@ -649,34 +667,29 @@ function LowerUdtArrayInit_ _
     end if
 
     '' MORE THAN ONE DIMENSION IS WRITTEN IN ROWS -- '{ { ( 0, 1 ), ( 1, 1 ) }, { ... } }' -- and a row
-    '' is not an element: each leaf goes to its own element index (ArrayInitLeaves_), after the plain
-    '' data is zeroed as a short row leaves it. It declined, in a field's implicit constructor with no
-    '' source line (fbc-examples r3ice07, tetrisame SRS.bas).
-    if c.types->types[cast( int32, t )].dims > 1 then
-        dim as containers.Array( of uint32 ) leaves, lidx
-        ArrayInitLeaves_( c, t, init, leaves, lidx )
-        if leaves.Count = 0 then return false
-        if (TypeNeedsInit_( c, el ) = false) andalso (StructorOf( c, el, "__ctor" ) = Tko.SYMBOL_NONE) andalso (total > 0) then
-            dim as containers.Array( of uint32 ) zz
-            zz.Push( cast( uint32, base_.kind ) ) : zz.Push( cast( uint32, base_.id ) )
-            zz.Push( cast( uint32, MV_CONST_INT ) ) : zz.Push( 0 )
-            zz.Push( cast( uint32, MV_CONST_INT ) ) : zz.Push( cast( uint32, total * esz ) )
-            EmitRtl( c, RTL_MEMSET, zz )
-        end if
-        for k as int32 = 0 to leaves.Count - 1
-            if (total > 0) andalso (cast( int32, lidx[k] ) >= total) then return false
-            dim as MirInst la
-            la.op = cast( uint16, M_FIELD_ADDR ) : la.ty = cast( uint8, MT_PTR ) : la.a = base_
-            la.imm = cast( int32, lidx[k] ) * esz
-            dim as MirValue lea = Emit( c, la )
-            if LowerUdtElemInit_( c, lea, el, cast( Tko.NodeId, leaves[k] ) ) = false then return false
-        next
-        return true
+    '' is not an element: each leaf goes to its own element index (ArrayInitLeaves_).
+    dim as containers.Array( of uint32 ) leaves, lidx
+    ArrayInitLeaves_( c, t, init, leaves, lidx )
+    dim as int32 n = leaves.Count
+    dim as boolean rows = (c.types->types[cast( int32, t )].dims > 1)
+
+    dim as Tko.SymbolId ct = StructorWithArity( c, StructorOf( c, el, "__ctor" ), 0 )
+    dim as boolean needs = (ct <> Tko.SYMBOL_NONE) orelse TypeNeedsInit_( c, el )
+    '' PLAIN DATA THE LIST DID NOT NAME IS ZEROED, before the values -- short rows leave gaps -- or
+    '' after them, one dimension's tail: '{ x4 }' over 'u21( 0 to 1 ) as t2' leaves u21( 1 ) zero
+    '' under fbc (structs/udt-upcast-3.bas).
+    dim as boolean zero = (needs = false) andalso (StructorOf( c, el, "__ctor" ) = Tko.SYMBOL_NONE)
+    if zero andalso rows andalso (total > 0) then
+        ZeroBytes_( c, base_, 0, total * esz )
     end if
 
-    for i as int32 = 0 to lp->count - 1
-        if (total > 0) andalso (i >= total) then exit for
-        dim as Tko.NodeId e = c.ast->ChildAt( lp->first, i )
+    dim as int32 k = 0
+    for i as int32 = 0 to iif( total > 0, total, n ) - 1
+        dim as boolean listed = false
+        if k < n then listed = (cast( int32, lidx[k] ) = i)
+        if (listed = false) andalso (needs = false) then continue for
+        '' The same bound as every unrolled default construction (EmitArrayElemsAt_).
+        if (listed = false) andalso (total > 4096) then continue for
         dim as MirInst fa
         fa.op = cast( uint16, M_FIELD_ADDR )
         fa.ty = cast( uint8, MT_PTR )
@@ -684,22 +697,18 @@ function LowerUdtArrayInit_ _
         fa.imm = i * esz
         dim as MirValue ea = Emit( c, fa )
         if ea.kind = cast( uint8, MV_NONE ) then return false
-        '' THE ANSWER IS READ. An element that will not build declines the whole
-        '' initialiser rather than leaving a hole in the middle of it.
-        if LowerUdtElemInit_( c, ea, el, e ) = false then return false
+        if listed then
+            '' THE ANSWER IS READ. An element that will not build declines the whole
+            '' initialiser rather than leaving a hole in the middle of it.
+            if LowerUdtElemInit_( c, ea, el, cast( Tko.NodeId, leaves[k] ) ) = false then return false
+            k += 1
+        else
+            DefaultElem_( c, ea, el, ct )
+        end if
     next
-    '' ...AND A PLAIN-DATA TAIL THE LIST DID NOT NAME IS ZEROED, as the scalar path's is: '{ x4 }'
-    '' over 'u21( 0 to 1 ) as t2' leaves u21( 1 ) zero under fbc (structs/udt-upcast-3.bas). A type
-    '' that needs construction got it from the declaration already.
-    if (total > lp->count) andalso (TypeNeedsInit_( c, el ) = false) andalso (StructorOf( c, el, "__ctor" ) = Tko.SYMBOL_NONE) then
-        dim as MirInst tz
-        tz.op = cast( uint16, M_FIELD_ADDR ) : tz.ty = cast( uint8, MT_PTR ) : tz.a = base_ : tz.imm = lp->count * esz
-        dim as MirValue tza = Emit( c, tz )
-        dim as containers.Array( of uint32 ) tzz
-        tzz.Push( cast( uint32, tza.kind ) ) : tzz.Push( cast( uint32, tza.id ) )
-        tzz.Push( cast( uint32, MV_CONST_INT ) ) : tzz.Push( 0 )
-        tzz.Push( cast( uint32, MV_CONST_INT ) ) : tzz.Push( cast( uint32, (total - lp->count) * esz ) )
-        EmitRtl( c, RTL_MEMSET, tzz )
+    if rows andalso (k < n) then return false
+    if zero andalso (rows = false) andalso (total > n) then
+        ZeroBytes_( c, base_, n * esz, (total - n) * esz )
     end if
     return true
 end function
