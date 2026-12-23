@@ -81,7 +81,8 @@ sub EmitModuleInit_( byref c as Ctx )
                     if mic <> Tko.NODE_NONE then
                         '' No statement end follows either, so its temporaries die here.
                         dim as TempMarks gtm = MarkTemps( c )
-                        dim as boolean cco = CtorCallOnAddr_( c, ga, gt, mic )
+                        dim as boolean cco = DerivedInit_( c, ga, gt, mic )
+                        if cco = false then cco = CtorCallOnAddr_( c, ga, gt, mic )
                         ReleaseTempsTo( c, gtm )
                         if cco then continue for
                         '' ...OR THROUGH THE LOCAL DECLARATION'S OWN PATH, which passes an ARRAY by
@@ -242,7 +243,10 @@ function ArrayCtorList_ _
         c.ast->ListOf( init )
     if (lp->count <= 0) orelse (lp->count > c.types->ElemCount( at )) then return false
     for k as int32 = 0 to lp->count - 1
-        select case c.ast->Kind( c.ast->ChildAt( lp->first, k ) )
+        '' ...A VALUE OF ANOTHER TYPE, 'type<W2>( v )' over a W1, IS NO FIELD LIST.
+        dim as Tko.NodeId e = c.ast->ChildAt( lp->first, k )
+        if (LitOtherType_( c, el, e ) <> Tko.TYPE_NONE) orelse IsDerivedInit_( c, el, e ) then continue for
+        select case c.ast->Kind( e )
         case Tko.N_TUPLE, Tko.N_PAREN, Tko.N_INITIALIZER
             return false
         end select
@@ -258,6 +262,8 @@ sub EmitArrayCtorList_ _
     dim as int32 esz = SizeOfType( c, el )
     dim as Tko.ListPayload ptr lp = _
         c.ast->ListOf( init )
+    '' The temporaries die after the whole list, the default-constructed rest included, as fbc's do.
+    dim as int32 sm = c.strTemps.Count, wm = c.wstrTemps.Count, um = c.udtTemps.Count
     for k as int32 = 0 to lp->count - 1
         dim as MirInst fa
         fa.op = cast( uint16, M_FIELD_ADDR )
@@ -265,14 +271,12 @@ sub EmitArrayCtorList_ _
         fa.a = ga
         fa.imm = k * esz
         dim as MirValue ea = Emit( c, fa )
-        '' Each call's temporaries die after it, since no statement end follows.
-        dim as int32 sm = c.strTemps.Count, wm = c.wstrTemps.Count, um = c.udtTemps.Count
         dim as boolean ok = (ea.kind <> cast( uint8, MV_NONE ))
         if ok then ok = LowerUdtElemInit_( c, ea, el, c.ast->ChildAt( lp->first, k ) )
-        ReleaseUdtTemps_( c, um ) : ReleaseWstrTemps_( c, wm ) : ReleaseStrTemps_( c, sm )
         if ok = false then SkipHere( c )
     next
     EmitArrayElemsAt_( c, ga, at, true, lp->count )
+    ReleaseUdtTemps_( c, um ) : ReleaseWstrTemps_( c, wm ) : ReleaseStrTemps_( c, sm )
 end sub
 
 '' A FIELD LIST OVER A TYPE HOLDING A VAR-LEN STRING, IN STATIC STORAGE -- A TIKO EXTENSION

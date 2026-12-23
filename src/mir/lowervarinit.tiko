@@ -308,6 +308,12 @@ sub LowerVarItem_ _
             end if
         end if
         if EmptyLitInit_( c, vs->type_, ip->b ) then initIsLiteral = true   '' '(T( ))' too: no copy
+        '' A VALUE OF A TYPE THAT EXTENDS THE VARIABLE'S, a literal of one included.
+        if constructed = false then
+            dim as MirValue dva
+            dva.kind = cast( uint8, MV_LOCAL ) : dva.ty = cast( uint8, MT_PTR ) : dva.id = slot
+            constructed = DerivedInit_( c, dva, vs->type_, ip->b )
+        end if
         if (ip->b <> Tko.NODE_NONE) andalso (initIsLiteral = false) then
             '' 'dim b as T = move( a )' (RFC 0018 V3): a's object is relocated into b and a is
             '' reset -- no copy constructor, whatever T declares. See lowermove.tiko.
@@ -339,7 +345,7 @@ sub LowerVarItem_ _
             '' simply being reached for types a bitwise copy cannot serve.
             dim as boolean ivtUpcast = false
             if (ivt <> Tko.TYPE_NONE) andalso (vs->type_ <> Tko.TYPE_NONE) then
-                ivtUpcast = IsBaseOf_( c, vs->type_, ivt )
+                ivtUpcast = IsBaseOf_( c, vs->type_, ivt ) andalso (IsMoveCall_( c, ip->b ) orelse IsDerivedInit_( c, vs->type_, ip->b ))
             end if
             if (constructed = false) andalso (ivt <> Tko.TYPE_NONE) andalso _
                ((ivt = vst) orelse ivtUpcast) andalso _

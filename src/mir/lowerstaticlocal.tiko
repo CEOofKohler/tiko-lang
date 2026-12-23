@@ -29,6 +29,19 @@ declare function EmitStaticDtorThunk_ _
 ''
 '' so a destructor runs once per such declaration, on the first call -- the move
 '' 'dim as H x = mk( 3 )' makes would run none.
+'' 'type<W2>( v )' OVER A W1, a W2 that something constructs or destroys: the object is built by
+'' code, and its arguments folded into W1's bytes were not its value.
+function LitNeedsBuild_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval init_ as Tko.NodeId ) as boolean
+    dim as Tko.TypeId u = LitOtherType_( c, t, init_ )
+    if (u = Tko.TYPE_NONE) andalso (init_ <> Tko.NODE_NONE) then
+        if c.ast->Kind( init_ ) = Tko.N_TUPLE then return IsDerivedInit_( c, t, init_ )   '' 'type<W1>( w2 )'
+    end if
+    if u = Tko.TYPE_NONE then return false
+    if StructorOf( c, u, "__ctor" ) <> Tko.SYMBOL_NONE then return true
+    return TypeNeedsInit_( c, u ) orelse TypeNeedsDtor_( c, u )
+end function
+
 private function LowerStaticCopyInit_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byval init_ as Tko.NodeId, _
       byref ga as MirValue ) as boolean
@@ -189,7 +202,7 @@ function StaticWants_ _
     wantsD = false
     if t = Tko.TYPE_NONE then return false
     if c.types->Kind( t ) = Tko.TK_UDT then
-        wantsC = (StructorOf( c, t, "__ctor" ) <> Tko.SYMBOL_NONE) orelse TypeNeedsInit_( c, t )
+        wantsC = (StructorOf( c, t, "__ctor" ) <> Tko.SYMBOL_NONE) orelse TypeNeedsInit_( c, t ) orelse LitNeedsBuild_( c, t, init_ )
         wantsD = (StructorWithArity( c, StructorOf( c, t, "__dtor" ), 0 ) <> Tko.SYMBOL_NONE) orelse TypeNeedsDtor_( c, t )
     else
         wantsC = ArrayElemNeedsInit_( c, t )
@@ -251,7 +264,7 @@ function LowerStaticLocalInit_ _
     '' ...AN EMPTY ONE, 'type<T>( )', is that construction and has no image.
     dim as boolean emptyLit = false
     if init_ <> Tko.NODE_NONE then emptyLit = (c.ast->Kind( init_ ) = Tko.N_TUPLE) andalso (InitArgCount_( c, init_ ) = 0)
-    if isUdt andalso (ctors = Tko.SYMBOL_NONE) andalso (wantsD = false) andalso (init_ <> Tko.NODE_NONE) andalso (emptyLit = false) then
+    if isUdt andalso (ctors = Tko.SYMBOL_NONE) andalso (wantsD = false) andalso (init_ <> Tko.NODE_NONE) andalso (emptyLit = false) andalso (LitNeedsBuild_( c, t, init_ ) = false) then
         select case c.ast->Kind( init_ )
         case Tko.N_TUPLE, Tko.N_INITIALIZER, Tko.N_PAREN
             InitSharedGlobal( c, sid, init_ )
@@ -295,12 +308,15 @@ function LowerStaticLocalInit_ _
         constructed = LowerCtorInit( c, -1, t, init_, @ga )
     end if
     if (constructed = false) andalso isUdt andalso (init_ <> Tko.NODE_NONE) then
-        constructed = LowerStaticCopyInit_( c, t, init_, ga )
+        constructed = DerivedInit_( c, ga, t, init_ )
+        if constructed = false then constructed = LowerStaticCopyInit_( c, t, init_, ga )
     end if
     '' ...OR A VALUE FOR A CONVERTING CONSTRUCTOR: 'static as T j = 3' is T( 3 ), as fbc's module
     '' initialiser builds 'dim T.j as T = 3'. The default constructor ran over it, the value lost.
     if (constructed = false) andalso isUdt andalso (init_ <> Tko.NODE_NONE) then
-        select case c.ast->Kind( init_ )
+        dim as Tko.NodeKind ik = c.ast->Kind( init_ )
+        if LitOtherType_( c, t, init_ ) <> Tko.TYPE_NONE then ik = Tko.N_IDENT   '' a value, not t's list
+        select case ik
         case Tko.N_CALL, Tko.N_TUPLE, Tko.N_INITIALIZER
         case else
             if ctors <> Tko.SYMBOL_NONE then constructed = LowerConvCtorInit_( c, -1, t, init_, @ga )

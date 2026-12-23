@@ -489,6 +489,16 @@ function OwnTypeLit_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as
     return (ValueType_( c, c.info->TypeOf_( n ) ) = ValueType_( c, t ))
 end function
 
+'' 'type<U>( ... )' naming a type other than 't': a value of its own, whose list is not t's.
+function OtherTypeLit_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId ) as boolean
+    n = Unparen3_( c, n )
+    if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_TUPLE) then return false
+    if ((c.ast->Flags( n ) and NF_TYPE_LITERAL) = 0) orelse (c.ast->ListOf( n )->target = NODE_NONE) then return false
+    dim as TypeId u = ValueType_( c, c.info->TypeOf_( c.ast->ListOf( n )->target ) )
+    if (u = TYPE_NONE) orelse (c.types->Kind( u ) <> TK_UDT) then return false
+    return (u <> ValueType_( c, t ))
+end function
+
 '' 'type( )' NAMES NO TYPE, so it is judged where the type it fills is known: an initializer, an
 '' assignment, an argument, a result, a default, an element. The same error 9 (fbc 1.10.1,
 '' 2026-12-20); tiko left 'dim as P a = type( )' holding the frame's garbage. True if reported, or

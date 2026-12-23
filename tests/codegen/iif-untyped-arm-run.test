@@ -1,0 +1,27 @@
+'' An untyped 'type( ... )' arm of an 'iif' takes its type from what the 'iif' is assigned to, passed to
+'' or returned as, never from the other arm; only the chosen arm is built, and destroyed once.
+'' Expected output is fbc's, 1.10.1 and 1.20 alike.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/iif-untyped-arm.bas -o tests/codegen/iifuntypedarm.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/iifuntypedarm.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  1 2
+'' EXPECT-RUN-OUT:  1 2
+'' EXPECT-RUN-OUT:  3 4
+'' EXPECT-RUN-OUT:  9 9
+'' EXPECT-RUN-OUT:  5 5
+'' EXPECT-RUN-OUT: ctor s0
+'' EXPECT-RUN-OUT: ctor s12
+'' EXPECT-RUN-OUT: let s12
+'' EXPECT-RUN-OUT: dtor s12
+'' EXPECT-RUN-OUT: copy s12
+'' EXPECT-RUN-OUT: let s12
+'' EXPECT-RUN-OUT: dtor s12
+'' EXPECT-RUN-OUT: ctor s56
+'' EXPECT-RUN-OUT: show s56
+'' EXPECT-RUN-OUT: dtor s56
+'' EXPECT-RUN-OUT:  5 6
+'' EXPECT-RUN-OUT: dtor s12
+'' EXPECT-MAX-DIAG: 0
