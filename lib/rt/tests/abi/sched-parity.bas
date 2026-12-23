@@ -76,11 +76,13 @@ next
 print "  count="; n; " distinct="; distinct
 print "  fb_SchedShutdown is ADDRESS ONLY -- it would poison every later spawn"
 
-'' BEFORE ANY SPAWN both counters must read zero, because the scheduler has not
-'' been initialised and both check `inited` before touching the lock. This is
-'' the one place the uninitialised path is exercised.
+'' BEFORE ANY SPAWN the goroutine count must read zero, because the scheduler has
+'' not been initialised and it checks `inited` before touching the lock. This is
+'' the one place the uninitialised path is exercised. The WORKER count is not
+'' compared: fbc's reads zero here, and tiko's starts the pool, on purpose
+'' (tests/codegen/worker-count-*-run.test).
 print "-- before any spawn (the uninitialised path)"
-print "  goroutines="; pGoroutineCount( ); " workers="; pWorkerCount( )
+print "  goroutines="; pGoroutineCount( )
 
 '' The shared total, guarded by the claim lock -- which is the other half of
 '' this batch and gets exercised under real contention here rather than

@@ -14,7 +14,7 @@ WorkerCount( ) as int32
 
 - Distinct from `GoroutineCount`: many goroutines share few workers.
 - The pool grows when a goroutine blocks, so this can rise under load and is not a constant.
-- A diagnostic, like `GoroutineCount` -- reading it does not change scheduling.
+- At least 1. If nothing has been spawned yet, asking starts the pool, with one worker per CPU.
 
 ## Examples
 

@@ -1,0 +1,16 @@
+'' WorkerCount( ) before anything is spawned: it starts the pool, so it is never 0.
+#import "std/tasks"
+
+dim shared as tasks.WaitGroup wg
+sub work( byval n as int32 )
+    wg.Done( )
+end sub
+
+dim as int32 before = tasks.WorkerCount( )
+print "before:"; before >= 1; " goroutines:"; tasks.GoroutineCount( )
+wg.Add( 8 )
+for i as int32 = 1 to 8
+    spawn work( i )
+next
+wg.Wait( )
+print "after:"; tasks.WorkerCount( ) >= before

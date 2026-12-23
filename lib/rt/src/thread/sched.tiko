@@ -481,11 +481,15 @@ function tkort_GoroutineCount alias "fb_GoroutineCount" ( ) as int32
 	return n
 end function
 
+'' STARTS THE POOL, SO THE ANSWER IS NEVER 0. fbc's returns 0 until the first
+'' spawn, and a program sizing its fan-out by this at start-up would size it 0.
+'' When no worker can be created the answer is 1: fb_Spawn then runs the work on
+'' the caller's own thread.
 function tkort_SchedWorkerCount alias "fb_SchedWorkerCount" ( ) as int32
 
 	dim as int32 n = any
 
-	if( (sched_.inited = 0) orelse (sched_.lock_ = nullptr) ) then return 0
+	if( tkort_hInit( ) = 0 ) then return 1
 
 	tkrt_MutexLock( sched_.lock_ )
 	n = sched_.workers
