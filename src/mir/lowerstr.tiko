@@ -76,17 +76,8 @@ private function LowerConcatViaTemp _
     HoistTerms_( c, terms, iif( isU, HOW_UTF16, HOW_NARROW ) )
     if EmitStrTerm( c, args, cast( Tko.NodeId, terms[0] ), isU ) = false then return false
     if EmitStrTerm( c, args, cast( Tko.NodeId, terms[1] ), isU ) = false then return false
-    dim as MirValue acc = EmitRtl( c, iif( isU, RTL_USTR_CONCAT, RTL_STR_CONCAT ), args )
-
-    '' Any further terms concatenate onto the temporary in place.
-    for i as int32 = 2 to terms.Count - 1
-        dim as containers.Array( of uint32 ) more
-        PushStrArg( more, tmp )
-        if EmitStrTerm( c, more, cast( Tko.NodeId, terms[i] ), isU ) = false then return false
-        more.Push( cast( uint32, MV_CONST_INT ) )
-        more.Push( 0 )
-        EmitRtl( c, iif( isU, RTL_USTR_CONCAT_ASSIGN, RTL_STR_CONCAT_ASSIGN ), more )
-    next
+    EmitRtl( c, iif( isU, RTL_USTR_CONCAT, RTL_STR_CONCAT ), args )
+    if ConcatRest_( c, terms, isU, args, tmp ) = false then return false
     UnpinTo_( c, pinMark )
 
     dim as containers.Array( of uint32 ) fin
@@ -164,14 +155,7 @@ function ConcatTermsToTempDesc_ _
     if EmitStrTerm( c, args, cast( Tko.NodeId, terms[1] ), isU ) = false then return false
     EmitRtl( c, iif( isU, RTL_USTR_CONCAT, RTL_STR_CONCAT ), args )
 
-    for i as int32 = 2 to terms.Count - 1
-        dim as containers.Array( of uint32 ) more
-        PushStrArg( more, tmp )
-        if EmitStrTerm( c, more, cast( Tko.NodeId, terms[i] ), isU ) = false then return false
-        more.Push( cast( uint32, MV_CONST_INT ) )
-        more.Push( 0 )
-        EmitRtl( c, iif( isU, RTL_USTR_CONCAT_ASSIGN, RTL_STR_CONCAT_ASSIGN ), more )
-    next
+    if ConcatRest_( c, terms, isU, args, tmp ) = false then return false
     UnpinTo_( c, pinMark )
 
     outv = tmp

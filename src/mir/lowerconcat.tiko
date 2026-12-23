@@ -642,6 +642,56 @@ function TermReadsLValue_ _
     return false
 end function
 
+'' Is the string argument at 'at' (kind, id, length kind, length) a literal with text in it? A
+'' leading NUL is no text: the runtime measures a literal with strlen.
+private function ArgHasText_ _
+    ( byref c as Ctx, byref args as containers.Array( of uint32 ), byval at as int32 ) as boolean
+    if args.Count < at + 4 then return false
+    if args[at] <> cast( uint32, MV_GLOBAL ) then return false
+    dim as int32 g = cast( int32, args[at + 1] )
+    if (c.m->globals[g].isString = false) orelse (len( c.m->globals[g].bytes ) = 0) then return false
+    return c.m->globals[g].bytes[0] <> 0
+end function
+
+'' THE THIRD AND LATER TERMS of a chain whose first two 'args' concatenated into 'tmp', which comes
+'' back as the descriptor holding the whole. The reader frees that text only when the runtime
+'' marked it a temporary, and fb_StrConcat of two EMPTY strings marks nothing: an append onto it
+'' then made an ordinary string that nobody freed, so 'len( a & b & c )' and 'o &= iif( len( o ),
+'' ",", "" ) & x' lost the text of c and x each time. fbc never appends to a temporary: each
+'' term is an fb_StrConcat into a fresh one, which frees the one before. So here, until a
+'' literal shows the text is not empty; from there the append is safe, and cheaper.
+'' fb_UStrConcat marks an empty result too, so a ustring chain always appends.
+function ConcatRest_ _
+    ( byref c as Ctx, byref terms as containers.Array( of uint32 ), byval isU as boolean, _
+      byref args as containers.Array( of uint32 ), byref tmp as MirValue ) as boolean
+
+    dim as boolean marked = isU orelse ArgHasText_( c, args, 2 ) orelse ArgHasText_( c, args, 6 )
+    for i as int32 = 2 to terms.Count - 1
+        dim as containers.Array( of uint32 ) more
+        if marked then
+            PushStrArg( more, tmp )
+            if EmitStrTerm( c, more, cast( Tko.NodeId, terms[i] ), isU ) = false then return false
+            more.Push( cast( uint32, MV_CONST_INT ) ) : more.Push( 0 )
+            EmitRtl( c, iif( isU, RTL_USTR_CONCAT_ASSIGN, RTL_STR_CONCAT_ASSIGN ), more )
+        else
+            dim as int32 slot = NewTempLocal( c, MT_AGG, c.types->target.stringBytes )
+            if slot < 0 then return false
+            dim as MirValue fresh = tmp
+            fresh.id = slot
+            ZeroStrDescriptor( c, fresh )
+            more.Push( cast( uint32, fresh.kind ) ) : more.Push( cast( uint32, fresh.id ) )
+            PushStrArg( more, tmp )
+            if EmitStrTerm( c, more, cast( Tko.NodeId, terms[i] ), false ) = false then return false
+            EmitRtl( c, RTL_STR_CONCAT, more )
+            marked = ArgHasText_( c, more, 6 )
+            tmp = fresh
+        end if
+    next
+    return true
+end function
+
+'' Its descriptor is only ever appended to, so it is an ordinary string and not a runtime
+'' temporary: no reader frees it, and it is a statement temporary.
 function ChainInOrder_ _
     ( byref c as Ctx, byref terms as containers.Array( of uint32 ), byval isU as boolean, _
       byref outv as MirValue ) as boolean
@@ -661,6 +711,8 @@ function ChainInOrder_ _
         args.Push( 0 )
         EmitRtl( c, iif( isU, RTL_USTR_CONCAT_ASSIGN, RTL_STR_CONCAT_ASSIGN ), args )
     next
+    if isU then c.f->locals[slot].frontendType = c.types->Builtin( Tko.TY_USTRING )
+    c.strTemps.Push( cast( uint32, slot ) )
     outv = tmp
     return true
 end function
@@ -692,23 +744,15 @@ function LowerNarrowChainToU_ _
     HoistTerms_( c, terms, HOW_NARROW )
     if EmitStrTerm( c, args, cast( Tko.NodeId, terms[0] ), false ) = false then return false
     if EmitStrTerm( c, args, cast( Tko.NodeId, terms[1] ), false ) = false then return false
-    dim as MirValue acc = EmitRtl( c, RTL_STR_CONCAT, args )
-    if acc.kind = cast( uint8, MV_NONE ) then return false
-
-    for i as int32 = 2 to terms.Count - 1
-        dim as containers.Array( of uint32 ) more
-        PushStrArg( more, tmp )
-        if EmitStrTerm( c, more, cast( Tko.NodeId, terms[i] ), false ) = false then return false
-        more.Push( cast( uint32, MV_CONST_INT ) ) : more.Push( 0 )
-        EmitRtl( c, RTL_STR_CONCAT_ASSIGN, more )
-    next
+    if EmitRtl( c, RTL_STR_CONCAT, args ).kind = cast( uint8, MV_NONE ) then return false
+    if ConcatRest_( c, terms, false, args, tmp ) = false then return false
     UnpinTo_( c, pinMark )
 
     dim as int64 flag = 0
     if isInit then flag = -1
     dim as containers.Array( of uint32 ) fin
     PushStrArg( fin, dst )
-    PushStrArg( fin, acc )
+    PushStrArg( fin, tmp )
     fin.Push( cast( uint32, MV_CONST_INT ) ) : fin.Push( 0 )
     fin.Push( cast( uint32, MV_CONST_INT ) )
     fin.Push( cast( uint32, cast( uint64, flag ) ) )
