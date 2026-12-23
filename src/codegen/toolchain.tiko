@@ -365,6 +365,7 @@ end function
 ''   - for the msvc triple clang hands lld-link '<name>.lib' BARE, so '#inclib "@x"' was the
 ''     response file x.lib and '#inclib "/out:x"' an option (measured, clang 23);
 ''   - Apple's ld has options of its own that start '-l': '-lto_library <dylib>' loads the dylib.
+''     The names below are all of them (ld on macOS 27.2); '-lto_foo' is a library like any other.
 '' ld.lld and GNU ld take '-l<anything>' as a library (measured on ld.lld 23, both frontends).
 '' A framework's name is a separate argument after '-framework'.
 private function LibNameWhy_( byref nm as string, byval msvc as boolean, byval macho as boolean ) as string
@@ -375,7 +376,10 @@ private function LibNameWhy_( byref nm as string, byval msvc as boolean, byval m
     dim as boolean bad = false
     if fw orelse msvc then bad = (n[0] = asc( "-" )) orelse (n[0] = asc( "@" )) orelse (n[0] = asc( "/" ))
     if macho andalso (fw = false) then
-        bad = (left( n, 3 ) = "to_") orelse (left( n, 3 ) = "azy") orelse (left( n, 4 ) = "oad_") orelse (left( n, 2 ) = "d_")
+        select case n
+        case "to_library", "azy_library", "azy_framework", "oad_hidden", "d_classic", "d_new", "d_prime" : bad = true
+        case else : bad = (left( n, 5 ) = "azy-l")
+        end select
     end if
     if bad then return "the linker would read it as an option or a response file"
     return ""
