@@ -1,0 +1,149 @@
+'' lowerelems.tiko -- AN ARRAY OF T IS N OBJECTS: each is constructed, destroyed and copied.
+''
+'' 'dim as T a( 0 to 2 )' with a string in T left three uninitialised descriptors, and the first
+'' assignment through one freed whatever the stack held.
+''
+'' fbc emits a counted loop forward for construction, an inline reverse loop for a field's
+'' destruction and fb_ArrayDestructObj for a local's: last element first in all of them. Up to
+'' ELEMS_UNROLLED elements are written out one after another here, and more are a loop. There was no
+'' loop, and over 4096 objects NOTHING was built or destroyed, without a word: 'dim a( 0 to 4999 )
+'' as W' read 0 where W's constructor writes 77.
+
+#import "std/containers"
+#include once "mir/lowerall.ti"
+
+namespace Tko.Mir
+
+private function OffsetType_( byref c as Ctx ) as MirType
+    return iif( c.types->target.pointerBits = 32, MT_I32, MT_I64 )
+end function
+
+private function LoopSlot_( byref lp as ElemLoop ) as MirValue
+    dim as MirValue v
+    v.kind = cast( uint8, MV_LOCAL )
+    v.ty = cast( uint8, MT_PTR )
+    v.id = lp.slot
+    return v
+end function
+
+'' A loop over elements [first, first + n), 'n' at least 1, with the current block left in its body.
+'' The offset lives in a slot because this IR has no phi.
+function ElemLoopOpen_ _
+    ( byref c as Ctx, byref base_ as MirValue, byval first as int64, byval n as int64, _
+      byval esz as int32, byval backwards as boolean, byref lp as ElemLoop ) as boolean
+
+    if (base_.kind = cast( uint8, MV_NONE )) orelse (n <= 0) orelse (esz <= 0) then return false
+    dim as MirType ot = OffsetType_( c )
+    lp.slot = NewTempLocal( c, ot, c.types->target.pointerBits \ 8 )
+    if lp.slot < 0 then SkipHere( c ) : return false
+    dim as int64 lo = first * esz, hi = (first + n - 1) * esz
+    lp.step_ = iif( backwards, -esz, esz )
+    lp.stop_ = iif( backwards, lo, hi ) + lp.step_
+    dim as MirValue sv = LoopSlot_( lp )
+    StoreThrough( c, sv, ConstInt( c, iif( backwards, hi, lo ), ot ) )
+    lp.bodyB = NewBlock( c, "elems.body" )
+    lp.doneB = NewBlock( c, "elems.done" )
+    Terminate( c, MTERM_BR, lp.bodyB, -1, NoVal( ) )
+    c.curBlock = lp.bodyB
+    return true
+end function
+
+'' The element's address, from any array walked in step: a copy asks for two.
+function ElemLoopAddr_( byref c as Ctx, byref base_ as MirValue, byref lp as ElemLoop ) as MirValue
+    dim as MirInst pa
+    pa.op = cast( uint16, M_PTR_ADD )
+    pa.ty = cast( uint8, MT_PTR )
+    pa.a = base_
+    pa.b = LowerExprLoad( c, LoopSlot_( lp ), OffsetType_( c ) )
+    return Emit( c, pa )
+end function
+
+sub ElemLoopClose_( byref c as Ctx, byref lp as ElemLoop )
+    dim as MirType ot = OffsetType_( c )
+    dim as MirValue sv = LoopSlot_( lp )
+    dim as MirInst ad
+    ad.op = cast( uint16, M_ADD )
+    ad.ty = cast( uint8, ot )
+    ad.a = LowerExprLoad( c, sv, ot )
+    ad.b = ConstInt( c, lp.step_, ot )
+    dim as MirValue nx = Emit( c, ad )
+    StoreThrough( c, sv, nx )
+    dim as MirInst more
+    more.op = cast( uint16, M_ICMP_NE )
+    more.ty = cast( uint8, MT_I32 )
+    more.a = nx
+    more.b = ConstInt( c, lp.stop_, ot )
+    Terminate( c, MTERM_CONDBR, lp.bodyB, lp.doneB, Emit( c, more ) )
+    c.curBlock = lp.doneB
+end sub
+
+private sub OneElem_( byref c as Ctx, byref ea as MirValue, byval el as Tko.TypeId, byval isCtor as boolean )
+    dim as Tko.SymbolId st = StructorWithArity( c, StructorOf( c, el, iif( isCtor, "__ctor", "__dtor" ) ), 0 )
+    if st <> Tko.SYMBOL_NONE then
+        dim as containers.Array( of uint32 ) none_
+        EmitStructorCall( c, st, -1, @ea, @none_ )
+    elseif isCtor then
+        CallImplicitCtor_( c, el, ea )
+    else
+        CallImplicitDtor_( c, el, ea )
+    end if
+end sub
+
+private sub ElemRun_ _
+    ( byref c as Ctx, byref base_ as MirValue, byval el as Tko.TypeId, byval first as int32, _
+      byval n as int32, byval isCtor as boolean )
+
+    dim as int32 esz = SizeOfType( c, el )
+    if (n <= 0) orelse (esz <= 0) then return
+    if n > ELEMS_UNROLLED then
+        dim as ElemLoop lp
+        if ElemLoopOpen_( c, base_, first, n, esz, (isCtor = false), lp ) = false then return
+        dim as MirValue la = ElemLoopAddr_( c, base_, lp )
+        OneElem_( c, la, el, isCtor )
+        ElemLoopClose_( c, lp )
+        return
+    end if
+    for k as int32 = 0 to n - 1
+        dim as MirInst fa
+        fa.op = cast( uint16, M_FIELD_ADDR )
+        fa.ty = cast( uint8, MT_PTR )
+        fa.a = base_
+        fa.imm = (first + iif( isCtor, k, n - 1 - k )) * esz
+        dim as MirValue ea = Emit( c, fa )
+        if ea.kind = cast( uint8, MV_NONE ) then return
+        OneElem_( c, ea, el, isCtor )
+    next
+end sub
+
+'' Elements a list does not name, default-constructed.
+sub DefaultElems_ _
+    ( byref c as Ctx, byref base_ as MirValue, byval el as Tko.TypeId, byval first as int32, byval n as int32 )
+    ElemRun_( c, base_, el, first, n, true )
+end sub
+
+sub EmitArrayElems_ _
+    ( byref c as Ctx, byval slot as int32, byval at as Tko.TypeId, byval isCtor as boolean, byval skip as int32 = 0 )
+
+    if slot < 0 then return
+    dim as MirValue sbase
+    sbase.kind = cast( uint8, MV_LOCAL )
+    sbase.ty = cast( uint8, MT_PTR )
+    sbase.id = slot
+    EmitArrayElemsAt_( c, sbase, at, isCtor, skip )
+end sub
+
+'' The same, from an ADDRESS rather than a slot: a module-lifetime array is a global. 'skip' elements
+'' were built by an initialiser.
+sub EmitArrayElemsAt_ _
+    ( byref c as Ctx, byref base_ as MirValue, byval at as Tko.TypeId, byval isCtor as boolean, byval skip as int32 = 0 )
+
+    if base_.kind = cast( uint8, MV_NONE ) then return
+    if c.types->Kind( at ) <> Tko.TK_ARRAY then return
+    if c.types->IsDynArray( at ) then return
+    dim as Tko.TypeId el = c.types->Inner( at )
+    if c.types->Kind( el ) <> Tko.TK_UDT then return
+    if isCtor = false then skip = 0
+    ElemRun_( c, base_, el, skip, c.types->ElemCount( at ) - skip, isCtor )
+end sub
+
+end namespace

@@ -258,6 +258,20 @@ declare function IsBaseOf_ _
     declare function ArrayElemNeedsInit_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
     declare function ListBuildsArray_( byref c as Ctx, byval t as Tko.TypeId, byval init as Tko.NodeId ) as boolean
     declare function ArrayElemNeedsDtor_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
+    '' lowerelems.tiko -- N objects in a row. More than this many are built, destroyed and copied in
+    '' a loop; as many or fewer one after another.
+    const ELEMS_UNROLLED = 64
+    type ElemLoop
+        as int32   slot, bodyB, doneB       '' the slot holds the element's BYTE offset
+        as int64   step_, stop_
+    end type
+    declare function ElemLoopOpen_ _
+        ( byref c as Ctx, byref base_ as MirValue, byval first as int64, byval n as int64, _
+          byval esz as int32, byval backwards as boolean, byref lp as ElemLoop ) as boolean
+    declare function ElemLoopAddr_( byref c as Ctx, byref base_ as MirValue, byref lp as ElemLoop ) as MirValue
+    declare sub ElemLoopClose_( byref c as Ctx, byref lp as ElemLoop )
+    declare sub DefaultElems_ _
+        ( byref c as Ctx, byref base_ as MirValue, byval el as Tko.TypeId, byval first as int32, byval n as int32 )
     declare sub EmitArrayElems_ _
         ( byref c as Ctx, byval slot as int32, byval at as Tko.TypeId, byval isCtor as boolean, _
           byval skip as int32 = 0 )

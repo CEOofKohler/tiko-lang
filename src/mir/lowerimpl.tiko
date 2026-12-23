@@ -382,6 +382,14 @@ private sub DestroyMember_ _
             if aeN <= 0 then return
             dim as int32 aeSz = SizeOfType( c, aet )
             if aeSz <= 0 then return
+            if aeN > ELEMS_UNROLLED then
+                dim as ElemLoop dl
+                if ElemLoopOpen_( c, addr, 0, aeN, aeSz, true, dl ) = false then return
+                dim as MirValue dle = ElemLoopAddr_( c, addr, dl )
+                DestroyMember_( c, dle, aet )
+                ElemLoopClose_( c, dl )
+                return
+            end if
             for k as int64 = aeN - 1 to 0 step -1
                 dim as MirInst afa
                 afa.op = cast( uint16, M_FIELD_ADDR )
@@ -771,6 +779,15 @@ private sub CopyMember_ _
         if ceN <= 0 then return
         dim as int32 ceSz = SizeOfType( c, cet )
         if ceSz <= 0 then return
+        if ceN > ELEMS_UNROLLED then
+            dim as ElemLoop cl
+            if ElemLoopOpen_( c, dst, 0, ceN, ceSz, false, cl ) = false then return
+            dim as MirValue cld = ElemLoopAddr_( c, dst, cl )
+            dim as MirValue cls_ = ElemLoopAddr_( c, src, cl )
+            CopyMember_( c, cld, cls_, cet )
+            ElemLoopClose_( c, cl )
+            return
+        end if
         for k as int64 = 0 to ceN - 1
             dim as MirInst cda
             cda.op = cast( uint16, M_FIELD_ADDR )
@@ -1359,75 +1376,6 @@ function ArrayElemNeedsDtor_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
     if c.types->Kind( el ) <> Tko.TK_UDT then return false
     return TypeNeedsDtor_( c, el )
 end function
-
-'' AN ARRAY OF T IS N OBJECTS, and each one is constructed and destroyed. 'dim as T
-'' a( 0 to 2 )' with a string in T left three uninitialised descriptors, and the first
-'' assignment through one freed whatever the stack held.
-''
-'' fbc emits a COUNTED LOOP forward for construction and hands destruction to
-'' fb_ArrayDestructObj with the destructor as a function pointer. The loop here goes
-'' BACKWARDS for destruction, which is what 'delete[]' was measured doing and what the
-'' reverse-declaration-order rule says for fields; whether the runtime helper agrees
-'' was NOT determined -- it is inside the runtime, which was not read.
-''
-'' Unrolled rather than looped. A loop needs a counter slot and three blocks in the
-'' CLEANUP path, which runs at every exit of every enclosing scope; the arrays this
-'' reaches are small and the instruction count is bounded by the element count, which
-'' is a compile-time constant or this is not a fixed array at all.
-sub EmitArrayElems_ _
-    ( byref c as Ctx, byval slot as int32, byval at as Tko.TypeId, byval isCtor as boolean, byval skip as int32 = 0 )
-
-    if slot < 0 then return
-    dim as MirValue sbase
-    sbase.kind = cast( uint8, MV_LOCAL )
-    sbase.ty = cast( uint8, MT_PTR )
-    sbase.id = slot
-    EmitArrayElemsAt_( c, sbase, at, isCtor, skip )
-end sub
-
-'' The same, from an ADDRESS rather than a slot: a module-lifetime array is a global.
-sub EmitArrayElemsAt_ _
-    ( byref c as Ctx, byref base_ as MirValue, byval at as Tko.TypeId, byval isCtor as boolean, byval skip as int32 = 0 )
-
-    if base_.kind = cast( uint8, MV_NONE ) then return
-    if c.types->Kind( at ) <> Tko.TK_ARRAY then return
-    if c.types->IsDynArray( at ) then return
-    dim as Tko.TypeId el = c.types->Inner( at )
-    if c.types->Kind( el ) <> Tko.TK_UDT then return
-    dim as int32 n = c.types->ElemCount( at )
-    if (n <= 0) orelse (n > 4096) then return
-    dim as int32 esz = SizeOfType( c, el )
-    if esz <= 0 then return
-
-    for k as int32 = iif( isCtor, skip, 0 ) to n - 1   '' 'skip': built by an initialiser
-        dim as int32 idx = iif( isCtor, k, n - 1 - k )
-        dim as MirInst fa
-        fa.op = cast( uint16, M_FIELD_ADDR )
-        fa.ty = cast( uint8, MT_PTR )
-        fa.a = base_
-        fa.imm = idx * esz
-        dim as MirValue ea = Emit( c, fa )
-        if ea.kind = cast( uint8, MV_NONE ) then return
-        if isCtor then
-            dim as Tko.SymbolId ct = StructorWithArity( c, StructorOf( c, el, "__ctor" ), 0 )
-            if ct <> Tko.SYMBOL_NONE then
-                dim as containers.Array( of uint32 ) none_
-                EmitStructorCall( c, ct, -1, @ea, @none_ )
-            else
-                CallImplicitCtor_( c, el, ea )
-            end if
-        else
-            dim as Tko.SymbolId dt = StructorWithArity( c, StructorOf( c, el, "__dtor" ), 0 )
-            if dt <> Tko.SYMBOL_NONE then
-                dim as containers.Array( of uint32 ) none_
-                EmitStructorCall( c, dt, -1, @ea, @none_ )
-            else
-                CallImplicitDtor_( c, el, ea )
-            end if
-        end if
-    next
-end sub
-
 
 '' Every implicit structor this unit needs.
 ''

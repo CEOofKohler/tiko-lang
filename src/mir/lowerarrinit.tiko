@@ -617,16 +617,6 @@ private sub ZeroBytes_( byref c as Ctx, byref base_ as MirValue, byval off as in
     EmitRtl( c, RTL_MEMSET, zz )
 end sub
 
-'' ONE ELEMENT THE LIST DOES NOT NAME, over a type that needs construction.
-private sub DefaultElem_( byref c as Ctx, byref ea as MirValue, byval el as Tko.TypeId, byval ct as Tko.SymbolId )
-    if ct <> Tko.SYMBOL_NONE then
-        dim as containers.Array( of uint32 ) none_
-        EmitStructorCall( c, ct, -1, @ea, @none_ )
-    else
-        CallImplicitCtor_( c, el, ea )
-    end if
-end sub
-
 '' DOES A BRACE LIST BUILD THIS FIXED ARRAY OF OBJECTS? Then nothing may default-construct the
 '' elements before it: LowerUdtArrayInit_ constructs every one, listed or not.
 function ListBuildsArray_( byref c as Ctx, byval t as Tko.TypeId, byval init as Tko.NodeId ) as boolean
@@ -688,8 +678,15 @@ function LowerUdtArrayInit_ _
         dim as boolean listed = false
         if k < n then listed = (cast( int32, lidx[k] ) = i)
         if (listed = false) andalso (needs = false) then continue for
-        '' The same bound as every unrolled default construction (EmitArrayElemsAt_).
-        if (listed = false) andalso (total > 4096) then continue for
+        if listed = false then
+            '' ...up to the next one the list names: a run of them is one loop.
+            dim as int32 upto = total
+            if (k < n) andalso (cast( int32, lidx[k] ) < upto) then upto = cast( int32, lidx[k] )
+            if upto <= i then upto = i + 1
+            DefaultElems_( c, base_, el, i, upto - i )
+            i = upto - 1
+            continue for
+        end if
         dim as MirInst fa
         fa.op = cast( uint16, M_FIELD_ADDR )
         fa.ty = cast( uint8, MT_PTR )
@@ -697,14 +694,10 @@ function LowerUdtArrayInit_ _
         fa.imm = i * esz
         dim as MirValue ea = Emit( c, fa )
         if ea.kind = cast( uint8, MV_NONE ) then return false
-        if listed then
-            '' THE ANSWER IS READ. An element that will not build declines the whole
-            '' initialiser rather than leaving a hole in the middle of it.
-            if LowerUdtElemInit_( c, ea, el, cast( Tko.NodeId, leaves[k] ) ) = false then return false
-            k += 1
-        else
-            DefaultElem_( c, ea, el, ct )
-        end if
+        '' THE ANSWER IS READ. An element that will not build declines the whole
+        '' initialiser rather than leaving a hole in the middle of it.
+        if LowerUdtElemInit_( c, ea, el, cast( Tko.NodeId, leaves[k] ) ) = false then return false
+        k += 1
     next
     if rows andalso (k < n) then return false
     if zero andalso (rows = false) andalso (total > n) then
