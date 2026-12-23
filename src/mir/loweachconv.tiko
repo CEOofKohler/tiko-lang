@@ -222,7 +222,15 @@ function EachCtorBuild_ _
         '' into a 'zstring ptr' a narrow copy; a narrow string into a 'wstring ptr' one widened
         '' by fb_StrToWstr, as 'dim' widens it.
         dim as MirValue cp
-        if ((pk = 1) andalso (ef = EF_VARN)) orelse ((pk = 2) andalso (ef = EF_VARU)) then
+        if (pk = 2) andalso (ef = EF_VARU) andalso (c.types->target.wcharBytes <> 2) then
+            '' ...A USTRING'S UTF-16 IS NO wstring HERE: converted, as UStrDescToWide_ does it.
+            dim as containers.Array( of uint32 ) ua
+            PushV_( ua, src )
+            PushStrLen_( c, ua, -1 )
+            wtmp = EmitRtl( c, RTL_USTR_TO_WSTR, ua )
+            cp = wtmp
+            wDel = true
+        elseif ((pk = 1) andalso (ef = EF_VARN)) orelse ((pk = 2) andalso (ef = EF_VARU)) then
             cp = LowerExprLoad( c, src, MT_PTR )
         elseif ((pk = 1) andalso (ef = EF_FIXZ)) orelse ((pk = 2) andalso (ef = EF_FIXW)) then
             cp = src
