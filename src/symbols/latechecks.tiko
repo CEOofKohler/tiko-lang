@@ -494,7 +494,7 @@ function ProcPtrArgBad_ ( byref c as Ctx, byval pt as TypeId, byval arg as NodeI
     if isRef then
         if (pc >= 2) andalso (ac >= 2) then
             if NamedLvalue_( c, arg ) then
-                if pc <> ac then return true
+                if (pc <> ac) andalso (c.types->Layout( pv ).size + c.types->Layout( av ).size > 2) then return true   '' a boolean and a byte: lowerbool.tiko BoolByteTemp_
                 if IsFloatBuiltin_( c, pv ) <> IsFloatBuiltin_( c, av ) then return true
                 if c.types->Layout( pv ).size <> c.types->Layout( av ).size then return true
             end if

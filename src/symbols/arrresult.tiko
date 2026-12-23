@@ -142,7 +142,7 @@ end function
 sub CheckArrayReturn_ ( byref c as Ctx, byval id as NodeId, byval resultType as TypeId )
     dim as NodeId e = c.ast->StmtOf( id )->a
     if c.types->IsDynArray( resultType ) = false then
-        if ArrIsResultCall_( c, e ) then c.diags->Report( TKO0842, PointRange( c.ast->Loc( id ) ) )
+        if ArrIsResultCall_( c, e ) then c.diags->Report( TKO0842, PointRange( c.ast->Loc( id ) ) ) else CheckWholeResult_( c, resultType, e )
         return
     end if
     '' A bare 'return' leaves whatever the result already holds, which is a valid array.
@@ -217,7 +217,8 @@ sub CheckArrayAssign_ ( byref c as Ctx, byval id as NodeId, byval resultType as 
         return
     end if
     if lt = TYPE_NONE then return
-    if ArrIsResultCall_( c, sp->b ) then c.diags->Report( TKO0842, PointRange( c.ast->Loc( id ) ) )
+    if ArrIsResultCall_( c, sp->b ) then c.diags->Report( TKO0842, PointRange( c.ast->Loc( id ) ) ) : return
+    if isRes then CheckWholeResult_( c, lt, sp->b )   '' wholearray.tiko
 end sub
 
 '' 'dim x as integer = f( )' over an array result. A 'dim a( ) as T = f( )' is TKO0612, fbc's own

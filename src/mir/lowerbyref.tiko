@@ -228,6 +228,7 @@ function CtorByrefArgAddr_ _
       byref outv as MirValue ) as boolean
 
     if ByrefIfaceArg_( c, argNode, pty, outv ) then return true
+    if BoolByteTemp_( c, argNode, pty, outv ) then return (outv.kind <> cast( uint8, MV_NONE ))
     outv = LowerAddr( c, argNode )
     if outv.kind <> cast( uint8, MV_NONE ) then return true
 
@@ -612,6 +613,7 @@ function ByrefConvArg_ _
         end if
     end scope
     if ByrefIfaceArg_( c, argNode, pt, outa ) then return true   '' a UDT for an interface
+    if BoolByteTemp_( c, argNode, pt, outa ) then return true    '' a boolean for a byte (lowerbool.tiko)
     if ByrefConvNeeded_( c, argNode, pt ) = false then return false
     dim as Tko.TypeId pu = c.types->Unqualify( pt )
     if c.types->Kind( pu ) = Tko.TK_REFERENCE then pu = c.types->Unqualify( c.types->Inner( pu ) )

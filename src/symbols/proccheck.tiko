@@ -603,6 +603,7 @@ sub CheckSelectCaseKinds_ ( byref c as Ctx, byval id as NodeId )
         c.diags->Report( TKO0964, PointRange( c.ast->Loc( sp->a ) ), c.names->Spelling( c.types->NameOf( su ) ) )
         return
     end if
+    if c.types->Kind( su ) = TK_POINTER then CheckBoolCases_( c, sp, su )
     if c.types->Kind( su ) <> TK_BUILTIN then return
     if cast( TokenKind, sp->op ) = KW_CONST then
         '' A CHARACTER THROUGH A POINTER is its code: a ubyte for a zstring. A wide one is

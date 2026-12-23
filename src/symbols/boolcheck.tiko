@@ -72,11 +72,23 @@ sub CheckCptrTarget_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
     end select
 end sub
 
+'' A POINTER, NOT THE TEXT IT POINTS AT, BESIDE TEXT: 'select case s : case zp', and 'select case zp :
+'' case "a"' -- error 24 over every string kind, in a list, a range and 'is' (fbc 1.10.1 and 1.20,
+'' 2026-12-23). 'case *zp', and a pointer against a pointer, are fine. tiko compared the address.
+private function BcPtrText_ ( byref c as Ctx, byval sText as boolean, byval su as TypeId, byval v as NodeId ) as boolean
+    dim as TypeId t = BcValueType_( c, v )
+    if t = TYPE_NONE then return false
+    if sText then return (c.types->Kind( t ) = TK_POINTER) andalso (CharAccess_( c, v, t ) = false)
+    if c.types->Kind( su ) <> TK_POINTER then return false
+    return BcIsString_( c, t ) orelse CharAccess_( c, v, t )
+end function
+
 '' The CASE values of a plain SELECT over a 'su': an ordering test has no boolean in it, and a
 '' character read through a pointer is a string there.
 sub CheckBoolCases_ ( byref c as Ctx, byval sp as StmtPayload ptr, byval su as TypeId )
     if (cast( TokenKind, sp->op ) = KW_CONST) orelse (sp->b = NODE_NONE) then return
     dim as boolean sBool = BcIsBool_( c, su ), sChar = CharAccess_( c, sp->a, su )
+    dim as boolean sText = sChar orelse BcIsString_( c, su )
     dim as ListPayload ptr lp = c.ast->ListOf( sp->b )
     for i as int32 = 0 to lp->count - 1
         dim as NodeId cs = c.ast->ChildAt( lp->first, i )
@@ -95,6 +107,13 @@ sub CheckBoolCases_ ( byref c as Ctx, byval sp as StmtPayload ptr, byval su as T
                 end select
             elseif sChar then
                 bad = BcIsBool_( c, BcValueType_( c, v ) )
+            end if
+            if bad = false then
+                if c.ast->Kind( v ) = N_CASE_RANGE then
+                    bad = BcPtrText_( c, sText, su, c.ast->StmtOf( v )->a ) orelse BcPtrText_( c, sText, su, c.ast->StmtOf( v )->b )
+                else
+                    bad = BcPtrText_( c, sText, su, v )
+                end if
             end if
             if bad then c.diags->Report( TKO0714, PointRange( c.ast->Loc( v ) ) )
         next
