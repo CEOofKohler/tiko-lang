@@ -1,0 +1,81 @@
+'' noconv.tiko -- Tko.Check.NoConvOperand: which conversion converts nothing. Its own unit, asked by
+'' Lowering (mir/lowerarr.tiko) for an address and by the checks of what a statement writes
+'' (symbols/writeplace.tiko).
+''
+'' A CONVERSION THAT CONVERTS NOTHING IS AN LVALUE, and only that one.
+''
+'' Measured, by asking fbc to accept each:
+''
+''   dim as integer i : cuint( i ) = i + 1        'I = (uint64)(I + 1)'
+''   dim as long j    : clng( j ) = j + 1         'J = (int32)((int64)J + 1)'
+''   dim as long i    : cuint( i ) = i + 1        error 24, Invalid data types
+''   dim as long j    : @cast( long, j )          accepted
+''   dim as longint k : @cast( integer, k )       accepted -- INT and INTPTR are
+''                                                one family
+''   dim as long j    : @cast( single, j )        error 24 -- same SIZE, and still
+''                                                a conversion
+''   dim as double d  : @cast( longint, d )       error 24
+''   dim as boolean b : @cast( byte, b )          error 24 -- BOOL is its own
+''
+'' So the rule is one rule for both spellings: same SIZE and the same FAMILY, where
+'' the integer family is TC_INT and TC_INTPTR together. Anything else fbc rejects,
+'' and accepting it here would take a program fbc refuses.
+''
+'' AN ENUM IS AN INTEGER, AND A POINTER ONE OF ITS SIZE, in either direction: 'swap cint( e ), i',
+'' 'swap cuint( p ), i' and 'swap cptr( any ptr, i ), p' exchange the variables, and 'clng( e )', of
+'' another size, is error 24 (fbc 1.10.1 and 1.20, 2026-12-23). 'cbool( b )' over a BOOLEAN too.
+
+#import "std/containers"
+#include once "symbols/noconv.ti"
+
+namespace Tko.Check
+
+private function ConvFamily_( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as int32
+    dim as Tko.TypeId u = types.Unqualify( t )
+    '' EVERY POINTER CASTS TO EVERY OTHER. Measured: '@cptr( short ptr, pt )' is '(int16**)&PT',
+    '' 'cptr( short ptr, pt ) = 0' stores into pt, and 'cast( short ptr, pt ) += 1' adds 2 -- the
+    '' increment is scaled by the type it was cast to, not the variable's.
+    if (types.Kind( u ) = Tko.TK_POINTER) orelse (types.Kind( u ) = Tko.TK_ENUM) then return 1
+    if types.Kind( u ) <> Tko.TK_BUILTIN then return 0
+    '' 'cast( string, s )' converts nothing: fbc emits the ordinary byval-string temporary and nothing
+    '' else, so every string path looks through it (warnings/const-discard.bas).
+    select case types.BuiltinOf( u )
+    case Tko.TY_STRING, Tko.TY_USTRING : return 4
+    end select
+    select case Tko.BuiltinClass( types.BuiltinOf( u ) )
+    case Tko.TC_INT, Tko.TC_INTPTR : return 1
+    case Tko.TC_FLOAT              : return 2
+    case Tko.TC_BOOL               : return 5
+    end select
+    return 0
+end function
+
+function ConvOperand( byref ast as Tko.AstArena, byref nm as string, byval id as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.ListPayload ptr lp = ast.ListOf( id )
+    select case nm
+    case "cast", "cptr"
+        if lp->count = 2 then return cast( Tko.NodeId, ast.ChildSlot( lp->first + 1 ) )
+    case "cbyte", "cubyte", "cshort", "cushort", "clng", "culng", "cint", _
+         "cuint", "clngint", "culngint", "csng", "cdbl", "csign", "cunsg", "cbool"
+        if lp->count = 1 then return cast( Tko.NodeId, ast.ChildSlot( lp->first ) )
+    end select
+    return Tko.NODE_NONE
+end function
+
+function NoConvOperand( byref ast as Tko.AstArena, byref info as Tko.SemanticInfo, byref types as Tko.TypeContext, byref nm as string, byval id as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.NodeId op = ConvOperand( ast, nm, id )
+    if op = Tko.NODE_NONE then return Tko.NODE_NONE
+    dim as Tko.TypeId rt = info.TypeOf_( id )
+    dim as Tko.TypeId ot = info.TypeOf_( op )
+    if (rt = Tko.TYPE_NONE) orelse (ot = Tko.TYPE_NONE) then return Tko.NODE_NONE
+    '' A BYREF PARAMETER'S TYPE IS A REFERENCE, transparent here: 'cast( string, s )' over a
+    '' 'byref s as const string' converts nothing either (const-discard.bas).
+    if types.Kind( types.Unqualify( ot ) ) = Tko.TK_REFERENCE then ot = types.Inner( types.Unqualify( ot ) )
+    dim as int32 fam = ConvFamily_( types, rt )
+    if (fam = 0) orelse (ConvFamily_( types, ot ) <> fam) then return Tko.NODE_NONE
+    '' The size keeps a LONG apart from a pointer on win64.
+    if types.Layout( types.Unqualify( rt ) ).size <> types.Layout( types.Unqualify( ot ) ).size then return Tko.NODE_NONE
+    return op
+end function
+
+end namespace

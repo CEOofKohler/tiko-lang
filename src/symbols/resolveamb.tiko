@@ -606,10 +606,9 @@ private sub ResolveAmbiguous _
         '' PROPERTY is a setter call, and another overload of the current function is its own
         '' result, so neither is judged.
         ''
-        '' ...AND SO IS A QUALIFIED ONE: 'T.SF = 3' and 'ns.NF = 2' are 317 outside the
-        '' function and its result inside (fbc-modern 1.20, 2026-10-29). An OBJECT'S method
-        '' is methodassign.tiko's. A SUB's name is never a target -- 317 too, and tiko
-        '' lowered it to TKO0994.
+        '' ...AND SO IS A QUALIFIED ONE: 'T.SF = 3' and 'ns.NF = 2' are 317 outside the function and
+        '' its result inside (fbc-modern 1.20, 2026-10-29). An OBJECT'S method is methodassign.tiko's.
+        '' A SUB's name is never a target. 'fb += 1' over a BYREF one is the call's (writeplace.tiko).
         dim as boolean qualName = false
         if c.ast->Kind( sp->a ) = Tko.N_MEMBER then
             dim as Tko.Symbol ptr qs = c.syms->SymbolAt( c.info->RefOf( c.ast->BinaryOf( sp->a )->lhs ) )
@@ -642,9 +641,9 @@ private sub ResolveAmbiguous _
                     if ov = c.currentProc then ownOverload = true
                     ov = c.syms->SymbolAt( ov )->nextOverload
                 next
+                if (cast( Tko.TokenKind, sp->op ) <> Tko.TK_EQ) andalso (fpn <> Tko.NODE_NONE) andalso ((c.ast->Flags( fpn ) and Tko.NF_BYREF) <> 0) then isFunc = false
                 if isFunc andalso (ownOverload = false) then
-                    c.diags->Report( Tko.TKO0939, Tko.PointRange( c.ast->Loc( sn ) ), _
-                                     c.names->Spelling( s->name ) )
+                    c.diags->Report( Tko.TKO0939, Tko.PointRange( c.ast->Loc( sn ) ), c.names->Spelling( s->name ) )
                     c.info->SetAmbiguous( id, Tko.AMB_ERROR )
                     return
                 end if

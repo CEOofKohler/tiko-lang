@@ -422,6 +422,10 @@ function TypeRef( byref p as Tko.ParserState ) as Tko.NodeId
             p.errors = savedErrorsT
             if (inner <> Tko.NODE_NONE) andalso landedT then
                 sp.b = inner
+                '' 'typeof( .q )': one dot, a WITH's member (symbols/typeofmember.tiko).
+                if (p.toks->At( saveT + 1 ).kind = Tko.TK_DOT) andalso (p.toks->At( saveT + 2 ).kind <> Tko.TK_DOT) andalso (p.ast->Kind( inner ) = Tko.N_TYPEREF) then
+                    if p.ast->StmtOf( inner )->rawName = 0 then p.ast->StmtOf( inner )->rawName = p.names->GetString( "." )
+                end if
                 Advance( p )                   '' past ')'
                 tookName = true
                 '' KEPT, so the '...' it refused is reported now -- 'typeof( sub( byval a

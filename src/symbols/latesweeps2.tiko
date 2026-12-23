@@ -467,7 +467,7 @@ declare sub TupleMemberBad_ ( byref c as Ctx, byval t as TypeId, byval lhs as No
 declare function IsOffsetofField_ ( byref c as Ctx, byval id as NodeId ) as boolean  '' builtinarity.tiko
 
 #include once "symbols/hiddenns.tiko"
-private sub CheckMemberExists_ ( byref c as Ctx, byval id as NodeId )
+sub CheckMemberExists_ ( byref c as Ctx, byval id as NodeId )
     dim as BinaryPayload ptr mp = _
         c.ast->BinaryOf( id )
     dim as TokenKind op = cast( TokenKind, mp->op )
@@ -1422,7 +1422,7 @@ sub WalkExtra_ _
     if k = N_PROC then CheckProcDefinitionShapes_( c, id )
     if k = N_TYPE then CheckRecursiveType_( c, id )
     if k = N_GOTO then CheckBranchCross_( c, id )
-    if (k = N_INTRINSIC) orelse (k = N_AMBIGUOUS) then CheckConstOutput_( c, id )
+    if (k = N_INTRINSIC) orelse (k = N_AMBIGUOUS) orelse (k = N_INDEX) orelse (k = N_CALL) then CheckConstOutput_( c, id )
     if k = N_CALL then CheckIifUdt_( c, id )
     if k = N_CALL then CheckConvIntrinsic_( c, id )
     if k = N_CALL then CheckBoundOperand_( c, id )

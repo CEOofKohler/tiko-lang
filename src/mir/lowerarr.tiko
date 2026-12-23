@@ -15,6 +15,7 @@
 
 #import "std/containers"
 #include once "mir/lowerall.ti"
+#include once "symbols/noconv.ti"
 
 namespace Tko.Mir
 declare function UserOpTempAddr_ _
@@ -119,64 +120,15 @@ function InitSourceAddr_( byref c as Ctx, byval n as Tko.NodeId ) as MirValue
     return a
 end function
 
-'' A CONVERSION THAT CONVERTS NOTHING IS AN LVALUE, and only that one.
-''
-'' Measured, by asking fbc to accept each:
-''
-''   dim as integer i : cuint( i ) = i + 1        'I = (uint64)(I + 1)'
-''   dim as long j    : clng( j ) = j + 1         'J = (int32)((int64)J + 1)'
-''   dim as long i    : cuint( i ) = i + 1        error 24, Invalid data types
-''   dim as long j    : @cast( long, j )          accepted
-''   dim as longint k : @cast( integer, k )       accepted -- INT and INTPTR are
-''                                                one family
-''   dim as long j    : @cast( single, j )        error 24 -- same SIZE, and still
-''                                                a conversion
-''   dim as double d  : @cast( longint, d )       error 24
-''   dim as boolean b : @cast( byte, b )          error 24 -- BOOL is its own
-''
-'' So the rule is one rule for both spellings: same SIZE and the same FAMILY, where
-'' the integer family is TC_INT and TC_INTPTR together. Anything else fbc rejects,
-'' and accepting it here would take a program fbc refuses.
-private function NoConvFamily_ _
-    ( byref c as Ctx, byval t as Tko.TypeId ) as int32
-
-    dim as Tko.TypeId u = c.types->Unqualify( t )
-    '' EVERY POINTER IS ONE FAMILY, and a cast between two of them converts
-    '' nothing. Measured, fbc accepts all three spellings:
-    ''
-    ''   dim as short ptr ptr pp = @cptr( short ptr, pt )   PP$0 = (int16**)&PT$0
-    ''   cptr( short ptr, pt ) = 0                          PT$0 = (void*)0ull
-    ''   cast( short ptr, pt ) += 1                         PT$0 =
-    ''                                          (void*)((uint8*)PT$0 + 2ll)
-    ''
-    '' -- and the last is why the CAST's type matters and not the variable's: the
-    '' increment is scaled by the pointee it was cast to.
-    if c.types->Kind( u ) = Tko.TK_POINTER then return 3
-    '' AND EVERY VAR-LENGTH STRING IS ONE. 'cast( string, s )' converts nothing --
-    '' measured, fbc emits the ordinary byval-string temporary and nothing else:
-    '' 'fb_StrAssign( &TMP$2$1, -1ll, S$1, -1ll, 0 ); CONST_CAST_STRING1( &TMP$2$1 );'
-    '' -- so the cast is transparent and every string path can look through it. Without
-    '' this the three shapes 'takes( cast(string, s) )', 'dim t = cast(string, s)' and
-    '' 'print cast(string, s)' all declined. warnings/const-discard.bas.
-    if IsStringType( c, u ) then return 4
-    if c.types->Kind( u ) <> Tko.TK_BUILTIN then return 0
-    select case Tko.BuiltinClass( c.types->BuiltinOf( u ) )
-    case Tko.TC_INT, Tko.TC_INTPTR : return 1
-    case Tko.TC_FLOAT              : return 2
-    end select
-    return 0
-end function
-
-'' 'cast( integer, u ) = 78' over 'operator cast( ) byref as integer' -- THE CAST'S RESULT IS
+'' 'cast( integer, u ) = 78' and 'cint( u ) = 78' over 'operator cast( ) byref as integer' -- THE CAST'S RESULT IS
 '' AN LVALUE, the reference the operator returns (manual casting/opcast2). The overload whose
 '' result is the written type and BYREF (its N_PROC's NF_BYREF); false for anything else.
 private function ByrefCastLvalue_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
-    dim as Tko.ListPayload ptr lp = c.ast->ListOf( id )
-    if (lp->count <> 2) orelse (lp->target = Tko.NODE_NONE) then return false
-    if c.ast->Kind( lp->target ) <> Tko.N_IDENT then return false
-    if lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) ) <> "cast" then return false
-    dim as Tko.NodeId op = cast( Tko.NodeId, c.ast->ChildSlot( lp->first + 1 ) )
+    dim as Tko.NodeId tg = c.ast->ListOf( id )->target
+    if (tg = Tko.NODE_NONE) orelse (c.ast->Kind( tg ) <> Tko.N_IDENT) then return false
+    dim as Tko.NodeId op = Tko.Check.ConvOperand( *c.ast, LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( tg )->name ), id )
+    if op = Tko.NODE_NONE then return false
     dim as Tko.TypeId ut = c.types->Unqualify( c.info->TypeOf_( op ) )
     dim as Tko.TypeId want = c.types->Unqualify( c.info->TypeOf_( id ) )
     if (c.types->Kind( ut ) <> Tko.TK_UDT) orelse (want = Tko.TYPE_NONE) then return false
@@ -202,59 +154,14 @@ private function ByrefCastLvalue_ _
     return false
 end function
 
-'' The operand of a no-op conversion, or NODE_NONE. Handles both spellings:
-'' 'cast( T, x )' and the one-argument intrinsics 'cuint( x )', 'clng( x )', ...
+'' The operand of a conversion that converts nothing, or NODE_NONE: symbols/noconv.tiko.
 function NoConvOperand_ _
     ( byref c as Ctx, byval id as Tko.NodeId ) as Tko.NodeId
 
     if c.ast->Kind( id ) <> Tko.N_CALL then return Tko.NODE_NONE
-    dim as Tko.ListPayload ptr lp = _
-        c.ast->ListOf( id )
-    if lp->target = Tko.NODE_NONE then return Tko.NODE_NONE
-    if c.ast->Kind( lp->target ) <> Tko.N_IDENT then return Tko.NODE_NONE
-    dim as Tko.IdentPayload ptr ip = _
-        c.ast->IdentOf( lp->target )
-    dim as string nm = LowerSpelling_( c.ix, *c.names, ip->name )
-
-    dim as Tko.NodeId op = Tko.NODE_NONE
-    '' 'cptr' TAKES A TYPE AND A VALUE exactly as 'cast' does, and is the spelling
-    '' the corpus uses for a pointer one.
-    if (nm = "cast") orelse (nm = "cptr") then
-        if lp->count <> 2 then return Tko.NODE_NONE
-        op = cast( Tko.NodeId, c.ast->ChildSlot( lp->first + 1 ) )
-    else
-        select case nm
-        case "cbyte", "cubyte", "cshort", "cushort", "clng", "culng", "cint", _
-             "cuint", "clngint", "culngint", "csng", "cdbl", "csign", "cunsg"
-            if lp->count <> 1 then return Tko.NODE_NONE
-            op = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
-        case else
-            return Tko.NODE_NONE
-        end select
-    end if
-    if op = Tko.NODE_NONE then return Tko.NODE_NONE
-
-    dim as Tko.TypeId rt = c.info->TypeOf_( id )
-    dim as Tko.TypeId ot = c.info->TypeOf_( op )
-    if (rt = Tko.TYPE_NONE) orelse (ot = Tko.TYPE_NONE) then return Tko.NODE_NONE
-    '' A BYREF PARAMETER'S TYPE IS A REFERENCE, and a reference is transparent to a
-    '' conversion: 'cast( string, s )' over a 'byref s as const string' converts nothing
-    '' either. Left wrapped, the family test said 'not one of the four' and the cast
-    '' stopped being an identity exactly where const-discard.bas writes it.
-    if c.types->Kind( c.types->Unqualify( ot ) ) = Tko.TK_REFERENCE then
-        ot = c.types->Inner( c.types->Unqualify( ot ) )
-    end if
-    dim as int32 fam = NoConvFamily_( c, rt )
-    if fam = 0 then return Tko.NODE_NONE
-    dim as int32 ofam = NoConvFamily_( c, ot )
-    '' AN INTEGER CAST OVER A POINTER OF ITS SIZE converts nothing either. Measured, fbc takes
-    '' 'cast( LPARAM, pItem ) = lPrm' as 'PITEM = (HWND*)LPRM', 'cast( integer, bp ) += 8' as
-    '' 'BP = (int8*)((int64)BP + 8)' and '@cast( integer, bp )' as '(int64*)&BP'; the size test
-    '' below keeps a 'long' on win64 out. AfxNova's child-enumeration callbacks write the first.
-    if (nm = "cast") andalso (fam = 1) andalso (ofam = 3) then ofam = fam
-    if ofam <> fam then return Tko.NODE_NONE
-    if SizeOfType( c, rt ) <> SizeOfType( c, ot ) then return Tko.NODE_NONE
-    return op
+    dim as Tko.NodeId tg = c.ast->ListOf( id )->target
+    if (tg = Tko.NODE_NONE) orelse (c.ast->Kind( tg ) <> Tko.N_IDENT) then return Tko.NODE_NONE
+    return Tko.Check.NoConvOperand( *c.ast, *c.info, *c.types, LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( tg )->name ), id )
 end function
 
 function LowerAddr _

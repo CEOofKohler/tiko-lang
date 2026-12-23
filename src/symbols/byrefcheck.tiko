@@ -474,22 +474,15 @@ sub CheckByvalResultTarget_ ( byref c as Ctx, byval id as NodeId )
     dim as NodeId tg = c.ast->StmtOf( id )->a
     if tg = NODE_NONE then return
     if c.info->AmbiguousOf( tg ) = AMB_PROPERTY_SET then return
-    '' 'g( 4 )[ 0 ] = 65' over a STRING result is a byte of it (fbc's 17), and 'mid( g( 4 ), 1, 1 ) = "z"'
-    '' its text. fbc takes the second and drops what it wrote; tiko refuses it.
-    if (c.ast->Kind( tg ) = N_INDEX) andalso (c.info->RefOf( tg ) = SYMBOL_NONE) then
-        dim as NodeId b = c.ast->ListOf( tg )->target
-        if (b <> NODE_NONE) andalso (c.types->Unqualify( c.info->TypeOf_( b ) ) = c.types->Builtin( TY_STRING )) then ByvalOutput_( c, b )
-        return
-    end if
-    if c.ast->Kind( tg ) = N_CALL then
+    '' 'mid( g( 4 ), 1, 1 ) = "z"' writes to the call's text: fbc takes it and drops what it wrote, and
+    '' tiko refuses it. 'g( 4 )[ 0 ] = 65' is CheckIndexedValue_'s (writeplace.tiko).
+    if (c.ast->Kind( tg ) = N_CALL) andalso (c.info->RefOf( tg ) = SYMBOL_NONE) then
         dim as ListPayload ptr mp = c.ast->ListOf( tg )
-        if (mp->count > 0) andalso (mp->target <> NODE_NONE) andalso (c.ast->Kind( mp->target ) = N_IDENT) then
-            if lcase( SpellOf_( c, mp->target ) ) = "mid" then
-                if ByvalOutput_( c, cast( NodeId, c.ast->ChildSlot( mp->first ) ) ) then return
-            end if
+        if (mp->count > 0) andalso (mp->target <> NODE_NONE) andalso (c.ast->Kind( mp->target ) = N_IDENT) andalso (c.info->RefOf( mp->target ) = SYMBOL_NONE) then
+            if lcase( SpellOf_( c, mp->target ) ) = "mid" then ValueOutput_( c, cast( NodeId, c.ast->ChildSlot( mp->first ) ), "mid" ) : return
         end if
     end if
-    ByvalOutput_( c, tg )
+    if (c.ast->Kind( tg ) <> N_IDENT) andalso (c.ast->Kind( tg ) <> N_MEMBER) then ValueOutput_( c, tg, "" )
 end sub
 
 '' 'n' IS WRITTEN TO: the target of an assignment, an operand of 'swap', what 'read', 'input', 'line
