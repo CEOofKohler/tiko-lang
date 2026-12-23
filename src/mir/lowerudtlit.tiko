@@ -1375,7 +1375,7 @@ function FoldAggInit_ _
                 if lcap <= 0 then return false
                 dim as string ltx
                 if ConstStringTextOf_( c, e, ltx ) = false then return false
-                dim as boolean lwide = (lsk = 2) orelse (lsk = 4)
+                dim as int32 lunit = iif( lsk = 2, c.types->target.wcharBytes, iif( lsk = 4, 2, 1 ) )
                 dim as uint8 lpad = iif( lsk = 3, 32, 0 )
                 dim as int32 lusable = iif( lsk = 3, lcap, lcap - 1 )
                 if lusable < 0 then lusable = 0
@@ -1387,12 +1387,11 @@ function FoldAggInit_ _
                     if w >= lsz then exit for
                     img[off + w] = ltx[k]
                     w += 1
-                    if lwide then
-                        if w < lsz then
-                            img[off + w] = 0
-                            w += 1
-                        end if
-                    end if
+                    for z as int32 = 2 to lunit
+                        if w >= lsz then exit for
+                        img[off + w] = 0
+                        w += 1
+                    next
                 next
                 while w < lsz
                     img[off + w] = lpad
