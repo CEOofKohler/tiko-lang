@@ -25,6 +25,16 @@ dim shared as T gv = wstr( "conv" )
 dim shared as B gb = B( "byval" )
 dim shared as M gm = M( "narrow", "ustr", 7 )
 dim as T ld = T( "module-dim" )
+'' '= wstr( ... )' took the wide literal's address for an FBUSTRING: empty, or a crash.
+type H
+    as T a = wstr( "field" )
+end type
+dim as string n = "abc"
+dim as wstring * 8 w = "wide8"
+dim as T l1 = wstr( "local" ), l2 = wstr( n ), l3 = wstr( 5 ), l4 = w
+static as T st = wstr( "static" )
+dim as H h1
 print ga.p : print gw.p : print gv.p : print gb.u
 print gm.n; "|"; gm.u; "|"; gm.k
 print ld.p; len( ga.p )
+print l1.p; "|"; l2.p; "|"; l3.p; "|"; l4.p; "|"; st.p; "|"; h1.a.p
