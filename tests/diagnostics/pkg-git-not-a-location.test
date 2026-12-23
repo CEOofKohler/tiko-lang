@@ -1,0 +1,12 @@
+'' TKO1360: A 'git' VALUE THAT STARTS WITH '-'. git reads such an argument as an option, so it is
+'' refused with the manifest and git is not run.
+'' TEST: cli
+'' ENV: TIKO_PKGSTORE=build/.pkgd/gl/store
+'' CLEAN: build/.pkgd/gl
+'' WRITE: build/.pkgd/gl/tiko.toml :: [package]\nname = "a"\n\n[dependencies]\nx = { git = "--quiet@x", tag = "v1" }\n
+'' WRITE: build/.pkgd/gl/main.tiko :: print 1\n
+'' ARGS: --print-graph build/.pkgd/gl/main.tiko
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: error TKO1360: dependency 'x': 'git' is a repository's location, not an option: '--quiet@x'
+'' EXPECT-OUT: build/.pkgd/gl/tiko.toml(5)
+'' EXPECT-NOT: TKO1365

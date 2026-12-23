@@ -272,7 +272,8 @@ function GitResolveTag _
       byref loc as string, byref tag as string, byref rev as string ) as boolean
     dim as string tmp = TmpDir_( ctx, root )
     dim as string outText
-    dim as string args = "ls-remote " & Tko.Spawn.QuoteArg( loc ) & " " & _
+    '' '--': what follows is a location and refs, whatever it starts with.
+    dim as string args = "ls-remote -- " & Tko.Spawn.QuoteArg( loc ) & " " & _
                          Tko.Spawn.QuoteArg( "refs/tags/" & tag ) & " " & Tko.Spawn.QuoteArg( "refs/tags/" & tag & "^{}" )
     dim as boolean ok = Git_( ctx, lname, tmp, args, outText )
     RemoveTree_( tmp )
@@ -319,7 +320,7 @@ function FetchGit _
     dim as string outText
     '' THE COMMITTED BYTES, never a checkout: 'git archive' of the commit, so core.autocrlf
     '' has no say in the hash (PACKAGES-0.2.1 §7.4).
-    dim as boolean ok = Git_( ctx, lname, tmp, "clone --quiet --no-checkout --filter=blob:none " & _
+    dim as boolean ok = Git_( ctx, lname, tmp, "clone --quiet --no-checkout --filter=blob:none -- " & _
                               Tko.Spawn.QuoteArg( loc ) & " " & Tko.Spawn.QuoteArg( tmp & "/repo" ), outText )
     '' THE COMMITTED BYTES, whatever the repository's .gitattributes say: info/attributes wins
     '' over them, and these turn off every conversion and every export rule.
