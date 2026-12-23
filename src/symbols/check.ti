@@ -454,12 +454,20 @@ namespace Tko.Check
     '' A float constant converted to an integer the way fbc folds it: half to EVEN.
     declare function RoundHalfEven( byval d as float64 ) as int64
 
+    '' WHAT A SIZE AMONG FLOATS NEEDS, 'sizeof( v ) * 1.5': ConstFloatOf hands it on to ConstOf.
+    type FloatSizes
+        as Tko.SourceManager ptr src
+        as Tko.TypeContext ptr   types
+        as Tko.SemanticInfo ptr  info
+    end type
+
     '' 'names' is OPTIONAL and enables one thing: folding an exact INTRINSIC over a
     '' constant ('abs( 42.3 )'), whose name has to be spelled to be recognised.
     declare function ConstFloatOf _
         ( byref ast as Tko.AstArena, byval id as Tko.NodeId, byref outd as float64, _
           byval depth as int32 = 0, byval syms as Tko.SymbolTable ptr = nullptr, _
-          byval scope_ as Tko.ScopeId = 0, byval names as Tko.Interner ptr = nullptr ) as boolean
+          byval scope_ as Tko.ScopeId = 0, byval names as Tko.Interner ptr = nullptr, _
+          byval sized as FloatSizes ptr = nullptr ) as boolean
 
     '' Fold an expression to an integer constant, matching fbc bit for bit. The
     '' source manager is needed for LEN and ASC, whose argument is a string literal

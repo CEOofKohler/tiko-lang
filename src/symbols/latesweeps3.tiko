@@ -1339,7 +1339,7 @@ private function RunTimeLeaf_ _
         end select
         dim as Symbol ptr cs = c.syms->SymbolAt( c.info->RefOf( n ) )
         if cs = nullptr then cs = c.syms->SymbolAt( c.info->RefOf( lp->target ) )
-        if cs <> nullptr then
+        if (cs <> nullptr) andalso (IsOperatorLen_( c, cs ) = false) then
             if (cs->kind = cast( uint8, SYM_PROC )) orelse _
                (cs->kind = cast( uint8, SYM_VARIABLE )) then return n
             return NODE_NONE
@@ -1351,21 +1351,24 @@ private function RunTimeLeaf_ _
         dim as string bn = Tko.Text.LowerAscii( c.names->Spelling( _
             c.ast->IdentOf( lp->target )->name ) )
         select case bn
-        case "sizeof", "lbound", "ubound", "offsetof", "typeof", _
+        case "lbound", "ubound"     '' ...of a DYNAMIC array is read from its descriptor: fbc's 11
+            if lp->count < 1 then return NODE_NONE
+            return iif( c.types->IsDynArray( c.types->Unqualify( c.info->TypeOf_( cast( NodeId, c.ast->ChildSlot( lp->first ) ) ) ) ), n, NODE_NONE )
+        case "sizeof", "offsetof", "typeof", _
              "procptr", "varptr", "strptr", "sadd"
             '' ANSWERED FROM A TYPE OR A DECLARATION, evaluating nothing: fbc accepts
             '' 'sizeof( gx )', 'lbound( garr )' and 'offsetof( P, b )'.
             return NODE_NONE
         case "len"
             '' ...and LEN over anything but a STRING is its size: 'len( gx )' is accepted,
-            '' 'len( gs )' and 'len( str( gx ) )' are fbc's 11.
+            '' 'len( gs )' and 'len( str( gx ) )' are fbc's 11 -- and a slice's or an 'operator len'.
             if lp->count < 1 then return NODE_NONE
             dim as NodeId la = cast( NodeId, c.ast->ChildSlot( lp->first ) )
-            dim as TypeId lt = c.info->TypeOf_( la )
-            if lt = TYPE_NONE then return NODE_NONE
-            dim as TypeId ludt
-            if SwapKindOf_( c, lt, ludt ) <> 2 then return NODE_NONE
-            return RunTimeLeaf_( c, la, ptrTarget, depth + 1 )
+            select case LenReads_( c, la )
+            case 1 : return RunTimeLeaf_( c, la, ptrTarget, depth + 1 )
+            case 2 : return n
+            end select
+            return NODE_NONE
         case "hex", "oct", "bin", "whex", "woct", "wbin", _
              "val", "valint", "vallng", "valuint", "valulng", "peek"
             '' NEVER FOLDED, EVEN OVER CONSTANTS. Measured, fbc gives 11 for 'hex( 255 )',
@@ -1383,15 +1386,10 @@ private function RunTimeLeaf_ _
             if cl <> NODE_NONE then return cl
             '' A CONSTANT CONDITION IS FOLDED AND ONLY THE ARM IT PICKS IS JUDGED --
             '' measured, 'iif( 0, gx, 2 )' and 'iif( 1, 2, gx )' are accepted while
-            '' 'iif( 1, gx, 2 )' and 'iif( 0, 2, gx )' are 11. A WRITTEN integer is read
-            '' here; any other constant condition is judged only when BOTH arms are run
-            '' time, which is true whichever one it picks.
-            if c.ast->Kind( ic ) = N_INT_LIT then
-                if c.ast->LiteralOf( ic )->intValue <> 0 then
-                    return RunTimeLeaf_( c, ia, ptrTarget, depth + 1 )
-                end if
-                return RunTimeLeaf_( c, ib, ptrTarget, depth + 1 )
-            end if
+            '' 'iif( 1, gx, 2 )' and 'iif( 0, 2, gx )' are 11. A condition nothing folds, a
+            '' float's, is judged only when BOTH arms are run time, true whichever it picks.
+            dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf( *c.ast, ic, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, SCOPE_GLOBAL, 0, c.types, c.info )
+            if cv.known then return RunTimeLeaf_( c, iif( cv.value <> 0, ia, ib ), ptrTarget, depth + 1 )
             dim as NodeId al = RunTimeLeaf_( c, ia, ptrTarget, depth + 1 )
             if al = NODE_NONE then return NODE_NONE
             if RunTimeLeaf_( c, ib, ptrTarget, depth + 1 ) = NODE_NONE then return NODE_NONE

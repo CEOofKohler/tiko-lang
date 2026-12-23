@@ -1,0 +1,37 @@
+'' constsize.ti -- 'sizeof', 'len', 'offsetof', 'lbound' and 'ubound' as constants, over a type or an expression.
+
+#pragma once
+#include once "symbols/check.ti"
+
+namespace Tko.Check
+
+'' WHAT THE FOLDER IS WORKING OVER, gathered: ConstCall_ has them as nine parameters.
+type SizeCtx
+    as Tko.AstArena ptr      ast
+    as Tko.SourceManager ptr src
+    as Tko.Interner ptr      names
+    as Tko.SymbolTable ptr   syms
+    as Tko.TypeContext ptr   types
+    as Tko.SemanticInfo ptr  info
+    as int32                 intBits
+    as Tko.ScopeId           scope_
+    as int32                 depth
+end type
+
+'' A type, or 'wantType' false a namespace, named by an identifier or a dotted path (constfold.tiko).
+declare function QualifiedTypeSym_ _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byval scope_ as Tko.ScopeId, _
+      byval n as Tko.NodeId, byval wantType as boolean, byval depth as int32 ) as Tko.SymbolId
+
+'' Each answers the size in bytes (or characters, or the offset), -1 when it is no constant.
+declare function ConstTypeSize( byref c as SizeCtx, byval a as Tko.NodeId ) as int64
+declare function ConstOperandSize( byref c as SizeCtx, byval callE as Tko.NodeId, byval isSizeof as boolean ) as int64
+declare function ConstOffsetOf( byref c as SizeCtx, byval callE as Tko.NodeId ) as int64
+'' 'lbound( a [, d] )' and 'ubound' of a fixed array; false when it is no constant.
+declare function ConstBoundOf( byref c as SizeCtx, byval callE as Tko.NodeId, byval upper as boolean, byref v as int64 ) as boolean
+'' The bytes of one character of a constant text: 1, or the target's wchar for a wide one.
+declare function ConstTextUnit( byref c as SizeCtx, byval a as Tko.NodeId ) as int32
+'' 'operator len' declared for this UDT, whose call 'len' then is.
+declare function OperatorLenOn( byref c as SizeCtx, byval t as Tko.TypeId ) as boolean
+
+end namespace

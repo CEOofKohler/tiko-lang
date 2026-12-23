@@ -871,7 +871,7 @@ sub InitSharedGlobal _
     dim as MirType gt = cast( MirType, c.m->globals[g].ty )
     if (gt = MT_F32) orelse (gt = MT_F64) then
         dim as float64 fd
-        if CtfeFloatOf( c, init, fd ) orelse Tko.Check.ConstFloatOf( *c.ast, init, fd, 0, c.syms, VarScopeOf_( c, sid ), c.names ) then
+        if CtfeFloatOf( c, init, fd ) orelse StaticFloatOf_( c, init, VarScopeOf_( c, sid ), fd ) then
             c.m->globals[g].initFlt = fd
             c.m->globals[g].hasInit = true
             return
@@ -1049,7 +1049,7 @@ sub InitSharedGlobal _
             end if
         end if
         dim as float64 fd
-        if CtfeFloatOf( c, fe, fd ) orelse Tko.Check.ConstFloatOf( *c.ast, fe, fd, 0, c.syms, VarScopeOf_( c, sid ), c.names ) then
+        if CtfeFloatOf( c, fe, fd ) orelse StaticFloatOf_( c, fe, VarScopeOf_( c, sid ), fd ) then
             cv.known = true
             cv.value = Tko.Check.RoundHalfEven( fd )
         end if

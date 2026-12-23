@@ -733,15 +733,12 @@ function TypeRef( byref p as Tko.ParserState ) as Tko.NodeId
     ''
     '' quirk/len-sizeof.bas writes the first of them.
     ''
-    '' 'sizeof' IS LEFT OUT ON PURPOSE, though fbc takes it ('string * sizeof( integer )'
-    '' is 8): ConstOf cannot fold a sizeof -- it is handed no type context -- so letting
-    '' it through would turn a declaration that fails loudly into one that silently gets
-    '' a 24-byte DESCRIPTOR. Wrong quietly is worse than refused.
+    '' 'sizeof' too: 'string * sizeof( integer )' is 8.
         dim as Tko.TokenKind lk = Peek( p )
         dim as boolean startsLen = (lk = Tko.TK_INT_LIT) orelse (lk = Tko.TK_IDENT) orelse _
                                    (lk = Tko.TK_LPAREN)
         if startsLen = false then
-            startsLen = (lk = Tko.KW_LEN) orelse (lk = Tko.KW_CAST) orelse _
+            startsLen = (lk = Tko.KW_LEN) orelse (lk = Tko.KW_SIZEOF) orelse (lk = Tko.KW_CAST) orelse _
                         (lk = Tko.KW_CPTR)
         end if
         if startsLen then

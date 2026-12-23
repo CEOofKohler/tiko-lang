@@ -274,6 +274,12 @@ sub CheckConstPosition_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKin
     end if
     if bad = NODE_NONE then
         if CtfeLate_( c, e, 0 ) <> NODE_NONE then ReportCtfeLate_( c, e ) : return
+        '' A VALUE KNOWN NOW THAT RESOLVE COULD NOT FOLD, 'e1 = sizeof( r.Method( ) )': the member took
+        '' the running value, and what reads it already has. Refused rather than wrong.
+        if (k = N_ENUM_ITEM) andalso (c.ast->StmtOf( id )->extra = 1) then
+            if Tko.Check.ConstOf( *c.ast, e, *c.srcMgr, *c.names, 64, c.syms, SCOPE_GLOBAL, 0, c.types, c.info ).known then c.diags->Report( TKO0605, PointRange( c.ast->Loc( e ) ) )
+            return
+        end if
         if sized then
             CheckIntWidth_( c, id, e )
         elseif k = N_TYPEREF then

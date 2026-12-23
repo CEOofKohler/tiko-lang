@@ -12,12 +12,41 @@
 #include once "diag/diagids.ti"
 #include once "symbols/check.ti"
 #include once "symbols/staticaddr.ti"
+#include once "symbols/checkslice.ti"
 #include once "types/udtlayout.ti"
 
 namespace Tko.Sem
 
 #include once "symbols/visctx.ti"
 #include once "symbols/semcalls.ti"
+
+'' 'len' BOUND TO AN 'operator len': a program declaring one has every 'len( x )' bound to it, and
+'' it is still the intrinsic over any type but its own.
+function IsOperatorLen_ ( byref c as Ctx, byval s as Symbol ptr ) as boolean
+    if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) orelse (s->payload = 0) then return false
+    dim as NodeId p = cast( NodeId, s->payload )
+    if (c.ast->Kind( p ) <> N_PROC) orelse (c.ast->StmtOf( p )->op <> cast( uint16, KW_OPERATOR )) then return false
+    return lcase( c.names->Spelling( s->name ) ) = "len"
+end function
+
+'' WHAT 'len( e )' EVALUATES: 0 nothing, it is a size; 1 the text 'e' is, a constant when 'e' is one;
+'' 2 a call or a slice's own count, never a constant.
+function LenReads_ ( byref c as Ctx, byval e as NodeId ) as int32
+    dim as TypeId t = c.info->TypeOf_( e )
+    if t = TYPE_NONE then return 0
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    '' The operator Check picked for the operand's type (checkdecide.tiko LenOperatorFor_).
+    if (c.types->Kind( t ) = TK_UDT) andalso IsOperatorLen_( c, c.syms->SymbolAt( c.info->DecisionOf( e ) ) ) then return 2
+    if Tko.Slices.IsBorrowType( *c.types, *c.names, t ) then return 2
+    dim as TypeId fe = Tko.Check.FixedStringElem( t, *c.types )
+    if fe <> TYPE_NONE then return iif( c.types->BuiltinOf( fe ) = TY_FIXSTR, 0, 1 )     '' 'string * 9' is 9
+    if c.types->Kind( t ) <> TK_BUILTIN then return 0
+    select case c.types->BuiltinOf( t )
+    case TY_STRING, TY_ZSTRING, TY_WSTRING, TY_USTRING : return 1
+    end select
+    return 0
+end function
 
 type SacVar
     as string   name
