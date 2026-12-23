@@ -35,13 +35,14 @@ function LowerExprWant_ _
     return v
 end function
 
-'' The address LowerExprWant_ asked for, when ID is the node it asked about and names one
-'' procedure of an overload set. False -- nothing emitted -- otherwise, and the caller
+'' The address of the overload Check picked for ID, the '@f' of an overload set, by the type of what
+'' it is given to: LowerExprWant_'s value, a result, a list's element, an 'iif' branch. False -- nothing emitted -- otherwise, and the caller
 '' carries on as it always did.
 function ProcAddrForWanted_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
 
-    if (id = Tko.NODE_NONE) orelse (id <> c.procWantNode) then return false
+    if id = Tko.NODE_NONE then return false
+    if (id <> c.procWantNode) andalso (c.info->CoercionKindOf( id ) <> Tko.COER_PROCADDR) then return false
     dim as Tko.NodeId fnE = Tko.NODE_NONE
     select case c.ast->Kind( id )
     case Tko.N_ADDROF
@@ -272,6 +273,9 @@ end function
 '' spelling -- 'procptr( cls )' is '&fb_Cls', measured for sixty spellings.
 function RuntimeRtlOf_( byref c as Ctx, byval fnE as Tko.NodeId ) as RtlId
     dim as Tko.InternId nm = c.ast->IdentOf( fnE )->name
+    '' ...or the overload Check recorded on it: '@reset' given to a 'sub( byval as const long )'.
+    dim as string entry = Tko.Check.RuntimeEntryOf( *c.types, Tko.Text.LowerAscii( c.names->Spelling( nm ) ), c.info->TypeOf_( fnE ) )
+    if len( entry ) > 0 then return RtlByName( entry )
     dim as RtlId rr = RtlByName( c.names->Spelling( nm ) )
     if rr = RTL_NONE then rr = IntrinsicProcPtrRtl_( Tko.Text.LowerAscii( c.names->Spelling( nm ) ) )
     return rr

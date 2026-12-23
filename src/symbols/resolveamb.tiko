@@ -128,7 +128,7 @@ private function ReadCallAssignAsCall_ _
     '' 'Three( 1, 1, 1 ) = 42', 'a.At2( 2, 2 ) = 88' and 'OptB( 5, 1 ) = 9' over byref results
     '' all ASSIGN, with no warning; 'OptB( 5 ) = 9' folds and warns. tiko folded every one, and
     '' the store the writer meant never happened.
-    if lp->count <> 1 then return false
+    if (lp->count <> 1) orelse (c.ast->Kind( lp->target ) = Tko.N_CALL) then return false   '' 'f( x )( 4 ) = v' calls what f answers: a store
 
     '' ONE OR MORE WRITTEN ARGUMENTS. With NONE there is nothing to fold the '='
     '' into, and fbc keeps the assignment: measured, 'br0( ) = 456' is

@@ -1238,7 +1238,8 @@ sub CheckByrefBinding_( byref c as Ctx )
             dim as ListPayload ptr lp = _
                 c.ast->ListOf( init )
             dim as Symbol ptr ts = c.syms->SymbolAt( c.info->RefOf( lp->target ) )
-            if ts <> nullptr then
+            noAddress = PtrCallByval_( c, init )      '' ptrcallsym.tiko
+            if (ts <> nullptr) andalso (c.ast->Kind( lp->target ) <> N_CALL) andalso (noAddress = false) then
                 noAddress = (ts->kind = cast( uint8, SYM_PROC ))
                 '' ...UNLESS IT RETURNS BYREF. That result IS a reference, and binding
                 '' one to it is the whole point -- 'dim byref as long r = o.Value( )' in

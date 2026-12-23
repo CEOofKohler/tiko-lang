@@ -91,9 +91,21 @@ function CallReturnsByref_( byref c as Ctx, byval e as Tko.NodeId ) as boolean
     if c.ast->Kind( e ) <> Tko.N_CALL then return false
     dim as Tko.ListPayload ptr lp = c.ast->ListOf( e )
     if lp->target = Tko.NODE_NONE then return false
-    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( lp->target ) )
+    '' THROUGH A PROCEDURE POINTER the signature says it: the target's symbol is a variable, or
+    '' none, or in 'pick( )( )' what the pointer came from. Taken for a temporary, the object
+    '' was moved out of: 'dim v as T = q( )' over a T with an array left two owners of one buffer.
+    dim as Tko.SymbolId rs = c.info->RefOf( e )
+    if rs = Tko.SYMBOL_NONE then rs = c.info->RefOf( lp->target )
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( rs )
     if s = nullptr then return false
-    if s->kind <> cast( uint8, Tko.SYM_PROC ) then return false
+    if s->kind <> cast( uint8, Tko.SYM_PROC ) then
+        dim as Tko.TypeId st = c.types->Unqualify( s->type_ )
+        if c.types->Kind( st ) = Tko.TK_REFERENCE then st = c.types->Unqualify( c.types->Inner( st ) )
+        st = c.types->CallableSig( st )
+        if c.types->Kind( st ) = Tko.TK_POINTER then st = c.types->Unqualify( c.types->Inner( st ) )
+        if c.types->Kind( st ) <> Tko.TK_PROC then return false
+        return (c.types->Kind( c.types->Inner( st ) ) = Tko.TK_REFERENCE)
+    end if
     dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
     if pn = Tko.NODE_NONE then return false
     if c.ast->Kind( pn ) <> Tko.N_PROC then return false

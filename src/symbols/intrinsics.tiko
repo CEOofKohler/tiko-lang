@@ -910,17 +910,8 @@ private function MemberProcPtr_ _
 end function
 
 
-'' The overload in 'head''s chain whose PARAMETER TYPES match the written signature,
-'' position for position. Shared by the member and the bare-name forms.
-function ProcPtrPickOverload_ _
-    ( byref c as Ctx, byval head as Tko.SymbolId, _
-      byval lp as Tko.ListPayload ptr ) as Tko.SymbolId
-
-    '' A SIGNATURE WRITTEN AND NOT MATCHED IS A DECLINE, never a fallback to the first.
-    '' The whole point of writing one is that the first is not the one wanted, so
-    '' answering with it would be a wrong address that lowers and verifies.
-    dim as Tko.SymbolId noMatch = Tko.SYMBOL_NONE
-
+'' The signature 'procptr( f, sig )' writes, as a procedure type.
+private function WrittenSig_( byref c as Ctx, byval lp as Tko.ListPayload ptr ) as Tko.TypeId
     '' A SIGNATURE: the one whose PARAMETER TYPES match it, position for position. A
     '' destructor takes none, so this only ever discriminates constructors.
     dim as Tko.NodeId sigN = cast( Tko.NodeId, c.ast->ChildSlot( lp->first + 1 ) )
@@ -964,10 +955,25 @@ function ProcPtrPickOverload_ _
             end select
         end if
     end if
-    if sigT = Tko.TYPE_NONE then return noMatch
+    if sigT = Tko.TYPE_NONE then return Tko.TYPE_NONE
     '' A procedure TYPE is already a pointer in FreeBASIC; the callable is inside it.
     if c.types->Kind( sigT ) = Tko.TK_POINTER then sigT = c.types->Inner( sigT )
-    if c.types->Kind( sigT ) <> Tko.TK_PROC then return noMatch
+    if c.types->Kind( sigT ) <> Tko.TK_PROC then return Tko.TYPE_NONE
+    return sigT
+end function
+
+'' The overload in 'head''s chain whose PARAMETER TYPES match the written signature,
+'' position for position. Shared by the member and the bare-name forms.
+function ProcPtrPickOverload_ _
+    ( byref c as Ctx, byval head as Tko.SymbolId, _
+      byval lp as Tko.ListPayload ptr ) as Tko.SymbolId
+
+    '' A SIGNATURE WRITTEN AND NOT MATCHED IS A DECLINE, never a fallback to the first.
+    '' The whole point of writing one is that the first is not the one wanted, so
+    '' answering with it would be a wrong address that lowers and verifies.
+    dim as Tko.SymbolId noMatch = Tko.SYMBOL_NONE
+    dim as Tko.TypeId sigT = WrittenSig_( c, lp )
+    if sigT = Tko.TYPE_NONE then return noMatch
 
     '' A procedure type's parameters live in the type pool: 'count' of them from
     '' 'first', the same way the mangler and the type printer read one.
@@ -1444,7 +1450,15 @@ private function IntrinsicTableType_ _
         '' only reason to write a signature is that the first is not the one wanted.
         '' 'procptr( T.v1, virtual )' lands here too -- it names which OVERRIDE to
         '' point at, which is a different address again.
-        if ppCount = 2 then return Tko.TYPE_NONE
+        '' fbc's error 99, and a runtime procedure's overload is picked by it as well.
+        if ppCount = 2 then
+            dim as Tko.TypeId sigT = WrittenSig_( c, cp )
+            if sigT = Tko.TYPE_NONE then return Tko.TYPE_NONE
+            if (c.info->RefOf( pa ) = Tko.SYMBOL_NONE) andalso RuntimeProcPick_( c, pa, sigT, true ) then return RuntimeProcType_( c, pa )
+            if (c.info->RefOf( pa ) = Tko.SYMBOL_NONE) andalso (RuntimeProcType_( c, pa ) = Tko.TYPE_NONE) then return Tko.TYPE_NONE
+            c.diags->Report( Tko.TKO0632, Tko.PointRange( c.ast->Loc( pa ) ), c.names->Spelling( c.ast->IdentOf( iif( pk = Tko.N_MEMBER, c.ast->BinaryOf( pa )->rhs, pa ) )->name ) )
+            return Tko.TYPE_NONE
+        end if
 
         return iif( c.info->RefOf( pa ) = Tko.SYMBOL_NONE, RuntimeProcType_( c, pa ), ProcTypeOfSymbol_( c, c.info->RefOf( pa ) ) )
     end if
