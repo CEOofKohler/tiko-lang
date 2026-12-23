@@ -723,6 +723,10 @@ sub EmitFieldInit_ _
         if CtorCallOnAddr_( c, addr, ft, init ) then return
         if CopyCallResultOnAddr_( c, addr, ft, init ) then return
         if ConvCtorOnAddr_( c, addr, ft, init ) then return
+        '' '( type<W2>( v ) )', in brackets and for the first field, which no constructor takes.
+        if c.ast->Kind( init ) = Tko.N_PAREN then
+            if LowerUdtParenInit_( c, -1, ft, init, @addr ) then return
+        end if
     end if
 
     dim as MirType mt = LowerType( ft, *c.types )

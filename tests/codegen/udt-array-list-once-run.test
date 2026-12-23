@@ -1,0 +1,25 @@
+'' A LIST OVER AN ARRAY OF CONSTRUCTED OBJECTS builds every element once, in index order, the ones it does
+'' not name by the default constructor (src/mir/lowerarrinit.tiko LowerUdtArrayInit_): 'dim', 'static', 'dim
+'' shared' and a field's default. A static's rest was destroyed and never built, the others' twice built.
+'' Output identical to fbc 1.10.1's and 1.20's.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/udt-array-list-once.bas -o tests/codegen/udtarrlistonce.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/udtarrlistonce.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: ctor 8;ctor;ctor;ctor 9;ctor 10;ctor; 8 77 10 77
+'' EXPECT-RUN-OUT: ctor 1;ctor;ctor; 1 77 77 d
+'' EXPECT-RUN-OUT: ctor 3;ctor;ctor 4;ctor 5; 3 77 4 5
+'' EXPECT-RUN-OUT: dtor 5v5;dtor 4v4;dtor 77d;dtor 3v3;dtor 77d;dtor 77d;dtor 1v1;
+'' EXPECT-RUN-OUT: ctor;ctor;ctor;ctor;ctor;ctor;ctor;ctor; 77 77 77
+'' EXPECT-RUN-OUT: dtor 77d;dtor 77d;dtor 77d;dtor 77d;dtor 77d;dtor 77d;dtor 77d;dtor 77d;
+'' EXPECT-RUN-OUT: ctor 6;ctor;ctor; 6 77 77 d
+'' EXPECT-RUN-OUT:  6 77 77 d
+'' EXPECT-RUN-OUT: yy 6  5 5 5 5
+'' EXPECT-RUN-OUT: ctor 1;ctor 2;ctor;HH
+'' EXPECT-RUN-OUT:  1 2 77
+'' EXPECT-RUN-OUT: dtor 77d;dtor 2v2;dtor 1v1;
+'' EXPECT-RUN-OUT: ctor 4;ctor;ctor; 4 77
+'' EXPECT-RUN-OUT: dtor 77d;dtor 77d;dtor 4v4;
+'' EXPECT-RUN-OUT: dtor 77d;dtor 77d;dtor 6v6;dtor 77d;dtor 10v10;dtor 9v9;dtor 77d;dtor 77d;dtor 8v8;

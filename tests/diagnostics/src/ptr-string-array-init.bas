@@ -7,4 +7,4 @@ end type
 dim shared as zstring ptr z1(0 to 1) = { @"a", "b" }                '' 24
 dim shared as UDT u1(0 to 1) = { ( "a" ), ( @"b" ) }                '' 14
 dim shared as zstring ptr z2(0 to 1) = { @"a", @"b" }               '' fine
-dim u2 as UDT = ( "a" )                                             '' fine: a scalar
+dim u2 as UDT = ( "a" )                                             '' fbc drops it: s1 is 0

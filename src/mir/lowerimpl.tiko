@@ -448,6 +448,7 @@ sub EmitCtorPrologue_ _
 
     dim as containers.Array( of uint32 ) flds
     FieldsInOrder_( c, t, flds )
+    dim as TempMarks tm = MarkTemps( c )
     for i as int32 = 0 to flds.Count - 1
         dim as Tko.Symbol ptr f = c.syms->SymbolAt( cast( Tko.SymbolId, flds[i] ) )
         if (f = nullptr) orelse UnionMemberSkip_( c, t, i, thisPtr ) then continue for   '' a UNION: zeroed, then its FIRST member's (lowermember.tiko)
@@ -532,16 +533,17 @@ sub EmitCtorPrologue_ _
                 if fiIsCtorCall = false then fiIsCtorCall = FieldSameTypeInit_( c, f->type_, fi ) orelse EmptyLitInit_( c, f->type_, fi ) orelse IsDerivedInit_( c, f->type_, fi )
             end if
         end if
+        if ListBuildsArray_( c, f->type_, fi ) then fiIsCtorCall = true   '' '= { W1( 1 ), .. }' builds every element
         if needsInit andalso (fiIsCtorCall = false) then InitMember_( c, fa, f->type_ )
         RedimFieldInit_( c, fa, f )   '' 'redim a( 2 to 6 )' in the type -- lowerdesc.tiko
         '' AFTER the default initialisation, not instead of it: a field that needs a
         '' descriptor built still needs it, and the declared value goes on top.
-        if fi <> Tko.NODE_NONE then
-            dim as TempMarks tm = MarkTemps( c )   '' no statement end follows
-            EmitFieldInit_( c, fa, f->type_, fi )
-            ReleaseTempsTo( c, tm )
-        end if
+        if fi <> Tko.NODE_NONE then EmitFieldInit_( c, fa, f->type_, fi )
     next
+    '' The defaults' temporaries end after the LAST field, no statement end following: fbc 1.10.1 and
+    '' 1.20, 2026-12-23, 'a as long = g( W1( 1 ) )' then 'b as long = g( W1( 2 ) )' is W1 1, W1 2,
+    '' ~W1 2, ~W1 1. Each was destroyed after its own field.
+    ReleaseTempsTo( c, tm )
 
     '' LAST, after the fields -- measured. A derived constructor therefore overwrites
     '' what the base's just stored, which is what makes a virtual call inside a base

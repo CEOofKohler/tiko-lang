@@ -133,12 +133,8 @@ sub EmitModuleInit_( byref c as Ctx )
                 '' A LIST OF CONSTRUCTOR CALLS builds its elements first -- ArrayCtorList_.
                 if isCtor andalso (i < c.modInitCall.Count) then
                     dim as Tko.NodeId lic = cast( Tko.NodeId, c.modInitCall[i] )
-                    if ArrayCtorList_( c, gt, lic ) then
-                        EmitArrayCtorList_( c, ga, gt, lic )
-                        continue for
-                    end if
                     '' ...AND A LIST OF FIELD LISTS -- NoteFieldListInit_.
-                    if FieldListInit_( c, gt, lic ) then
+                    if ArrayCtorList_( c, gt, lic ) orelse FieldListInit_( c, gt, lic ) then
                         EmitFieldListInit_( c, ga, gt, lic )
                         continue for
                     end if
@@ -254,31 +250,6 @@ function ArrayCtorList_ _
     return true
 end function
 
-sub EmitArrayCtorList_ _
-    ( byref c as Ctx, byref ga as MirValue, byval t as Tko.TypeId, byval init as Tko.NodeId )
-
-    dim as Tko.TypeId at = c.types->Unqualify( t )
-    dim as Tko.TypeId el = c.types->Unqualify( c.types->Inner( at ) )
-    dim as int32 esz = SizeOfType( c, el )
-    dim as Tko.ListPayload ptr lp = _
-        c.ast->ListOf( init )
-    '' The temporaries die after the whole list, the default-constructed rest included, as fbc's do.
-    dim as int32 sm = c.strTemps.Count, wm = c.wstrTemps.Count, um = c.udtTemps.Count
-    for k as int32 = 0 to lp->count - 1
-        dim as MirInst fa
-        fa.op = cast( uint16, M_FIELD_ADDR )
-        fa.ty = cast( uint8, MT_PTR )
-        fa.a = ga
-        fa.imm = k * esz
-        dim as MirValue ea = Emit( c, fa )
-        dim as boolean ok = (ea.kind <> cast( uint8, MV_NONE ))
-        if ok then ok = LowerUdtElemInit_( c, ea, el, c.ast->ChildAt( lp->first, k ) )
-        if ok = false then SkipHere( c )
-    next
-    EmitArrayElemsAt_( c, ga, at, true, lp->count )
-    ReleaseUdtTemps_( c, um ) : ReleaseWstrTemps_( c, wm ) : ReleaseStrTemps_( c, sm )
-end sub
-
 '' A FIELD LIST OVER A TYPE HOLDING A VAR-LEN STRING, IN STATIC STORAGE -- A TIKO EXTENSION
 '' (discussion #9). fbc refuses all of these with its error 24:
 ''
@@ -318,9 +289,8 @@ function NoteFieldListInit_ _
     return true
 end function
 
-'' The list's construction, at the global's address. AN ELEMENT THE LIST DOES NOT NAME is
-'' default-constructed first, as the module initialiser builds any array of the type; the named
-'' ones are built once, from their lists.
+'' The list's construction, at the global's address. An array's elements are built in
+'' index order, an unnamed one by default (LowerUdtArrayInit_); the temporaries die after them all.
 sub EmitFieldListInit_ _
     ( byref c as Ctx, byref ga as MirValue, byval t as Tko.TypeId, byval init as Tko.NodeId )
 
@@ -330,37 +300,6 @@ sub EmitFieldListInit_ _
     if c.types->Kind( u ) = Tko.TK_UDT then
         ok = LowerUdtElemInit_( c, ga, u, init )
     else
-        dim as Tko.TypeId el = c.types->Unqualify( c.types->Inner( u ) )
-        dim as int32 n = c.types->ElemCount( u )
-        dim as int32 esz = SizeOfType( c, el )
-        if (n > 0) andalso (esz > 0) andalso ArrayElemNeedsInit_( c, u ) then
-            dim as ubyte named( 0 to n - 1 )
-            if c.types->types[cast( int32, u )].dims > 1 then
-                dim as containers.Array( of uint32 ) leaves, lidx
-                ArrayInitLeaves_( c, u, init, leaves, lidx )
-                for k as int32 = 0 to lidx.Count - 1
-                    if cast( int32, lidx[k] ) < n then named( cast( int32, lidx[k] ) ) = 1
-                next
-            else
-                dim as int32 listed = c.ast->ListOf( init )->count
-                for k as int32 = 0 to iif( listed < n, listed, n ) - 1 : named( k ) = 1 : next
-            end if
-            dim as Tko.SymbolId ct = StructorWithArity( c, StructorOf( c, el, "__ctor" ), 0 )
-            for k as int32 = 0 to n - 1
-                if named( k ) <> 0 then continue for
-                dim as MirInst fa
-                fa.op = cast( uint16, M_FIELD_ADDR ) : fa.ty = cast( uint8, MT_PTR )
-                fa.a = ga : fa.imm = k * esz
-                dim as MirValue ea = Emit( c, fa )
-                if ea.kind = cast( uint8, MV_NONE ) then continue for
-                if ct <> Tko.SYMBOL_NONE then
-                    dim as containers.Array( of uint32 ) none_
-                    EmitStructorCall( c, ct, -1, @ea, @none_ )
-                else
-                    CallImplicitCtor_( c, el, ea )
-                end if
-            next
-        end if
         ok = LowerUdtArrayInit_( c, -1, u, init, @ga )
     end if
     '' Each list's temporaries die here, since no statement end follows.

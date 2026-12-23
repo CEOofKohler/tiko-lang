@@ -628,13 +628,22 @@ function LowerFieldList_ _
         '' ...UNLESS THE VALUE IS THE WHOLE UDT FIELD that leaf opens. 'return (kv.key,
         '' kv.value)' over a Map( of ustring, Ent ) fed the Ent to the string store, which
         '' declined; every Pairs( ) value came out empty. The deep copy below takes it.
+        '' ...OR A TYPE DERIVED FROM IT: the field takes its base part. The whole object was copied,
+        '' its own fields over the ones after: '( w2, 7 )', w2 a W2 extending the field's W1, lost the
+        '' 7 and wrote past the variable.
         dim as boolean wholeUdt = false
-        scope
-            dim as Tko.TypeId wt = ObjType_( c, e )
-            if wt <> Tko.TYPE_NONE then
-                if c.types->Kind( wt ) = Tko.TK_UDT then wholeUdt = UdtFieldAt_( c, t, cast( int32, fOff[cur] ), wt, 0 )
+        dim as Tko.TypeId et = ObjType_( c, e )
+        if et <> Tko.TYPE_NONE then
+            if c.types->Kind( et ) = Tko.TK_UDT then
+                dim as Tko.TypeId wt = et
+                while (wt <> Tko.TYPE_NONE) andalso (wholeUdt = false)
+                    wholeUdt = UdtFieldAt_( c, t, cast( int32, fOff[cur] ), wt, 0 )
+                    if wholeUdt then et = wt
+                    wt = c.types->BaseOf( wt )
+                    if wt <> Tko.TYPE_NONE then wt = c.types->Unqualify( wt )
+                wend
             end if
-        end scope
+        end if
         '' AN OBJECT CONVERTED BY ITS 'operator cast' -- to this leaf, or to the field that opens here.
         dim as Tko.TypeId landT = Tko.TYPE_NONE
         dim as MirValue ov
@@ -728,7 +737,6 @@ function LowerFieldList_ _
         '' REDIMmed: before this, 0xC0000374 at scope end -- 'd' and the tuple freeing
         '' one buffer -- against fbc's exit 0. An empty array hides it, which is why the
         '' file as written passed either way.
-        dim as Tko.TypeId et = ObjType_( c, e )
         if et <> Tko.TYPE_NONE then
             '' A TYPE WITH A DESTRUCTOR TAKES THE SAME ROUTE. NeedsLetBody_ asks
             '' whether the type OWNS something -- a string, a dynamic array -- and a
