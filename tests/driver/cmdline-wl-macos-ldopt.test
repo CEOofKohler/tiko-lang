@@ -1,0 +1,10 @@
+'' APPLE'S ld HAS OPTIONS THAT START '-l': '-lto_library <dylib>' loads the dylib into the linker,
+'' so a source may not pass one (GHSA-f2fr-pqfw-gmq4). '-lz', '-lto_foo' and '-L/opt/lib' beside
+'' them are what they look like, and are not reported.
+'' TEST: cli
+'' ARGS: --parse-only -target macos-arm64 tests/driver/src/cmdline-wl-ldopt.bas
+'' EXPECT-EXIT: 2
+'' EXPECT-OUT: the linker option '-lto_library' is not one a source may pass
+'' EXPECT-OUT: the linker option '-lazy-lz' is not one a source may pass
+'' EXPECT-OUT: the linker option '-ld_prime' is not one a source may pass
+'' EXPECT-MAX-DIAG: 3

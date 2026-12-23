@@ -2,6 +2,7 @@
 
 #import "std/containers"
 #import "std/fs"
+#include once "codegen/toolchain.ti"
 #include once "driver/cmdline.ti"
 #include once "support/text.ti"
 
@@ -452,6 +453,9 @@ end function
 '' '@file' piece is a response file of anything at all. A piece that is not an option is
 '' an input file, named relative. fbc has neither check.
 ''
+'' NOT '-target' EITHER: it picks the toolchain and the linker a build runs, which is for the
+'' person running the compiler to say (the reporter's own suggestion).
+''
 '' '-Wl' IS JUDGED FOR THE TARGET, after the whole line is read, because the linkers do not
 '' agree on what a piece is (GHSA-f2fr-pqfw-gmq4). lld-link drops a '-rpath' it does not know
 '' and reads the '/lldmap:x' after it as an option, and '-lldmap:x' is that option too, not a
@@ -554,8 +558,9 @@ private function SourceLinkOk_ _
                 wantValue = true
                 flag = piece
             elseif (eq > 0) andalso (LinkValueFlag_( base_ ) orelse (base_ = "--hash-style") orelse (base_ = "--build-id")) then
-            elseif (msvc = false) andalso (macho = false) andalso (len( piece ) > 2) andalso _
-                   ((left( piece, 2 ) = "-L") orelse (left( piece, 2 ) = "-l")) then
+            elseif (msvc = false) andalso (len( piece ) > 2) andalso _
+                   ((left( piece, 2 ) = "-L") orelse (left( piece, 2 ) = "-l")) andalso _
+                   ((macho = false) orelse (Tko.Codegen.MachoLdOption( piece ) = false)) then
             else
                 why = "the linker option '" & piece & "' is not one a source may pass"
                 return false
@@ -596,7 +601,7 @@ private function SourceOptionOk_ _
          Tko.OPT_EARRAY, Tko.OPT_ENULLPTR, Tko.OPT_ELOCATION, Tko.OPT_EARRAYDIMS, _
          Tko.OPT_EASSERT, Tko.OPT_EDEBUG, Tko.OPT_EDEBUGINFO, Tko.OPT_EUNWIND, _
          Tko.OPT_EOVERFLOW, Tko.OPT_ETRACE, Tko.OPT_FCLEANUP, Tko.OPT_FSTRICT, Tko.OPT_FNOCHECKS, Tko.OPT_OPTLEVEL, Tko.OPT_MT, Tko.OPT_PIC, Tko.OPT_MAINMOD, Tko.OPT_SANITIZE, _
-         Tko.OPT_TARGET, Tko.OPT_M64, Tko.OPT_M32, Tko.OPT_SUBSYS, Tko.OPT_STACK, _
+         Tko.OPT_M64, Tko.OPT_M32, Tko.OPT_SUBSYS, Tko.OPT_STACK, _
          Tko.OPT_WERROR, Tko.OPT_WNO, Tko.OPT_WLEVEL, Tko.OPT_MAXERR, Tko.OPT_MAXINSTDEPTH, _
          Tko.OPT_COLOR, Tko.OPT_DIAGFMT, _
          Tko.OPT_CINCLUDE, Tko.OPT_CDEFINE, Tko.OPT_CNOMACROS, Tko.OPT_CNOVERIFY, Tko.OPT_CNOCACHE
