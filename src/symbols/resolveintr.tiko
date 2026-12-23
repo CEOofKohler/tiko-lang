@@ -164,22 +164,20 @@ private sub LenOperandPrefix_ _
     dim as string nm = Tko.Text.LowerAscii( c.names->Spelling( IdentNameOf( c, lp->target ) ) )
     if (nm <> "len") andalso (nm <> "sizeof") then return
     DropNsPrefix_( c, cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) ), scope_ )
-    '' 'sizeof( Box )' names a GENERIC without its type arguments: fbc's 335. The operand
-    '' is parsed as an expression, so it is not a type reference and needs asking here.
+    '' 'sizeof( Box )' names a GENERIC without its type arguments: fbc's 335.
     dim as Tko.NodeId op0 = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
     if c.ast->Kind( op0 ) = Tko.N_IDENT then GenericArgsCheck_( c, op0, c.info->RefOf( op0 ), 0 )
-    '' A NAME THAT IS BOTH A TYPE AND A PROCEDURE IS THE TYPE HERE. windows.bi's commdlg.bi
-    '' declares 'type PRINTDLGW as tagPDW' and 'function PrintDlgW( ... )', and names do
-    '' not have case, so 'sizeof( PRINTDLGW )' was bound to the function and refused as a
-    '' call missing its argument (TKO0776). Measured on fbc-modern 1.20, 2026-09-26: 120,
-    '' the struct, for 'sizeof' and 'len' alike -- and 2 for 'sizeof( foo )' over 'type FOO
-    '' as short' beside a 'function foo( ) as double', so the type wins even where the
-    '' call would be well-formed.
-    if c.ast->Kind( op0 ) <> Tko.N_IDENT then return
-    dim as Tko.Symbol ptr ops = c.syms->SymbolAt( c.info->RefOf( op0 ) )
-    if (ops = nullptr) orelse (ops->kind <> cast( uint8, Tko.SYM_PROC )) then return
-    dim as Tko.SymbolId ots = c.syms->LookupTyped( scope_, IdentNameOf( c, op0 ), true )
-    if ots <> Tko.SYMBOL_NONE then c.info->SetRef( op0, ots )
+    '' A TYPE'S NAME IS THE TYPE HERE, whatever else has it: windows.bi's 'function PrintDlgW' beside
+    '' 'type PRINTDLGW' (TKO0776), or a variable, and 'r.b' over 'dim r as R' is the TYPE's field
+    '' (constsize.tiko TypeNameWins). Not 'r->b'.
+    dim as Tko.NodeId rt = Tko.Check.PathRoot( *c.ast, op0 )
+    if rt = Tko.NODE_NONE then return
+    dim as Tko.Symbol ptr ops = c.syms->SymbolAt( c.info->RefOf( rt ) )
+    dim as Tko.SymbolId ots = c.syms->LookupTyped( scope_, IdentNameOf( c, rt ), true )
+    dim as Tko.Symbol ptr ts = c.syms->SymbolAt( ots )
+    if (ops = nullptr) orelse (ts = nullptr) orelse (Tko.Check.TypeNameWins( *c.syms, scope_, ops, ts ) = false) then return
+    if (ops->kind <> cast( uint8, Tko.SYM_PROC )) andalso DeclaredBelow_( c, ots, rt, scope_ ) then return
+    c.info->SetRef( rt, ots )
 end sub
 
 '' 'offsetof( T, field )' NAMES A FIELD OF T, not a value in scope, so the field is not walked.
@@ -204,6 +202,7 @@ private function ModuleIntrinsicName_( byref c as Ctx, byval sid as Tko.SymbolId
                                        byval scope_ as Tko.ScopeId, byval nm as Tko.InternId ) as Tko.SymbolId
     if sid = Tko.SYMBOL_NONE then return sid
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s <> nullptr) andalso Tko.Check.OnlyLenOperators( *c.ast, *c.syms, *c.names, sid ) then return Tko.SYMBOL_NONE
     if (s = nullptr) orelse ((s->flags and (Tko.SYMF_IMPORTED or Tko.SYMF_MODSRC)) <> 0) then return sid
     dim as string w = Tko.Text.LowerAscii( c.names->Spelling( nm ) )
     if (w <> "hashvalue") andalso (w <> "enumname") andalso (w <> "enumcount") andalso (w <> "enumvalue") then return sid

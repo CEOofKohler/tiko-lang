@@ -10,46 +10,12 @@
 
 namespace Tko
 
-type PpValue
-    as boolean  isStr
-    as int64  num
-    '' A FLOATING value -- a float literal, or '/' of anything. 'num' then holds it
-    '' rounded, for the builtins that only read an integer.
-    as boolean  isFlt
-    as float64   fnum
-    '' AN UNSIGNED integer -- a decimal literal above the longint range, and what is
-    '' computed from one. Compared and divided unsigned; 'num' holds its 64 bits.
-    as boolean  isUns
-    '' A SINGLE -- a '!' / 'f' literal, CSNG, or arithmetic over singles and integers. 'fnum'
-    '' holds it rounded to single, and __FB_EVAL__ re-emits it with single precision: fbc
-    '' answers '__FB_EVAL__( 2147483648! )' with 2.147484e+09 (tka-probes/phase4/pb).
-    as boolean  isSgl
-    as string   str_
-    '' THE VALUE CAME FROM AN ESCAPED LITERAL somewhere -- '!"..."'. The span this
-    '' evaluator reads is RAW SOURCE, so a backslash escape has not been decoded and a
-    '' unicode one has not been recognised as making the whole literal WIDE. '#if'
-    '' compares content and has always been content with that; __FB_EVAL__ has to
-    '' RE-EMIT the value, and re-emitting undecoded bytes would produce a different
-    '' string. So it is carried, and the one caller that cannot live with it refuses.
-    as boolean  escaped
-    '' ...and the literal was WIDE -- it carried a '\u' escape, which promotes the
-    '' whole thing to a wstring. Decoding the byte escapes around one and dropping
-    '' the wide ones would produce a string neither compiler has, so it is carried
-    '' and __FB_EVAL__ refuses it.
-    as boolean  wide
-    '' A NAME USED AS A LITERAL -- an undeclared identifier, or a keyword such as 'name' or
-    '' 'string'. fbc reads one as its UPPERCASE spelling: 'undeclaredid = "UNDECLAREDID"' is
-    '' true, two different names are unequal, '#if undeclaredid' alone is false and
-    '' 'undeclaredid = 0' is error 20 (pp/if.bas, measured). Numerically it stays 0, as it
-    '' always was here, so only a comparison with a STRING or another NAME reads 'str_'.
-    as boolean  isName
-end type
-
 type PpExprState
     as PpEngine ptr e
     as TokenVec ptr toks
     as int32     pos
     as boolean  bad
+    as boolean  decided     '' this operand cannot change the condition: PxOrElse
 end type
 
 '' Whether a string token was written in the ESCAPED spelling, '!"..."'. The kind is
@@ -89,55 +55,6 @@ private sub PxNext( byref x as PpExprState )
     x.pos += 1
 end sub
 
-private function PxNum( byval v as int64 ) as PpValue
-    dim as PpValue r
-    r.isStr = false
-    r.num = v
-    return r
-end function
-
-private function PxFlt( byval d as float64 ) as PpValue
-    dim as PpValue r
-    r.isFlt = true
-    r.fnum = d
-    if (d > -9.2e18) andalso (d < 9.2e18) then r.num = clngint( d )
-    return r
-end function
-
-'' An operand as a double, and as an integer -- FreeBASIC rounds a float to nearest.
-private function PxD( byref v as PpValue ) as float64
-    if v.isFlt then return v.fnum
-    if v.isUns then return cast( float64, cast( uint64, v.num ) )
-    return cdbl( v.num )
-end function
-
-private function PxName_( byref nm as string ) as PpValue
-    dim as PpValue r
-    r.isName = true
-    r.str_ = ucase( nm )
-    return r
-end function
-
-private function PxNumU( byval v as int64, byval uns as boolean ) as PpValue
-    dim as PpValue r = PxNum( v )
-    r.isUns = uns
-    return r
-end function
-
-'' A float result, single when every float operand is one -- 'single op integer' stays single.
-private function PxFltOf_( byval d as float64, byref l as PpValue, byref r as PpValue ) as PpValue
-    dim as boolean sg = (l.isSgl orelse (l.isFlt = false)) andalso (r.isSgl orelse (r.isFlt = false)) andalso (l.isSgl orelse r.isSgl)
-    dim as PpValue v = PxFlt( iif( sg, cdbl( csng( d ) ), d ) )
-    v.isSgl = sg
-    return v
-end function
-
-private function PxSgl_( byval d as float64 ) as PpValue
-    dim as PpValue v = PxFlt( cdbl( csng( d ) ) )
-    v.isSgl = true
-    return v
-end function
-
 '' THE LITERAL'S OWN SUFFIX, from the lexer's record -- the same field Check types the literal by.
 private function LitSuffix_( byref e as PpEngine, byref t as Token ) as NumSuffix
     dim as int32 li = cast( int32, t.literal )
@@ -166,10 +83,6 @@ private function PxIntLit_( byref x as PpExprState, byval v as int64, byval sf a
     '' An INTEGER is the target's: 32 bits on a 32-bit one, where '&hFFFFFFFF' is -1.
     if (lc = LC_INTEGER) andalso (is64 = false) then return PxNum( cast( int32, v ) )
     return PxNum( v )
-end function
-
-private function PxI( byref v as PpValue ) as int64
-    return v.num
 end function
 
 private function PxTruth( byref v as PpValue ) as boolean
@@ -563,6 +476,32 @@ private function PxTypeValue_( byref e as PpEngine, byval key as string ) as PpV
     return r
 end function
 
+'' 'sizeof( x )' AND 'len( x )' OF WHAT THE PROGRAM DECLARED: the driver's to answer, over the
+'' tokens the parser has been given (driver/ppsize.tiko). The cursor is on x, and is left past its
+'' ')'. What has no size there -- an undeclared name, a string's 'len' -- marks the condition bad.
+private function PxSizeQuery_( byref x as PpExprState, byval isLen as boolean ) as PpValue
+    dim as int32 first = x.pos, depth = 1
+    while x.pos < x.toks->Count
+        if PxPeek( x ) = TK_LPAREN then depth += 1
+        if PxPeek( x ) = TK_RPAREN then depth -= 1
+        if depth = 0 then exit while
+        PxNext( x )
+    wend
+    dim as int32 last = x.pos - 1
+    PxNext( x )
+    if x.decided andalso (depth = 0) then return PxNum( 0 )
+    dim as int64 v = 0
+    dim as PpSizeFn fn = x.e->cfg->sizeFn
+    '' '( long )' is not a type to fbc's, which measures the word.
+    dim as boolean parenType = (last - first >= 2) andalso (Tk( (*x.toks)[first] ) = TK_LPAREN) andalso (TypeIdentityOf( Tk( (*x.toks)[first + 1] ) ) >= 0)
+    if (depth <> 0) orelse (fn = nullptr) orelse parenType then
+        x.bad = true
+    elseif fn( x.e->cfg->sizeCtx, x.e->outp, *x.toks, first, last, isLen, v ) = false then
+        x.bad = true
+    end if
+    return PxNum( v )
+end function
+
 '' primary := number | string | identifier | defined(id) | '(' expr ')'
 private function PxPrimary( byref x as PpExprState ) as PpValue
     dim as TokenKind k = PxPeek( x )
@@ -730,7 +669,16 @@ private function PxPrimary( byref x as PpExprState ) as PpValue
         PxNext( x )
         dim as boolean fparen = (PxPeek( x ) = TK_LPAREN)
         if fparen then PxNext( x )
+        dim as int32 lenAt = x.pos
+        '' 'len( typeof( v ) )' measures the TYPE, not the text 'typeof' is elsewhere.
+        if (k = KW_LEN) andalso fparen andalso (PxPeek( x ) = KW_TYPEOF) then return PxSizeQuery_( x, true )
+        dim as boolean wasBad = x.bad
         dim as PpValue a0 = PxOrElse( x )
+        if (k = KW_LEN) andalso fparen andalso (x.bad orelse (a0.isStr = false) orelse (PxPeek( x ) <> TK_RPAREN)) then
+            x.bad = wasBad
+            x.pos = lenAt
+            return PxSizeQuery_( x, true )
+        end if
         if fparen then
             if PxPeek( x ) = TK_RPAREN then
                 PxNext( x )
@@ -757,8 +705,7 @@ private function PxPrimary( byref x as PpExprState ) as PpValue
             return PxFlt( sqr( PxD( a0 ) ) )
         case KW_LEN
             if a0.isStr then return PxNum( len( a0.str_ ) )
-            '' LEN of a non-string is a TYPE question here, and the
-            '' preprocessor has no symbol to ask about.
+            '' 'len x' without parentheses.
             x.bad = true
             return PxNum( 0 )
         case KW_ABS
@@ -865,6 +812,11 @@ private function PxPrimary( byref x as PpExprState ) as PpValue
             x.pos = at0
         end if
         dim as TokenKind inner = PxPeek( x )
+        '' A builtin type alone is the target's to answer; the rest -- a variable, a record,
+        '' 'long ptr', 'zstring * 4' -- is the program's.
+        if paren andalso (k = KW_SIZEOF) andalso ((BuiltinSizeOf( inner, true ) < 0) orelse (x.pos + 1 >= x.toks->Count) orelse (Tk( (*x.toks)[x.pos + 1] ) <> TK_RPAREN)) then
+            return PxSizeQuery_( x, false )
+        end if
         dim as int32 v = -1
         if k = KW_SIZEOF then
             v = BuiltinSizeOf( inner, PxIs64_( x ), iif( x.e->cfg->targetOs = OS_WINDOWS, 2, 4 ) )
@@ -1342,7 +1294,11 @@ function PxOrElse( byref x as PpExprState ) as PpValue
         dim as TokenKind k = PxPeek( x )
         if (k <> KW_ANDALSO) andalso (k <> KW_ORELSE) then exit do
         PxNext( x )
+        '' 'defined( v ) andalso sizeof( v ) = 4': decided by the left, the right's sizes are not asked.
+        dim as boolean wasDecided = x.decided
+        if PxTruth( l ) = (k = KW_ORELSE) then x.decided = true
         dim as PpValue r = PxLog( x )
+        x.decided = wasDecided
         dim as boolean b
         if k = KW_ANDALSO then
             b = PxTruth( l ) andalso PxTruth( r )

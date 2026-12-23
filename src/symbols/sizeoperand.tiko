@@ -1,0 +1,60 @@
+'' sizeoperand.tiko -- the post-Check pass: 'sizeof( F )' AND 'len( F )' OVER A PROCEDURE THAT IS NO VALUE.
+''
+'' A SUB's bare name has no value to measure, and a FUNCTION's is a call without its arguments.
+'' fbc-modern 1.20 and 1.10.1, 2026-12-23, in a print, an initialiser, a const, an enum, an array bound
+'' and a field's, a 'string * N', a condition and '#assert':
+''
+''     sizeof( ASub )   len( ASub )   sizeof( (ASub) )   sizeof( ASub( ) )      error 17 (TKO0873)
+''     sizeof( F )      over 'function F( byval n as long ) as short'           error 1  (TKO0776)
+''     sizeof( F )      F without parameters, or all with defaults              its result's size
+''     sizeof( F( 1 ) )   sizeof( @ASub )   sizeof( procptr( ASub ) )           fine
+''
+'' tiko gave the enum 0, took the field's bound as something, and stopped on TKO0994 elsewhere.
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "symbols/constsize.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+sub CheckMeasuredProcs_( byref c as Ctx )
+    dim as Tko.Check.SizeCtx z
+    z.ast = c.ast : z.src = c.srcMgr : z.names = c.names : z.syms = c.syms : z.types = c.types : z.info = c.info
+    z.intBits = c.types->target.pointerBits : z.scope_ = SCOPE_GLOBAL
+    for i as int32 = 1 to c.ast->Count( )
+        dim as NodeId n = cast( NodeId, i )
+        if c.ast->Kind( n ) <> N_CALL then continue for
+        dim as ListPayload ptr lp = c.ast->ListOf( n )
+        if (lp->count <> 1) orelse (lp->target = NODE_NONE) orelse (c.ast->Kind( lp->target ) <> N_IDENT) then continue for
+        if c.info->RefOf( lp->target ) <> SYMBOL_NONE then continue for
+        dim as string nm = lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
+        if ((nm <> "sizeof") andalso (nm <> "len")) orelse c.genTextNodes.Contains( cast( uint32, i ) ) then continue for
+        dim as NodeId a = Unparen3_( c, cast( NodeId, c.ast->ChildSlot( lp->first ) ) )
+        '' 'F( )' is 'F', but its own call's checks count the arguments: only a SUB is said here.
+        dim as boolean called = (a <> NODE_NONE) andalso (c.ast->Kind( a ) = N_CALL)
+        if called then a = c.ast->ListOf( a )->target
+        if a = NODE_NONE then continue for
+        dim as int32 missing
+        dim as Symbol ptr s = Tko.Check.MeasuredProc( z, a, missing )
+        if (s = nullptr) orelse (called andalso (missing > 0)) then continue for
+        dim as SourceLoc loc = c.ast->Loc( a ), callLoc = c.ast->Loc( cast( NodeId, c.ast->ChildSlot( lp->first ) ) )
+        dim as boolean said = false
+        for k as int32 = 0 to c.diags->pending.Count - 1
+            if (c.diags->pending[k].range.first = loc) orelse (c.diags->pending[k].range.first = callLoc) then said = true : exit for
+        next
+        if said then continue for
+        if missing = 0 then
+            c.diags->Report( TKO0873, PointRange( loc ), c.names->Spelling( s->name ) )
+        else
+            c.diags->Report( TKO0776, PointRange( loc ), str( missing ), c.names->Spelling( s->name ) )
+        end if
+    next
+end sub
+
+end namespace

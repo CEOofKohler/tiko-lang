@@ -65,10 +65,20 @@ end function
 ''
 '' The same holds through a namespace: 'len( ns.s )' over 'const s = "hello"' is 5.
 function LowerStaticMemberLen_ _
-    ( byref c as Ctx, byval a as Tko.NodeId, byval isSizeof as boolean, _
+    ( byref c as Ctx, byval callE as Tko.NodeId, byval a as Tko.NodeId, byval isSizeof as boolean, _
       byref outv as MirValue ) as boolean
 
     if QualifiedStaticPath_( c, a ) = false then return false
+
+    '' A BITFIELD'S IS THE UNIT IT WAS PACKED INTO, and any field's what 'sizeof' folds it to.
+    if isSizeof = false then
+        dim as Tko.Symbol ptr fs = c.syms->SymbolAt( c.info->RefOf( a ) )
+        if fs = nullptr then fs = c.syms->SymbolAt( c.info->RefOf( c.ast->BinaryOf( a )->rhs ) )
+        if (fs <> nullptr) andalso ((fs->flags and Tko.SYMF_BITFIELD) <> 0) then
+            dim as Tko.Check.ConstVal bv = Tko.Check.ConstOf( *c.ast, callE, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, Tko.SCOPE_GLOBAL, 0, c.types, c.info )
+            if bv.known then outv = ConstInt( c, bv.value, MT_I64 ) : return (outv.kind <> cast( uint8, MV_NONE ))
+        end if
+    end if
 
     '' A STRING CONSTANT MEASURES ITS TEXT. It has no storage of its own, so the size
     '' its type would give is the size of whatever the initialiser was written as.

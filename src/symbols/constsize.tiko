@@ -20,6 +20,7 @@
 #include once "symbols/checkslice.ti"
 #include once "types/udtlayout.ti"
 #include once "support/text.ti"
+#include once "support/fbstr.ti"
 
 namespace Tko.Check
 
@@ -55,39 +56,234 @@ private function SzBuiltinName_( byref c as SizeCtx, byval callE as Tko.NodeId )
     return Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( tg )->name ) )
 end function
 
-'' THE CHARACTERS OF 'str( 5 )' AND 'wstr( "ab" )', constant texts ConstStrLen_ does not read, or
-'' -1. A wide literal only in ASCII, where a source byte is a character.
-private function ConvertedChars_( byref c as SizeCtx, byval a as Tko.NodeId ) as int64
-    '' 'const W = wstr( "abc" )' is its initialiser's text.
-    for guard as int32 = 0 to 15
-        a = SzUnparen_( c, a )
-        if (a = Tko.NODE_NONE) orelse (c.ast->Kind( a ) <> Tko.N_IDENT) then exit for
-        dim as Tko.Symbol ptr cs = SzSym_( c, a )
-        if (cs = nullptr) orelse (cs->kind <> cast( uint8, Tko.SYM_CONSTANT )) orelse ((cs->flags and Tko.SYMF_BUILTIN) <> 0) orelse (cs->payload = 0) then return -1
-        if c.ast->Kind( cast( Tko.NodeId, cs->payload ) ) <> Tko.N_VAR_ITEM then return -1
-        a = c.ast->StmtOf( cast( Tko.NodeId, cs->payload ) )->b
+'' A CONSTANT TEXT'S LENGTH: its bytes narrow and its units wide, both counted as one part may turn
+'' out to make the whole wide.
+private type TextInfo
+    as int64   chars, units
+    as boolean wide
+    as boolean nul              '' 'chr( 0 )': fbc keeps such a text out of its constants
+    as int64   cut              '' the first NUL's place, 1 up: a wide constant's LEN ends there
+end type
+
+private function LiteralText_( byref c as SizeCtx, byval e as Tko.NodeId, byref r as TextInfo ) as boolean
+    dim as Tko.LiteralPayload ptr lp = c.ast->LiteralOf( e )
+    dim as Tko.SourceFile ptr f = c.src->FileAt( cast( Tko.FileId, lp->strFile ) )
+    if (f = nullptr) orelse (lp->strOffset < 0) orelse (lp->strOffset + lp->strLength > f->text.Count) then return false
+    dim as string body
+    for i as int32 = 0 to lp->strLength - 1
+        body += chr( f->text[lp->strOffset + i] )
+        '' '""' is one quote, except in a raw literal.
+        if (f->text[lp->strOffset + i] = 34) andalso (lp->strKind <> cast( uint8, Tko.STRK_RAW )) andalso (i + 1 < lp->strLength) then
+            if f->text[lp->strOffset + i + 1] = 34 then i += 1
+        end if
     next
-    if a = Tko.NODE_NONE then return -1
-    if (c.ast->Kind( a ) <> Tko.N_CALL) orelse (c.ast->ListOf( a )->count <> 1) then return -1
-    dim as string nm = SzBuiltinName_( c, a )
-    dim as Tko.NodeId n = SzUnparen_( c, cast( Tko.NodeId, c.ast->ChildSlot( c.ast->ListOf( a )->first ) ) )
-    if (nm = "wstr") andalso (c.ast->Kind( n ) = Tko.N_STRING_LIT) then
-        dim as Tko.LiteralPayload ptr lp = c.ast->LiteralOf( n )
-        dim as Tko.SourceFile ptr f = c.src->FileAt( cast( Tko.FileId, lp->strFile ) )
-        if (f = nullptr) orelse (lp->strKind = cast( uint8, Tko.STRK_ESCAPED )) orelse (lp->strOffset < 0) orelse (lp->strOffset + lp->strLength > f->text.Count) then return -1
-        for i as int32 = 0 to lp->strLength - 1
-            if (f->text[lp->strOffset + i] > 127) orelse (f->text[lp->strOffset + i] = 34) then return -1
+    dim as boolean u8 = (f->encoding <> Tko.Text.ENC_BYTES)
+    dim as int32 k = 0
+    while k < len( body )
+        dim as uint8 ch = body[k]
+        if (ch = 92) andalso (lp->strKind = cast( uint8, Tko.STRK_ESCAPED )) then
+            dim as uint8 nx = iif( k + 1 < len( body ), body[k + 1], 0 )
+            if (nx = asc( "u" )) orelse (nx = asc( "U" )) then
+                dim as int32 nd = iif( nx = asc( "U" ), 8, 4 )
+                r.wide = true
+                if (r.cut = 0) andalso (valulng( "&h" + mid( body, k + 3, nd ) ) = 0) then r.cut = r.units + 1
+                r.units += iif( (c.types->target.wcharBytes = 2) andalso (nd = 8) andalso (valulng( "&h" + mid( body, k + 3, 8 ) ) > &hFFFF), 2, 1 )
+                k += 2 + nd
+                continue while
+            end if
+            k += 1                              '' 1-based there
+            dim as int32 b = Tko.Text.EscapeByteAt( body, k )
+            if (b = 0) andalso (r.cut = 0) then r.cut = r.units + 1
+            if b >= 0 then r.chars += 1 : r.units += 1
+            k -= 1
+            continue while
+        end if
+        '' A UTF-8 source's character is one unit, two past the BMP where wchar is 16 bits.
+        r.chars += 1
+        if (u8 = false) orelse ((ch and &hC0) <> &h80) then r.units += iif( u8 andalso (ch >= &hF0) andalso (c.types->target.wcharBytes = 2), 2, 1 )
+        k += 1
+    wend
+    return true
+end function
+
+'' WHERE A NUMBER'S NAMES ARE: a procedure's body records no scope, and ConstFloatOf looks names up.
+private function NamesScope_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32 ) as Tko.ScopeId
+    e = SzUnparen_( c, e )
+    if (e = Tko.NODE_NONE) orelse (depth > 32) then return Tko.SCOPE_NONE
+    select case c.ast->Kind( e )
+    case Tko.N_IDENT, Tko.N_MEMBER
+        dim as Tko.Symbol ptr s = SzSym_( c, e )
+        return iif( s = nullptr, Tko.SCOPE_NONE, s->parent )
+    case Tko.N_UNARY
+        return NamesScope_( c, c.ast->UnaryOf( e )->operand, depth + 1 )
+    case Tko.N_BINARY
+        dim as Tko.ScopeId l = NamesScope_( c, c.ast->BinaryOf( e )->lhs, depth + 1 )
+        return iif( l <> Tko.SCOPE_NONE, l, NamesScope_( c, c.ast->BinaryOf( e )->rhs, depth + 1 ) )
+    end select
+    return Tko.SCOPE_NONE
+end function
+
+'' A constant NUMBER'S text, as 'str' and '&' write it.
+private function NumberText_( byref c as SizeCtx, byval e as Tko.NodeId, byref r as TextInfo ) as boolean
+    dim as Tko.TypeId t = SzValueType_( c, OperandType_( c, e, 0 ) )
+    if t = Tko.TYPE_NONE then return false
+    dim as string tx
+    dim as Tko.BuiltinType b = Tko.TY_INTEGER
+    select case c.types->Kind( t )
+    case Tko.TK_ENUM
+    case Tko.TK_BUILTIN : b = c.types->BuiltinOf( t )
+    case else           : return false
+    end select
+    select case b
+    case Tko.TY_SINGLE, Tko.TY_DOUBLE
+        dim as float64 d
+        dim as FloatSizes fs
+        fs.src = c.src : fs.types = c.types : fs.info = c.info
+        dim as Tko.ScopeId sc = NamesScope_( c, e, 0 )
+        if ConstFloatOf( *c.ast, e, d, 0, c.syms, iif( sc = Tko.SCOPE_NONE, c.scope_, sc ), c.names, @fs ) = false then return false
+        tx = iif( b = Tko.TY_SINGLE, Tko.Text.StrOfSingle( cast( float32, d ) ), Tko.Text.StrOfDouble( d ) )
+    case Tko.TY_BOOLEAN, Tko.TY_BYTE, Tko.TY_UBYTE, Tko.TY_SHORT, Tko.TY_USHORT, Tko.TY_LONG, Tko.TY_ULONG, _
+         Tko.TY_INTEGER, Tko.TY_UINTEGER, Tko.TY_LONGINT, Tko.TY_ULONGINT
+        dim as ConstVal v = ConstOf( *c.ast, e, *c.src, *c.names, c.intBits, c.syms, c.scope_, c.depth + 1, c.types, c.info )
+        if v.known = false then return false
+        if b = Tko.TY_BOOLEAN then
+            tx = iif( v.value <> 0, "true", "false" )
+        else
+            select case b
+            case Tko.TY_BYTE   : v.value = cast( int8, v.value )
+            case Tko.TY_UBYTE  : v.value = cast( uint8, v.value )
+            case Tko.TY_SHORT  : v.value = cast( int16, v.value )
+            case Tko.TY_USHORT : v.value = cast( uint16, v.value )
+            case Tko.TY_LONG   : v.value = cast( int32, v.value )
+            case Tko.TY_ULONG  : v.value = cast( uint32, v.value )
+            end select
+            tx = iif( (b = Tko.TY_UINTEGER) orelse (b = Tko.TY_ULONGINT), str( cast( uint64, v.value ) ), str( v.value ) )
+        end if
+    case else
+        return false
+    end select
+    r.chars += len( tx ) : r.units += len( tx )
+    return true
+end function
+
+'' IS THIS A CONSTANT TEXT, and how long? Measured on fbc 1.10.1 and 1.20, 2026-12-23, by 'sizeof',
+'' which is (characters + 1) * the character's bytes: '"a" & 5' 3, 'str( true )' 5, '"a" & 1.5' 5,
+'' 'wchr( 65 )' 4, and '"a" & wchr( 66 )' 6, wide as a whole for one wide part. 'chr', 'wchr', 'str'
+'' and 'wstr' of constants, '&' over anything constant, '+' between two texts, and a 'const' made of
+'' these. 'left( "abc", 2 )' is a call.
+private function TextOf_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32, byref r as TextInfo ) as boolean
+    e = SzUnparen_( c, e )
+    if (e = Tko.NODE_NONE) orelse (depth > 4096) then return false
+    select case c.ast->Kind( e )
+    case Tko.N_STRING_LIT
+        return LiteralText_( c, e, r )
+    case Tko.N_STRCAT
+        for i as int32 = 0 to c.ast->ListOf( e )->count - 1
+            if TextOf_( c, c.ast->ChildAt( c.ast->ListOf( e )->first, i ), depth + 1, r ) = false then return false
         next
-        return lp->strLength
-    end if
-    if (nm <> "str") andalso (nm <> "wstr") then return -1
-    dim as Tko.TypeId t = SzValueType_( c, OperandType_( c, n, 0 ) )
-    if (t = Tko.TYPE_NONE) orelse (c.types->Kind( t ) <> Tko.TK_BUILTIN) orelse (c.types->BuiltinOf( t ) = Tko.TY_BOOLEAN) then return -1
-    dim as ConstVal v = ConstOf( *c.ast, n, *c.src, *c.names, c.intBits, c.syms, c.scope_, c.depth + 1, c.types, c.info )
-    if v.known = false then return -1
-    if v.uns andalso (v.bits = 32) then v.value = v.value and &hFFFFFFFFll
-    if v.uns then return len( str( cast( uint64, v.value ) ) )
-    return len( str( v.value ) )
+        return true
+    case Tko.N_BINARY
+        dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( e )
+        dim as Tko.NodeId l = bp->lhs, rh = bp->rhs
+        if c.info->RefOf( e ) <> Tko.SYMBOL_NONE then return false              '' the program's operator
+        if bp->op = cast( uint16, Tko.TK_PLUS ) then
+            if TextOf_( c, l, depth + 1, r ) = false then return false
+            return TextOf_( c, rh, depth + 1, r )
+        end if
+        if bp->op <> cast( uint16, Tko.TK_AMP ) then return false
+        dim as TextInfo a, b
+        if TextOf_( c, l, depth + 1, a ) = false then clear a, 0, sizeof( TextInfo ) : if NumberText_( c, l, a ) = false then return false
+        if TextOf_( c, rh, depth + 1, b ) = false then clear b, 0, sizeof( TextInfo ) : if NumberText_( c, rh, b ) = false then return false
+        if (r.cut = 0) andalso (a.cut > 0) then r.cut = r.units + a.cut
+        if (r.cut = 0) andalso (b.cut > 0) then r.cut = r.units + a.units + b.cut
+        r.chars += a.chars + b.chars : r.units += a.units + b.units
+        r.wide = r.wide orelse a.wide orelse b.wide
+        r.nul = r.nul orelse a.nul orelse b.nul
+        return true
+    case Tko.N_IDENT, Tko.N_MEMBER
+        dim as Tko.Symbol ptr cs = SzSym_( c, e )
+        if (cs = nullptr) orelse (cs->kind <> cast( uint8, Tko.SYM_CONSTANT )) orelse ((cs->flags and Tko.SYMF_BUILTIN) <> 0) orelse (cs->payload = 0) then return false
+        if c.ast->Kind( cast( Tko.NodeId, cs->payload ) ) <> Tko.N_VAR_ITEM then return false
+        dim as Tko.NodeId init = c.ast->StmtOf( cast( Tko.NodeId, cs->payload ) )->b
+        '' One computed while compiling, tiko's own: 'const S = Repeat( "ab", 3 )'.
+        dim as int32 k = iif( c.info->ctfeNode.Count > 0, c.info->CtfeIndex( init ), -1 )
+        if (k >= 0) andalso (c.info->ctfeKind[k] = 4) then
+            r.chars += len( c.info->ctfeBytes[k] ) : r.units += len( c.info->ctfeBytes[k] )
+            return true
+        end if
+        '' Declared 'as ustring' it is a USTRING, and measured as one.
+        if cs->type_ <> Tko.TYPE_NONE then
+            select case StringElem_( c, SzValueType_( c, cs->type_ ) )
+            case Tko.TY_USTRING, Tko.TY_FIXUSTR : return false
+            case Tko.TY_WSTRING                 : r.wide = true
+            end select
+        end if
+        dim as Tko.ScopeId was = c.scope_
+        c.scope_ = cs->parent
+        dim as boolean ok = TextOf_( c, init, depth + 1, r )
+        c.scope_ = was
+        return ok
+    case Tko.N_CALL
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( e )
+        dim as string nm = SzBuiltinName_( c, e )
+        if lp->count < 1 then return false
+        select case nm
+        case "str", "wstr"
+            if lp->count <> 1 then return false
+            dim as Tko.NodeId a0 = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
+            dim as TextInfo a
+            if TextOf_( c, a0, depth + 1, a ) = false then clear a, 0, sizeof( TextInfo ) : if NumberText_( c, a0, a ) = false then return false
+            if (r.cut = 0) andalso (a.cut > 0) then r.cut = r.units + a.cut
+            r.chars += iif( a.wide, a.units, a.chars ) : r.units += a.units
+            r.nul = r.nul orelse a.nul
+            if nm = "wstr" then r.wide = true
+            return true
+        case "chr", "wchr"
+            for i as int32 = 0 to lp->count - 1
+                dim as ConstVal v = ConstOf( *c.ast, c.ast->ChildAt( lp->first, i ), *c.src, *c.names, c.intBits, c.syms, c.scope_, c.depth + 1, c.types, c.info )
+                if v.known = false then return false
+                if v.value = 0 then r.nul = true
+                r.chars += 1
+                r.units += iif( (nm = "wchr") andalso (v.value > &hFFFF) andalso (c.types->target.wcharBytes = 2), 2, 1 )
+            next
+            if nm = "wchr" then r.wide = true
+            return true
+        end select
+    end select
+    return false
+end function
+
+'' WIDE TEXT NO VARIABLE HOLDS -- 'wstr( v )', 'ws & "a"', 'left( ws, 2 )'. fbc's 'sizeof' of one is
+'' 0, in 1.10.1 and 1.20 alike; a narrow one's is 24, its descriptor.
+private function IsWideTemp_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32 ) as boolean
+    e = SzUnparen_( c, e )
+    if (e = Tko.NODE_NONE) orelse (depth > 64) then return false
+    dim as Tko.BuiltinType b = Tko.TY_ANY
+    select case c.ast->Kind( e )
+    case Tko.N_BINARY
+        if c.info->RefOf( e ) <> Tko.SYMBOL_NONE then return false
+        dim as boolean anyWide = false
+        for side as int32 = 0 to 1
+            dim as Tko.NodeId o = iif( side = 0, c.ast->BinaryOf( e )->lhs, c.ast->BinaryOf( e )->rhs )
+            dim as Tko.TypeId t = SzValueType_( c, OperandType_( c, o, 0 ) )
+            if t <> Tko.TYPE_NONE then b = StringElem_( c, t )
+            if (b = Tko.TY_USTRING) orelse (b = Tko.TY_FIXUSTR) then return false
+            if (b = Tko.TY_WSTRING) orelse IsWideTemp_( c, o, depth + 1 ) then anyWide = true
+        next
+        return anyWide
+    case Tko.N_CALL
+        select case SzBuiltinName_( c, e )
+        case "wstr", "wchr", "wstring", "wspace", "whex", "woct", "wbin"
+            return true
+        case "left", "right", "mid", "trim", "ltrim", "rtrim", "ucase", "lcase"
+            if c.ast->ListOf( e )->count < 1 then return false
+            dim as Tko.NodeId a0 = cast( Tko.NodeId, c.ast->ChildSlot( c.ast->ListOf( e )->first ) )
+            dim as Tko.TypeId t = SzValueType_( c, OperandType_( c, a0, 0 ) )
+            if t <> Tko.TYPE_NONE then b = StringElem_( c, t )
+            return (b = Tko.TY_WSTRING) orelse IsWideTemp_( c, a0, depth + 1 )
+        end select
+    end select
+    return false
 end function
 
 '' THE TYPE 'sizeof' AND 'len' ACTUALLY MEASURE. For an ARRAY it is the ELEMENT:
@@ -141,7 +337,9 @@ function ConstTypeSize( byref c as SizeCtx, byval a as Tko.NodeId ) as int64
         return BytesOf_( c, c.info->TypeOf_( a ) )
     case Tko.N_IDENT, Tko.N_MEMBER
         if c.syms = nullptr then return -1
-        dim as Tko.Symbol ptr s = c.syms->SymbolAt( QualifiedTypeSym_( *c.ast, *c.syms, c.scope_, a, true, 0 ) )
+        '' What Resolve bound it to, when it has: 'dim u' above 'type U' is the variable.
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( a ) )
+        if s = nullptr then s = c.syms->SymbolAt( QualifiedTypeSym_( *c.ast, *c.syms, c.scope_, a, true, 0 ) )
         if (s = nullptr) orelse (s->type_ = Tko.TYPE_NONE) then return -1
         select case s->kind
         case cast( uint8, Tko.SYM_UDT ), cast( uint8, Tko.SYM_ENUM ), cast( uint8, Tko.SYM_TYPEDEF )
@@ -249,6 +447,47 @@ private function EarlyMemberType_( byref c as SizeCtx, byval e as Tko.NodeId, by
     return ft
 end function
 
+'' 'T.f', 'NS.T.f': a field through its TYPE'S name, whose size 'len' gives too, a string's as well.
+private function FieldOfTypeName_( byref c as SizeCtx, byval e as Tko.NodeId ) as boolean
+    if c.ast->Kind( e ) <> Tko.N_MEMBER then return false
+    dim as Tko.Symbol ptr f = SzSym_( c, e )
+    if (f <> nullptr) andalso (f->kind <> cast( uint8, Tko.SYM_FIELD )) then return false
+    while c.ast->Kind( e ) = Tko.N_MEMBER
+        e = c.ast->BinaryOf( e )->lhs
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( e ) )
+        if (s = nullptr) orelse (s->kind = cast( uint8, Tko.SYM_NAMESPACE )) then s = c.syms->SymbolAt( QualifiedTypeSym_( *c.ast, *c.syms, c.scope_, e, true, 0 ) )
+        if s = nullptr then continue while
+        if (s->kind = cast( uint8, Tko.SYM_UDT )) orelse (s->kind = cast( uint8, Tko.SYM_TYPEDEF )) then return true
+    wend
+    return false
+end function
+
+'' A BITFIELD THROUGH ITS TYPE'S NAME IS THE UNIT IT WAS PACKED INTO, and shares it: with 'a as byte,
+'' b : 3 as long, c : 9 as long' both 'T.b' and 'T.c' are the 3 bytes after 'a'. fbc-modern 1.20 over
+'' 18 records, 2026-12-23. Through a variable it reads as an INTEGER, 8. 0 for any other field.
+private function BitfieldUnit_( byref c as SizeCtx, byval e as Tko.NodeId ) as int64
+    dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( e )
+    if c.ast->Kind( bp->rhs ) <> Tko.N_IDENT then return 0
+    dim as Tko.TypeId bt = SzValueType_( c, OperandType_( c, bp->lhs, 0 ) )
+    if bt = Tko.TYPE_NONE then
+        dim as Tko.Symbol ptr ts = c.syms->SymbolAt( QualifiedTypeSym_( *c.ast, *c.syms, c.scope_, bp->lhs, true, 0 ) )
+        if ts <> nullptr then bt = SzValueType_( c, ts->type_ )
+    end if
+    if (bt = Tko.TYPE_NONE) orelse (c.types->Kind( bt ) <> Tko.TK_UDT) then return 0
+    dim as Tko.UdtLayouts ls
+    Tko.ComputeUdtLayouts( *c.syms, *c.types, ls )
+    dim as int32 baseOff
+    dim as int32 fi = ls.FieldIndexUp( bt, c.ast->IdentOf( bp->rhs )->name, baseOff )
+    dim as int32 ui = ls.Find( bt )
+    if (fi < 0) orelse (ui < 0) orelse (ls.fields[fi].bitWidth = 0) then return 0
+    '' ...from the first field in it: 'a as byte' before it takes a byte of the unit.
+    dim as int32 g = fi
+    while (g > ls.udts[ui].first) andalso (ls.fields[g - 1].bitWidth <> 0) andalso (ls.fields[g - 1].unitOffset = ls.fields[fi].unitOffset)
+        g -= 1
+    wend
+    return ls.fields[fi].unitBytes - (ls.fields[g].offset - ls.fields[g].unitOffset)
+end function
+
 private function EarlyType_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32 ) as Tko.TypeId
     select case c.ast->Kind( e )
     case Tko.N_INT_LIT
@@ -313,7 +552,8 @@ private function OperandType_( byref c as SizeCtx, byval e as Tko.NodeId, byval 
     e = SzUnparen_( c, e )
     if (e = Tko.NODE_NONE) orelse (depth > 32) then return Tko.TYPE_NONE
     dim as Tko.TypeId t = c.info->TypeOf_( e )
-    if t = Tko.TYPE_NONE then return EarlyType_( c, e, depth + 1 )
+    if t = Tko.TYPE_NONE then t = EarlyType_( c, e, depth + 1 )
+    if t = Tko.TYPE_NONE then return t
     '' 'this' IS BOUND AS A POINTER to the enclosing type, and 'sizeof( this )' is the object's size.
     if (c.ast->Kind( e ) = Tko.N_IDENT) andalso (c.types->Kind( c.types->Unqualify( t ) ) = Tko.TK_POINTER) then
         if Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( e )->name ) ) = "this" then t = c.types->Inner( c.types->Unqualify( t ) )
@@ -331,49 +571,6 @@ private function StringElem_( byref c as SizeCtx, byval t as Tko.TypeId ) as Tko
         end select
     end if
     return Tko.TY_ANY
-end function
-
-function ConstTextUnit( byref c as SizeCtx, byval a as Tko.NodeId ) as int32
-    if (c.types = nullptr) orelse (c.info = nullptr) orelse (c.syms = nullptr) then return 1
-    a = SzUnparen_( c, a )
-    if c.ast->Kind( a ) = Tko.N_CALL then
-        select case SzBuiltinName_( c, a )
-        case "wchr", "wstr" : return c.types->target.wcharBytes
-        end select
-    end if
-    dim as Tko.TypeId t = SzValueType_( c, OperandType_( c, a, 0 ) )
-    if t = Tko.TYPE_NONE then return 1
-    return iif( StringElem_( c, t ) = Tko.TY_WSTRING, c.types->target.wcharBytes, 1 )
-end function
-
-'' DOES A TEXT READ ANYTHING AT RUN TIME? One that does is a STRING, its descriptor what 'sizeof'
-'' measures; one that does not is a constant fbc measures as its characters and the NUL.
-private function ReadsRunTime_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth as int32 ) as boolean
-    e = SzUnparen_( c, e )
-    if (e = Tko.NODE_NONE) orelse (depth > 32) then return false
-    select case c.ast->Kind( e )
-    case Tko.N_IDENT, Tko.N_MEMBER
-        dim as Tko.Symbol ptr s = SzSym_( c, e )
-        if s = nullptr then return (c.ast->Kind( e ) = Tko.N_MEMBER)
-        return (s->kind <> cast( uint8, Tko.SYM_CONSTANT )) andalso (s->kind <> cast( uint8, Tko.SYM_ENUMCONST ))
-    case Tko.N_DEREF, Tko.N_INDEX
-        return true
-    case Tko.N_BINARY
-        return ReadsRunTime_( c, c.ast->BinaryOf( e )->lhs, depth + 1 ) orelse ReadsRunTime_( c, c.ast->BinaryOf( e )->rhs, depth + 1 )
-    case Tko.N_UNARY
-        return ReadsRunTime_( c, c.ast->UnaryOf( e )->operand, depth + 1 )
-    case Tko.N_CALL
-        select case SzBuiltinName_( c, e )
-        case "chr", "wchr", "str", "wstr"
-        case else
-            return true         '' 'left( "abc", 2 )' is a call even over constants
-        end select
-        dim as Tko.ListPayload ptr lp = c.ast->ListOf( e )
-        for i as int32 = 0 to lp->count - 1
-            if ReadsRunTime_( c, c.ast->ChildAt( lp->first, i ), depth + 1 ) then return true
-        next
-    end select
-    return false
 end function
 
 function OperatorLenOn( byref c as SizeCtx, byval t as Tko.TypeId ) as boolean
@@ -397,6 +594,80 @@ function OperatorLenOn( byref c as SizeCtx, byval t as Tko.TypeId ) as boolean
     return false
 end function
 
+'' 'len' IS THE INTRINSIC OVER EVERY TYPE BUT AN 'operator len''s OWN, and that operator is found by
+'' the operand's type (checkdecide.tiko LenOperatorFor_). Bound to it, the call was a program's own,
+'' and its operand an argument: 'len( AnEnum )' was TKO0971, 'len( r.bitfield )' TKO0753.
+function OnlyLenOperators _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref names as Tko.Interner, byval sid as Tko.SymbolId ) as boolean
+    dim as Tko.Symbol ptr s = syms.SymbolAt( sid )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) then return false
+    if s->name <> names.Fold( names.GetString( "len" ) ) then return false
+    for guard as int32 = 0 to 4095
+        if s = nullptr then return true
+        if (s->kind <> cast( uint8, Tko.SYM_PROC )) orelse (s->payload = 0) then return false
+        if ast.Kind( cast( Tko.NodeId, s->payload ) ) <> Tko.N_PROC then return false
+        if ast.StmtOf( cast( Tko.NodeId, s->payload ) )->op <> cast( uint16, Tko.KW_OPERATOR ) then return false
+        s = syms.SymbolAt( s->nextOverload )
+    next
+    return false
+end function
+
+'' THE NAMESPACE OR TYPE A SCOPE IS IN, a method's being its type; SCOPE_GLOBAL for none.
+private function LevelOf_( byref syms as Tko.SymbolTable, byval sc as Tko.ScopeId ) as Tko.ScopeId
+    for guard as int32 = 0 to 1023
+        dim as Tko.SymScope ptr s = syms.ScopeAt( sc )
+        if s = nullptr then exit for
+        select case cast( Tko.ScopeKind, s->kind )
+        case Tko.SCOPEK_NAMESPACE, Tko.SCOPEK_TYPE
+            return sc
+        case Tko.SCOPEK_PROC
+            dim as Tko.Symbol ptr p = syms.SymbolAt( s->owner )
+            dim as Tko.SymScope ptr ps = nullptr
+            if p <> nullptr then ps = syms.ScopeAt( p->parent )
+            if ps <> nullptr then
+                if ps->kind = cast( uint8, Tko.SCOPEK_TYPE ) then return p->parent
+            end if
+        end select
+        sc = s->parent
+    next
+    return Tko.SCOPE_GLOBAL
+end function
+
+function PathRoot( byref ast as Tko.AstArena, byval e as Tko.NodeId ) as Tko.NodeId
+    while (e <> Tko.NODE_NONE) andalso (ast.Kind( e ) = Tko.N_MEMBER)
+        if (ast.Flags( e ) and (Tko.NF_ARROW or Tko.NF_WITH_DOT)) <> 0 then return Tko.NODE_NONE
+        e = ast.BinaryOf( e )->lhs
+    wend
+    if (e = Tko.NODE_NONE) orelse (ast.Kind( e ) <> Tko.N_IDENT) then return Tko.NODE_NONE
+    return e
+end function
+
+'' DOES 'len( u )' MEAN THE TYPE U OR THE VALUE u? The type, unless the value is in a namespace or
+'' type nearer the use: over 'type U', a 'u' of 'namespace N', or a local of its procedures or of a
+'' method, is the value, and one at module level or in a plain procedure is not. A type that only a
+'' 'using' shows loses. fbc-modern 1.20, 2026-12-23, 14 placings. Beside a PROCEDURE it is the type
+'' anywhere. An imported module's type is not read so: fbc has no modules to say.
+function TypeNameWins _
+    ( byref syms as Tko.SymbolTable, byval use_ as Tko.ScopeId, byval v as Tko.Symbol ptr, byval t as Tko.Symbol ptr ) as boolean
+    if v = t then return false
+    select case t->kind
+    case cast( uint8, Tko.SYM_UDT ), cast( uint8, Tko.SYM_ENUM ), cast( uint8, Tko.SYM_TYPEDEF )
+    case else : return false
+    end select
+    if v->kind = cast( uint8, Tko.SYM_PROC ) then return true
+    if (v->kind = cast( uint8, Tko.SYM_FIELD )) orelse (v->kind = cast( uint8, Tko.SYM_NAMESPACE )) then return false
+    if (t->flags and (Tko.SYMF_IMPORTED or Tko.SYMF_MODSRC)) <> 0 then return false
+    dim as Tko.ScopeId vl = LevelOf_( syms, v->parent ), tl = LevelOf_( syms, t->parent )
+    dim as Tko.ScopeId at = LevelOf_( syms, use_ )
+    for guard as int32 = 0 to 1023
+        if at = tl then return true
+        if at = vl then return false
+        if at = Tko.SCOPE_GLOBAL then return false
+        at = LevelOf_( syms, syms.ScopeAt( at )->parent )
+    next
+    return false
+end function
+
 '' IS THIS CALL THE INTRINSIC? Not a procedure of the program's own spelled 'len' -- but an
 '' 'operator len' leaves it one for every type but its own.
 private function IsMeasure_( byref c as SizeCtx, byval callE as Tko.NodeId ) as boolean
@@ -405,20 +676,63 @@ private function IsMeasure_( byref c as SizeCtx, byval callE as Tko.NodeId ) as 
     return (c.ast->StmtOf( cast( Tko.NodeId, s->payload ) )->op = cast( uint16, Tko.KW_OPERATOR ))
 end function
 
-'' 'sizeof( x )' AND 'len( x )' OVER AN EXPRESSION, once it is no constant text.
+'' A SUB HAS NO SIZE, and a FUNCTION is a call that needs its arguments: fbc's 17 and 1 for
+'' 'sizeof( F )' and 'len( F )'. symbols/sizeoperand.tiko says it.
+function MeasuredProc( byref c as SizeCtx, byval a as Tko.NodeId, byref missing as int32 ) as Tko.Symbol ptr
+    missing = 0
+    a = SzUnparen_( c, a )
+    if (a = Tko.NODE_NONE) orelse ((c.ast->Kind( a ) <> Tko.N_IDENT) andalso (c.ast->Kind( a ) <> Tko.N_MEMBER)) then return nullptr
+    dim as Tko.Symbol ptr head = SzSym_( c, a )
+    if (head = nullptr) orelse (head->kind <> cast( uint8, Tko.SYM_PROC )) then return nullptr
+    dim as Tko.Symbol ptr s = head
+    for guard as int32 = 0 to 4095
+        if s = nullptr then return head
+        if (s->payload = 0) orelse (c.ast->Kind( cast( Tko.NodeId, s->payload ) ) <> Tko.N_PROC) then return nullptr
+        dim as Tko.StmtPayload ptr sp = c.ast->StmtOf( cast( Tko.NodeId, s->payload ) )
+        if sp->op = cast( uint16, Tko.KW_SUB ) then missing = 0 : return head
+        if sp->op <> cast( uint16, Tko.KW_FUNCTION ) then return nullptr
+        dim as int32 need = 0, seen = 0
+        for i as int32 = 0 to sp->count - 1
+            dim as Tko.NodeId p = c.ast->ChildAt( sp->first, i )
+            if c.ast->Kind( p ) <> Tko.N_PARAM then continue for
+            seen += 1
+            if (c.ast->StmtOf( p )->b = Tko.NODE_NONE) andalso ((c.ast->Flags( p ) and Tko.NF_VARIADIC) = 0) andalso _
+               (c.ast->StmtOf( p )->op <> cast( uint16, Tko.TK_ELLIPSIS )) then need = seen : exit for
+        next
+        if need = 0 then return nullptr         '' this one takes the bare name
+        if missing = 0 then missing = need
+        s = c.syms->SymbolAt( s->nextOverload )
+    next
+    return nullptr
+end function
+
+'' 'sizeof( x )' AND 'len( x )' OVER AN EXPRESSION.
 function ConstOperandSize( byref c as SizeCtx, byval callE as Tko.NodeId, byval isSizeof as boolean ) as int64
     if (c.types = nullptr) orelse (c.info = nullptr) orelse (c.syms = nullptr) then return -1
     if IsMeasure_( c, callE ) = false then return -1
     dim as Tko.NodeId a = SzUnparen_( c, cast( Tko.NodeId, c.ast->ChildSlot( c.ast->ListOf( callE )->first ) ) )
+    if a = Tko.NODE_NONE then return -1
+    dim as int32 missing
+    if MeasuredProc( c, a, missing ) <> nullptr then return -1
+    dim as TextInfo tx
+    dim as boolean isText = TextOf_( c, a, 0, tx )
+    if isText andalso (isSizeof = false) then
+        if tx.wide = false then return tx.chars
+        if tx.nul then return -2                '' the run time's: 'len( wchr( 65 ) & wchr( 0 ) & "b" )' is 2
+        return iif( tx.cut > 0, tx.cut - 1, tx.units )
+    end if
+    if isText andalso (tx.nul = false) then return iif( tx.wide, (tx.units + 1) * c.types->target.wcharBytes, tx.chars + 1 )
+    if isSizeof andalso IsWideTemp_( c, a, 0 ) then return 0
     dim as Tko.TypeId t = SzValueType_( c, OperandType_( c, a, 0 ) )
     if t = Tko.TYPE_NONE then return -1
+    if FieldOfTypeName_( c, a ) then
+        dim as int64 unit = BitfieldUnit_( c, a )
+        return iif( unit > 0, unit, BytesOf_( c, t ) )
+    end if
     dim as Tko.BuiltinType se = StringElem_( c, t )
     if se <> Tko.TY_ANY then
         if (se = Tko.TY_FIXSTR) andalso (c.types->Kind( t ) = Tko.TK_ARRAY) then return c.types->ElemCount( t )
-        if ReadsRunTime_( c, a, 0 ) then return iif( isSizeof, BytesOf_( c, t ), -1 )
-        dim as int64 chars = ConvertedChars_( c, a )
-        if (chars < 0) orelse (isSizeof = false) then return chars
-        return (chars + 1) * ConstTextUnit( c, a )
+        return iif( isSizeof, BytesOf_( c, t ), -1 )
     end if
     if (isSizeof = false) andalso (Tko.Slices.IsBorrowType( *c.types, *c.names, t ) orelse OperatorLenOn( c, t )) then return -1
     return BytesOf_( c, t )

@@ -1,0 +1,52 @@
+'' ppvalue.ti -- the value of a '#if' expression, and how one is made. Engine-private: included by
+'' pp.tiko only.
+
+#pragma once
+
+namespace Tko
+
+type PpValue
+    as boolean  isStr
+    as int64  num
+    '' A FLOATING value -- a float literal, or '/' of anything. 'num' then holds it
+    '' rounded, for the builtins that only read an integer.
+    as boolean  isFlt
+    as float64   fnum
+    '' AN UNSIGNED integer -- a decimal literal above the longint range, and what is
+    '' computed from one. Compared and divided unsigned; 'num' holds its 64 bits.
+    as boolean  isUns
+    '' A SINGLE -- a '!' / 'f' literal, CSNG, or arithmetic over singles and integers. 'fnum'
+    '' holds it rounded to single, and __FB_EVAL__ re-emits it with single precision: fbc
+    '' answers '__FB_EVAL__( 2147483648! )' with 2.147484e+09 (tka-probes/phase4/pb).
+    as boolean  isSgl
+    as string   str_
+    '' THE VALUE CAME FROM AN ESCAPED LITERAL somewhere -- '!"..."'. The span this
+    '' evaluator reads is RAW SOURCE, so a backslash escape has not been decoded and a
+    '' unicode one has not been recognised as making the whole literal WIDE. '#if'
+    '' compares content and has always been content with that; __FB_EVAL__ has to
+    '' RE-EMIT the value, and re-emitting undecoded bytes would produce a different
+    '' string. So it is carried, and the one caller that cannot live with it refuses.
+    as boolean  escaped
+    '' ...and the literal was WIDE -- it carried a '\u' escape, which promotes the
+    '' whole thing to a wstring. Decoding the byte escapes around one and dropping
+    '' the wide ones would produce a string neither compiler has, so it is carried
+    '' and __FB_EVAL__ refuses it.
+    as boolean  wide
+    '' A NAME USED AS A LITERAL -- an undeclared identifier, or a keyword such as 'name' or
+    '' 'string'. fbc reads one as its UPPERCASE spelling: 'undeclaredid = "UNDECLAREDID"' is
+    '' true, two different names are unequal, '#if undeclaredid' alone is false and
+    '' 'undeclaredid = 0' is error 20 (pp/if.bas, measured). Numerically it stays 0, as it
+    '' always was here, so only a comparison with a STRING or another NAME reads 'str_'.
+    as boolean  isName
+end type
+
+    declare function PxNum( byval v as int64 ) as PpValue
+    declare function PxFlt( byval d as float64 ) as PpValue
+    declare function PxD( byref v as PpValue ) as float64
+    declare function PxName_( byref nm as string ) as PpValue
+    declare function PxNumU( byval v as int64, byval uns as boolean ) as PpValue
+    declare function PxFltOf_( byval d as float64, byref l as PpValue, byref r as PpValue ) as PpValue
+    declare function PxSgl_( byval d as float64 ) as PpValue
+    declare function PxI( byref v as PpValue ) as int64
+
+end namespace

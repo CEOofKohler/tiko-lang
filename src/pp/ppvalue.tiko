@@ -1,0 +1,60 @@
+'' ppvalue.tiko -- see ppvalue.ti. Out of ppexpr.tiko verbatim, 2026-12-23, for the unit's line cap.
+
+#include once "pp/ppvalue.ti"
+
+namespace Tko
+
+function PxNum( byval v as int64 ) as PpValue
+    dim as PpValue r
+    r.isStr = false
+    r.num = v
+    return r
+end function
+
+function PxFlt( byval d as float64 ) as PpValue
+    dim as PpValue r
+    r.isFlt = true
+    r.fnum = d
+    if (d > -9.2e18) andalso (d < 9.2e18) then r.num = clngint( d )
+    return r
+end function
+
+'' An operand as a double, and as an integer -- FreeBASIC rounds a float to nearest.
+function PxD( byref v as PpValue ) as float64
+    if v.isFlt then return v.fnum
+    if v.isUns then return cast( float64, cast( uint64, v.num ) )
+    return cdbl( v.num )
+end function
+
+function PxName_( byref nm as string ) as PpValue
+    dim as PpValue r
+    r.isName = true
+    r.str_ = ucase( nm )
+    return r
+end function
+
+function PxNumU( byval v as int64, byval uns as boolean ) as PpValue
+    dim as PpValue r = PxNum( v )
+    r.isUns = uns
+    return r
+end function
+
+'' A float result, single when every float operand is one -- 'single op integer' stays single.
+function PxFltOf_( byval d as float64, byref l as PpValue, byref r as PpValue ) as PpValue
+    dim as boolean sg = (l.isSgl orelse (l.isFlt = false)) andalso (r.isSgl orelse (r.isFlt = false)) andalso (l.isSgl orelse r.isSgl)
+    dim as PpValue v = PxFlt( iif( sg, cdbl( csng( d ) ), d ) )
+    v.isSgl = sg
+    return v
+end function
+
+function PxSgl_( byval d as float64 ) as PpValue
+    dim as PpValue v = PxFlt( cdbl( csng( d ) ) )
+    v.isSgl = true
+    return v
+end function
+
+function PxI( byref v as PpValue ) as int64
+    return v.num
+end function
+
+end namespace

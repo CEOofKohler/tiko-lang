@@ -44,6 +44,16 @@ private function IndexOperatorFor_ _
     return ixs
 end function
 
+'' Is a LEN's operand a TYPE'S name? Then it is the size, an 'operator len' or not: over 'dim t as T'
+'' fbc reads 'len( t )' so too (resolveintr.tiko LenOperandPrefix_), and '(t)' as the variable.
+function NamesType_( byref c as Ctx, byval cp as Tko.ListPayload ptr ) as boolean
+    dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) )
+    if c.ast->Kind( a ) = Tko.N_TYPEREF then return true
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( a ) )
+    if s = nullptr then return false
+    return (s->kind = cast( uint8, Tko.SYM_UDT )) orelse (s->kind = cast( uint8, Tko.SYM_TYPEDEF ))
+end function
+
 '' 'len( u )' OVER A UDT: THE 'operator len' DECLARED FOR ITS TYPE, or nothing (the intrinsic).
 '' Looked up from the TYPE'S DECLARING SCOPE, which is where a type's operators live -- an
 '' imported module's 'sys2.Meter' finds sys2's -- and only an exact parameter match counts.

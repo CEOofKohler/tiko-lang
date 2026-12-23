@@ -1,0 +1,163 @@
+'' ppsize.tiko -- 'sizeof( x )' AND 'len( x )' IN '#if', over a variable, a field, a record or any
+'' other expression. Its own unit (build/sources.txt), called from the '#if' evaluator
+'' (pp/ppexpr.tiko PxSizeQuery_) through PpConfig.sizeFn.
+''
+'' fbc reads a file once, so its '#if' has every declaration above it: 'sizeof( v )' is 4 after
+'' 'dim v as long', a local hides a module's variable, and a record has its layout. Measured on
+'' fbc 1.10.1 and 1.20, 2026-12-23, over some 80 operands. tiko's preprocessor runs before there
+'' are types -- but it is pulled by the parser, so the tokens above the directive are all in the
+'' output buffer. THOSE TOKENS ARE PARSED AND RESOLVED HERE, on their own, followed by
+''
+''     const <name> = sizeof( x )
+''
+'' and the constant is folded as any other (symbols/constsize.tiko). There is no second model of
+'' scopes, types or layouts to be wrong: what it cannot size is no constant, and the '#if' is
+'' TKO0308 as it was. Nothing of this pass is kept -- its tree, symbols, types and diagnostics are
+'' its own -- and a unit that asks nothing pays nothing.
+
+#import "std/containers"
+#include once "driver/ppsize.ti"
+#include once "driver/unit.ti"
+#include once "driver/modiface.ti"
+#include once "parser/parser.ti"
+#include once "symbols/collect.ti"
+#include once "symbols/resolve.ti"
+#include once "symbols/check.ti"
+#include once "symbols/modsym.ti"
+#include once "codegen/target.ti"
+
+namespace Tko.PpSize
+
+const SIZE_NAME = "__tko_ppsize"
+
+private function Tok_( byval k as Tko.TokenKind, byval at as Tko.SourceLoc, byval lit as uint32 = 0 ) as Tko.Token
+    dim as Tko.Token t
+    t.kind = cast( uint16, k )
+    t.loc = at
+    t.literal = lit
+    return t
+end function
+
+'' The tokens of 'toks', then the constant. Parsed on its own: no stream, so no '#if' inside it.
+private function Fold_ _
+    ( byref ctx as Tko.CompilerContext, byref pr as Tko.PpResult, byref toks as Tko.TokenVec, _
+      byval nm as Tko.InternId, byref v as int64 ) as boolean
+
+    dim as Tko.DiagnosticEngine diags
+    diags.Attach( @ctx.sources )
+    diags.muted = true
+    diags.stopAtCap = false
+    dim as Tko.AstArena ast
+    dim as Tko.ParserState p
+    p.toks = @toks
+    p.litPool = @ctx.ppLits
+    p.ast = @ast
+    p.src = @ctx.sources
+    p.kw = @ctx.keywords
+    p.names = @ctx.names
+    p.diags = @diags
+    p.pos = 0
+    p.ifaceChains = @ctx.ifaceChains : p.selfChain = ctx.unit.modChain
+    p.fbcallConv = iif( Tko.TargetIsWindows( ctx.options.target ), Tko.CC_STDCALL, Tko.CC_CDECL )
+    dim as Tko.NodeId root = Tko.Parse.Unit( p )
+
+    '' ITS OWN TYPES: the unit's are not declared yet, and these must not be there when they are.
+    dim as Tko.TypeContext types
+    types.Attach( @ctx.names, Tko.TargetLayoutFor( ctx.options.target ) )
+    dim as Tko.SymbolTable syms
+    syms.Attach( @ctx.names )
+    dim as Tko.SemanticInfo info
+    dim as boolean isModule = (ctx.unit.modFileCount > 0)
+    if isModule then Tko.ModSym.Begin( syms, ctx.unit.modFiles, ctx.unit.modChain )
+    Tko.Collect.Run( ast, root, syms, ctx.names, types, diags, info, @ctx.sources )
+    if isModule then Tko.ModSym.Mark( ast, syms, info, ctx.sources, diags )
+    if ctx.importsBuilt then
+        '' It reports to the unit's own engine, and the unit's own pass will say the same.
+        dim as int32 pd, er, wa, su
+        ctx.diags.Snapshot( pd, er, wa, su )
+        Tko.Modules.BindImports( ctx, ast, syms, info, pr.imports, pr.importRead )
+        ctx.diags.RollBack( pd, er, wa, su )
+    end if
+    dim as Tko.FrontUnit fu
+    fu.ast = @ast : fu.root = root : fu.syms = @syms : fu.types = @types : fu.names = @ctx.names
+    fu.diags = @diags : fu.src = @ctx.sources : fu.info = @info
+    fu.errFlags = ctx.options.errFlags : fu.tikoChecks = ctx.options.tikoChecks
+    dim as Tko.Resolve.Stats rst
+    Tko.Resolve.Run( fu, rst, @p, ctx.options.maxInstDepth )
+
+    for sid as int32 = syms.Count( ) to 1 step -1
+        dim as Tko.Symbol ptr s = syms.SymbolAt( cast( Tko.SymbolId, sid ) )
+        if (s = nullptr) orelse (s->name <> nm) orelse (s->kind <> cast( uint8, Tko.SYM_CONSTANT )) then continue for
+        if (s->payload = 0) orelse (ast.Kind( cast( Tko.NodeId, s->payload ) ) <> Tko.N_VAR_ITEM) then return false
+        dim as Tko.NodeId init = ast.StmtOf( cast( Tko.NodeId, s->payload ) )->b
+        if init = Tko.NODE_NONE then return false
+        dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf( ast, init, ctx.sources, ctx.names, _
+            types.target.pointerBits, @syms, s->parent, 0, @types, @info )
+        if cv.known = false then
+            '' A type only Check gives: 'var i = 5', a call through a procedure pointer.
+            dim as Tko.Interfaces ifs
+            fu.ifaces = @ifs
+            dim as Tko.Check.Stats cst
+            Tko.Check.Run( fu, cst )
+            cv = Tko.Check.ConstOf( ast, init, ctx.sources, ctx.names, _
+                types.target.pointerBits, @syms, s->parent, 0, @types, @info )
+        end if
+        v = cv.value
+        return cv.known
+    next
+    return false
+end function
+
+private function Hook_ cdecl _
+    ( byval ctxp as any ptr, byval outp as Tko.PpResult ptr, byref cond as Tko.TokenVec, _
+      byval first as int32, byval last as int32, byval isLen as boolean, byref v as int64 ) as boolean
+
+    if (outp = nullptr) orelse (last < first) then return false
+    dim as Tko.CompilerContext ptr ctx = ctxp
+    dim as Tko.InternId nm = ctx->names.Fold( ctx->names.GetString( SIZE_NAME ) )
+    dim as Tko.SourceLoc at = cond[first].loc
+
+    '' WHOLE STATEMENTS ONLY: '__FB_EVAL__( sizeof( v ) )' stands in the middle of one.
+    dim as int32 n = outp->tokens.Count
+    while n > 0
+        dim as Tko.TokenKind k = cast( Tko.TokenKind, outp->tokens[n - 1].kind )
+        if (k = Tko.TK_EOL) orelse (k = Tko.TK_COLON) then exit while
+        n -= 1
+    wend
+
+    dim as Tko.TokenVec toks
+    toks.Reserve( n + (last - first) + 15 )
+    for i as int32 = 0 to n - 1
+        toks.Push( outp->tokens[i] )
+    next
+    toks.Push( Tok_( Tko.TK_EOL, at ) )
+    '' INSIDE AN ENUM a 'const' is a member's name: it ends here first.
+    for i as int32 = n - 1 to 0 step -1
+        if outp->tokens[i].kind <> cast( uint16, Tko.KW_ENUM ) then continue for
+        if (i = 0) orelse (outp->tokens[i - 1].kind <> cast( uint16, Tko.KW_END )) then
+            toks.Push( Tok_( Tko.KW_END, at ) )
+            toks.Push( Tok_( Tko.KW_ENUM, at ) )
+            toks.Push( Tok_( Tko.TK_EOL, at ) )
+        end if
+        exit for
+    next
+    toks.Push( Tok_( Tko.KW_CONST, at ) )
+    toks.Push( Tok_( Tko.TK_IDENT, at, cast( uint32, nm ) ) )
+    toks.Push( Tok_( Tko.TK_EQ, at ) )
+    toks.Push( Tok_( iif( isLen, Tko.KW_LEN, Tko.KW_SIZEOF ), at ) )
+    toks.Push( Tok_( Tko.TK_LPAREN, at ) )
+    for i as int32 = first to last
+        toks.Push( cond[i] )
+    next
+    toks.Push( Tok_( Tko.TK_RPAREN, at ) )
+    toks.Push( Tok_( Tko.TK_EOL, at ) )
+    toks.Push( Tok_( Tko.TK_EOF, at ) )
+    return Fold_( *ctx, *outp, toks, nm, v )
+end function
+
+sub ConfigureHook( byref cfg as Tko.PpConfig, byref ctx as Tko.CompilerContext )
+    cfg.sizeFn = @Hook_
+    cfg.sizeCtx = @ctx
+end sub
+
+end namespace

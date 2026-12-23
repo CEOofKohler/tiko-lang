@@ -23,15 +23,25 @@ declare function QualifiedTypeSym_ _
     ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byval scope_ as Tko.ScopeId, _
       byval n as Tko.NodeId, byval wantType as boolean, byval depth as int32 ) as Tko.SymbolId
 
-'' Each answers the size in bytes (or characters, or the offset), -1 when it is no constant.
+'' Each answers the size in bytes (or characters, or the offset), -1 when it is no constant -- and
+'' ConstOperandSize -2 for a text whose LEN only the run time has.
 declare function ConstTypeSize( byref c as SizeCtx, byval a as Tko.NodeId ) as int64
 declare function ConstOperandSize( byref c as SizeCtx, byval callE as Tko.NodeId, byval isSizeof as boolean ) as int64
 declare function ConstOffsetOf( byref c as SizeCtx, byval callE as Tko.NodeId ) as int64
 '' 'lbound( a [, d] )' and 'ubound' of a fixed array; false when it is no constant.
 declare function ConstBoundOf( byref c as SizeCtx, byval callE as Tko.NodeId, byval upper as boolean, byref v as int64 ) as boolean
-'' The bytes of one character of a constant text: 1, or the target's wchar for a wide one.
-declare function ConstTextUnit( byref c as SizeCtx, byval a as Tko.NodeId ) as int32
+'' 'sizeof( F )' over a procedure's bare name that is no value: a SUB, or a FUNCTION whose parameter
+'' 'missing' has no default. Null for anything else.
+declare function MeasuredProc( byref c as SizeCtx, byval a as Tko.NodeId, byref missing as int32 ) as Tko.Symbol ptr
 '' 'operator len' declared for this UDT, whose call 'len' then is.
 declare function OperatorLenOn( byref c as SizeCtx, byval t as Tko.TypeId ) as boolean
+'' The first name of 'a.b.c', or NODE_NONE: for a '->' too, or a WITH's '.b'.
+declare function PathRoot( byref ast as Tko.AstArena, byval e as Tko.NodeId ) as Tko.NodeId
+'' 'len( u )' over a value and a type of one name: is it the type?
+declare function TypeNameWins _
+    ( byref syms as Tko.SymbolTable, byval use_ as Tko.ScopeId, byval v as Tko.Symbol ptr, byval t as Tko.Symbol ptr ) as boolean
+'' Is this name LEN with nothing but 'operator len's behind it? 'len( x )' is then the intrinsic's.
+declare function OnlyLenOperators _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref names as Tko.Interner, byval sid as Tko.SymbolId ) as boolean
 
 end namespace
