@@ -1,0 +1,90 @@
+'' textplace.tiko -- THE PLACE AN ARGUMENT OR A CAST POINTER NAMES: the text 'str( s )' only passes on,
+'' and the bytes '*cptr( long ptr, @i )' reads and writes of a variable of another type. Called from the
+'' argument lowering (lowercall.tiko, lowerstrargs.tiko) and from lowerarr.tiko.
+#import "std/containers"
+#include once "lowerall.ti"
+
+namespace Tko.Mir
+
+'' 'op' is a text with a place of its own: a name, a field, an element, a dereference or a byref call.
+'' A literal or a constant has none, and its address would be its characters'.
+function NamesText_( byref c as Ctx, byval op as Tko.NodeId ) as boolean
+    if op = Tko.NODE_NONE then return false
+    select case c.ast->Kind( op )
+    case Tko.N_IDENT, Tko.N_MEMBER
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( op ) )
+        if s = nullptr then return false
+        select case s->kind
+        case cast( uint8, Tko.SYM_VARIABLE ), cast( uint8, Tko.SYM_PARAMETER ), cast( uint8, Tko.SYM_FIELD ) : return true
+        end select
+    case Tko.N_INDEX, Tko.N_DEREF : return true
+    case Tko.N_CALL : return IsArrayIndex( c, op ) orelse CallReturnsByref_( c, op ) orelse (NoConvOperand_( c, op ) <> Tko.NODE_NONE)
+    end select
+    return false
+end function
+
+'' 'str( z )' OVER A ZSTRING, A 'string * N' OR A USTRING, AND 'wstr( w )' OVER A WSTRING, ARE THE OPERAND when
+'' an argument: 'incz str( z )' over 'byref as zstring' changes z. Measured on fbc 1.20, 2026-12-23; 1.10.1 gives
+'' a 'byref as string' parameter a copy of a zstring instead. 'wstr( u )' over a USTRING is a value.
+function TextPlace_( byref c as Ctx, byval e as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.NodeId n = Unparen_( c, e ), was = e
+    for guard as int32 = 0 to 15
+        if (n = Tko.NODE_NONE) orelse (c.ast->Kind( n ) <> Tko.N_CALL) then return was
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+        dim as Tko.NodeId ident = StrIdentityConvOperand_( c, n )     '' 'cast( string, s )', over a const s too
+        if ident <> Tko.NODE_NONE then
+            ident = Unparen_( c, ident )
+            dim as Tko.TypeId idt = c.types->Unqualify( c.info->TypeOf_( ident ) )
+            if c.types->Kind( idt ) = Tko.TK_REFERENCE then idt = c.types->Unqualify( c.types->Inner( idt ) )
+            if (idt <> c.types->Builtin( Tko.TY_STRING )) orelse IsUStringType( c, c.types->Unqualify( c.info->TypeOf_( n ) ) ) then return was
+            if NamesText_( c, ident ) = false then return was
+            was = ident : n = ident
+            continue for
+        end if
+        if (lp->count <> 1) orelse (lp->target = Tko.NODE_NONE) orelse (c.ast->Kind( lp->target ) <> Tko.N_IDENT) then return was
+        if (c.info->RefOf( n ) <> Tko.SYMBOL_NONE) orelse (c.info->RefOf( lp->target ) <> Tko.SYMBOL_NONE) then return was
+        dim as string nm = LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( lp->target )->name )
+        if (nm <> "str") andalso (nm <> "wstr") then return was
+        dim as Tko.NodeId op = Unparen_( c, cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) ) )
+        dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( op ) )
+        if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+        if c.types->Kind( t ) = Tko.TK_ARRAY then t = c.types->Unqualify( c.types->Inner( t ) )
+        if c.types->Kind( t ) <> Tko.TK_BUILTIN then return was
+        select case c.types->BuiltinOf( t )
+        case Tko.TY_STRING, Tko.TY_ZSTRING, Tko.TY_FIXSTR, Tko.TY_USTRING, Tko.TY_FIXUSTR
+            if nm = "wstr" then return was
+        case Tko.TY_WSTRING
+            if nm = "str" then return was
+        case else
+            return was
+        end select
+        '' ...or another 'str( )' to look through.
+        if NamesText_( c, op ) = false then
+            dim as Tko.NodeId deeper = TextPlace_( c, op )
+            return iif( deeper = op, was, deeper )
+        end if
+        was = op : n = op
+    next
+    return was
+end function
+
+'' THE ADDRESS '*cptr( long ptr, @i )' READS AND WRITES is the variable's own, and a store into a variable's
+'' slot must have the slot's type (verify.tiko rule 10). Over another type the address goes through a
+'' temporary, as POKE's does: fbc writes the low bytes, and reads them.
+function PunnedAddr_( byref c as Ctx, byref a as MirValue, byval t as Tko.TypeId ) as MirValue
+    dim as MirType slot = MT_VOID
+    if (a.kind = cast( uint8, MV_LOCAL )) andalso (a.id >= 0) andalso (a.id < c.f->locals.Count) then
+        slot = cast( MirType, c.f->locals[a.id].ty )
+    elseif (a.kind = cast( uint8, MV_GLOBAL )) andalso (a.id >= 0) andalso (a.id < c.m->globals.Count) then
+        if c.m->globals[a.id].isVar then slot = cast( MirType, c.m->globals[a.id].ty )
+    end if
+    if (slot = MT_VOID) orelse (slot = MT_AGG) orelse (slot = LowerType( t, *c.types )) then return a
+    dim as MirInst fa
+    fa.op = cast( uint16, M_FIELD_ADDR )
+    fa.ty = cast( uint8, MT_PTR )
+    fa.a = a
+    fa.imm = 0
+    return Emit( c, fa )
+end function
+
+end namespace

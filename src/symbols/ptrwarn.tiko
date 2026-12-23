@@ -426,6 +426,20 @@ sub IntFromPtrWarn_ _
     c.diags->Report( TKO0968, PointRange( c.ast->Loc( at_ ) ), c.types->Name( lt ), c.types->Name( rt ) )
 end sub
 
+'' 'swap p, i' OF A POINTER AND AN INTEGER writes each into the other: fbc's warnings 4 and 5, each of them
+'' twice on the line, and it swaps (1.10.1 and 1.20, 2026-12-23). An integer that is not pointer-sized, a
+'' boolean and a float are its error 20. True for the pair that swaps.
+function SwapPtrInt_( byref c as Ctx, byval id as NodeId, byval a as NodeId, byval b as NodeId ) as boolean
+    dim as TypeId pt = ValueType_( c, c.info->TypeOf_( a ) ), it = ValueType_( c, c.info->TypeOf_( b ) )
+    if (pt = TYPE_NONE) orelse (it = TYPE_NONE) then return false
+    if c.types->Kind( pt ) <> TK_POINTER then swap pt, it : swap a, b
+    if c.types->Kind( pt ) <> TK_POINTER then return false
+    if (c.types->Kind( it ) <> TK_ENUM) andalso (PwIntSize_( c, it ) <> c.types->target.pointerBits \ 8) then return false
+    PtrWarn_( c, id, pt, it, b )
+    IntFromPtrWarn_( c, id, it, pt, a )
+    return true
+end function
+
 '' ...AND THE SAME QUESTION AT A CALL ARGUMENT is fbc's WARNING 3, "Passing different pointer
 '' types" -- the same compatibility rule, measured on fbc-modern 1.20, 2026-09-26, over a
 '' 'byval p as long ptr', 'A ptr', 'zstring ptr', 'A ptr ptr' and 'sub( )' parameter:
@@ -437,8 +451,10 @@ end sub
 ''   @long for a 'zstring ptr'                    '@pv' ('any ptr ptr') for an 'A ptr ptr'
 ''   procptr( S2 ) of another signature           procptr( S1 ) of the parameter's own
 ''
-'' tiko warned about none of them. An INTEGER for a pointer parameter is fbc's warning 1,
-'' "Passing scalar as pointer", a different warning, and is not judged here.
+'' tiko warned about none of them. An INTEGER for a pointer parameter is fbc's WARNING 1, "Passing scalar
+'' as pointer" (1.10.1 and 1.20, 2026-12-23): 't 1', 't( i )' and 't( cint( 5 ) )' over a 'byval p as long
+'' ptr', 'any ptr', 'zstring ptr', 'U ptr' or 'sub( )', and an enum's member -- not a constant zero, or a
+'' default, which its declaration's warning 4 is for. 't( byval 5 )' warns there and not here.
 ''
 '' A DEFAULT is judged the same way and reported at the call that takes it, 'where' (initwarn.tiko).
 sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as SourceLoc )
@@ -450,8 +466,18 @@ sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval
     end if
     dim as TypeId au = c.types->Unqualify( at )
     if c.types->Kind( au ) = TK_REFERENCE then au = c.types->Unqualify( c.types->Inner( au ) )
-    if c.types->Kind( au ) <> TK_POINTER then return
     if PtrSuspicious_( c, pt, au, arg ) = false then return
+    if c.types->Kind( au ) <> TK_POINTER then
+        '' No text, and no constant that folds to zero, an enum's member included.
+        dim as TypeId tu = PwNorm_( c, au )
+        if c.types->Kind( tu ) = TK_BUILTIN then
+            if (c.types->BuiltinOf( tu ) = TY_ZSTRING) orelse (c.types->BuiltinOf( tu ) = TY_WSTRING) then return
+        end if
+        dim as Check.ConstVal cv = Check.ConstOf( *c.ast, arg, *c.srcMgr, *c.names, 64, c.syms, SCOPE_GLOBAL, 0, c.types, c.info )
+        if cv.known andalso (cv.value = 0) then return
+        if where = 0 then c.diags->Report( TKO1431, PointRange( c.ast->Loc( arg ) ), c.types->Name( au ), c.types->Name( pt ) )
+        return
+    end if
     if PwOverloadedAddr_( c, arg ) then return
     c.diags->Report( TKO0833, PointRange( iif( where <> 0, where, c.ast->Loc( arg ) ) ), c.types->Name( pt ), c.types->Name( au ) )
 end sub

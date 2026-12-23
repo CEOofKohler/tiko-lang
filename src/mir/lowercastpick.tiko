@@ -86,6 +86,31 @@ function UserCastToStr_ _
     return false
 end function
 
+'' 'str( v )' OVER A TYPE WHOSE 'operator cast( ) byref as string' IS WHAT IT READS is that string: 'incs
+'' str( v )' writes through the cast, as 'incs v' and 'incs cast( string, v )' do (fbc 1.10.1 and 1.20, 2026-12-23). 'v', or 'e' itself.
+function UdtTextPlace_( byref c as Ctx, byval e as Tko.NodeId ) as Tko.NodeId
+    dim as Tko.NodeId n = Unparen_( c, e )
+    if (n = Tko.NODE_NONE) orelse (c.ast->Kind( n ) <> Tko.N_CALL) then return e
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+    if (lp->count < 1) orelse (lp->target = Tko.NODE_NONE) orelse (c.ast->Kind( lp->target ) <> Tko.N_IDENT) then return e
+    if (c.info->RefOf( n ) <> Tko.SYMBOL_NONE) orelse (c.info->RefOf( lp->target ) <> Tko.SYMBOL_NONE) then return e
+    dim as string nm = LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( lp->target )->name )
+    if nm = "cast" then
+        if (lp->count <> 2) orelse (c.info->TypeOf_( cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) ) ) <> c.types->Builtin( Tko.TY_STRING )) then return e
+    elseif (nm <> "str") orelse (lp->count <> 1) then
+        return e
+    end if
+    dim as Tko.NodeId op = Unparen_( c, cast( Tko.NodeId, c.ast->ChildSlot( lp->first + lp->count - 1 ) ) )
+    dim as Tko.TypeId t = ThisCastValueType_( c, op )
+    if (t = Tko.TYPE_NONE) orelse (c.types->Kind( t ) <> Tko.TK_UDT) then return e
+    dim as Tko.SymbolId sym
+    if ScoredStrTerm_( c, t, sym ) = 0 then return e
+    if Tko.Check.CastResultClass( *c.ast, *c.syms, *c.types, sym ) <> Tko.Check.CR_STRING then return e
+    dim as Tko.NodeId pn = cast( Tko.NodeId, c.syms->SymbolAt( sym )->payload )
+    if (pn = Tko.NODE_NONE) orelse ((c.ast->Flags( pn ) and Tko.NF_BYREF) = 0) then return e
+    return op
+end function
+
 '' WHETHER THE STRING 'operator cast' UserCastToStr_ PICKS RETURNS A USTRING (T39). Its
 '' result is then a UTF-16 descriptor, and every consumer that keyed on the ITEM's type
 '' -- a UDT, so "narrow" -- printed its bytes as narrow text: an 'operator cast( ) as
