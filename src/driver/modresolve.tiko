@@ -93,6 +93,27 @@ function DirOfFile( byref p as string ) as string
     return d
 end function
 
+function NoDotSegments( byref path_ as string ) as string
+    dim as string s = path_
+    dim as int32 first_ = 0
+    for i as int32 = 0 to len( s )
+        if i < len( s ) then
+            if s[i] <> 47 then continue for
+        end if
+        dim as boolean dots = true
+        for k as int32 = first_ to i - 1
+            if s[k] <> 46 then dots = false
+        next
+        if dots then
+            for k as int32 = first_ to i - 1
+                s[k] = 95
+            next
+        end if
+        first_ = i + 1
+    next
+    return s
+end function
+
 '' Is p the directory root, or inside it?
 private function IsWithin_( byref p as string, byref root as string ) as boolean
     if root = "." then
