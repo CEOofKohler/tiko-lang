@@ -141,12 +141,17 @@ one label. A **LinkClick** handler is told the link (`nLink`, its place in Links
 `Handled` to keep the label from opening the url in the browser.
 
 Your file and the generated one are the same module, joined by a [partial type](Partial). A file's own
-`#import` and `using` lines apply only to it, so add those your code needs.
+`#import` and `using` lines apply only to it. When you place or paste a control, the designer adds its
+module's two lines to your file, so your code can call its functions, such as `tkListTree_AddString`.
+Your file is saved again at once, unless it had unsaved changes. The lines stay when you delete the
+control; remove them yourself if nothing uses them. Add any others your code needs, and those of
+controls placed before the designer did this.
 
 Handlers follow what you do on the form:
 
 | You | The code |
 |---|---|
+| Place or paste a control | Its module's `#import` and `using` lines are added, if they aren't there |
 | Rename a control | Its name and handlers are renamed, as one undo step |
 | Delete a control whose handler is empty | The handler goes too |
 | Delete a control whose handler has code | The code stays, and still compiles, until you delete it |

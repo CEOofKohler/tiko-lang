@@ -642,6 +642,24 @@ sub ReconcileSuite( )
     imported = reconcile.EnsureImport( imported, "tkToolbar" )
     Check( instr( imported, "#import ""vendor/tkControls/tkDatePicker""" & LF & "#import ""vendor/tkControls/tkToolbar""" & LF & "using tkDatePicker" & LF & "using tkToolbar" & LF ) > 0, "imports stay ahead of every using", imported )
 
+    imported = reconcile.EnsureImport( "#module ""f""", "tkButton" )
+    Check( imported = "#module ""f""" & LF & "#import ""vendor/tkControls/tkButton""" & LF & "using tkButton" & LF, "after a last line with no line break", imported )
+
+    ' the controls' own modules, for the code to call (issue #20)
+    dim as FormDoc ctls
+    edits.AddControl( ctls, "ListTree", "", -1, 0, 0, 100, 100 )
+    edits.AddControl( ctls, "Button", "", -1, 0, 0, 100, 30 )
+    edits.AddControl( ctls, "Button", "", -1, 0, 40, 100, 30 )
+    dim as Array( of ustring ) which
+    dim as ustring bare = reconcile.NewCodeFile( "f" )
+    imported = reconcile.EnsureControlImports( bare, ctls, which )
+    Check( imported = bare & "#import ""vendor/tkControls/tkListTree""" & LF & "#import ""vendor/tkControls/tkButton""" & LF & "using tkListTree" & LF & "using tkButton" & LF, _
+           "every control's module, each once", imported )
+    Check( reconcile.EnsureControlImports( imported, ctls, which ) = imported, "and nothing more the second time" )
+    which.Push( "button2" )
+    imported = reconcile.EnsureControlImports( bare, ctls, which )
+    Check( (instr( imported, "tkButton" ) > 0) andalso (instr( imported, "tkListTree" ) = 0), "only the named controls'", imported )
+
     dim as Array( of ustring ) needs = reconcile.ImportsFor( "byval hMenu as TK_MENU ptr, byval h as TK_HOST ptr", "tkToolbar" )
     Check( (needs.Count( ) = 2) andalso (needs[0] = "tkHost") andalso (needs[1] = "tkPopupMenu"), "the modules a parameter list needs" )
     needs = reconcile.ImportsFor( "byval p as TKDATE ptr", "tkCalendar" )

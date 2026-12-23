@@ -758,6 +758,7 @@ public type Window
     declare sub WireHandler( byval c as canvas.FormCanvas ptr, byref name_ as const ustring, byref event_ as const ustring, byval jump as boolean )
     declare function HandlerGone( byval c as canvas.FormCanvas ptr, byref handler as const ustring ) as boolean
     declare function HandlerRenamed( byval c as canvas.FormCanvas ptr, byref oldName as const ustring, byref newName as const ustring ) as boolean
+    declare sub ControlsAdded( byval c as canvas.FormCanvas ptr, byref names as const Array( of ustring ) )
     declare sub ControlRenamed( byval c as canvas.FormCanvas ptr, byref oldName as const ustring, byref newName as const ustring )
     declare sub ReconcileDesigner( byval d as DocRef )
     declare function ReportActs( byval id as Cmd ) as boolean
@@ -3738,6 +3739,9 @@ function Window.OpenText( byref path as const ustring ) as boolean
             end sub
             d->Designer->OnRenamed = sub( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref a as const ustring, byref b as const ustring )
                 cast( Window ptr, o )->ControlRenamed( c, a, b )
+            end sub
+            d->Designer->OnAdded = sub( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref names as const Array( of ustring ) )
+                cast( Window ptr, o )->ControlsAdded( c, names )
             end sub
             d->Designer->OnHandlerGone = function( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref h as const ustring ) as boolean
                 return cast( Window ptr, o )->HandlerGone( c, h )
