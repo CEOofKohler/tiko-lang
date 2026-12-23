@@ -77,6 +77,16 @@ private function NewIdent_ _
     return NewNode_( c, cast( uint16, Tko.N_IDENT ), loc, c.ast->IdentPoolCount( ) - 1 )
 end function
 
+'' 'typeof( .q )' INSIDE A 'with' IS THE SUBJECT'S MEMBER, whatever type 'q' names: over a global
+'' 'type q as double', 'with t : sizeof( typeof( .q ) )' is the field's 2 on fbc 1.10.1 and 1.20, and a
+'' name the subject has not is error 18 there. Outside one the dot is the global scope's, as '..' always
+'' is. The parser marks the one dot in the operand's 'rawName', which no other TYPEREF of a name has.
+function WithDotOperand_( byref c as Ctx, byval tr as Tko.NodeId ) as boolean
+    if c.withSubject.Count = 0 then return false
+    dim as Tko.InternId mark = StmtOf( c, tr )->rawName
+    return (mark <> 0) andalso (c.names->Spelling( mark ) = ".")
+end function
+
 '' 'tr', the operand's TYPEREF, as the member access it spells -- or NODE_NONE when its
 '' qualifier names no value, and the name is an unknown type's. The TREE GROWS here, so the
 '' caller refetches every payload pointer it holds.
@@ -85,19 +95,22 @@ function MemberOperand_ _
 
     if (c.ast->Flags( tr ) and (Tko.NF_PTR or Tko.NF_ARRAY or Tko.NF_PROC_TYPE)) <> 0 then return Tko.NODE_NONE
     dim as Tko.StmtPayload ptr tp = StmtOf( c, tr )
-    if (tp->ownerName = 0) orelse (tp->name = 0) orelse (tp->count <> 0) then return Tko.NODE_NONE
+    if (tp->name = 0) orelse (tp->count <> 0) then return Tko.NODE_NONE
+    dim as boolean dotted = WithDotOperand_( c, tr )
+    if (dotted = false) andalso (tp->ownerName = 0) then return Tko.NODE_NONE
     dim as string path = c.names->Spelling( tp->ownerName )
-    if QualNamesValue_( c, path, scope_ ) = false then return Tko.NODE_NONE
+    if (dotted = false) andalso (QualNamesValue_( c, path, scope_ ) = false) then return Tko.NODE_NONE
 
     dim as Tko.SourceLoc loc = c.ast->Loc( tr )
     path &= "." & c.names->Spelling( tp->name )
+    if dotted then path = mid( path, 2 )            '' '.k.q': the empty first component
     dim as Tko.NodeId e = Tko.NODE_NONE
     dim as int32 at = 1
     while at <= len( path )
         dim as int32 stop_ = instr( at, path, "." )
         if stop_ = 0 then stop_ = len( path ) + 1
         dim as Tko.NodeId part = NewIdent_( c, mid( path, at, stop_ - at ), loc )
-        if e = Tko.NODE_NONE then
+        if (e = Tko.NODE_NONE) andalso (dotted = false) then
             e = part
         else
             dim as Tko.BinaryPayload bp

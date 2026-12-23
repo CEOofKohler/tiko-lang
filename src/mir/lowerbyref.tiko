@@ -397,6 +397,21 @@ function ParenlessProcTemp_ _
     dim as Tko.Symbol ptr ps = c.syms->SymbolAt( c.info->RefOf( inner ) )
     if ps = nullptr then return false
     if ps->kind <> cast( uint8, Tko.SYM_PROC ) then return false
+    '' 'inc fb' OVER 'function fb( ) byref as long' PASSES WHAT THE CALL ANSWERS, as 'inc fb( )' does
+    '' (fbc 1.10.1 and 1.20, 2026-12-23): a temporary lost the write.
+    dim as Tko.NodeId psn = cast( Tko.NodeId, ps->payload )
+    if (psn <> Tko.NODE_NONE) andalso (c.ast->Kind( psn ) = Tko.N_PROC) andalso ((c.ast->Flags( psn ) and Tko.NF_BYREF) <> 0) andalso (peel = 0) then
+        dim as Tko.TypeId wt = c.types->Unqualify( pt )
+        if c.types->Kind( wt ) = Tko.TK_REFERENCE then wt = c.types->Unqualify( c.types->Inner( wt ) )
+        if wt = c.types->Unqualify( c.info->TypeOf_( inner ) ) then
+            if k = Tko.N_MEMBER then
+                outa = LowerAddr( c, inner )
+                if outa.kind <> cast( uint8, MV_NONE ) then return true
+            elseif BareAnswerAddr_( c, inner, outa ) then
+                return true
+            end if
+        end if
+    end if
     outa = ByrefTemp_( c, argNode, pt )
     return true
 end function

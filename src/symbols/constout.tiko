@@ -1,5 +1,5 @@
 '' constout.tiko -- A CONSTANT AS A RUNTIME STATEMENT'S OUTPUT: CheckConstOutput_, asked of every
-'' N_INTRINSIC and N_AMBIGUOUS.
+'' N_INTRINSIC, N_AMBIGUOUS and N_INDEX. What is written to and is no place: writeplace.tiko.
 ''
 '' Included from latesweeps2.tiko, below branchcross.tiko, in the same namespace and over the same
 '' Ctx.
@@ -101,42 +101,6 @@ private function LineInputDst_ ( byref c as Ctx, byval t as TypeId ) as boolean
     return false
 end function
 
-'' 'n', WHICH 'verb' WRITES TO, IS A VALUE -- a by-value call (TKO0932), or an operator's, an 'iif''s or
-'' a built-in function's result (TKO1282). Measured on fbc 1.10.1 and 1.20, 2026-12-23: 'swap' and 'read'
-'' over 'abs( i )', 'i + 1' or 'iif( ... )' are error 24, 16 or 3. A string function's result is only
-'' written to and lost there, by 'read', 'input' and 'lset'. tiko stopped on TKO0994.
-''
-'' ONLY WHAT IS SURELY A VALUE: 'swap cint( i ), j' and 'swap str( u ), str( v )' over a record's
-'' 'operator cast( ) byref' exchange the variables, and so does an operator a record overloads.
-private function ValueOutput_ ( byref c as Ctx, byval n as NodeId, byref verb as string ) as boolean
-    if ByvalOutput_( c, n ) then return true
-    n = Unparen3_( c, n )
-    if n = NODE_NONE then return false
-    if c.info->RefOf( n ) <> SYMBOL_NONE then return false
-    dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( n ) )
-    if (c.types->Kind( t ) <> TK_BUILTIN) andalso (c.types->Kind( t ) <> TK_POINTER) then return false
-    select case c.ast->Kind( n )
-    case N_BINARY, N_UNARY, N_ADDROF
-    case N_INT_LIT, N_FLOAT_LIT, N_STRING_LIT, N_STRCAT
-        if (verb = "swap") orelse (verb = "erase") then return false          '' TKO0642's and the parser's
-    case N_CALL
-        dim as NodeId tg = c.ast->ListOf( n )->target
-        if (tg = NODE_NONE) orelse (c.ast->Kind( tg ) <> N_IDENT) then return false
-        if c.info->RefOf( tg ) <> SYMBOL_NONE then return false
-        select case lcase( SpellOf_( c, tg ) )
-        case "abs", "sgn", "int", "fix", "frac", "sqr", "sin", "cos", "tan", "atn", "asin", "acos", "atan2", "exp", "log", _
-             "len", "asc", "instr", "instrrev", "val", "valint", "vallng", "valuint", "valulng", "chr", "wchr", "space", "wspace", _
-             "hex", "oct", "bin", "whex", "woct", "wbin", "trim", "ltrim", "rtrim", "ucase", "lcase", "left", "right", "iif"
-        case else
-            return false
-        end select
-    case else
-        return false
-    end select
-    c.diags->Report( TKO1282, PointRange( c.ast->Loc( n ) ), verb )
-    return true
-end function
-
 '' With no 'verb', only a constant is judged.
 private sub ConstOutReport_ ( byref c as Ctx, byval n as NodeId, byref verb as string )
     if (len( verb ) > 0) andalso ValueOutput_( c, n, verb ) then return
@@ -145,6 +109,8 @@ private sub ConstOutReport_ ( byref c as Ctx, byval n as NodeId, byref verb as s
 end sub
 
 sub CheckConstOutput_ ( byref c as Ctx, byval id as NodeId )
+    if c.ast->Kind( id ) = N_INDEX then CheckIndexedValue_( c, id ) : return
+    if c.ast->Kind( id ) = N_CALL then CheckStrptrValue_( c, id ) : return
     dim as StmtPayload ptr sp = c.ast->StmtOf( id )
     if c.ast->Kind( id ) = N_INTRINSIC then
         select case cast( TokenKind, sp->op )
@@ -152,7 +118,7 @@ sub CheckConstOutput_ ( byref c as Ctx, byval id as NodeId )
             if ValueOutput_( c, sp->a, "swap" ) = false then ValueOutput_( c, sp->b, "swap" )
         case KW_ERASE
             for i as int32 = 0 to sp->count - 1
-                ValueOutput_( c, c.ast->ChildAt( sp->first, i ), "erase" )
+                CheckEraseOperand_( c, c.ast->ChildAt( sp->first, i ) )
             next
         case KW_INPUT, KW_READ
             for i as int32 = 0 to sp->count - 1

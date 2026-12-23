@@ -75,6 +75,21 @@ private function BitfieldSwap_ _
     return BitfieldSwapOnce_( c, a, b )   '' lowerbf.tiko: each base lowered once
 end function
 
+'' The register type of the place 'e' is: its operand's, for a conversion that converts nothing.
+private function SlotMirType_( byref c as Ctx, byval e as Tko.NodeId, byval was as MirType ) as MirType
+    dim as Tko.NodeId n = Unparen_( c, e )
+    for guard as int32 = 0 to 15
+        dim as Tko.NodeId op = NoConvOperand_( c, n )
+        if op = Tko.NODE_NONE then exit for
+        n = Unparen_( c, op )
+        dim as Tko.TypeId t = SwapOperandType_( c, n )
+        if t = Tko.TYPE_NONE then return was
+        if c.types->Kind( c.types->Unqualify( t ) ) = Tko.TK_REFERENCE then t = c.types->Inner( c.types->Unqualify( t ) )
+        was = LowerType( t, *c.types )
+    next
+    return was
+end function
+
 function LowerSwap( byref c as Ctx, byval id as Tko.NodeId ) as boolean
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
     if (sp->a = Tko.NODE_NONE) orelse (sp->b = Tko.NODE_NONE) then return false
@@ -278,9 +293,13 @@ function LowerSwap( byref c as Ctx, byval id as Tko.NodeId ) as boolean
     tmp.ty = cast( uint8, MT_PTR )
     tmp.id = slot
 
-    StoreThrough( c, tmp, LowerExprLoad( c, la, mtl ) )
-    StoreThrough( c, la, Coerce( c, LowerExprLoad( c, lb, mtr ), mtl ) )
-    StoreThrough( c, lb, Coerce( c, LowerExprLoad( c, tmp, mtl ), mtr ) )
+    '' 'swap cast( integer, ip ), i' SWAPS ip ITSELF, and its slot holds a pointer: each side is read
+    '' and written as what it is, the value converted between (fbc takes it, 2026-12-23).
+    dim as MirType sla = SlotMirType_( c, sp->a, mtl )
+    dim as MirType slb = SlotMirType_( c, sp->b, mtr )
+    StoreThrough( c, tmp, Coerce( c, LowerExprLoad( c, la, sla ), mtl ) )
+    StoreThrough( c, la, Coerce( c, Coerce( c, LowerExprLoad( c, lb, slb ), mtl ), sla ) )
+    StoreThrough( c, lb, Coerce( c, Coerce( c, LowerExprLoad( c, tmp, mtl ), mtr ), slb ) )
     return true
 end function
 

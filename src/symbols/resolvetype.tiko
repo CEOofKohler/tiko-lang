@@ -714,7 +714,8 @@ function ResolveTypeRefAt_ _
         if sp->b <> Tko.NODE_NONE then
             dim as Tko.TypeId ity = Tko.TYPE_NONE
             if c.ast->Kind( sp->b ) = Tko.N_TYPEREF then
-                c.typeofOpnd = sp->b : ity = ResolveTypeRef( c, sp->b, scope_ ) : c.typeofOpnd = Tko.NODE_NONE
+                c.typeofOpnd = sp->b : if WithDotOperand_( c, sp->b ) = false then ity = ResolveTypeRef( c, sp->b, scope_ )
+                c.typeofOpnd = Tko.NODE_NONE
                 sp = StmtOf( c, id )
                 '' 'typeof( v.b1 )' -- a field of a VALUE, read as the type name 'v.b1'.
                 if ity = Tko.TYPE_NONE then

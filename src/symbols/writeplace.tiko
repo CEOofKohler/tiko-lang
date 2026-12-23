@@ -1,0 +1,407 @@
+'' writeplace.tiko -- WHAT A STATEMENT WRITES TO IS A PLACE: an operand of 'swap', what 'read', 'input',
+'' 'line input', 'get #', 'lset', 'rset' and 'mid' fill, the target of an assignment, and the string an
+'' index takes a character of. Its own unit (build/sources.txt).
+''
+'' Measured on fbc 1.10.1 and 1.20, 2026-12-23, which agree unless said:
+''
+''     swap f, z        24     a FUNCTION's bare name is a call, in its own body too; a SUB's is 17
+''     swap fb, z       runs   and over a byref one the call's answer is the place: 'read fb', 'mid( fb,
+''                             1, 1 ) = "z"', 'lset fb, t', '( fb ) = 4', 'fb += 1', 'fb[ 0 ] = 66'
+''     read t.P         14     a property has no place, a byref one aside (tiko takes that everywhere)
+''     swap str( s ), t runs   'str' over a STRING or a ZSTRING, 'wstr' over a WSTRING, is its operand,
+''                             and in 1.20 'str' over a USTRING
+''     swap str( i ), t 24     and over anything else it is a value
+''     left( s, 1 ) = "z"  3   and so is every other built-in function's result
+''     f( )[ 0 ]        17     a by-value STRING result has no character to take
+''
+'' tiko swapped with the CODE of 'f' and crashed, and stopped on TKO0994 for the built-in ones. Where fbc
+'' compiles a write to a value and loses it ('read f', 'mid( left( s, 1 ), 1, 1 ) = "z"', 'lset str( i ),
+'' t') tiko refuses it. 'swap t.P, z' is TIKO'S OWN: two getters, then two setters (propaccess.tiko).
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "types/udtlayout.ti"
+#include once "symbols/noconv.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+private function ProcNodeOf_( byref c as Ctx, byval sid as SymbolId ) as NodeId
+    dim as Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return NODE_NONE
+    dim as NodeId pn = cast( NodeId, s->payload )
+    if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return NODE_NONE
+    return pn
+end function
+
+'' What 'n' names is a procedure of the kind 'op' (KW_FUNCTION, KW_SUB): its symbol.
+private function BareProc_( byref c as Ctx, byval n as NodeId, byval op as TokenKind ) as SymbolId
+    if (c.ast->Kind( n ) <> N_IDENT) andalso (c.ast->Kind( n ) <> N_MEMBER) then return SYMBOL_NONE
+    dim as SymbolId sid = c.info->RefOf( n )
+    dim as NodeId pn = ProcNodeOf_( c, sid )
+    if (pn = NODE_NONE) orelse (c.ast->StmtOf( pn )->op <> cast( uint16, op )) then return SYMBOL_NONE
+    return sid
+end function
+
+'' A FUNCTION'S BARE NAME AS THE CALL IT IS, 'f( )', and any other node unchanged. Of an overload set the
+'' one that a call with nothing takes; with none, the name stays and TKO0776 says what is missing.
+private function BareCall_( byref c as Ctx, byval n as NodeId ) as NodeId
+    if n = NODE_NONE then return n
+    dim as SymbolId sid = BareProc_( c, n, KW_FUNCTION )
+    if sid = SYMBOL_NONE then return n
+    for guard as int32 = 0 to 255
+        dim as NodeId pn = ProcNodeOf_( c, sid )
+        if pn = NODE_NONE then return n
+        if RequiredParams_( c, pn ) = 0 then exit for
+        sid = c.syms->SymbolAt( sid )->nextOverload
+    next
+    c.info->SetRef( n, sid )
+    dim as TypeId t = c.syms->SymbolAt( sid )->type_
+    if t = TYPE_NONE then t = c.info->TypeOf_( n )
+    if (t <> TYPE_NONE) andalso (c.types->Kind( t ) = TK_REFERENCE) then t = c.types->Inner( t )
+    dim as ListPayload lp
+    lp.target = n
+    lp.first = c.ast->ChildPoolCount( )
+    c.ast->PushList( lp )
+    dim as AstNode cn
+    cn.kind = cast( uint16, N_CALL )
+    cn.loc = c.ast->Loc( n )
+    cn.data = cast( uint32, c.ast->ListPoolCount( ) - 1 )
+    c.ast->PushNode( cn )
+    c.info->Resize( c.ast->NodePoolCount( ) )
+    dim as NodeId r = cast( NodeId, c.ast->NodePoolCount( ) - 1 )
+    c.info->SetRef( r, sid )
+    c.info->SetType( r, t )
+    return r
+end function
+
+'' The builtin type a text has below its reference and its length, TY_ANY for anything else.
+private function TextOf_( byref c as Ctx, byval t as TypeId ) as BuiltinType
+    if t = TYPE_NONE then return TY_ANY
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) = TK_ARRAY then
+        if Tko.Check.FixedStringElem( t, *c.types ) = TYPE_NONE then return TY_ANY
+        t = c.types->Unqualify( c.types->Inner( t ) )
+    end if
+    if c.types->Kind( t ) <> TK_BUILTIN then return TY_ANY
+    select case c.types->BuiltinOf( t )
+    case TY_STRING, TY_ZSTRING, TY_WSTRING, TY_USTRING, TY_FIXSTR, TY_FIXUSTR : return c.types->BuiltinOf( t )
+    end select
+    return TY_ANY
+end function
+
+private function TextKind_( byref c as Ctx, byval n as NodeId ) as BuiltinType
+    return TextOf_( c, c.info->TypeOf_( n ) )
+end function
+
+'' The name of a built-in function 'n' calls, in lower case, or "".
+private function BuiltinName_( byref c as Ctx, byval n as NodeId ) as string
+    if c.ast->Kind( n ) <> N_CALL then return ""
+    if c.info->RefOf( n ) <> SYMBOL_NONE then return ""
+    dim as NodeId tg = c.ast->ListOf( n )->target
+    if (tg = NODE_NONE) orelse (c.ast->Kind( tg ) <> N_IDENT) then return ""
+    if c.info->RefOf( tg ) <> SYMBOL_NONE then return ""
+    return lcase( SpellOf_( c, tg ) )
+end function
+
+'' 'n' is a bare name whose procedure answers byref.
+private function ByrefFuncName_( byref c as Ctx, byval n as NodeId ) as boolean
+    if n = NODE_NONE then return false
+    dim as SymbolId sid = BareProc_( c, n, KW_FUNCTION )
+    return (sid <> SYMBOL_NONE) andalso ((c.ast->Flags( ProcNodeOf_( c, sid ) ) and NF_BYREF) <> 0)
+end function
+
+'' 'n' AS THE PLACE IT IS: a bare name as its call, a property without its parentheses, and 'str( s )'
+'' as s. Any other node unchanged.
+private function PlaceOf_( byref c as Ctx, byval n as NodeId ) as NodeId
+    dim as NodeId was = n, plain = Unparen3_( c, n )
+    for guard as int32 = 0 to 15
+        n = Unparen3_( c, n )
+        if n = NODE_NONE then return n
+        dim as string nm = BuiltinName_( c, n )
+        if (nm <> "str") andalso (nm <> "wstr") then exit for
+        if c.ast->ListOf( n )->count <> 1 then exit for
+        dim as NodeId op = Unparen3_( c, cast( NodeId, c.ast->ChildSlot( c.ast->ListOf( n )->first ) ) )
+        dim as BuiltinType k = TextKind_( c, op )
+        if nm = "wstr" then
+            if k <> TY_WSTRING then exit for
+        elseif (k <> TY_STRING) andalso (k <> TY_ZSTRING) andalso (k <> TY_FIXSTR) andalso (k <> TY_USTRING) andalso (k <> TY_FIXUSTR) then
+            exit for
+        end if
+        n = op
+    next
+    n = BareCall_( c, n )
+    if (n = plain) andalso (n <> NODE_NONE) andalso (ProcNodeOf_( c, c.info->RefOf( n ) ) = NODE_NONE) then return was
+    return n
+end function
+
+'' The first argument of the 'mid( ... )' an assignment writes to, as its slot in the child pool, or -1.
+private function MidSlot_( byref c as Ctx, byval tg as NodeId ) as int32
+    if BuiltinName_( c, tg ) <> "mid" then return -1
+    return iif( c.ast->ListOf( tg )->count > 0, c.ast->ListOf( tg )->first, -1 )
+end function
+
+'' Which child of a 'line input' is written to: the first, or the second after a console prompt.
+private function LineInputSlot_( byval sp as StmtPayload ptr ) as int32
+    return iif( (sp->a = NODE_NONE) andalso (sp->c = NODE_NONE) andalso (sp->count >= 2), 1, 0 )
+end function
+
+private sub PlaceSlot_( byref c as Ctx, byval at_ as int32 )
+    dim as NodeId was = cast( NodeId, c.ast->ChildSlot( at_ ) )
+    dim as NodeId is_ = PlaceOf_( c, was )
+    if is_ <> was then c.ast->SetChildSlot( at_, cast( uint32, is_ ) )
+end sub
+
+'' 'typeof( t.nope )' AS A TYPE: no walk reads the operand of one, and it stopped on TKO0994 (fbc: 18).
+private sub CheckTypeofMember_( byref c as Ctx, byval id as NodeId )
+    dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+    if (cast( TokenKind, sp->op ) <> KW_TYPEOF) orelse ((c.ast->Flags( id ) and NF_PTR) <> 0) then return
+    dim as NodeId n = Unparen3_( c, sp->b )
+    for guard as int32 = 0 to 255
+        if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_MEMBER) then return
+        CheckMemberExists_( c, n )
+        n = Unparen3_( c, c.ast->BinaryOf( n )->lhs )
+    next
+end sub
+
+'' EVERY SUCH OPERAND IS MADE THE PLACE IT IS, before the checks and Lowering read it.
+'' The tree grows here, so no payload pointer is held over a PlaceOf_.
+sub BindWritePlaces_( byref c as Ctx )
+    for i as int32 = 1 to c.ast->Count( ) - 1
+        dim as NodeId id = cast( NodeId, i )
+        select case c.ast->Kind( id )
+        case N_INTRINSIC
+            dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+            select case cast( TokenKind, sp->op )
+            case KW_SWAP
+                dim as NodeId a = PlaceOf_( c, sp->a )
+                c.ast->StmtOf( id )->a = a
+                dim as NodeId b = PlaceOf_( c, c.ast->StmtOf( id )->b )
+                c.ast->StmtOf( id )->b = b
+            case KW_READ, KW_INPUT
+                dim as int32 f = sp->first, n = sp->count
+                for k as int32 = 0 to n - 1
+                    PlaceSlot_( c, f + k )
+                next
+            case KW_LINE
+                if ((sp->extra and 1) <> 0) andalso (LineInputSlot_( sp ) < sp->count) then PlaceSlot_( c, sp->first + LineInputSlot_( sp ) )
+            case KW_GET
+                if ((sp->extra and 1) <> 0) andalso (sp->count >= 1) then PlaceSlot_( c, sp->first + iif( sp->count >= 2, 1, 0 ) )
+            case KW_LSET, KW_RSET
+                if sp->count < 1 then continue for
+                dim as NodeId t0 = cast( NodeId, c.ast->ChildSlot( sp->first ) )
+                if c.ast->Kind( t0 ) = N_BINARY then
+                    dim as NodeId l = PlaceOf_( c, c.ast->BinaryOf( t0 )->lhs )
+                    c.ast->BinaryOf( t0 )->lhs = l
+                else
+                    PlaceSlot_( c, sp->first )
+                end if
+            end select
+        case N_AMBIGUOUS
+            if c.info->AmbiguousOf( id ) <> AMB_ASSIGN then continue for
+            dim as NodeId tg = c.ast->StmtOf( id )->a
+            if tg = NODE_NONE then continue for
+            dim as int32 ms = MidSlot_( c, tg )
+            if ms >= 0 then
+                PlaceSlot_( c, ms )
+            else
+                if (c.ast->Flags( tg ) and NF_LET_LIST) <> 0 then continue for            '' 'let( i ) = u'
+                '' A plain 'f = 4' is f's result (AMB_RESULT) or TKO0939; 'fb += 1' over a byref one outside
+                '' it is the call's (resolveamb.tiko).
+                if (c.ast->Kind( tg ) = N_IDENT) orelse (c.ast->Kind( tg ) = N_MEMBER) then
+                    if (cast( TokenKind, c.ast->StmtOf( id )->op ) = TK_EQ) orelse (ByrefFuncName_( c, tg ) = false) then continue for
+                end if
+                dim as NodeId p = PlaceOf_( c, tg )
+                if p <> tg then c.ast->StmtOf( id )->a = p
+            end if
+        case N_VAR
+            '' 'dim byref r as long = fb' names what the call answers.
+            if (c.ast->Flags( id ) and NF_BYREF) = 0 then continue for
+            for k as int32 = 0 to c.ast->StmtOf( id )->count - 1
+                dim as NodeId vi = c.ast->ChildAt( c.ast->StmtOf( id )->first, k )
+                if (vi = NODE_NONE) orelse (c.ast->Kind( vi ) <> N_VAR_ITEM) then continue for
+                dim as NodeId iv = c.ast->StmtOf( vi )->b
+                if ByrefFuncName_( c, iv ) = false then continue for
+                dim as NodeId ic = BareCall_( c, iv )
+                c.ast->StmtOf( vi )->b = ic
+            next
+        case N_TYPEREF
+            CheckTypeofMember_( c, id )
+        case N_INDEX
+            '' A pointer result is read for its value and needs no call here.
+            dim as NodeId b = Unparen3_( c, c.ast->ListOf( id )->target )
+            if (b = NODE_NONE) orelse (BareProc_( c, b, KW_FUNCTION ) = SYMBOL_NONE) then continue for
+            dim as TypeId bt = c.info->TypeOf_( b )
+            if (bt = TYPE_NONE) orelse (c.types->Kind( c.types->Unqualify( bt ) ) = TK_POINTER) then continue for
+            dim as NodeId call_ = BareCall_( c, b )
+            c.ast->ListOf( id )->target = call_
+        end select
+    next
+end sub
+
+'' The property 'n' names has a getter that returns by value: its name, or "".
+private function ByvalProp_( byref c as Ctx, byval n as NodeId ) as string
+    dim as int32 nIdx
+    dim as SymbolId ps = PropOperand_( c, n, nIdx )
+    if ps = SYMBOL_NONE then return ""
+    dim as boolean hasGet, byrefGet, hasSet
+    PropAccessors_( c, ps, nIdx, hasGet, byrefGet, hasSet )
+    if (hasGet = false) orelse byrefGet then return ""          '' with no getter it is TKO0934's
+    return c.names->Spelling( c.syms->SymbolAt( ps )->name )
+end function
+
+'' A record's 'operator cast( ) byref as T' answers a place, for a T that is 't' or a text.
+private function ByrefCastTo_( byref c as Ctx, byval op as NodeId, byval t as TypeId ) as boolean
+    dim as TypeId u = c.types->Unqualify( c.info->TypeOf_( op ) )
+    if c.types->Kind( u ) = TK_REFERENCE then u = c.types->Unqualify( c.types->Inner( u ) )
+    if c.types->Kind( u ) <> TK_UDT then return false
+    dim as Symbol ptr s = StructorOf_( c, u, "cast" )
+    for guard as int32 = 0 to 4095
+        if s = nullptr then return false
+        dim as NodeId pn = cast( NodeId, s->payload )
+        if (pn <> NODE_NONE) andalso (c.ast->Kind( pn ) = N_PROC) andalso ((c.ast->Flags( pn ) and NF_BYREF) <> 0) then
+            dim as TypeId r = c.types->Unqualify( s->type_ )
+            if c.types->Kind( r ) = TK_REFERENCE then r = c.types->Unqualify( c.types->Inner( r ) )
+            if r = c.types->Unqualify( t ) then return true
+            if (TextOf_( c, r ) <> TY_ANY) andalso (TextOf_( c, t ) <> TY_ANY) then return true
+        end if
+        s = c.syms->SymbolAt( s->nextOverload )
+    next
+    return false
+end function
+
+'' 'n', WHICH 'verb' WRITES TO, IS A VALUE: a by-value call's (TKO0932), or an operator's, a conversion's
+'' or a built-in function's (TKO1282). With no 'verb' it is an assignment's target, TKO0932 for all.
+'' 'inner' is the operand of a conversion, where a literal and a constant are values too.
+function ValueOutput_ ( byref c as Ctx, byval n as NodeId, byref verb as string, byval inner as boolean = false ) as boolean
+    if ByvalOutput_( c, n ) then return true
+    n = Unparen3_( c, n )
+    if n = NODE_NONE then return false
+    dim as string nm
+    if ((verb <> "swap") andalso (len( verb ) > 0)) orelse inner then      '' an assignment's is TKO0680's
+        nm = ByvalProp_( c, n )
+        if len( nm ) > 0 then
+            c.diags->Report( TKO0932, PointRange( c.ast->Loc( n ) ), nm )
+            return true
+        end if
+    end if
+    dim as NodeKind k = c.ast->Kind( n )
+    '' ...and 'swap function, a', the keyword, reads as a name.
+    dim as boolean bad = (BareProc_( c, n, KW_SUB ) <> SYMBOL_NONE)
+    if (k = N_IDENT) andalso (c.info->RefOf( n ) = SYMBOL_NONE) andalso (lcase( SpellOf_( c, n ) ) = "function") then bad = true
+    if bad = false then
+        dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( n ) )
+        if s <> nullptr then
+            if inner andalso ((s->kind = cast( uint8, SYM_CONSTANT )) orelse (s->kind = cast( uint8, SYM_ENUMCONST ))) then bad = true
+            if bad = false then return false
+        end if
+    end if
+    if bad = false then
+        dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( n ) )
+        select case c.types->Kind( t )
+        case TK_BUILTIN, TK_POINTER, TK_ENUM
+        case TK_ARRAY : if k <> N_CALL then return false                    '' 'wstr( s )' has an array's
+        case else : return false
+        end select
+        select case k
+        case N_BINARY : nm = "operator " & TokenKindText( cast( TokenKind, c.ast->BinaryOf( n )->op ) )
+        case N_UNARY  : nm = "operator " & TokenKindText( cast( TokenKind, c.ast->UnaryOf( n )->op ) )
+        case N_ADDROF : nm = "operator @"
+        case N_INT_LIT, N_FLOAT_LIT, N_STRING_LIT, N_STRCAT
+            '' TKO0642's, TKO0652's and the parser's.
+            if (inner = false) andalso ((verb = "swap") orelse (verb = "erase") orelse (len( verb ) = 0)) then return false
+            nm = "literal"
+        case N_CALL
+            nm = BuiltinName_( c, n )
+            '' 'peek( T, p )' is '*p', and 'iif' as a target TKO0652's.
+            if (len( nm ) = 0) orelse (nm = "peek") then return false
+            if (nm = "iif") andalso (len( verb ) = 0) then return false
+            if ((nm = "strptr") orelse (nm = "sadd")) andalso (len( verb ) = 0) then return false      '' TKO0617's
+            dim as NodeId op = Tko.Check.NoConvOperand( *c.ast, *c.info, *c.types, nm, n )
+            if op <> NODE_NONE then return ValueOutput_( c, op, verb, true )
+            op = Tko.Check.ConvOperand( *c.ast, nm, n )
+            if (op = NODE_NONE) andalso ((nm = "str") orelse (nm = "wstr")) andalso (c.ast->ListOf( n )->count = 1) then op = cast( NodeId, c.ast->ChildSlot( c.ast->ListOf( n )->first ) )
+            if (op <> NODE_NONE) andalso ByrefCastTo_( c, op, t ) then return false
+        case else
+            return false
+        end select
+    end if
+    if len( verb ) > 0 then
+        c.diags->Report( TKO1282, PointRange( c.ast->Loc( n ) ), verb )
+    else
+        c.diags->Report( TKO0932, PointRange( c.ast->Loc( n ) ), nm )
+    end if
+    return true
+end function
+
+'' The function, the property or the built-in 'b' takes a string BY VALUE from: its name, or "".
+private function ByvalText_( byref c as Ctx, byval b as NodeId ) as string
+    b = Unparen3_( c, b )
+    if b = NODE_NONE then return ""
+    select case TextKind_( c, b )
+    case TY_STRING, TY_USTRING
+    case else : return ""
+    end select
+    dim as string nm = ByvalProp_( c, b )
+    if (len( nm ) = 0) andalso (BareProc_( c, b, KW_FUNCTION ) <> SYMBOL_NONE) andalso (ByrefFuncName_( c, b ) = false) then nm = c.names->Spelling( c.syms->SymbolAt( BareProc_( c, b, KW_FUNCTION ) )->name )
+    if len( nm ) = 0 then nm = BuiltinName_( c, b )
+    if (len( nm ) = 0) andalso (c.ast->Kind( b ) = N_CALL) then
+        dim as SymbolId sid = c.info->RefOf( b )
+        if sid = SYMBOL_NONE then sid = c.info->RefOf( c.ast->ListOf( b )->target )
+        dim as NodeId pn = ProcNodeOf_( c, sid )
+        if pn <> NODE_NONE then
+            if ((c.ast->Flags( pn ) and NF_BYREF) = 0) andalso (c.ast->StmtOf( pn )->op = cast( uint16, KW_FUNCTION )) then nm = c.names->Spelling( c.syms->SymbolAt( sid )->name )
+        elseif PtrCallByval_( c, b ) then
+            nm = "procedure pointer"
+        end if
+    end if
+    '' 'iif( b, s, t )[ 0 ]' reads one to fbc too (expressions/iif.bas).
+    if nm = "cast" then return ByvalText_( c, Tko.Check.ConvOperand( *c.ast, nm, b ) )
+    if (nm = "peek") orelse (nm = "iif") then return ""
+    return nm
+end function
+
+'' 'f( )[ i ]' OVER A STRING VALUE. A character of it would be of a temporary.
+sub CheckIndexedValue_ ( byref c as Ctx, byval id as NodeId )
+    if c.info->RefOf( id ) <> SYMBOL_NONE then return             '' an 'operator []'
+    dim as string nm = ByvalText_( c, c.ast->ListOf( id )->target )
+    if len( nm ) > 0 then c.diags->Report( TKO1429, PointRange( c.ast->Loc( id ) ), nm )
+end sub
+
+'' ...AND 'strptr( f( ) )' would point at one, fbc's 24. A 'str' or a 'chr' stays: over a constant or a
+'' string fbc takes it, and an expression, 'strptr( a & b )', is tiko's own (fbc's 7).
+sub CheckStrptrValue_ ( byref c as Ctx, byval id as NodeId )
+    select case BuiltinName_( c, id )
+    case "strptr", "sadd"
+    case else : return
+    end select
+    if c.ast->ListOf( id )->count <> 1 then return
+    dim as NodeId a = Unparen3_( c, cast( NodeId, c.ast->ChildSlot( c.ast->ListOf( id )->first ) ) )
+    select case BuiltinName_( c, a )
+    case "str", "wstr", "chr", "wchr" : return
+    end select
+    dim as string nm = ByvalText_( c, a )
+    if len( nm ) > 0 then c.diags->Report( TKO1429, PointRange( c.ast->Loc( a ) ), nm )
+end sub
+
+'' 'erase x' takes an array (fbc's 63, and 58 for an element).
+sub CheckEraseOperand_ ( byref c as Ctx, byval n as NodeId )
+    if ValueOutput_( c, n, "erase" ) then return
+    select case c.ast->Kind( n )
+    case N_INT_LIT, N_FLOAT_LIT, N_STRING_LIT : return                        '' the parser's
+    end select
+    dim as TypeId t = c.info->TypeOf_( n )
+    if t = TYPE_NONE then return
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->IsDynArray( t ) then return
+    if (c.types->Kind( t ) = TK_ARRAY) andalso (Tko.Check.FixedStringElem( t, *c.types ) = TYPE_NONE) then return
+    c.diags->Report( TKO1023, PointRange( c.ast->Loc( n ) ), "erase", c.types->Name( t ) )
+end sub
+
+end namespace
