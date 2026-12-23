@@ -1,0 +1,10 @@
+'' '-Wl' FROM A '#cmdline' IS JUDGED FOR THE TARGET (GHSA-f2fr-pqfw-gmq4). lld-link reads '-lldmap:x' as an
+'' option and not a library, drops a '-rpath' it does not know and reads '/lldmap:y' after it as one.
+'' TEST: cli
+'' ARGS: --parse-only -target windows-x86_64 tests/driver/src/cmdline-wl-target.bas
+'' EXPECT-EXIT: 2
+'' EXPECT-OUT: the linker option '-lldmap:x' is not one a source may pass
+'' EXPECT-OUT: the linker would read '/lldmap:y' as an option, not as the value of '-rpath'
+'' EXPECT-OUT: '@loader_path/lib' would reach the linker as a response file
+'' EXPECT-OUT: '@args' would reach the linker as a response file
+'' EXPECT-MAX-DIAG: 4

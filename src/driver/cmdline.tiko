@@ -451,6 +451,12 @@ end function
 '' change only the program -- '-Wl -plugin,./x.so' makes GNU ld load and RUN x.so, and a
 '' '@file' piece is a response file of anything at all. A piece that is not an option is
 '' an input file, named relative. fbc has neither check.
+''
+'' '-Wl' IS JUDGED FOR THE TARGET, after the whole line is read, because the linkers do not
+'' agree on what a piece is (GHSA-f2fr-pqfw-gmq4). lld-link drops a '-rpath' it does not know
+'' and reads the '/lldmap:x' after it as an option, and '-lldmap:x' is that option too, not a
+'' library; Apple's ld loads the dylib after '-lto_library'. '-l' and '-p' name a library on
+'' every target.
 
 private function SourcePathOk_( byref p as string ) as boolean
     dim as string q = p
@@ -506,8 +512,12 @@ end function
 
 '' A VALUE NEVER STARTS WITH '-'. Were it allowed to, a flag the linker reads with an
 '' OPTIONAL value would let the next piece through unchecked: '--build-id,-plugin,x.so'.
-private function SourceLinkOk_( byref value as string, byref why as string ) as boolean
+private function SourceLinkOk_ _
+    ( byref value as string, byval target as Tko.TargetId, byref why as string ) as boolean
+    dim as boolean macho = (Tko.TargetOs( target ) = Tko.OS_DARWIN)
+    dim as boolean msvc = Tko.TargetLayoutFor( target ).isMsvc
     dim as boolean wantValue = false
+    dim as string flag
     dim as int32 st = 1
     do
         dim as int32 cm = instr( st, value, "," )
@@ -518,6 +528,23 @@ private function SourceLinkOk_( byref value as string, byref why as string ) as 
                 why = "the linker option before '" & piece & "' takes a value, not an option"
                 return false
             end if
+            if piece[0] = asc( "@" ) then
+                '' dyld's own names, on the target that has them; anything else is a file.
+                dim as boolean dyld = macho andalso ((flag = "-rpath") orelse (flag = "-install_name"))
+                if dyld then
+                    dim as string head = piece & "/"
+                    head = left( head, instr( head, "/" ) )
+                    dyld = (head = "@rpath/") orelse (head = "@loader_path/") orelse (head = "@executable_path/")
+                end if
+                if dyld = false then
+                    why = "'" & piece & "' would reach the linker as a response file"
+                    return false
+                end if
+            end if
+            if msvc andalso (piece[0] = asc( "/" )) then
+                why = "the linker would read '" & piece & "' as an option, not as the value of '" & flag & "'"
+                return false
+            end if
             wantValue = false                   '' the value of the flag before it
         elseif piece[0] = asc( "-" ) then
             dim as int32 eq = instr( piece, "=" )
@@ -525,8 +552,10 @@ private function SourceLinkOk_( byref value as string, byref why as string ) as 
             if (eq = 0) andalso LinkFlag_( piece ) then
             elseif (eq = 0) andalso LinkValueFlag_( piece ) then
                 wantValue = true
+                flag = piece
             elseif (eq > 0) andalso (LinkValueFlag_( base_ ) orelse (base_ = "--hash-style") orelse (base_ = "--build-id")) then
-            elseif (len( piece ) > 2) andalso ((left( piece, 2 ) = "-L") orelse (left( piece, 2 ) = "-l")) then
+            elseif (msvc = false) andalso (macho = false) andalso (len( piece ) > 2) andalso _
+                   ((left( piece, 2 ) = "-L") orelse (left( piece, 2 ) = "-l")) then
             else
                 why = "the linker option '" & piece & "' is not one a source may pass"
                 return false
@@ -558,7 +587,7 @@ private function SourceOptionOk_ _
         why = "a source may name its output only relative to the build, without '..'"
         return false
     case Tko.OPT_LINKOPT
-        return SourceLinkOk_( value, why )
+        return true                             '' SourceLinkOk_, once Parse knows the target
     case Tko.OPT_RESTART, Tko.OPT_EXTENDED, Tko.OPT_VERBOSE, _
          Tko.OPT_INCLUDE, Tko.OPT_DEFINE, Tko.OPT_LIBPATH, Tko.OPT_LIB, _
          Tko.OPT_NORPATH, Tko.OPT_NOCOPYLIBS, Tko.OPT_COMPILE, _
@@ -653,6 +682,7 @@ function Parse _
     dim as boolean ok = true
     dim as boolean noMoreOptions = false
     dim as boolean fromSource = false           '' past SOURCE_MARK: a '#cmdline''s words
+    dim as Tko.StrVec sourceLink                '' a '#cmdline''s '-Wl's: spelling, value, ...
     dim as int32 i = 0
     dim as int32 n = args.Count
 
@@ -766,6 +796,7 @@ function Parse _
         case Tko.OPT_MAINMOD  : opts.mainModule = value
         case Tko.OPT_LIB      : opts.libs.Push( value )
         case Tko.OPT_LINKOPT
+            if fromSource then sourceLink.Push( arg ) : sourceLink.Push( value )
             '' fbc splits at commas and drops nothing else; an empty piece passes nothing.
             dim as int32 st = 1
             do
@@ -1067,6 +1098,14 @@ function Parse _
         ok = false
     end if
     opts.targetName = Tko.TargetName( opts.target )
+
+    for k as int32 = 0 to sourceLink.Count - 2 step 2
+        dim as string linkWhy = ""
+        if SourceLinkOk_( sourceLink[k + 1], opts.target, linkWhy ) = false then
+            diags.ReportGlobal( Tko.TKO0178, sourceLink[k], linkWhy )
+            ok = false
+        end if
+    next
 
     '' -x AS fbc HAS IT, measured on fbc-modern 1.20: the exe, DLL or library is written to
     '' the path as given -- no extension added -- wherever on the line it stands, the last one
