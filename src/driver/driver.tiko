@@ -717,7 +717,8 @@ private function LinkAll _
         return ToolFail_( ctx, Tko.EXIT_TOOL_FAILED, Tko.TKO0111, _
             "the runtime's startup object (fbrt0.o) is on no library path -- add one with -p" )
     end if
-    if (rc = Tko.Codegen.LINK_NO_NDK) orelse (rc = Tko.Codegen.LINK_NO_RTAPP) then return ToolFail_( ctx, Tko.EXIT_TOOL_FAILED, Tko.TKO0111, tools.why )
+    if (rc = Tko.Codegen.LINK_NO_NDK) orelse (rc = Tko.Codegen.LINK_NO_RTAPP) orelse (rc = Tko.Codegen.LINK_NO_LD) then return ToolFail_( ctx, Tko.EXIT_TOOL_FAILED, Tko.TKO0111, tools.why )
+    if rc = Tko.Codegen.LINK_BAD_ARG then return ToolFail_( ctx, Tko.EXIT_TOOL_FAILED, Tko.TKO0182, tools.why )
     if rc <> 0 then
         dim as int32 failRc = ToolFail_( ctx, Tko.EXIT_TOOL_FAILED, Tko.TKO0116, str( rc ) ) : Tko.Modules.NoteCachedObjects( ctx, objs ) : return failRc
     end if

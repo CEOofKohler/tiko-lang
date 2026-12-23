@@ -75,6 +75,7 @@ Text like ‹arg1› marks where the compiler substitutes a name, type or path.
 | `TKO0178` | error | '‹arg1›' is not allowed in a #cmdline: ‹arg2› |
 | `TKO0179` | error | -fsanitize=address is not supported for target '‹arg1›' |
 | `TKO0181` | error | -profile is not available for target '‹arg1›': gprof profiling needs a Linux target |
+| `TKO0182` | error | cannot link: ‹arg1› |
 | `TKO0195` | error | '-app' builds an Android app; target '‹arg1›' is not android-x86_64 or android-arm64 |
 | `TKO0196` | error | cannot build the app '‹arg1›': ‹arg2› |
 | `TKO0197` | error | '‹arg1›': ‹arg2› |

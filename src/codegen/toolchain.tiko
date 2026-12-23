@@ -343,6 +343,67 @@ private function Q( byref s as string ) as string
     return Tko.Spawn.QuoteArg( s )
 end function
 
+'' A FILE NAME THAT IS AN ARGUMENT OF ITS OWN. clang, lld and llvm-ar read one that starts with
+'' '-' as an option and one that starts with '@' as a response file of more arguments, and a
+'' source picks the first character of many of them ('#libpath "@d"' beside a file '@d/libfb.a';
+'' '#libpath "--ld-path=d"' ran d/fbrt0.o as the linker) -- GHSA-f2fr-pqfw-gmq4. './' in front
+'' names the same file and is neither. Every path on a tool's command line goes through QP; one
+'' joined to its option ('-L<dir>') needs only Q.
+private function ArgPath_( byref p as string ) as string
+    if len( p ) > 0 then
+        if (p[0] = asc( "-" )) orelse (p[0] = asc( "@" )) then return "./" & p
+    end if
+    return p
+end function
+
+private function QP( byref p as string ) as string
+    return Q( ArgPath_( p ) )
+end function
+
+'' WHY A LIBRARY NAME MAY NOT BE LINKED, or "" when it may. '-l<name>' is one argument, but two
+'' linkers can still read it as something else (GHSA-f2fr-pqfw-gmq4):
+''   - for the msvc triple clang hands lld-link '<name>.lib' BARE, so '#inclib "@x"' was the
+''     response file x.lib and '#inclib "/out:x"' an option (measured, clang 23);
+''   - Apple's ld has options of its own that start '-l': '-lto_library <dylib>' loads the dylib.
+''     The names below are all of them (ld on macOS 27.2); '-lto_foo' is a library like any other.
+'' ld.lld and GNU ld take '-l<anything>' as a library (measured on ld.lld 23, both frontends).
+'' A framework's name is a separate argument after '-framework'.
+private function LibNameWhy_( byref nm as string, byval msvc as boolean, byval macho as boolean ) as string
+    dim as string n = nm
+    dim as boolean fw = (lcase( left( n, 10 ) ) = "framework:")
+    if fw then n = mid( n, 11 )
+    if len( n ) = 0 then return ""
+    dim as boolean bad = false
+    if fw orelse msvc then bad = (n[0] = asc( "-" )) orelse (n[0] = asc( "@" )) orelse (n[0] = asc( "/" ))
+    if macho andalso (fw = false) then
+        select case n
+        case "to_library", "azy_library", "azy_framework", "oad_hidden", "d_classic", "d_new", "d_prime" : bad = true
+        case else : bad = (left( n, 5 ) = "azy-l")
+        end select
+    end if
+    if bad then return "the linker would read it as an option or a response file"
+    return ""
+end function
+
+'' THE LINKER A MinGW LINK RUNS, BY PATH, or "" when none is found. That link needs '-B<dir>' for
+'' crt2.o, and clang looks in every -B directory for its PROGRAMS too, before its own: an
+'' 'ld.lld' in the working directory -- always a library path -- was run (measured, clang 23).
+'' '--ld-path' is what clang asks first.
+private function MingwLinker_( byref clangExe as string ) as string
+    #ifdef __FB_WIN32__
+        const EXE_ = ".exe"
+    #else
+        const EXE_ = ""
+    #endif
+    dim as int32 sl = instrrev( clangExe, "/" )
+    if instrrev( clangExe, "\" ) > sl then sl = instrrev( clangExe, "\" )
+    dim as string p = left( clangExe, sl ) & "ld.lld" & EXE_
+    if (sl > 0) andalso FileExists_( p ) then return p
+    p = SearchPath_( "ld.lld" & EXE_ )
+    if len( p ) = 0 then p = SearchPath_( "x86_64-w64-mingw32-ld" & EXE_ )
+    return p
+end function
+
 '' WHICH LIST A STATIC'S DEBUG VARIABLE BELONGS IN IS THE CLANG'S DECISION, and the two
 '' answers exclude each other (measured on the Mac with Apple clang 21, Homebrew 22.1 and
 '' 23.1, and LLVM 21.1 on Windows -- docs/tiko-macos FACTS "M6"): LLVM 21 and 22 accept a
@@ -502,7 +563,7 @@ end function
 function MakeImportLib _
     ( byref t as ToolPaths, byref defFile as string, byref outLib as string ) as int32
     if FileExists_( t.dlltoolExe ) = false then return -1
-    return Exec_( t, t.dlltoolExe, "-m i386:x86-64 -d " & Q( defFile ) & " -l " & Q( outLib ) )
+    return Exec_( t, t.dlltoolExe, "-m i386:x86-64 -d " & QP( defFile ) & " -l " & QP( outLib ) )
 end function
 
 '' A MACH-O PROGRAM'S DEBUG INFORMATION, gathered into '<out>.dSYM'. ld64 does not copy DWARF
@@ -518,7 +579,7 @@ function MakeDsym( byref t as ToolPaths, byref outPath as string ) as int32
         if FileExists_( exe ) = false then exe = "/usr/bin/dsymutil"
     end if
     if FileExists_( exe ) = false then return -1
-    return Exec_( t, exe, Q( outPath ) )
+    return Exec_( t, exe, QP( outPath ) )
 end function
 
 '' A '.rc' TO A '.res', which lld-link consumes directly -- no separate cvtres
@@ -560,7 +621,7 @@ function CompileRc _
 
     if FileExists_( t.rcExe ) = false then return -1
     dim as string hdrDir = RcHeaderDir_( incPaths )
-    if len( hdrDir ) = 0 then return Exec_( t, t.rcExe, "-c 1252 -fo " & Q( resPath ) & " " & Q( rcPath ) )
+    if len( hdrDir ) = 0 then return Exec_( t, t.rcExe, "-c 1252 -fo " & QP( resPath ) & " " & QP( rcPath ) )
 
     dim as string rcDir = "."
     for i as int32 = len( rcPath ) to 1 step -1
@@ -569,9 +630,9 @@ function CompileRc _
     next
     dim as string ppPath = resPath & ".i"
     dim as int32 rc = Exec_( t, t.clangExe, "--driver-mode=gcc -target x86_64-pc-windows-msvc-coff -E -xc " & _
-                                             "-DRC_INVOKED -idirafter " & Q( hdrDir ) & " " & Q( rcPath ) & _
-                                             " -o " & Q( ppPath ) )
-    if rc = 0 then rc = Exec_( t, t.rcExe, "-no-preprocess -c 1252 -I " & Q( rcDir ) & " -fo " & Q( resPath ) & " " & Q( ppPath ) )
+                                             "-DRC_INVOKED -idirafter " & QP( hdrDir ) & " " & QP( rcPath ) & _
+                                             " -o " & QP( ppPath ) )
+    if rc = 0 then rc = Exec_( t, t.rcExe, "-no-preprocess -c 1252 -I " & QP( rcDir ) & " -fo " & QP( resPath ) & " " & QP( ppPath ) )
     kill( ppPath )
     return rc
 end function
@@ -595,9 +656,9 @@ function ArchiveLib _
     '' stale one from a previous build with a name no longer produced would survive
     '' and keep resolving symbols the sources no longer define.
     kill( outPath )
-    dim as string cmd = "rcs " & Q( outPath )
+    dim as string cmd = "rcs " & QP( outPath )
     for i as int32 = 0 to objs.Count - 1
-        cmd += " " & Q( objs[i] )
+        cmd += " " & QP( objs[i] )
     next
     return Exec_( t, t.arExe, cmd )
 end function
@@ -637,7 +698,7 @@ private function CompileIrArgs_ _
     '' not about the target.
     dim as string cmd = _
         "-target " & target.triple & " -Wno-override-module -c " & _
-        Q( irPath ) & " -o " & Q( objPath )
+        QP( irPath ) & " -o " & QP( objPath )
     if t.optSize then
         cmd += " -Os"
     elseif (t.optLevel > 0) andalso (t.optLevel <= 3) then
@@ -699,7 +760,7 @@ function CompileIrAsm _
 
     dim as string cmd = _
         "-target " & target.triple & " -Wno-override-module -S " & _
-        Q( irPath ) & " -o " & Q( asmPath )
+        QP( irPath ) & " -o " & QP( asmPath )
     if t.optSize then
         cmd += " -Os"
     elseif (t.optLevel > 0) andalso (t.optLevel <= 3) then
@@ -861,7 +922,7 @@ function LinkExe _
         elseif target.objFormat = OBJ_COFF then
             cmd += " -shared"
             if len( t.implibPath ) > 0 then
-                cmd += " -Wl,--out-implib," & Q( t.implibPath )
+                cmd += " -Xlinker " & Q( "--out-implib=" & t.implibPath )
             end if
         else
             dim as int32 cut_ = 0
@@ -875,11 +936,19 @@ function LinkExe _
             '' MACH-O: a dylib names itself by its INSTALL NAME, which a program linked
             '' against it records and dyld looks up. '@rpath/<basename>' is the soname's
             '' counterpart: found through the program's run path (see @loader_path below).
+            '' THE NAME IS THE SOURCE'S ('#cmdline "-x ..."'), and clang splits a '-Wl' at commas:
+            '' joined to its option and quoted it is one argument to the linker. Mach-O's '-Wl'
+            '' stays, because an argument of its own that starts '@' is clang's response file --
+            '' so a comma in the name is refused there.
             if macho then
+                if instr( cut_ + 1, outPath, "," ) > 0 then
+                    t.why = "a dylib's file name may not hold a comma: '" & outPath & "'"
+                    return LINK_BAD_ARG
+                end if
                 cmd += " -dynamiclib -Wl,-install_name," & Q( "@rpath/" & mid( outPath, cut_ + 1 ) )
             else
                 '' An app's is libmain.so, the name SDLActivity loads, whatever the file is called.
-                cmd += " -shared -Wl,-soname," & iif( t.app, "libmain.so", mid( outPath, cut_ + 1 ) )
+                cmd += " -shared -Xlinker " & Q( "-soname=" & iif( t.app, "libmain.so", mid( outPath, cut_ + 1 ) ) )
             end if
         end if
     end if
@@ -1001,7 +1070,7 @@ function LinkExe _
         for i as int32 = 0 to t.libPaths.Count - 1
             dim as string rt0Path = t.libPaths[i] & "/" & rt0
             if FileExists_( rt0Path ) then
-                cmd += " " & Q( rt0Path )
+                cmd += " " & QP( rt0Path )
                 rt0Found = true
                 rt0Used = rt0Path
                 exit for
@@ -1013,7 +1082,7 @@ function LinkExe _
             dim as boolean appFound = false
             for i as int32 = 0 to t.libPaths.Count - 1
                 if FileExists_( t.libPaths[i] & "/fbrtapp.o" ) then
-                    cmd += " " & Q( t.libPaths[i] & "/fbrtapp.o" )
+                    cmd += " " & QP( t.libPaths[i] & "/fbrtapp.o" )
                     appFound = true
                     exit for
                 end if
@@ -1043,9 +1112,9 @@ function LinkExe _
         end if
     end if
     for i as int32 = 0 to objs.Count - 1
-        cmd += " " & Q( objs[i] )
+        cmd += " " & QP( objs[i] )
     next
-    cmd += " -o " & Q( outPath )
+    cmd += " -o " & QP( outPath )
     '' EVERY LIBRARY PATH, IN THE ORDER GIVEN, and each one's libfb named as a FILE
     '' rather than found with '-lfb'.
     ''
@@ -1121,7 +1190,7 @@ function LinkExe _
             if target.objFormat = OBJ_COFF then key = lcase( key )
             if FirstTime_( seenLib, key ) = false then continue for
         end if
-        cmd += " " & Q( t.libFiles[i] )
+        cmd += " " & QP( t.libFiles[i] )
     next
 
     '' ON ELF EVERY LIBRARY GOES IN ONE GROUP, from the user's '-l's through the system
@@ -1136,6 +1205,11 @@ function LinkExe _
     if elfGroup then cmd += " -Xlinker --start-group"
 
     for i as int32 = 0 to t.libs.Count - 1
+        dim as string badLib = LibNameWhy_( t.libs[i], target.layout.isMsvc, macho )
+        if len( badLib ) > 0 then
+            t.why = "'" & t.libs[i] & "' is not a library name: " & badLib
+            return LINK_BAD_ARG
+        end if
         '' A MACOS FRAMEWORK ('#foreignlib ... "framework:Cocoa"'), which no other object format
         '' has: '-framework Cocoa' on Mach-O, nothing elsewhere -- a package guards its own.
         if lcase( left( t.libs[i], 10 ) ) = "framework:" then
@@ -1175,10 +1249,10 @@ function LinkExe _
                 dim as string dllImp = t.libPaths[k] & "/lib" & t.libs[i] & ".dll.a"
                 dim as string statLib = t.libPaths[k] & "/lib" & t.libs[i] & ".a"
                 if FileExists_( dllImp ) then
-                    named = dllImp
+                    named = ArgPath_( dllImp )
                     exit for
                 elseif FileExists_( statLib ) then
-                    named = statLib
+                    named = ArgPath_( statLib )
                     exit for
                 end if
             next
@@ -1240,7 +1314,7 @@ function LinkExe _
     for i as int32 = 0 to t.libPaths.Count - 1
         dim as string rtLib = t.libPaths[i] & rtBase & ".a"
         if t.optSize andalso FileExists_( t.libPaths[i] & rtBase & "-s.a" ) then rtLib = t.libPaths[i] & rtBase & "-s.a"
-        if FileExists_( rtLib ) then cmd += " " & Q( rtLib )
+        if FileExists_( rtLib ) then cmd += " " & QP( rtLib )
     next
 
     '' AND libtkogfx.a WHERE ONE EXISTS, named the same way and for the same
@@ -1259,7 +1333,7 @@ function LinkExe _
     '' link. lld-link and ld64 resolve it in either order.
     for i as int32 = 0 to t.libPaths.Count - 1
         dim as string gfxLib = t.libPaths[i] & "/libtkogfx.a"
-        if FileExists_( gfxLib ) then cmd += " " & Q( gfxLib )
+        if FileExists_( gfxLib ) then cmd += " " & QP( gfxLib )
     next
 
     '' THE SYSTEM LIBRARIES THE RUNTIME REACHES INTO, and they are not the same set on
@@ -1333,6 +1407,14 @@ function LinkExe _
         ''
         '' LINUX MUST NOT GET THIS. There the system's own crt1.o and libc are the right
         '' ones, and pointing '-B' at a directory of FreeBASIC archives only hides them.
+        ''
+        '' ONLY WITH THE LINKER NAMED (MingwLinker_), or clang would run one it found there.
+        dim as string mingwLd = MingwLinker_( t.clangExe )
+        if len( mingwLd ) = 0 then
+            t.why = "no linker for '" & target.triple & "' beside clang or on PATH (ld.lld or x86_64-w64-mingw32-ld)"
+            return LINK_NO_LD
+        end if
+        cmd += " " & Q( "--ld-path=" & SlashPath_( mingwLd ) )
         for i as int32 = 0 to t.libPaths.Count - 1
             cmd += " -B" & Q( t.libPaths[i] )
         next
@@ -1380,14 +1462,27 @@ function LinkExe _
         for i as int32 = 0 to t.linkerOpts.Count - 1
             if instr( lcase( t.linkerOpts[i] ), "rpath" ) > 0 then shared_ = false
         next
-        if shared_ then cmd += " -Xlinker -rpath -Xlinker " & Q( iif( macho, "@loader_path", "$ORIGIN" ) )
+        '' '-Wl' FOR MACH-O: '-Xlinker @loader_path' is clang's response file 'loader_path'
+        '' whenever the working directory has a file of that name.
+        if shared_ then cmd += iif( macho, " -Wl,-rpath,@loader_path", " -Xlinker -rpath -Xlinker " & Q( "$ORIGIN" ) )
     end if
     '' '-Wl' LAST, where fbc puts it: after the runtime and the system libraries, so an
     '' option that applies to what follows it (as GNU ld's --as-needed does) has nothing
     '' after it, exactly as with fbc. One -Xlinker per piece: the piece is one argument.
-    for i as int32 = 0 to t.linkerOpts.Count - 1
-        cmd += " -Xlinker " & Q( t.linkerOpts[i] )
-    next
+    '' ...BUT A MACH-O '@rpath/...' VALUE GOES WITH ITS OPTION, as above. The pieces were split at
+    '' commas, so joining two with one is what '-Wl' takes apart again.
+    dim as int32 lo = 0
+    while lo < t.linkerOpts.Count
+        dim as boolean pair_ = false
+        if macho andalso (lo + 1 < t.linkerOpts.Count) then pair_ = (left( t.linkerOpts[lo + 1], 1 ) = "@")
+        if pair_ then
+            cmd += " " & Q( "-Wl," & t.linkerOpts[lo] & "," & t.linkerOpts[lo + 1] )
+            lo += 1
+        else
+            cmd += " -Xlinker " & Q( t.linkerOpts[lo] )
+        end if
+        lo += 1
+    wend
     '' int128's helpers on the msvc link (ToolPaths.rtBuiltinsLib): an archive, after everything,
     '' so it answers only what the program and libfb leave undefined.
     if (target.objFormat = OBJ_COFF) andalso (instr( target.triple, "msvc" ) > 0) andalso (len( t.rtBuiltinsLib ) > 0) then

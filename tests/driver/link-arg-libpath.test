@@ -1,0 +1,12 @@
+'' A LIBRARY PATH FROM THE SOURCE NEVER BECOMES A CLANG OPTION (GHSA-f2fr-pqfw-gmq4), '-z nocmdline' or
+'' not. '#libpath "--ld-path=.ghsa"' made '--ld-path=.ghsa/fbrt0.o' an argument, and clang ran that
+'' file as the linker; '#libpath "@.ghsa"' made '@.ghsa/libfb.a' a response file. Both now start
+'' './', which names the same file. The line, not the link: no host has the sysroot for certain.
+'' TEST: cli
+'' WRITE: --ld-path=.ghsa/fbrt0.o :: x
+'' WRITE: @.ghsa/libfb.a :: x
+'' ARGS: -v -z nocmdline -target linux-x86_64 tests/driver/src/link-arg-libpath.bas -o build/.linkarg1
+'' EXPECT-OUT: "./--ld-path=.ghsa/fbrt0.o"
+'' EXPECT-OUT: "./@.ghsa/libfb.a"
+'' EXPECT-NOT: "--ld-path=.ghsa/
+'' EXPECT-NOT: "@.ghsa/
