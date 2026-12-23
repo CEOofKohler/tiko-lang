@@ -88,6 +88,44 @@ public sub FinishPass( byref t as Tally, byval sc as single )
     discard fs.CreateDirAll( fs.PathJoin( dir_, "frmTwo" ) )
     t.Check( mw.NewForm( fs.PathJoin( dir_, "frmTwo", "frmTwo.tkform" ) ), P( sc, "a form into its own folder" ) )
     t.Check( fs.IsFile( fs.PathJoin( dir_, "frmTwo", "frmTwo.tkform" ) ), P( sc, "doesn't nest" ) )
+
+    ' ---- a control placed or pasted: the form's own code imports its module (issue #20)
+    dim as DocRef d2 = mw.FindOpen( fs.PathJoin( dir_, "frmTwo", "frmTwo.tkform" ) )
+    if (d2 <> 0) andalso (d2->Designer <> 0) then
+        dim as canvas.FormCanvas ptr c2 = d2->Designer
+        dim as ustring code2 = fs.PathJoin( dir_, "frmTwo", "frmTwo.tiko" )
+        dim as ustring lf = wchr( 10 )
+        dim as ustring listLines = "#import ""vendor/tkControls/tkListTree""" & lf & "using tkListTree" & lf
+        c2->OnEditItems = 0                     ' its items editor would wait for an answer
+        t.Check( mw.FindOpen( code2 ) = 0, P( sc, "its code isn't open" ) )
+        t.Check( c2->PlaceDefault( "ListTree" ), P( sc, "a ListTree placed" ) )
+        dim as DocRef cd = mw.FindOpen( code2 )
+        t.Check( cd <> 0, P( sc, "its code is open now" ) )
+        t.Check( mw.Active( ) = d2, P( sc, "the form stays in front" ) )
+        if cd then
+            t.Check( instr( cd->Text( ), listLines ) > 0, P( sc, "with the ListTree's import and using" ) )
+            dim as ustring once_ = cd->Text( ), none
+            t.Check( (cd->IsModified( ) = false) andalso (instr( fs.ReadAllText( code2 ).ValueOr( none ), "using tkListTree" ) > 0), P( sc, "and saved" ) )
+            t.Check( c2->PlaceDefault( "ListTree" ) andalso (cd->Text( ) = once_), P( sc, "a second one adds nothing" ) )
+            cd->Main.Undo( )
+            t.Check( instr( cd->Text( ), "tkListTree" ) = 0, P( sc, "one undo in the code takes both lines back" ) )
+            cd->Main.Redo( )
+            ' a panel with a button in it, copied and pasted, into code that has neither import
+            t.Check( c2->PlaceDefault( "Panel" ) andalso c2->PlaceDefault( "Button" ), P( sc, "a panel with a button in it" ) )
+            c2->SelectOnly( "Panel1" )
+            c2->Copy( )
+            cd->Main.ReplaceAllText( once_ & "' being typed" & lf )
+            c2->SelectNone( )
+            c2->PasteBeside( )
+            t.Check( FindControl( c2->Doc, "Button2" ) >= 0, P( sc, "pasted" ) )
+            t.Check( (instr( cd->Text( ), "using tkPanel" & lf ) > 0) andalso (instr( cd->Text( ), "using tkButton" & lf ) > 0), _
+                     P( sc, "the pasted panel's import, and the button's inside it" ) )
+            t.Check( cd->IsModified( ), P( sc, "code with unsaved changes isn't saved for the person" ) )
+            ' an unsaved file would hold up the projects opened further on
+            t.Check( mw.SaveDoc( d2, false ) andalso mw.SaveDoc( cd, false ), P( sc, "both save" ) )
+        end if
+        tkTest_PumpFor( h, 40 )
+    end if
     mw.ShowDoc( d )
     tkTest_PumpFor( h, 60 )
 
