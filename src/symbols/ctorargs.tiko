@@ -599,7 +599,8 @@ private function CtorUdtArgBad_ _
         return false
     end if
     if ties > 0 then return false
-    if Tko.Check.LoneCastStructor( *c.ast, *c.syms, *c.types, *c.names, *c.info, head, at ) <> SYMBOL_NONE then
+    '' The implicit copy constructor is a second candidate, so x's cast reaches neither: error 99.
+    if (HasImplicitCopy_( c, t ) = false) andalso (Tko.Check.LoneCastStructor( *c.ast, *c.syms, *c.types, *c.names, *c.info, head, at ) <> SYMBOL_NONE) then
         c.info->SetDecision( id, head )                                 '' for lowering
         return false
     end if
@@ -623,6 +624,137 @@ private function CtorUdtArgBad_ _
     return true
 end function
 
+private function HasElided_ ( byref c as Ctx, byval first as int32, byval count as int32 ) as boolean
+    for i as int32 = 0 to count - 1
+        if c.ast->Kind( cast( NodeId, c.ast->ChildSlot( first + i ) ) ) = N_ELIDED then return true
+    next
+    return false
+end function
+
+'' THE TYPE A CALL, 'new' OR 'type( ... )' CONSTRUCTS, or NONE: 'T( ... )' naming it, 'base( ... )' and
+'' 'constructor( ... )' in a constructor.
+private function BuiltType_ ( byref c as Ctx, byval id as NodeId ) as TypeId
+    dim as NodeId tg = c.ast->ListOf( id )->target
+    if c.ast->Kind( id ) = N_TUPLE then
+        if (c.ast->Flags( id ) and NF_TYPE_LITERAL) = 0 then return TYPE_NONE
+        return ValueType_( c, c.info->TypeOf_( iif( tg = NODE_NONE, id, tg ) ) )
+    end if
+    if tg = NODE_NONE then return TYPE_NONE
+    if c.ast->Kind( id ) = N_NEW then return ValueType_( c, c.info->TypeOf_( tg ) )
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( tg ) )
+    if (s = nullptr) andalso (c.ast->Kind( tg ) = N_MEMBER) then s = c.syms->SymbolAt( c.info->RefOf( c.ast->BinaryOf( tg )->rhs ) )
+    if (s <> nullptr) andalso ((s->kind = cast( uint8, SYM_UDT )) orelse (s->kind = cast( uint8, SYM_TYPEDEF ))) then
+        dim as TypeId t = ValueType_( c, c.info->TypeOf_( tg ) )
+        if (t <> TYPE_NONE) andalso (c.types->Kind( t ) = TK_UDT) then return t
+        return ValueType_( c, s->type_ )
+    end if
+    if c.baseCallT.Contains( cast( uint32, id ) ) then return cast( TypeId, c.baseCallT[cast( uint32, id )] )
+    return TYPE_NONE
+end function
+
+'' ...noted for 'base( ... )' while the walk is in its constructor.
+private sub NoteBaseCall_ ( byref c as Ctx, byval id as NodeId )
+    dim as ListPayload ptr lp = c.ast->ListOf( id )
+    if (c.curProc = NODE_NONE) orelse (c.ast->Kind( lp->target ) <> N_IDENT) orelse (HasElided_( c, lp->first, lp->count ) = false) then return
+    if c.ast->StmtOf( c.curProc )->op <> cast( uint16, KW_CONSTRUCTOR ) then return
+    dim as string w = lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
+    if (w <> "base") andalso (w <> "constructor") then return
+    dim as TypeId t = ProcOwner_( c, c.curProc )
+    if w = "base" then t = BaseOf_( c, t )
+    if t <> TYPE_NONE then c.baseCallT.Put( cast( uint32, id ), cast( uint32, t ) )
+end sub
+
+'' AN ARGUMENT LEFT OUT OF A CONSTRUCTOR'S CALL TAKES THE PARAMETER'S DEFAULT, wherever it stands:
+'' 'W( 1, , 9 )', 'new W( , , 9 )', 'type<W>( 3, )', 'type( , 4 )', 'base( 1, , 9 )'. fbc 1.10.1 and
+'' 1.20, 2026-12-23: the default is evaluated in the argument's place; error 1 for a parameter that has
+'' none, 99 over a set, 9 for a type with no constructor. Here the default's own node goes into the
+'' empty slot, once every check has seen the call as it was written, and the constructor is recorded
+'' (SemanticInfo.filledCtor): to lowering it is an argument like any other. tiko stopped on TKO0994,
+'' or could not parse it.
+sub FillElidedArgs_ ( byref c as Ctx )
+    dim as int32 total = c.ast->Count( )
+    dim as boolean any_ = false
+    for i as int32 = 1 to total
+        if c.ast->Kind( cast( NodeId, i ) ) = N_ELIDED then any_ = true : exit for
+    next
+    if any_ = false then return
+    for i as int32 = 1 to total
+        dim as NodeId id = cast( NodeId, i )
+        dim as NodeKind k = c.ast->Kind( id )
+        dim as TypeId listT = TYPE_NONE
+        if k = N_VAR_ITEM then
+            '' 'dim as P p = ( 1, , 3 )': a list has no empty place, unlike 'let ( a, , b ) = t'.
+            id = c.ast->StmtOf( id )->b
+            if (id = NODE_NONE) orelse (c.ast->Kind( id ) <> N_TUPLE) orelse ((c.ast->Flags( id ) and NF_TYPE_LITERAL) <> 0) then continue for
+            k = N_TUPLE : listT = c.types->Builtin( TY_INTEGER )
+        end if
+        if (k <> N_CALL) andalso (k <> N_NEW) andalso (k <> N_TUPLE) then continue for
+        dim as int32 first = c.ast->ListOf( id )->first, count = c.ast->ListOf( id )->count
+        if k = N_NEW then NewCtorArgs_( c, id, first, count )
+        if HasElided_( c, first, count ) = false then continue for
+        dim as TypeId t = iif( listT <> TYPE_NONE, listT, BuiltType_( c, id ) )
+        if (t = TYPE_NONE) orelse (c.info->FilledCtorOf( id ) <> SYMBOL_NONE) then continue for
+        dim as boolean said = false              '' a generic's text and each instance have the same place
+        for j as int32 = 0 to c.diags->pending.Count - 1
+            if c.diags->pending[j].range.first = c.ast->Loc( id ) then said = true : exit for
+        next
+        if said then continue for
+
+        dim as SymbolId head = SYMBOL_NONE
+        if c.types->Kind( t ) = TK_UDT then head = Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, t, "__ctor" )
+        if head = SYMBOL_NONE then
+            '' A bare 'type( 1, , 3 )' nothing gave a type is still a tuple; another synthesised type is not judged.
+            if (c.types->Kind( t ) = TK_UDT) andalso (JudgedUdtName_( c, t, true ) = 0) then
+                if (k <> N_TUPLE) orelse (TcTuple_( c, t ) = false) then continue for
+            end if
+            for j as int32 = 0 to count - 1
+                dim as NodeId e = cast( NodeId, c.ast->ChildSlot( first + j ) )
+                if c.ast->Kind( e ) = N_ELIDED then c.diags->Report( TKO0400, PointRange( c.ast->Loc( e ) ) ) : exit for
+            next
+            continue for
+        end if
+
+        dim as containers.Array( of uint32 ) argT
+        for j as int32 = 0 to count - 1
+            dim as NodeId a = cast( NodeId, c.ast->ChildSlot( first + j ) )
+            argT.Push( iif( c.ast->Kind( a ) = N_ELIDED, Tko.Check.ELIDED_ARG, cast( uint32, ThisValueType_( c, a, c.info->TypeOf_( a ) ) ) ) )
+        next
+        dim as int32 ties = 0
+        dim as SymbolId pick = Tko.Check.PickStructor( *c.ast, *c.syms, *c.types, *c.names, *c.info, head, argT, @ties )
+        '' ONE CONSTRUCTOR is the one called; what it cannot take is CheckCtorArgsOf_'s.
+        dim as boolean lone = (c.syms->SymbolAt( head )->nextOverload = SYMBOL_NONE)
+        if (pick = SYMBOL_NONE) andalso lone then pick = head
+        dim as string shown = c.types->Name( t ) & ".constructor"
+        if pick = SYMBOL_NONE then
+            if ties > 0 then
+                c.diags->Report( TKO0660, PointRange( c.ast->Loc( id ) ), c.types->Name( t ) )
+            else
+                c.diags->Report( TKO0632, PointRange( c.ast->Loc( id ) ), shown )
+            end if
+            continue for
+        end if
+
+        dim as NodeId decl = cast( NodeId, c.syms->SymbolAt( pick )->payload )
+        if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then continue for
+        dim as boolean bad = false
+        for j as int32 = 0 to count - 1
+            if argT[j] <> Tko.Check.ELIDED_ARG then continue for
+            dim as NodeId prm = ProcDeclParam_( c.ast, decl, j )
+            dim as NodeId dflt = NODE_NONE
+            if prm <> NODE_NONE then dflt = c.ast->StmtOf( prm )->b
+            if dflt = NODE_NONE then
+                c.diags->Report( TKO0776, PointRange( c.ast->Loc( id ) ), str( j + 1 ), shown )
+                bad = true
+                exit for
+            end if
+            c.ast->SetChildSlot( first + j, cast( uint32, dflt ) )
+        next
+        if bad then continue for
+        c.info->SetDecision( id, pick )
+        c.info->filledCtor.Put( cast( uint32, id ), 1 )
+    next
+end sub
+
 '' 'type<T>( ... )', OR 'type( ... )' WHERE A T IS WANTED, over a T with a constructor: 'n' is a
 '' call of it. fbc's 1 or 99 for a count none takes, and 58 for an argument the only one cannot
 '' (1.10.1 and 1.20, 2026-12-22). A count above the fields' was TKO0618, right or wrong, and one
@@ -632,6 +764,8 @@ sub TypeLitCtorArgs_ ( byref c as Ctx, byval n as NodeId, byval t as TypeId )
     dim as ListPayload ptr lp = c.ast->ListOf( n )
     dim as int32 first = lp->first, count = lp->count
     if count > 0 then
+        '' 'type( 1, , 9 )' names no type: FillElidedArgs_ asks its node.
+        if (lp->target = NODE_NONE) andalso HasElided_( c, first, count ) then c.info->SetType( n, t )
         if CheckCtorArity_( c, t, first, count, n ) then return
         if CtorUdtArgBad_( c, n, t, first, count ) then return
         if CtorSetRefused_( c, t, first, count ) then
@@ -664,6 +798,7 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
     '' 'N.P( 1, 2 )' -- an N_MEMBER, whose type is the reference of its right-hand name.
     '' Only an N_IDENT was judged, so the chapter's own example compiled and crashed.
     dim as NodeId tg = lp->target
+    NoteBaseCall_( c, id )
     if (c.ast->Kind( tg ) <> N_IDENT) andalso (c.ast->Kind( tg ) <> N_MEMBER) then return
     dim as SymbolId tsid = c.info->RefOf( tg )
     if (tsid = SYMBOL_NONE) andalso (c.ast->Kind( tg ) = N_MEMBER) then
@@ -673,12 +808,9 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
     if ts = nullptr then return
     if (ts->kind <> cast( uint8, SYM_UDT )) andalso (ts->kind <> cast( uint8, SYM_TYPEDEF )) then return
     if CheckCtorArity_( c, c.info->TypeOf_( id ), lp->first, lp->count, id ) then return
-    '' An x that is no T is checkdecide.tiko's (DecideCtorCall_).
-    if lp->count = 1 then
-        dim as NodeId a0 = cast( NodeId, c.ast->ChildSlot( lp->first ) )
-        if c.types->BaseDistance( ValueType_( c, ThisValueType_( c, a0, c.info->TypeOf_( a0 ) ) ), ValueType_( c, c.info->TypeOf_( id ) ) ) >= 0 then
-            if CtorUdtArgBad_( c, id, c.info->TypeOf_( id ), lp->first, 1 ) then return
-        end if
+    '' An x that is no T is checkdecide.tiko's first (DecideCtorCall_).
+    if (lp->count = 1) andalso (Reported_( c, c.ast->Loc( id ), TKO0632 ) = false) then
+        if CtorUdtArgBad_( c, id, c.info->TypeOf_( id ), lp->first, 1 ) then return
     end if
     CheckCtorArgsOf_( c, c.info->TypeOf_( id ), lp->first, lp->count )
     CtorArgWarns_( c, id, c.info->TypeOf_( id ), lp->first, lp->count )

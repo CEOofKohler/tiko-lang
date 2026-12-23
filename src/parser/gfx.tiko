@@ -129,6 +129,15 @@ private function GfxTarget _
     return Tko.NODE_NONE
 end function
 
+'' One argument of 'new T( ... )' or 'type<T>( ... )', left out or not: 'new W( 1, , 9 )' takes W's
+'' default as 'W( 1, , 9 )' does. A type with no constructor to have one is refused where the type is
+'' known (symbols/ctorargs.tiko FillElidedArgs_).
+function ExprOrElided( byref p as Tko.ParserState ) as Tko.NodeId
+    dim as Tko.TokenKind k = Peek( p )
+    if (k = Tko.TK_COMMA) orelse (k = Tko.TK_RPAREN) then return NewNodeAt( p, Tko.N_ELIDED, Cur( p ).loc, 0 )
+    return Expression( p )
+end function
+
 '' An elided slot: a child that stands for an argument nobody wrote.
 private function GfxNone( byref p as Tko.ParserState ) as Tko.NodeId
     return NewNodeAt( p, Tko.N_ELIDED, Cur( p ).loc, 0 )

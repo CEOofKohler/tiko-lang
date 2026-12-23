@@ -101,6 +101,11 @@ function SemanticInfo.DecisionOf( byval n as NodeId ) as SymbolId
     return cast( SymbolId, this.decision[cast( int32, n )] )
 end function
 
+function SemanticInfo.FilledCtorOf( byval n as NodeId ) as SymbolId
+    if this.filledCtor.Contains( cast( uint32, n ) ) = false then return SYMBOL_NONE
+    return this.DecisionOf( n )
+end function
+
 '' Not counted in 'version': a coercion is recorded after the unit is typed (checkcoerce.tiko),
 '' and changes nothing Check's "this node is untyped" memo depends on.
 sub SemanticInfo.SetCoercion( byval n as NodeId, byval k as CoercionKind, byval toT as TypeId, byval via as SymbolId )

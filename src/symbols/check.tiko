@@ -765,8 +765,9 @@ private function TypeOfUncached_ _
             dim as containers.Array( of uint32 ) tets
             dim as boolean allTyped = true
             for i as int32 = 0 to tl->count - 1
-                dim as Tko.TypeId et = _
-                    TypeOf_( c, c.ast->ChildAt( tl->first, i ) )
+                dim as Tko.TypeId et = TypeOf_( c, c.ast->ChildAt( tl->first, i ) )
+                '' 'type( 1, , 9 )' takes its destination's type as 'type( 1, 2, 9 )' does (Sem FillElidedArgs_).
+                if c.ast->Kind( c.ast->ChildAt( tl->first, i ) ) = Tko.N_ELIDED then if (c.ast->Flags( id ) and Tko.NF_TYPE_LITERAL) <> 0 then et = c.types->Builtin( Tko.TY_INTEGER )
                 if et = Tko.TYPE_NONE then
                     allTyped = false
                     exit for

@@ -1,0 +1,209 @@
+'' wholearray.tiko -- A WHOLE ARRAY, 'arr( )' OR 'arr', WHERE ONE VALUE BELONGS.
+''
+'' Measured on fbc 1.10.1 and 1.20, 2026-12-23. 1.10.1 refuses 'arr( )' in every place below, most
+'' with error 3 or 7. 1.20 refuses 'n = arr( )' and 'return arr( )' (181), and takes the others: it
+'' stores nothing in 'dim as long n = arr( )', and compiles 'dim as P p = pa( )', 'type( pa( ) )',
+'' '-arr( )' and 'g( arr( ) )' into a program that dies on a null pointer. All are refused here, the
+'' author's call; tiko stopped on TKO0994 in most of them. The bare name is error 73 in both.
+''
+'' After the walk, over every node: a value that something else has reported already is left alone.
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "symbols/checkslice.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+private function WaReported_ ( byref c as Ctx, byval n as NodeId ) as boolean
+    for i as int32 = 0 to c.diags->pending.Count - 1
+        if c.diags->pending[i].range.first = c.ast->Loc( n ) then return true
+    next
+    return false
+end function
+
+'' DOES A CONSTRUCTOR OR 'let' OF t TAKE AN ARRAY? A generic one is not known here.
+private function WaTakesArray_ ( byref c as Ctx, byval t as TypeId, byref which as string ) as boolean
+    for depth as int32 = 0 to 63
+        if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_UDT) then return false
+        dim as Symbol ptr s = StructorOf_( c, t, which )
+        for guard as int32 = 0 to 4095
+            if s = nullptr then exit for
+            dim as NodeId pn = cast( NodeId, s->payload )
+            if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return true
+            dim as StmtPayload ptr pp = c.ast->StmtOf( pn )
+            if (pp->extra and PF_GENERIC_PROC) <> 0 then return true
+            for i as int32 = 0 to pp->count - 1
+                dim as NodeId prm = c.ast->ChildAt( pp->first, i )
+                if c.ast->Kind( prm ) <> N_PARAM then continue for
+                if (c.ast->Flags( prm ) and (NF_ARRAY or NF_VARIADIC)) <> 0 then return true
+                dim as TypeId pt = c.info->TypeOf_( c.ast->StmtOf( prm )->a )
+                if (pt = TYPE_NONE) orelse Tko.Slices.IsSpanType( *c.types, pt ) then return true
+            next
+            s = c.syms->SymbolAt( s->nextOverload )
+        next
+        t = BaseOf_( c, t )
+    next
+    return false
+end function
+
+'' A type that holds one value: a number, a string, a pointer, or an object no array converts to.
+private function WaOneValue_ ( byref c as Ctx, byval t as TypeId ) as boolean
+    t = ValueType_( c, t )
+    if t = TYPE_NONE then return false
+    if Tko.Slices.IsSpanType( *c.types, t ) then return false
+    select case c.types->Kind( t )
+    case TK_BUILTIN : return (c.types->BuiltinOf( t ) <> TY_ANY)
+    case TK_POINTER, TK_ENUM : return true
+    case TK_ARRAY : return (c.types->IsDynArray( t ) = false) andalso (Tko.Check.FixedStringElem( t, *c.types ) <> TYPE_NONE)
+    case TK_UDT
+        if Tko.Slices.SliceUnitOfType( *c.types, *c.names, t ) <> Tko.Slices.SU_NONE then return false
+        return (WaTakesArray_( c, t, "__ctor" ) = false) andalso (WaTakesArray_( c, t, "let" ) = false)
+    end select
+    return false
+end function
+
+'' Is v a whole array? 'bare' takes the name alone too.
+private function WaWhole_ ( byref c as Ctx, byval v as NodeId, byval bare as boolean ) as boolean
+    dim as NodeId n = v
+    if c.ast->Kind( n ) = N_CALL then
+        dim as ListPayload ptr lp = c.ast->ListOf( n )
+        if (lp->count <> 0) orelse (lp->target = NODE_NONE) then return false
+        n = lp->target
+    elseif bare = false then
+        return false
+    end if
+    if (c.ast->Kind( n ) <> N_IDENT) andalso (c.ast->Kind( n ) <> N_MEMBER) then return false
+    '' A variable, a parameter or a field: not a procedure that returns an array.
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( n ) )
+    if (s = nullptr) andalso (c.ast->Kind( n ) = N_MEMBER) then s = c.syms->SymbolAt( c.info->RefOf( c.ast->BinaryOf( n )->rhs ) )
+    if s = nullptr then return false
+    select case cast( SymbolKind, s->kind )
+    case SYM_VARIABLE, SYM_PARAMETER, SYM_FIELD
+    case else : return false
+    end select
+    dim as TypeId t = ValueType_( c, c.info->TypeOf_( n ) )
+    if t = TYPE_NONE then return false
+    if c.types->IsDynArray( t ) then return true
+    return (c.types->Kind( t ) = TK_ARRAY) andalso (Tko.Check.FixedStringElem( t, *c.types ) = TYPE_NONE)
+end function
+
+'' v goes where one value belongs. Through parentheses, and through a literal of one element,
+'' 'type( pa( ) )', which is that element where an object is built from it.
+private sub WaValue_ ( byref c as Ctx, byval at_ as NodeId, byval v as NodeId, byval bare as boolean = true )
+    for guard as int32 = 0 to 63
+        if v = NODE_NONE then return
+        dim as NodeKind k = c.ast->Kind( v )
+        if (k <> N_PAREN) andalso (k <> N_TUPLE) then exit for
+        if c.ast->ListOf( v )->count <> 1 then return
+        if (k = N_TUPLE) andalso (c.ast->ListOf( v )->target <> NODE_NONE) then return
+        v = c.ast->ChildAt( c.ast->ListOf( v )->first, 0 )
+    next
+    if WaWhole_( c, v, bare ) = false then return
+    if WaReported_( c, v ) orelse WaReported_( c, at_ ) then return
+    c.diags->Report( TKO0649, PointRange( c.ast->Loc( v ) ) )
+end sub
+
+private sub WaDest_ ( byref c as Ctx, byval at_ as NodeId, byval t as TypeId, byval v as NodeId )
+    if (v <> NODE_NONE) andalso WaOneValue_( c, t ) then WaValue_( c, at_, v )
+end sub
+
+'' A call's arguments, against the parameters of the one procedure it runs.
+private sub WaCall_ ( byref c as Ctx, byval id as NodeId )
+    dim as ListPayload ptr lp = c.ast->ListOf( id )
+    if (lp->count = 0) orelse (lp->target = NODE_NONE) then return
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( id ) )
+    if s = nullptr then
+        s = c.syms->SymbolAt( c.info->RefOf( lp->target ) )
+        if s = nullptr then
+            '' A conversion or a number's function, which no array suits.
+            if c.ast->Kind( lp->target ) <> N_IDENT then return
+            dim as string w = " " & lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) ) & " "
+            if instr( " cbool cbyte cubyte cshort cushort cint cuint clng culng clngint culngint iif csng cdbl str wstr abs sgn int fix frac sqr sin cos tan atn exp log ", w ) = 0 then return
+            for i as int32 = 0 to lp->count - 1 : WaValue_( c, id, c.ast->ChildAt( lp->first, i ) ) : next
+            return
+        end if
+        if s->nextOverload <> SYMBOL_NONE then return
+    end if
+    if s->kind <> cast( uint8, SYM_PROC ) then return
+    dim as NodeId pn = cast( NodeId, s->payload )
+    if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return
+    dim as StmtPayload ptr pp = c.ast->StmtOf( pn )
+    if (pp->extra and PF_GENERIC_PROC) <> 0 then return
+    dim as int32 ai = 0
+    for i as int32 = 0 to pp->count - 1
+        dim as NodeId prm = c.ast->ChildAt( pp->first, i )
+        if c.ast->Kind( prm ) <> N_PARAM then continue for
+        if ai >= lp->count then return
+        if c.ast->StmtOf( prm )->op = cast( uint16, TK_ELLIPSIS ) then return
+        if (c.ast->Flags( prm ) and NF_VARIADIC) <> 0 then return
+        if (c.ast->Flags( prm ) and NF_ARRAY) = 0 then
+            WaDest_( c, id, c.info->TypeOf_( c.ast->StmtOf( prm )->a ), c.ast->ChildAt( lp->first, ai ) )
+        end if
+        ai += 1
+    next
+end sub
+
+'' 'return x', 'function = x': semwalk.tiko knows the result's type.
+sub CheckWholeResult_ ( byref c as Ctx, byval t as TypeId, byval v as NodeId )
+    WaDest_( c, v, t, v )
+end sub
+
+sub CheckWholeArrays_ ( byref c as Ctx )
+    for i as int32 = 1 to c.ast->Count( )
+        dim as NodeId id = cast( NodeId, i )
+        select case as const c.ast->Kind( id )
+        case N_CALL : WaCall_( c, id )
+        case N_UNARY
+            if c.ast->UnaryOf( id )->op <> cast( uint16, TK_QUESTION ) then WaValue_( c, id, c.ast->UnaryOf( id )->operand )
+        case N_TUPLE, N_NEW
+            dim as ListPayload ptr lp = c.ast->ListOf( id )
+            if (lp->target = NODE_NONE) orelse (lp->count = 0) then exit select
+            dim as int32 first = lp->first, count = lp->count
+            if c.ast->Kind( id ) = N_NEW then NewCtorArgs_( c, id, first, count )
+            if count = 1 then WaDest_( c, id, c.info->TypeOf_( lp->target ), cast( NodeId, c.ast->ChildSlot( first ) ) )
+        case N_ADDROF : WaValue_( c, id, c.ast->UnaryOf( id )->operand, false )   '' '@arr( )': fbc's 24
+        case N_IF_BRANCH, N_WHILE, N_SELECT
+            WaValue_( c, id, c.ast->StmtOf( id )->a )
+        case N_CASE
+            for j as int32 = 0 to c.ast->StmtOf( id )->count - 1
+                WaValue_( c, id, c.ast->ChildAt( c.ast->StmtOf( id )->first, j ) )
+            next
+        case N_VAR_ITEM
+            dim as StmtPayload ptr ip = c.ast->StmtOf( id )
+            '' 'redim x.a( 1 to 2 ) as long' keeps x.a in b.
+            if (ip->b = NODE_NONE) orelse (ip->extra = cast( uint16, KW_REDIM )) orelse ((c.ast->Flags( id ) and NF_BYREF) <> 0) then exit select
+            if (c.ast->Flags( id ) and NF_ARRAY) = 0 then
+                if ip->a <> NODE_NONE then
+                    WaDest_( c, id, c.info->TypeOf_( ip->a ), ip->b )
+                else
+                    WaValue_( c, id, ip->b, false )     '' 'var q = arr( )'
+                end if
+            elseif (ip->a <> NODE_NONE) andalso WaOneValue_( c, c.info->TypeOf_( ip->a ) ) then
+                if c.ast->Kind( ip->b ) = N_INITIALIZER then
+                    dim as ListPayload ptr el = c.ast->ListOf( ip->b )
+                    for j as int32 = 0 to el->count - 1 : WaValue_( c, id, c.ast->ChildAt( el->first, j ) ) : next
+                else
+                    WaValue_( c, id, ip->b )            '' 'dim as long b( 0 to 2 ) = arr( )': fbc's 64
+                end if
+            end if
+        case N_FIELD, N_PARAM                       '' a field's initialiser is c: b is a bitfield's width
+            if (c.ast->Flags( id ) and (NF_ARRAY or NF_BYREF or NF_VARIADIC)) = 0 then
+                dim as StmtPayload ptr fp = c.ast->StmtOf( id )
+                WaDest_( c, id, c.info->TypeOf_( fp->a ), iif( c.ast->Kind( id ) = N_FIELD, fp->c, fp->b ) )
+            end if
+        case N_AMBIGUOUS
+            if c.info->AmbiguousOf( id ) <> AMB_ASSIGN then exit select
+            dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+            if (sp->a = NODE_NONE) orelse (c.ast->Kind( sp->a ) = N_FUNCRESULT) orelse WaWhole_( c, sp->a, true ) then exit select   '' 'a( ) = b( )' is TKO0930
+            WaDest_( c, id, c.info->TypeOf_( sp->a ), sp->b )
+        end select
+    next
+end sub
+
+end namespace

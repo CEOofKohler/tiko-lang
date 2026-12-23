@@ -531,6 +531,7 @@ function LowerNew_ _
             selfArg = (c.types->BaseDistance( cat_, el ) >= 0)
         end if
     end if
+    if c.info->FilledCtorOf( id ) <> Tko.SYMBOL_NONE then ctor = c.info->FilledCtorOf( id )   '' 'new W( 1, , 9 )'
     if (ctor = Tko.SYMBOL_NONE) andalso (selfArg = false) then ctor = CtorOf_( c, el, argCount )
     if noInit then ctor = Tko.SYMBOL_NONE
     dim as boolean implCtor = false
@@ -791,14 +792,15 @@ function TypeCtorCopy_ _
 end function
 
 '' 'type<T>( x )' WHOSE LONE CONSTRUCTOR TAKES x THROUGH x's OWN CAST, as Check recorded it on the
-'' literal (LoneCastStructor, structpick.tiko): the constructor's call, not a copy of x.
+'' literal (LoneCastStructor, structpick.tiko): the constructor's call, not a copy of x. And the one
+'' of a literal with an argument left out, 'type<T>( 1, , 9 )' (ctorargs.tiko FillElidedArgs_).
 function LoneCastCtor_ _
     ( byref c as Ctx, byval lit as Tko.NodeId, byref self_ as MirValue ) as boolean
     dim as Tko.SymbolId ctor = c.info->DecisionOf( lit )
     if ctor = Tko.SYMBOL_NONE then return false
     dim as containers.Array( of uint32 ) args
     dim as int32 sbMark = c.strTemps.Count
-    if PushCtorArgs_( c, ctor, c.ast->ListOf( lit )->first, 1, args ) = false then return false
+    if PushCtorArgs_( c, ctor, c.ast->ListOf( lit )->first, c.ast->ListOf( lit )->count, args ) = false then return false
     EmitStructorCall( c, ctor, -1, @self_, @args )
     FlushStrCopyBacks( c, sbMark )
     return true
