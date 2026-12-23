@@ -304,6 +304,17 @@ sub RunPass( byval fScale as single )
     tkTest_Check( "hot on hover", tkComboBox_GetHot( c ) )
     tkHost_RenderTo( h, false )
     dim as long sx = c->x + rB.left + tkHost_Scale( h, 6 ), sy = c->y + (rB.top + rB.bottom) \ 2
+    dim as ulong rootPx = tkTest_PixelAt( h, c->x + c->cw + 3, c->y + 1 )
+    tkTest_Check( "corners: the parent shows, the fill in the ring band", _
+                  (tkTest_PixelAt( h, c->x, c->y ) = rootPx) andalso (tkTest_PixelAt( h, c->x + 2, c->y + c->ch \ 2 ) = cc.BackColorHot), _
+                  hex( tkTest_PixelAt( h, c->x, c->y ) ) & " vs " & hex( rootPx ) )
+    dim as long nCurv = tkComboBox_GetCornerCurvature( c )
+    tkComboBox_SetCornerCurvature( c, 0 )
+    tkHost_RenderTo( h, false )
+    tkTest_Check( "corners: square at curvature 0", tkTest_PixelAt( h, c->x + 1, c->y + 1 ) = cc.BackColorHot, _
+                  hex( tkTest_PixelAt( h, c->x + 1, c->y + 1 ) ) )
+    tkComboBox_SetCornerCurvature( c, nCurv )
+    tkHost_RenderTo( h, false )
     tkTest_Check( "hot chrome = BackColorHot", tkTest_PixelAt( h, sx, sy ) = cc.BackColorHot, hex( tkTest_PixelAt( h, sx, sy ) ) )
     dim as ulong c0
     tkTest_Check( "chevron drawn (> 2 tones)", tkTest_TonesIn( h, c->x + rCh.left, c->y + rCh.top, rCh.right - rCh.left, rCh.bottom - rCh.top, c0 ) > 2 )

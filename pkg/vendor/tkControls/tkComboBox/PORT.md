@@ -41,6 +41,8 @@
   `TKPOPUPMENU_COLORS`.
 - `FindItemByText` has no 1024-character buffer limit.
 - `TKCOMBOBOX_MESSAGEINFO` carries `msg` (TKM_*), `x`, `y`, `key`, `mods`.
+- The mood fill stops at the focus ring's rounded shape; vendor filled the whole client (square
+  corners, issue #19).
 
 **Added:** `SetListMaxRows` / `GetListMaxRows`, `GetListItemHeight`, `GetListItemRect`,
 `GetListHot`, `GetListTopIndex`, `GetListScrollBar`, `GetListColors`, `GetHot`, `GetID`; the

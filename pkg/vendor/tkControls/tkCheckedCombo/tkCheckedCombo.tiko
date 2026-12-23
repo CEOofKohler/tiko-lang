@@ -369,8 +369,9 @@ private sub CcOnPaint( byval p as TKCHECKEDCOMBO_STATE ptr, byval b as TK_PAINT 
     CcFillPaintInfo( p, b, @pi )
     dim as ulong cBack, cFore, cBorder, cChev
     CcMoodColors( p, @pi, cBack, cFore, cBorder, cChev )
+    ' out to the focus ring's rounded shape, as tkComboBox: the parent shows at the corners
     b->SetBackColor( cBack )
-    b->PaintRect( @pi.rcClient )
+    b->PaintRoundRect( @pi.rcClient, iif( p->nCurvature > 0, p->nCurvature + (2 * CcRingPad( p )), 0 ) )
     if p->PaintCallback then p->PaintCallback( @pi ) else CcRenderDefault( p, b, @pi )
 end sub
 

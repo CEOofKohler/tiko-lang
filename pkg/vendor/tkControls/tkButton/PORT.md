@@ -22,6 +22,8 @@
 - Images load through SDL_image (`.png .bmp .jpg .gif .ico ...`).
 - Colours start from the current theme (`tkTheme_Get()`, identical to the struct defaults
   under the dark preset).
+- The mood fill stops at the focus ring's rounded shape; PsButton filled the whole client (square
+  corners, issue #19).
 
 **Dropped (Win32-only):**
 - `WM_SETTEXT` / `WM_GETTEXT` (no window text);

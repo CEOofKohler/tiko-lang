@@ -127,6 +127,12 @@ sub RunPass( byval fScale as single )
     tkWidget_AbsRect( cc, ac )
     tkCheckedCombo_GetTextRect( cc, rt )
     tkTest_Check( "the button paints the summary", tkTest_TonesIn( h, ac.left + rt.left, ac.top + rt.top, rt.right - rt.left, rt.bottom - rt.top, &hFF000000ul ) > 2 )
+    dim as TKCHECKEDCOMBO_COLORS ccl
+    tkCheckedCombo_GetColors( cc, @ccl )
+    dim as ulong rootPx = tkTest_PixelAt( h, ac.left - 2, ac.top ), cornerPx = tkTest_PixelAt( h, ac.left, ac.top )
+    dim as ulong bandPx = tkTest_PixelAt( h, ac.left + 2, (ac.top + ac.bottom) \ 2 )
+    tkTest_Check( "corners: the parent shows, the fill in the ring band", (cornerPx = rootPx) andalso (rootPx <> ccl.BackColor) _
+        andalso (bandPx = ccl.BackColor), hex( cornerPx ) & " " & hex( rootPx ) & " " & hex( bandPx ) )
 
     ' ---- open by a click; the popup ---------------------------------------------------------------
     ResetCounts()

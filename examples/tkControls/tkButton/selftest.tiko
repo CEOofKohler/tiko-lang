@@ -256,22 +256,37 @@ sub RunPass( byval fScale as single )
     tkTest_Check( "glyph centred in its block by its ink", gInk andalso (abs( gOff ) <= 1), _
                   "ink " & gTop & ".." & gBot & " block " & (a->y + rg.top) & ".." & (a->y + rg.bottom) & " off " & gOff )
 
-    ' corners: by default the whole client takes the mood colour (PsButton's square corners); with
-    ' SetTransparentCorners the client's corner pixel is what the parent painted -- the root's
-    ' colour just right of the button
+    ' corners: the client's corner pixel is what the parent painted -- the root's colour just right
+    ' of the button -- in every mood, pressed too (issue #19). The focus-ring band takes the mood
+    ' colour, unless SetTransparentCorners. Curvature 0 fills the whole client.
     tkButton_GetColors( a, @c2 )
-    c2.BackColor = &hFF2060C0ul : c2.BackColorHot = &hFF2060C0ul
+    c2.BackColor = &hFF2060C0ul : c2.BackColorHot = &hFF2060C0ul : c2.BackColorPressed = &hFF2060C0ul
     tkButton_SetColors( a, @c2 )
     tkButton_SetCornerCurvature( a, tkHost_Scale( h, 16 ) )
     tkHost_RenderTo( h, false )
     dim as ulong rootPx = tkTest_PixelAt( h, a->x + a->cw + 3, a->y + 1 )
-    tkTest_Check( "corners: square by default (the client is the fill)", tkTest_PixelAt( h, a->x, a->y ) = &hFF2060C0ul, _
+    tkTest_Check( "corners: rounded when idle", tkTest_PixelAt( h, a->x, a->y ) = rootPx, _
+                  hex( tkTest_PixelAt( h, a->x, a->y ) ) & " vs " & hex( rootPx ) )
+    tkTest_Check( "corners: the ring band is the fill", tkTest_PixelAt( h, a->x, a->y + a->ch \ 2 ) = &hFF2060C0ul, _
+                  hex( tkTest_PixelAt( h, a->x, a->y + a->ch \ 2 ) ) )
+    tkTest_PushButton( h, true, a->x + a->cw \ 2, a->y + a->ch \ 2 )
+    tkHost_RenderTo( h, false )
+    tkTest_Check( "corners: rounded when pressed", tkButton_GetPressed( a ) andalso (tkTest_PixelAt( h, a->x, a->y ) = rootPx), _
+                  hex( tkTest_PixelAt( h, a->x, a->y ) ) & " vs " & hex( rootPx ) )
+    tkTest_PushButton( h, false, a->x + a->cw \ 2, a->y + a->ch \ 2 )
+    tkHost_SetFocus( h, 0 )
+    tkTest_PushWindowEvent( h, SDL_EVENT_WINDOW_MOUSE_LEAVE )
+    tkButton_SetCornerCurvature( a, 0 )
+    tkHost_RenderTo( h, false )
+    tkTest_Check( "corners: square at curvature 0", tkTest_PixelAt( h, a->x, a->y ) = &hFF2060C0ul, _
                   hex( tkTest_PixelAt( h, a->x, a->y ) ) )
+    tkButton_SetCornerCurvature( a, tkHost_Scale( h, 16 ) )
     tkButton_SetTransparentCorners( a, true )
     tkTest_Check( "corners: GetTransparentCorners", tkButton_GetTransparentCorners( a ) )
     tkHost_RenderTo( h, false )
-    tkTest_Check( "corners: transparent shows the parent", tkTest_PixelAt( h, a->x, a->y ) = rootPx, _
-                  hex( tkTest_PixelAt( h, a->x, a->y ) ) & " vs " & hex( rootPx ) )
+    tkTest_Check( "corners: transparent shows the parent in the ring band too", _
+                  (tkTest_PixelAt( h, a->x, a->y ) = rootPx) andalso (tkTest_PixelAt( h, a->x, a->y + a->ch \ 2 ) = rootPx), _
+                  hex( tkTest_PixelAt( h, a->x, a->y + a->ch \ 2 ) ) & " vs " & hex( rootPx ) )
     tkTest_Check( "corners: the body is still the fill", tkTest_PixelAt( h, a->x + a->cw \ 2, a->y + a->ch \ 2 - tkHost_Scale( h, 8 ) ) = &hFF2060C0ul orelse _
                   tkTest_PixelAt( h, a->x + tkHost_Scale( h, 20 ), a->y + a->ch \ 2 ) = &hFF2060C0ul )
     tkButton_SetTransparentCorners( a, false )

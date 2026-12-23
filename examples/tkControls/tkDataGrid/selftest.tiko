@@ -951,6 +951,15 @@ sub RunG2( byval fScale as single )
     ed = tkDataGrid_GetEditor( g )
     tkTest_Check( "a combo cell edits in a tkComboBox on the current item", tkDataGrid_IsEditing( g ) andalso (ed <> 0) _
                   andalso (tkComboBox_GetCount( ed ) = 3) andalso (tkComboBox_GetCurSel( ed ) = 1) andalso EdRectIs( g, 1, 4 ), EdStr( g ) )
+    if ed then
+        dim as TKCOMBOBOX_COLORS cbc
+        tkComboBox_GetColors( ed, @cbc )
+        tkHost_RenderTo( h, false )
+        dim as TKRECT rs
+        tkWidget_AbsRect( ed, rs )
+        dim as ulong pxC = tkTest_PixelAt( h, rs.left, rs.top )
+        tkTest_Check( "the combo editor covers its cell to the corner", (pxC = cbc.BackColor) orelse (pxC = cbc.BackColorHot), hex( pxC ) )
+    end if
     tkTest_PushKey( h, SDLK_DOWN )
     tkTest_PushKey( h, SDLK_RETURN )
     tkTest_Check( "Down picks the next item; Enter commits its index", (tkDataGrid_GetCellInt( g, 1, 4 ) = 2) andalso CurIs( g, 2, 4 ) _
