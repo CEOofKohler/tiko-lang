@@ -6,6 +6,7 @@
 #include once "driver/pkgstore.ti"
 #include once "driver/pkgindex.ti"
 #include once "driver/pkgmvs.ti"
+#include once "driver/semver.ti"
 #include once "driver/treehash.ti"
 #include once "driver/tomlsub.ti"
 #include once "driver/modresolve.ti"
@@ -291,6 +292,55 @@ private function LockText_( byref ctx as Tko.CompilerContext, byref rootsWithId 
     return t
 end function
 
+'' n lower-case hex digits: a commit id, a tree id's hash.
+private function HexDigits_( byref s as string, byval n as int32 ) as boolean
+    if len( s ) <> n then return false
+    for i as int32 = 0 to n - 1
+        dim as uint8 c = s[i]
+        if ((c >= 48) andalso (c <= 57)) orelse ((c >= 97) andalso (c <= 102)) then continue for
+        return false
+    next
+    return true
+end function
+
+'' A [[package]]'S FIELDS ARE CHECKED, not taken as written: the id, version, rev, tree and native
+'' targets are parts of its entry's path in the store, and a git source goes to git. The first
+'' one tiko would not have written, as "<field> '<value>'"; "" when there is none.
+private function BadField_ _
+    ( byref k_ as string, byref id as string, byref src as string, byref ver as string, _
+      byref rev as string, byref tree as string, byref nats as string ) as string
+    dim as SemVer sv
+    dim as string why
+    dim as int32 pn = len( TREEHASH_PREFIX )
+    if (left( tree, pn ) <> TREEHASH_PREFIX) orelse (HexDigits_( mid( tree, pn + 1 ), 64 ) = false) then return "tree '" & tree & "'"
+    if k_ = "index" then
+        if len( Tko.Modules.PkgNameWhy( id ) ) > 0 then return "id '" & id & "'"
+        if SemverParse( ver, sv, why ) = false then return "version '" & ver & "'"
+    else
+        if left( id, 4 ) <> k_ & ":" then return "id '" & id & "'"
+    end if
+    if k_ = "git" then
+        if HexDigits_( rev, 40 ) = false then return "rev '" & rev & "'"
+        if left( src, 1 ) = "-" then return "source '" & src & "'"
+    end if
+    '' "<target>=<url>#<tree>" lines; a target is [a-z0-9_-].
+    dim as int32 st = 1
+    while st <= len( nats )
+        dim as int32 e = instr( st, nats, chr( 10 ) )
+        if e = 0 then e = len( nats ) + 1
+        dim as string one = mid( nats, st, e - st )
+        st = e + 1
+        dim as int32 eq = instr( one, "=" )
+        if (eq < 2) orelse (instrrev( one, "#" ) < eq) then return "natives '" & one & "'"
+        for i as int32 = 0 to eq - 2
+            dim as uint8 c = one[i]
+            dim as boolean ok = ((c >= 97) andalso (c <= 122)) orelse ((c >= 48) andalso (c <= 57)) orelse (c = 95) orelse (c = 45)
+            if ok = false then return "natives '" & one & "'"
+        next
+    wend
+    return ""
+end function
+
 '' Read tiko.lock into ctx's node tables and the roots it was made for ("from TAB name TAB
 '' spec TAB id", sorted). False with TKO1369 when it is not a lock tiko wrote.
 private function ReadLock_ _
@@ -334,6 +384,12 @@ private function ReadLock_ _
         Tko.Toml.DocGet( d, p & "deps", kind, deps )
         dim as string nats
         Tko.Toml.DocGet( d, p & "natives", kind, nats )
+        dim as string bad = BadField_( k_, id, src, ver, rev, tree, nats )
+        if len( bad ) > 0 then
+            ctx.diags.ReportGlobal( Tko.TKO1369, path_ & ": [[package]] '" & id & "': " & bad & _
+                                    " is not one tiko writes; delete it and build again" )
+            return false
+        end if
         AddNode_( ctx, id, k_, src, tag, rev, tree, "" )
         ctx.pkgNodeNatives[ctx.pkgNodeNatives.Count - 1] = nats
         ctx.pkgNodeDeps[ctx.pkgNodeDeps.Count - 1] = deps

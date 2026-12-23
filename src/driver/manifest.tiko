@@ -116,7 +116,7 @@ end function
 '' 'version' beside 'path' is accepted and unused, as before.
 '' An index name, "owner/name": the owner [a-z0-9_-], the name [a-z][a-z0-9_]* (both lower
 '' case: they become a chain root, owner.name). "" when it is one.
-private function PkgName_( byref v as string ) as string
+function PkgNameWhy( byref v as string ) as string
     dim as int32 sl = instr( v, "/" )
     if (sl < 2) orelse (sl = len( v )) orelse (instr( sl + 1, v, "/" ) > 0) then return "'pkg' is ""owner/name"", not '" & v & "'"
     for i as int32 = 0 to len( v ) - 1
@@ -155,7 +155,7 @@ private function Dep_ _
            (instr( keys, "|hash|" ) > 0) orelse (instr( keys, "|tag|" ) > 0) orelse (instr( keys, "|rev|" ) > 0) then
             return "'pkg' takes 'version' and nothing else"
         end if
-        dim as string why_ = PkgName_( v )
+        dim as string why_ = PkgNameWhy( v )
         if len( why_ ) > 0 then return why_
         dim as string rq
         if DepGet_( acc, "version", rq ) = false then return "'pkg' needs 'version' (tiko add writes one)"

@@ -33,7 +33,29 @@ function UrlEntryDir( byref root as string, byref tree as string ) as string
     return root & "/_url/" & mid( tree, len( TREEHASH_PREFIX ) + 1 )
 end function
 
-'' 'git:host/a/b' -> 'host/a/b', each segment kept to [a-z0-9._-] so it is a safe directory.
+function NoDotSegments( byref path_ as string ) as string
+    dim as string s = path_
+    dim as int32 first_ = 0
+    for i as int32 = 0 to len( s )
+        if i < len( s ) then
+            if s[i] <> 47 then continue for
+        end if
+        dim as boolean dots = true
+        for k as int32 = first_ to i - 1
+            if s[k] <> 46 then dots = false
+        next
+        if dots then
+            for k as int32 = first_ to i - 1
+                s[k] = 95
+            next
+        end if
+        first_ = i + 1
+    next
+    return s
+end function
+
+'' 'git:host/a/b' -> 'host/a/b', each segment kept to [a-z0-9._-], and none of dots only, so it
+'' is a safe directory.
 private function IdPath_( byref gitId as string ) as string
     dim as string s = lcase( mid( gitId, 5 ) )
     for i as int32 = 0 to len( s ) - 1
@@ -42,7 +64,7 @@ private function IdPath_( byref gitId as string ) as string
                             (c = 46) orelse (c = 45) orelse (c = 95) orelse (c = 47)
         if ok = false then s[i] = 95
     next
-    return s
+    return NoDotSegments( s )
 end function
 
 function GitEntryDir( byref root as string, byref gitId as string, byref rev as string ) as string
