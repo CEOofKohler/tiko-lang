@@ -854,7 +854,7 @@ private function StructorHead_ _
     return UdtMemberSym_( c, t, which )
 end function
 
-declare function ProcPtrPickOverload_( byref c as Ctx, byval head as Tko.SymbolId, byval lp as Tko.ListPayload ptr ) as Tko.SymbolId : declare function BareResult_( byref c as Ctx, byval t as Tko.TypeId ) as Tko.TypeId : declare function FirstDeclared_( byref c as Ctx, byval head as Tko.SymbolId ) as Tko.SymbolId
+declare function ProcPtrPickOverload_( byref c as Ctx, byval head as Tko.SymbolId, byval lp as Tko.ListPayload ptr ) as Tko.SymbolId
 
 private function MemberProcPtr_ _
     ( byref c as Ctx, byval fnE as Tko.NodeId, byval lp as Tko.ListPayload ptr ) as Tko.SymbolId
@@ -975,56 +975,7 @@ function ProcPtrPickOverload_ _
     dim as Tko.TypeId sigT = WrittenSig_( c, lp )
     if sigT = Tko.TYPE_NONE then return noMatch
 
-    '' A procedure type's parameters live in the type pool: 'count' of them from
-    '' 'first', the same way the mangler and the type printer read one.
-    dim as int32 want = c.types->types[cast( int32, sigT )].count
-    dim as Tko.SymbolId cur = head
-    while cur <> Tko.SYMBOL_NONE
-        dim as Tko.Symbol ptr s = c.syms->SymbolAt( cur )
-        if s = nullptr then exit while
-        dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
-        if (pn <> Tko.NODE_NONE) andalso (c.ast->Kind( pn ) = Tko.N_PROC) then
-            '' THE RECEIVER IS NOT IN THE WRITTEN SIGNATURE. 'sub( byval as integer )'
-            '' describes a one-argument constructor, whose N_PROC also carries 'this'
-            '' nowhere -- the parameters counted here are the declared ones only.
-            dim as Tko.StmtPayload ptr pp = StmtOf( c, pn )
-            dim as int32 have = 0
-            for i as int32 = 0 to pp->count - 1
-                dim as Tko.NodeId prm = c.ast->ChildAt( pp->first, i )
-                if c.ast->Kind( prm ) = Tko.N_PARAM then have += 1
-            next
-            if have = want then
-                dim as boolean same = true
-                dim as int32 seen = 0
-                for i as int32 = 0 to pp->count - 1
-                    dim as Tko.NodeId prm = c.ast->ChildAt( pp->first, i )
-                    if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
-                    dim as Tko.TypeId pt = c.info->TypeOf_( StmtOf( c, prm )->a )
-                    dim as Tko.TypeId wt = Tko.TYPE_NONE
-                    if seen < want then
-                        wt = cast( Tko.TypeId, _
-                            c.types->pool[c.types->types[cast( int32, sigT )].first + seen] )
-                    end if
-                    if (pt <> Tko.TYPE_NONE) andalso (wt <> Tko.TYPE_NONE) then
-                        dim as Tko.TypeId pu = c.types->Unqualify( pt )
-                        dim as Tko.TypeId wu = c.types->Unqualify( wt )
-                        if c.types->Kind( wu ) = Tko.TK_REFERENCE then
-                            wu = c.types->Unqualify( c.types->Inner( wu ) )
-                        end if
-                        if c.types->Kind( pu ) = Tko.TK_REFERENCE then
-                            pu = c.types->Unqualify( c.types->Inner( pu ) )
-                        end if
-                        if pu <> wu then same = false
-                    end if
-                    seen += 1
-                next
-                if same andalso (c.types->Inner( sigT ) <> Tko.TYPE_NONE) andalso (s->type_ <> Tko.TYPE_NONE) then same = (BareResult_( c, c.types->Inner( sigT ) ) = BareResult_( c, s->type_ ))   '' and the RESULT: 'cast( ) as single|string' differ in nothing else
-                if same then return cur
-            end if
-        end if
-        cur = s->nextOverload
-    wend
-    return noMatch
+    return OverloadFor_( c, head, sigT )   '' checkdecide.tiko
 end function
 
 '' IS THIS NODE THE RECEIVER -- the implicit 'this' of a member body? It is declared
@@ -1443,6 +1394,7 @@ private function IntrinsicTableType_ _
         dim as Tko.SymbolId picked = MemberProcPtr_( c, pa, cp )
         if picked <> Tko.SYMBOL_NONE then
             c.info->SetRef( pa, picked )
+            if ppCount = 2 then c.info->SetDecision( pa, picked )   '' the binding does not last: lowerprocptr.tiko
             return ProcTypeOfSymbol_( c, picked )
         end if
         '' A SECOND ARGUMENT THAT SELECTED NOTHING IS NOT A PROCPTR AT ALL. Falling

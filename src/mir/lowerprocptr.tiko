@@ -5,17 +5,6 @@
 
 
 
-declare function SameProcResult_ _
-    ( byref c as Ctx, byval a as Tko.TypeId, byval b as Tko.TypeId ) as boolean
-declare function SameParamType_ _
-    ( byref c as Ctx, byval callee as Tko.SymbolId, byval pi as int32, _
-      byval st as Tko.TypeId, byval si as int32 ) as boolean
-declare function ProcPickByType_ _
-    ( byref c as Ctx, byval fnE as Tko.NodeId, byval st as Tko.TypeId ) as Tko.SymbolId
-declare function ProcPtrByType_ _
-    ( byref c as Ctx, byval fnE as Tko.NodeId, byval st as Tko.TypeId, _
-      byref outv as MirValue ) as boolean
-
 '' E LOWERED AS A VALUE OF TYPE T. Only one thing reads T: an '@f' or a 'procptr( f )' that
 '' IS e, where f names an overload set -- the overload is the one whose signature T is.
 '' Without it the address was always the FIRST overload's: over 'f( byval as long )' and
@@ -59,15 +48,13 @@ function ProcAddrForWanted_ _
     if s->kind <> cast( uint8, Tko.SYM_PROC ) then return false
     if s->nextOverload = Tko.SYMBOL_NONE then return false
     '' WHICH OVERLOAD IS CHECK'S, recorded on the VALUE as its coercion into the target's
-    '' signature (checkdecide.tiko DecideProcAddr_, COER_PROCADDR) by the same rule
-    '' ProcPickByType_ applies -- and '@f' is typed by it, where Check used to type it from the
-    '' overload Resolve bound (overload re-pick refactor, Phase 1). None recorded is no match:
-    '' the address is the bound overload's, as before. The same pick is also on 'f' itself,
-    '' where lowerstore.tiko reads it; the audit says if the two ever part.
+    '' signature (checkdecide.tiko DecideProcAddr_, COER_PROCADDR). None recorded is no match: the
+    '' address is the bound overload's. The pick is also on 'f' itself, where lowerstore.tiko reads
+    '' it; the audit says if the two ever part.
     dim as Tko.SymbolId pick = Tko.SYMBOL_NONE
     if c.info->CoercionKindOf( id ) = Tko.COER_PROCADDR then pick = c.info->CoercionViaOf( id )
-    AuditPick( c, id, "procaddr", c.info->DecisionOf( fnE ), pick )
     if pick = Tko.SYMBOL_NONE then return false
+    AuditPick( c, id, "procaddr", c.info->DecisionOf( fnE ), pick )
     outv = FuncAddrOf( c, pick )
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
@@ -147,127 +134,6 @@ function QualifiedProcAddr_( byref c as Ctx, byval qm as Tko.NodeId, byref outv 
     outv = FuncAddrOf( c, qs )
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
-
-'' The overload in the chain that starts at whatever 'fnE' is bound to whose signature
-'' is the procedure type 'sigN' names, as an M_FUNC_ADDR.
-private function ProcPtrBySignature_ _
-    ( byref c as Ctx, byval fnE as Tko.NodeId, byval sigN as Tko.NodeId, _
-      byref outv as MirValue ) as boolean
-
-    dim as Tko.TypeId st = c.types->Unqualify( c.info->TypeOf_( sigN ) )
-    '' ...OR A TYPEDEF NAMING THE SIGNATURE. 'type t as sub( byval as single )'
-    '' followed by 'procptr( s, t )' writes the second argument as an ORDINARY
-    '' IDENTIFIER, not a type reference, so it carries no type of its own and the
-    '' selector found nothing -- while the spelled-out 'sub( byval as single )'
-    '' beside it worked. fbc answers the same address for both: 'P1$0 =
-    '' (tmp$4)&_Z1Sf'.
-    if st = Tko.TYPE_NONE then
-        if c.ast->Kind( sigN ) = Tko.N_IDENT then
-            dim as Tko.Symbol ptr tsy = c.syms->SymbolAt( c.info->RefOf( sigN ) )
-            if tsy <> nullptr then
-                select case cast( Tko.SymbolKind, tsy->kind )
-                case Tko.SYM_TYPEDEF, Tko.SYM_UDT
-                    st = c.types->Unqualify( tsy->type_ )
-                end select
-            end if
-        end if
-    end if
-    return ProcPtrByType_( c, fnE, st, outv )
-end function
-
-'' ...the same, for a procedure TYPE already in hand -- or a pointer to one.
-'' THE OVERLOAD ITSELF, for ProcPtrByType_ and the shadow audit beside its caller.
-function ProcPickByType_ _
-    ( byref c as Ctx, byval fnE as Tko.NodeId, byval st as Tko.TypeId ) as Tko.SymbolId
-
-    if st = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
-    st = c.types->Unqualify( st )
-    if c.types->Kind( st ) = Tko.TK_POINTER then
-        st = c.types->Unqualify( c.types->Inner( st ) )
-    end if
-    if c.types->Kind( st ) <> Tko.TK_PROC then return Tko.SYMBOL_NONE
-
-    dim as Tko.SymbolId first_ = c.info->RefOf( fnE )
-    if first_ = Tko.SYMBOL_NONE then return Tko.SYMBOL_NONE
-
-    dim as int32 want = c.types->ProcParamCount( st )
-    dim as Tko.TypeId wantRet = c.types->Inner( st )
-    dim as Tko.SymbolId cur = first_
-    while cur <> Tko.SYMBOL_NONE
-        dim as Tko.Symbol ptr cs = c.syms->SymbolAt( cur )
-        if cs = nullptr then exit while
-        if cs->kind = cast( uint8, Tko.SYM_PROC ) then
-            dim as boolean ok = (ParamCountOf( c, cur ) = want)
-            if ok then ok = SameProcResult_( c, cs->type_, wantRet )
-            if ok then
-                for i as int32 = 0 to want - 1
-                    if SameParamType_( c, cur, i, st, i ) = false then
-                        ok = false
-                        exit for
-                    end if
-                next
-            end if
-            if ok then return cur
-        end if
-        cur = cs->nextOverload
-    wend
-    return Tko.SYMBOL_NONE
-end function
-
-function ProcPtrByType_ _
-    ( byref c as Ctx, byval fnE as Tko.NodeId, byval st as Tko.TypeId, _
-      byref outv as MirValue ) as boolean
-
-    dim as Tko.SymbolId pick = ProcPickByType_( c, fnE, st )
-    if pick = Tko.SYMBOL_NONE then return false
-    outv = FuncAddrOf( c, pick )
-    return (outv.kind <> cast( uint8, MV_NONE ))
-end function
-
-
-'' Two RESULT types. A SUB spells its absence TWO WAYS: a declared one carries
-'' TYPE_NONE and a procedure TYPE carries the VOID builtin, because ResolveTypeRef
-'' fills one in where a declaration leaves the field empty.
-function SameProcResult_ _
-    ( byref c as Ctx, byval a as Tko.TypeId, byval b as Tko.TypeId ) as boolean
-    dim as boolean av = (a = Tko.TYPE_NONE)
-    dim as boolean bv = (b = Tko.TYPE_NONE)
-    if av = false then
-        if c.types->Kind( a ) = Tko.TK_BUILTIN then
-            av = (c.types->BuiltinOf( a ) = Tko.TY_VOID)
-        end if
-    end if
-    if bv = false then
-        if c.types->Kind( b ) = Tko.TK_BUILTIN then
-            bv = (c.types->BuiltinOf( b ) = Tko.TY_VOID)
-        end if
-    end if
-    if av andalso bv then return true
-    if av orelse bv then return false
-    return (c.types->Unqualify( a ) = c.types->Unqualify( b ))
-end function
-
-
-'' One parameter of a declared procedure against one of a procedure TYPE. The
-'' reference wrapper is stripped from both because only the proc type carries it;
-'' BYREF is compared from the parameter node's own flag against that wrapper.
-function SameParamType_ _
-    ( byref c as Ctx, byval callee as Tko.SymbolId, byval pi as int32, _
-      byval st as Tko.TypeId, byval si as int32 ) as boolean
-
-    dim as Tko.TypeId want = c.types->ProcParam( st, si )
-    if want = Tko.TYPE_NONE then return false
-    dim as boolean wantRef = (c.types->Kind( want ) = Tko.TK_REFERENCE)
-    if wantRef then want = c.types->Inner( want )
-
-    dim as Tko.TypeId got = ParamTypeAt( c, callee, pi )
-    if got = Tko.TYPE_NONE then return false
-    if c.types->Kind( got ) = Tko.TK_REFERENCE then got = c.types->Inner( got )
-
-    if c.types->Unqualify( got ) <> c.types->Unqualify( want ) then return false
-    return (ParamIsByref( c, callee, pi ) = wantRef)
-end function
-
 
 '' The runtime procedure a NAME is: by its own linker name, 'fb_ArrayRedimEx', or by the builtin's
 '' spelling -- 'procptr( cls )' is '&fb_Cls', measured for sixty spellings.
@@ -372,27 +238,12 @@ function LowerProcPtr _
     ''   procptr( s, sub( byval as byte ) )   &_Z1Sa
     ''   procptr( C.M, sub( byval as long ) ) &_ZN1C1MEi
     ''
-    '' Check PICKS AND TYPES it too, in MemberProcPtr_ -- but the ref it writes onto
-    '' the operand does not survive: TypeOf_ is asked about that node again later and
-    '' the ordinary member binding puts the FIRST overload back. So the selection is
-    '' repeated here, over the chain that hangs off whatever IS bound, and the two
-    '' agree because they read the same signature.
-    ''
-    '' Matched on ARITY, each parameter's type and its passing mode, and the result
-    '' type. A SUB spells its absent result two ways -- TYPE_NONE on a declaration and
-    '' the VOID builtin in a procedure TYPE, which is what ResolveTypeRef fills in --
-    '' so comparing them raw made every 'procptr( s, sub( ) )' miss its own overload.
-    if lp->count = 2 then
-        dim as Tko.NodeId sigN = cast( Tko.NodeId, c.ast->ChildSlot( lp->first + 1 ) )
-        dim as boolean sigOk = (c.ast->Kind( sigN ) = Tko.N_TYPEREF)
-        if sigOk = false then sigOk = (c.ast->Kind( sigN ) = Tko.N_IDENT)
-        if sigOk then
-            dim as MirValue sv
-            if ProcPtrBySignature_( c, fnE, sigN, sv ) then
-                outv = sv
-                return true
-            end if
-        end if
+    '' CHECK PICKS IT, in MemberProcPtr_ (symbols/procpick.tiko has the rule), and records it as the
+    '' operand's DECISION: the ref it writes there does not survive -- TypeOf_ is asked about that node
+    '' again later and the ordinary member binding puts the FIRST overload back.
+    if (lp->count = 2) andalso (c.info->DecisionOf( fnE ) <> Tko.SYMBOL_NONE) then
+        outv = FuncAddrOf( c, c.info->DecisionOf( fnE ) )
+        if outv.kind <> cast( uint8, MV_NONE ) then return true
     end if
 
     '' A RUNTIME ENTRY POINT, which fbc predeclares and nothing in the source declares:

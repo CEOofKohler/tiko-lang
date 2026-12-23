@@ -11,6 +11,7 @@
 #import "std/containers"
 #include once "symbols/checkctx.ti"
 #include once "symbols/bareruntime.ti"
+#include once "symbols/procpick.ti"
 
 namespace Tko.Check
 
@@ -147,17 +148,9 @@ private function NextSig_( byref types as Tko.TypeContext, byref sigs as string,
     return types.Pointer_( types.ProcType( res, ps ) )
 end function
 
-'' The procedure type under a pointer, or TYPE_NONE.
-private function ProcUnder_( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as Tko.TypeId
-    if t = Tko.TYPE_NONE then return Tko.TYPE_NONE
-    t = types.Unqualify( t )
-    if types.Kind( t ) = Tko.TK_POINTER then t = types.Unqualify( types.Inner( t ) )
-    return iif( types.Kind( t ) = Tko.TK_PROC, t, Tko.TYPE_NONE )
-end function
-
 '' The runtime's name for the overload of 'nm' whose type is t, "" for the first or for none.
 function RuntimeEntryOf( byref types as Tko.TypeContext, byref nm as string, byval t as Tko.TypeId ) as string
-    if ProcUnder_( types, t ) = Tko.TYPE_NONE then return ""
+    if ProcUnder( types, t ) = Tko.TYPE_NONE then return ""
     dim as string sigs = RuntimeSigs_( nm ), entry
     dim as int32 at = 0
     do
@@ -187,36 +180,21 @@ function RuntimeProcType_( byref c as Ctx, byval fn as Tko.NodeId ) as Tko.TypeI
     return NextSig_( *c.types, sigs, at, entry )
 end function
 
-private function SameProcResult_( byref types as Tko.TypeContext, byval a as Tko.TypeId, byval b as Tko.TypeId ) as boolean
-    if a = Tko.TYPE_NONE then a = types.Builtin( Tko.TY_VOID )
-    if b = Tko.TYPE_NONE then b = types.Builtin( Tko.TY_VOID )
-    return types.Unqualify( a ) = types.Unqualify( b )
-end function
-
 '' THE OVERLOAD A WANTED TYPE NAMES: 'dim p as sub( byval as const long ) = @reset' is fb_FileResetEx,
-'' and tiko always gave fb_FileReset, with a warning that was right. Parameters alone decide, each the
-'' same type; a wanted const may meet a parameter without one, not the reverse, so 'sub( byval as long )'
-'' is the first, with the warning, in fbc too. Recorded as the type of 'fn', which types the '@' and
+'' and tiko always gave fb_FileReset, with a warning that was right. The rule is every procedure's
+'' (procpick.tiko), so 'sub( byval as long )' is the first, with the warning, in fbc too. Recorded as the type of 'fn', which types the '@' and
 '' tells lowering the entry point (RuntimeEntryOf). True when 'fn' is an overloaded one -- or, STRICT, for
-'' 'procptr( reset, sig )', when one matches, the result as well: nothing else is taken there.
+'' 'procptr( reset, sig )', when one matches: nothing else is taken there.
 function RuntimeProcPick_( byref c as Ctx, byval fn as Tko.NodeId, byval wantT as Tko.TypeId, byval strict as boolean ) as boolean
     dim as string sigs = RuntimeSigs_( RuntimeNameOf_( c, fn ) ), entry
     if (len( sigs ) = 0) orelse ((strict = false) andalso (instr( sigs, "|" ) = 0)) then return false
-    dim as Tko.TypeId w = ProcUnder_( *c.types, wantT )
+    dim as Tko.TypeId w = ProcUnder( *c.types, wantT )
     if w = Tko.TYPE_NONE then return false
-    dim as int32 at = 0, want = c.types->ProcParamCount( w )
+    dim as int32 at = 0
     do
         dim as Tko.TypeId pt = NextSig_( *c.types, sigs, at, entry )
         if pt = Tko.TYPE_NONE then return (strict = false)
-        dim as Tko.TypeId p = c.types->Inner( pt )
-        dim as boolean ok = (c.types->ProcParamCount( p ) = want)
-        for i as int32 = 0 to want - 1
-            if ok = false then exit for
-            dim as Tko.TypeId wp = c.types->ProcParam( w, i ), dp = c.types->ProcParam( p, i )
-            ok = (wp = dp) orelse (c.types->Unqualify( wp ) = dp)
-        next
-        if ok andalso strict then ok = SameProcResult_( *c.types, c.types->Inner( w ), c.types->Inner( p ) )
-        if ok then
+        if ProcParamsFit( *c.types, w, c.types->Inner( pt ) ) then
             if len( entry ) > 0 then c.info->SetType( fn, pt )
             return true
         end if

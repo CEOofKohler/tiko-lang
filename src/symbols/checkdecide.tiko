@@ -87,43 +87,6 @@ function CallChainStart_( byref c as Ctx, byval callee as Tko.SymbolId ) as Tko.
     return h
 end function
 
-'' ONE PARAMETER'S BYREF FLAG off a procedure symbol, counting N_PARAMs (lowering's ParamIsByref).
-private function ProcParamByref_( byref c as Ctx, byval proc_ as Tko.SymbolId, byval idx as int32 ) as boolean
-    dim as Tko.Symbol ptr s = c.syms->SymbolAt( proc_ )
-    if s = nullptr then return false
-    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
-    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return false
-    dim as Tko.StmtPayload ptr pp = StmtOf( c, pn )
-    dim as int32 seen = 0
-    for i as int32 = 0 to pp->count - 1
-        dim as Tko.NodeId prm = c.ast->ChildAt( pp->first, i )
-        if c.ast->Kind( prm ) <> Tko.N_PARAM then continue for
-        if seen = idx then return ((c.ast->Flags( prm ) and Tko.NF_BYREF) <> 0)
-        seen += 1
-    next
-    return false
-end function
-
-'' A RESULT TYPE: a SUB spells its absence as TYPE_NONE on a declaration and VOID on a type.
-private function SameResult_( byref c as Ctx, byval a as Tko.TypeId, byval b as Tko.TypeId ) as boolean
-    dim as boolean av = (a = Tko.TYPE_NONE), bv = (b = Tko.TYPE_NONE)
-    if av = false then
-        if c.types->Kind( a ) = Tko.TK_BUILTIN then av = (c.types->BuiltinOf( a ) = Tko.TY_VOID)
-    end if
-    if bv = false then
-        if c.types->Kind( b ) = Tko.TK_BUILTIN then bv = (c.types->BuiltinOf( b ) = Tko.TY_VOID)
-    end if
-    if av andalso bv then return true
-    if av orelse bv then return false
-    return (c.types->Unqualify( a ) = c.types->Unqualify( b ))
-end function
-
-'' '@f' OR 'procptr( f )' WITH A TARGET TYPE, over an overload set: the overload whose
-'' signature the target names -- parameter count, result, and each parameter's type and
-'' byref-ness exactly. Measured, fbc takes it for a store, an initialiser and an argument
-'' ('_Z1Fd' for 'dim p as sub( byval as double ) = @f'). Lowering chose it alone
-'' (lowerprocptr.tiko ProcPtrByType_) while Check typed '@f' from the overload Resolve bound;
-'' now the choice is recorded on 'f' and '@f' is typed by it (overload re-pick refactor).
 '' Does this procedure take a 'this' -- a non-static member of a TYPE?
 private function ProcHasReceiver_( byref c as Ctx, byval sid as Tko.SymbolId ) as boolean
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
@@ -136,6 +99,43 @@ private function ProcHasReceiver_( byref c as Ctx, byval sid as Tko.SymbolId ) a
 end function
 
 declare sub DecideListAddrs_( byref c as Ctx, byval v as Tko.NodeId, byval t as Tko.TypeId )
+declare function FirstDeclared_( byref c as Ctx, byval head as Tko.SymbolId ) as Tko.SymbolId : declare function BareResult_( byref c as Ctx, byval t as Tko.TypeId ) as Tko.TypeId
+
+'' The overload in 'head''s chain that takes exactly the parameters of the procedure type 'w'. 'cast( )
+'' as single' and 'as string' differ in nothing but their result, and it alone picks one; of a property's
+'' accessors a function's type names the getter and a sub's the setter, whatever the getter returns.
+private function OverloadFor_( byref c as Ctx, byval head as Tko.SymbolId, byval w as Tko.TypeId ) as Tko.SymbolId
+    dim as Tko.TypeId voidT = c.types->Builtin( Tko.TY_VOID ), wr = BareResult_( c, c.types->Inner( w ) )
+    '' The prelude's overloaded names have fbc's own parameters; its others leave some consts out.
+    dim as Tko.Symbol ptr hs = c.syms->SymbolAt( head )
+    dim as boolean loose = (hs <> nullptr) andalso (hs->nextOverload = Tko.SYMBOL_NONE) andalso (c.diags->sources <> nullptr) andalso c.diags->sources->IsBuiltin( hs->loc )
+    dim as Tko.SymbolId cur = head
+    dim as int32 guard = 0
+    while (cur <> Tko.SYMBOL_NONE) andalso (guard < 4096)
+        guard += 1
+        dim as Tko.Symbol ptr cs = c.syms->SymbolAt( cur )
+        if cs = nullptr then exit while
+        dim as Tko.SymbolId here = cur
+        cur = cs->nextOverload
+        dim as Tko.NodeId pn = cast( Tko.NodeId, cs->payload )
+        if (cs->kind <> cast( uint8, Tko.SYM_PROC )) orelse (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then continue while
+        dim as uint16 how = StmtOf( c, pn )->op
+        if (how = cast( uint16, Tko.KW_OPERATOR )) orelse (how = cast( uint16, Tko.KW_PROPERTY )) then
+            dim as Tko.TypeId res = iif( cs->type_ = Tko.TYPE_NONE, voidT, BareResult_( c, cs->type_ ) )
+            if how = cast( uint16, Tko.KW_PROPERTY ) then
+                if (res = voidT) <> (wr = voidT) then continue while
+            elseif Tko.Text.LowerAscii( c.names->Spelling( cs->name ) ) = "cast" then
+                if res = wr then return here
+                continue while
+            end if
+        end if
+        dim as Tko.TypeId p = Tko.Check.ProcUnder( *c.types, ProcTypeOfSymbol_( c, here ) )
+        if p <> Tko.TYPE_NONE then
+            if Tko.Check.ProcParamsFit( *c.types, w, p, iif( ProcHasReceiver_( c, here ), 1, 0 ), loose ) then return here
+        end if
+    wend
+    return Tko.SYMBOL_NONE
+end function
 
 '' IS THIS CALL 'nm( ... )', with 'n' arguments?
 private function CallsNamed_( byref c as Ctx, byval lp as Tko.ListPayload ptr, byref nm as const string, byval n as int32 ) as boolean
@@ -144,6 +144,9 @@ private function CallsNamed_( byref c as Ctx, byval lp as Tko.ListPayload ptr, b
     return Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) ) = nm
 end function
 
+'' '@f' OR 'procptr( f )' WITH A TARGET TYPE, over an overload set: which overload it is, recorded on 'f'
+'' and on the value, which is typed by it. Measured, fbc asks the target for a store, an initialiser, an
+'' argument, a result, a default and an 'iif' branch alike; procpick.tiko has the rule.
 private sub DecideProcAddr_( byref c as Ctx, byval v as Tko.NodeId, byval wantT as Tko.TypeId )
     if (v = Tko.NODE_NONE) orelse (wantT = Tko.TYPE_NONE) then return
     dim as Tko.NodeId fnE = Tko.NODE_NONE
@@ -197,55 +200,27 @@ private sub DecideProcAddr_( byref c as Ctx, byval v as Tko.NodeId, byval wantT 
     '' '@T.V', A PROPERTY, is the accessor declared first whatever is wanted (addrcall.tiko).
     dim as Tko.NodeId sn = cast( Tko.NodeId, s->payload )
     if (sn <> Tko.NODE_NONE) andalso (c.ast->Kind( sn ) = Tko.N_PROC) andalso (StmtOf( c, sn )->op = cast( uint16, Tko.KW_PROPERTY )) then return
-    dim as Tko.TypeId st = c.types->Unqualify( wantT )
-    if c.types->Kind( st ) = Tko.TK_POINTER then st = c.types->Unqualify( c.types->Inner( st ) )
-    if c.types->Kind( st ) <> Tko.TK_PROC then return
-    dim as int32 want = c.types->ProcParamCount( st )
-    dim as Tko.TypeId wantRet = c.types->Inner( st )
-    dim as Tko.SymbolId cur = first_
-    dim as int32 guard = 0
-    while (cur <> Tko.SYMBOL_NONE) andalso (guard < 4096)
-        guard += 1
-        dim as Tko.Symbol ptr cs = c.syms->SymbolAt( cur )
-        if cs = nullptr then exit while
-        if cs->kind = cast( uint8, Tko.SYM_PROC ) then
-            '' AN INSTANCE MEMBER'S TYPE STARTS WITH ITS RECEIVER (ProcTypeOfSymbol_), so the wanted
-            '' signature is one longer than the declared parameters and they compare one place on:
-            '' 'var fp = procptr( T.proc )' wanted 'sub( byref as T )' and matched 'proc( byref as const T )'.
-            dim as int32 rcv = iif( ProcHasReceiver_( c, cur ), 1, 0 )
-            dim as boolean ok = (ProcParamCount_( c, cur ) + rcv = want)
-            if ok then ok = SameResult_( c, cs->type_, wantRet )
-            for i as int32 = 0 to want - 1 - rcv
-                if ok = false then exit for
-                dim as Tko.TypeId wp = c.types->ProcParam( st, i + rcv )
-                if wp = Tko.TYPE_NONE then
-                    ok = false
-                    exit for
-                end if
-                dim as boolean wRef = (c.types->Kind( wp ) = Tko.TK_REFERENCE)
-                if wRef then wp = c.types->Inner( wp )
-                dim as Tko.TypeId gp = ProcParamTypeAt_( c, cur, i )
-                if gp = Tko.TYPE_NONE then
-                    ok = false
-                    exit for
-                end if
-                if c.types->Kind( gp ) = Tko.TK_REFERENCE then gp = c.types->Inner( gp )
-                if c.types->Unqualify( gp ) <> c.types->Unqualify( wp ) then ok = false
-                if ok then ok = (ProcParamByref_( c, cur, i ) = wRef)
-            next
-            if ok then
-                c.info->SetDecision( fnE, cur )
-                '' ...AND ON THE VALUE, as a coercion into the target's signature: lowering, holding
-                '' the value's node, reads it there (lowerprocptr.tiko ProcAddrForWanted_).
-                c.info->SetCoercion( v, Tko.COER_PROCADDR, wantT, cur )
-                if c.ast->Kind( v ) = Tko.N_ADDROF then
-                    if c.info->TypeOf_( v ) = ProcTypeOfSymbol_( c, first_ ) then c.info->SetType( v, ProcTypeOfSymbol_( c, cur ) )
-                end if
-                return
-            end if
-        end if
-        cur = cs->nextOverload
-    wend
+    '' The one the wanted type names (procpick.tiko), or with none, or a target of another kind, the one
+    '' DECLARED FIRST: recorded too, so that ptrwarn.tiko judges the pointer against a type that is settled.
+    dim as Tko.TypeId wu = c.types->Unqualify( wantT )
+    if c.types->Kind( wu ) = Tko.TK_REFERENCE then wu = c.types->Unqualify( c.types->Inner( wu ) )
+    if c.types->Kind( wu ) <> Tko.TK_POINTER then return      '' a delegate has its own rules
+    dim as Tko.TypeId st = Tko.Check.ProcUnder( *c.types, wu )
+    dim as Tko.SymbolId head = c.syms->LookupLocal( s->parent, s->name )
+    dim as Tko.Symbol ptr hs = c.syms->SymbolAt( head )
+    if (hs = nullptr) orelse (hs->kind <> cast( uint8, Tko.SYM_PROC )) then head = first_
+    dim as Tko.SymbolId pick = iif( st = Tko.TYPE_NONE, Tko.SYMBOL_NONE, OverloadFor_( c, head, st ) )
+    dim as Tko.TypeId was = c.info->TypeOf_( v )
+    dim as boolean isProc = (was = ProcTypeOfSymbol_( c, first_ )) orelse (was = ProcTypeOfSymbol_( c, FirstDeclared_( c, head ) ))
+    if pick <> Tko.SYMBOL_NONE then
+        '' ON THE VALUE TOO, as a coercion into the target's signature: lowering, holding the value's
+        '' node, reads it there (lowerprocptr.tiko ProcAddrForWanted_).
+        c.info->SetCoercion( v, Tko.COER_PROCADDR, wantT, pick )
+    else
+        pick = FirstDeclared_( c, head )
+    end if
+    c.info->SetDecision( fnE, pick )
+    if isProc then c.info->SetType( v, ProcTypeOfSymbol_( c, pick ) )
 end sub
 
 '' A LIST: each value against its own element's or field's type, '{ @f, @f }' and '( 1, @f )'. Fields
@@ -326,6 +301,7 @@ private sub DecideProcAddrs_( byref c as Ctx )
             '' Each declarator's VARIABLE, found as lowering finds it: by name in the statement's
             '' scope (a qualified 'T.x' static member is not a procedure pointer's shape).
             dim as Tko.StmtPayload ptr vp = StmtOf( c, n )
+            if vp->op = cast( uint16, Tko.KW_VAR ) then continue for   '' its type is the value's: nothing is wanted
             for k as int32 = 0 to vp->count - 1
                 dim as Tko.NodeId item = c.ast->ChildAt( vp->first, k )
                 if c.ast->Kind( item ) <> Tko.N_VAR_ITEM then continue for

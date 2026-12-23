@@ -471,41 +471,58 @@ end sub
 '' A property setter and an array element are assignments, and are not calls to a procedure.
 sub CheckByvalResultTarget_ ( byref c as Ctx, byval id as NodeId )
     if c.info->AmbiguousOf( id ) <> AMB_ASSIGN then return
-    dim as StmtPayload ptr sp = c.ast->StmtOf( id )
-    if sp->a = NODE_NONE then return
+    dim as NodeId tg = c.ast->StmtOf( id )->a
+    if tg = NODE_NONE then return
+    if c.info->AmbiguousOf( tg ) = AMB_PROPERTY_SET then return
+    '' 'g( 4 )[ 0 ] = 65' over a STRING result is a byte of it (fbc's 17), and 'mid( g( 4 ), 1, 1 ) = "z"'
+    '' its text. fbc takes the second and drops what it wrote; tiko refuses it.
+    if (c.ast->Kind( tg ) = N_INDEX) andalso (c.info->RefOf( tg ) = SYMBOL_NONE) then
+        dim as NodeId b = c.ast->ListOf( tg )->target
+        if (b <> NODE_NONE) andalso (c.types->Unqualify( c.info->TypeOf_( b ) ) = c.types->Builtin( TY_STRING )) then ByvalOutput_( c, b )
+        return
+    end if
+    if c.ast->Kind( tg ) = N_CALL then
+        dim as ListPayload ptr mp = c.ast->ListOf( tg )
+        if (mp->count > 0) andalso (mp->target <> NODE_NONE) andalso (c.ast->Kind( mp->target ) = N_IDENT) then
+            if lcase( SpellOf_( c, mp->target ) ) = "mid" then
+                if ByvalOutput_( c, cast( NodeId, c.ast->ChildSlot( mp->first ) ) ) then return
+            end if
+        end if
+    end if
+    ByvalOutput_( c, tg )
+end sub
+
+'' 'n' IS WRITTEN TO: the target of an assignment, an operand of 'swap', what 'read', 'input', 'line
+'' input', 'get #', 'lset', 'rset' and 'mid' fill, what 'erase' empties. True, with TKO0932, when it is
+'' a call that returns by value, named or through a pointer. Measured on fbc 1.10.1 and 1.20,
+'' 2026-12-23: 'swap' is error 24 and 'erase' 63; the others compile there and what is written is lost.
+'' Every one stopped tiko on TKO0994, but 'swap' over a record, which ran.
+function ByvalOutput_ ( byref c as Ctx, byval n as NodeId ) as boolean
+    n = Unparen3_( c, n )
+    if n = NODE_NONE then return false
     '' 'v[ i ] = x' over a BY-VALUE 'operator []' is the same: fbc's 3, measured. tiko lowered
     '' an assignment to a place that has no address (TKO0994).
-    if c.ast->Kind( sp->a ) = N_INDEX then
-        dim as Symbol ptr os = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
-        if (os = nullptr) orelse (os->kind <> cast( uint8, SYM_PROC )) then return
-        dim as NodeId opn = cast( NodeId, os->payload )
-        if (opn = NODE_NONE) orelse (c.ast->Kind( opn ) <> N_PROC) then return
-        if (c.ast->Flags( opn ) and NF_BYREF) <> 0 then return
-        c.diags->Report( TKO0932, PointRange( c.ast->Loc( sp->a ) ), "operator []" )
-        return
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( n ) )
+    dim as string nm
+    if c.ast->Kind( n ) = N_CALL then
+        dim as NodeId tg = c.ast->ListOf( n )->target
+        if PtrCallByval_( c, n ) then nm = "procedure pointer"                 '' ptrcallsym.tiko
+        if (s = nullptr) andalso (tg <> NODE_NONE) then s = c.syms->SymbolAt( c.info->RefOf( tg ) )
+    elseif c.ast->Kind( n ) <> N_INDEX then
+        return false
     end if
-    if c.ast->Kind( sp->a ) <> N_CALL then return
-    if c.info->AmbiguousOf( sp->a ) = AMB_PROPERTY_SET then return
-    if PtrCallByval_( c, sp->a ) then                                      '' ptrcallsym.tiko
-        c.diags->Report( TKO0932, PointRange( c.ast->Loc( sp->a ) ), "procedure pointer" )
-        return
+    if len( nm ) = 0 then
+        if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return false
+        dim as NodeId pn = cast( NodeId, s->payload )
+        if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return false
+        if (c.ast->Flags( pn ) and NF_BYREF) <> 0 then return false
+        '' A GENERIC 'operator []' is a call by now (genericop.tiko), and the same 3.
+        select case cast( TokenKind, c.ast->StmtOf( pn )->op )
+        case KW_OPERATOR : nm = "operator []"
+        case KW_FUNCTION : nm = c.names->Spelling( s->name )
+        case else : return false
+        end select
     end if
-    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
-    if s = nullptr then
-        dim as NodeId tg = c.ast->ListOf( sp->a )->target
-        if tg <> NODE_NONE then s = c.syms->SymbolAt( c.info->RefOf( tg ) )
-    end if
-    if s = nullptr then return
-    if s->kind <> cast( uint8, SYM_PROC ) then return
-    dim as NodeId pn = cast( NodeId, s->payload )
-    if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return
-    if (c.ast->Flags( pn ) and NF_BYREF) <> 0 then return
-    dim as StmtPayload ptr pp = c.ast->StmtOf( pn )
-    '' A GENERIC 'operator []' is a call by now (genericop.tiko), and the same 3.
-    if cast( TokenKind, pp->op ) = KW_OPERATOR then
-        c.diags->Report( TKO0932, PointRange( c.ast->Loc( sp->a ) ), "operator []" )
-        return
-    end if
-    if cast( TokenKind, pp->op ) <> KW_FUNCTION then return
-    c.diags->Report( TKO0932, PointRange( c.ast->Loc( sp->a ) ), c.names->Spelling( s->name ) )
-end sub
+    c.diags->Report( TKO0932, PointRange( c.ast->Loc( n ) ), nm )
+    return true
+end function

@@ -54,7 +54,15 @@ function ProcPtrDeclOf_ _
     dim as int32 dat = cast( int32, ast->DataOf( e ) )
     dim as Tko.NodeId nx = Tko.NODE_NONE
 
-    select case ast->Kind( e )
+    '' A NAME IN A TYPE'S PLACE -- a typedef, or 'typeof( q )', 'typeof( N.q )' and 'typeof( T.f )' -- is
+    '' bound by Resolve to what it names, so it is asked as that name is: a typedef's symbol keeps its own
+    '' type reference, and 'cptr( typeof( q ), p )( 1 )' takes q's defaults.
+    dim as Tko.NodeKind kind = ast->Kind( e )
+    if (kind = Tko.N_TYPEREF) andalso ((ast->Flags( e ) and (Tko.NF_PROC_TYPE or Tko.NF_PTR)) = 0) then
+        if (ast->StmtAt( dat )->op <> cast( uint16, Tko.KW_TYPEOF )) orelse (ast->StmtAt( dat )->b = Tko.NODE_NONE) then kind = Tko.N_IDENT
+    end if
+
+    select case kind
     case Tko.N_PROC
         return e
 
@@ -64,15 +72,9 @@ function ProcPtrDeclOf_ _
         if (fl and Tko.NF_PTR) <> 0 then
             '' 'as FP ptr' -- the pointee's declaration.
             nx = ast->StmtAt( dat )->a
-        elseif ast->StmtAt( dat )->op = cast( uint16, Tko.KW_TYPEOF ) then
+        else
             '' 'as typeof( @f )' -- the expression's.
             nx = ast->StmtAt( dat )->b
-        else
-            '' A NAME: a typedef's symbol keeps its own type reference.
-            dim as Tko.Symbol ptr ts = syms->SymbolAt( info->RefOf( e ) )
-            if ts = nullptr then return Tko.NODE_NONE
-            if ts->kind <> cast( uint8, Tko.SYM_TYPEDEF ) then return Tko.NODE_NONE
-            nx = cast( Tko.NodeId, ts->payload )
         end if
 
     case Tko.N_PAREN
