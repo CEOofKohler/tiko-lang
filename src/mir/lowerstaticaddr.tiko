@@ -11,6 +11,21 @@ namespace Tko.Mir
 
 declare function ConstTextGlobal_( byref c as Ctx, byval opnd as Tko.NodeId ) as int32   '' lowerstrconst.tiko
 
+'' A STATIC FLOAT'S VALUE, an integer constant's included: 'dim shared d as double = lbound( a )'
+'' went to the integer slot of the global's initialiser, and the double read 0.
+function StaticFloatOf_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byval vscope as Tko.ScopeId, byref outd as float64 ) as boolean
+    dim as Tko.Check.FloatSizes fs
+    fs.src = c.srcMgr : fs.types = c.types : fs.info = c.info
+    if Tko.Check.ConstFloatOf( *c.ast, e, outd, 0, c.syms, vscope, c.names, @fs ) then return true
+    dim as Tko.Check.ConstVal v = Tko.Check.ConstOf( *c.ast, e, *c.srcMgr, *c.names, c.types->target.pointerBits, _
+                                                     c.syms, vscope, 0, c.types, c.info )
+    if v.known = false then return false
+    if v.uns andalso (v.bits = 32) then v.value = v.value and &hFFFFFFFFll
+    if v.uns then outd = cast( uint64, v.value ) else outd = v.value
+    return true
+end function
+
 '' THE ADDRESS AN INITIALISER HOLDS, as a pointer-table entry: kind 1 and a global's index for '@g',
 '' '@a( 2 )' and '@"lit"' -- a string literal already lives in a global of its own -- with 'bias' the
 '' bytes past it, and kind 2 and a function's emitted name for '@f' and '@deallocate'. A conversion

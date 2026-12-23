@@ -738,6 +738,8 @@ private function ConstStrInitBad_ ( byref c as Ctx, byval e as NodeId, byval dep
         dim as NodeKind tk = c.ast->Kind( lp->target )
         if (tk <> N_IDENT) andalso (tk <> N_MEMBER) then return NODE_NONE
         dim as Symbol ptr ps = CalledSym_( c, e )
+        '' A type's size, whatever 'operator len' another type has.
+        if IsOperatorLen_( c, ps ) andalso (lp->count = 1) then return iif( LenReads_( c, cast( NodeId, c.ast->ChildSlot( lp->first ) ) ) = 2, e, NODE_NONE )
         '' A QUALIFIED CALL -- 'ns.F( 3 )', a module's 'mb.F( 3 )': its left side judged too. It was
         '' let be unjudged, so never computed, and 0 where Resolve read it (H5 stage 5).
         if tk = N_MEMBER then
@@ -806,6 +808,25 @@ private function CtfeSymOf_ ( byref c as Ctx, byval item as NodeId ) as SymbolId
     return SYMBOL_NONE
 end function
 
+declare function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth as int32, byval calls as int32 ptr = nullptr ) as NodeId
+
+'' 'len( e )': its operand is judged when it is a text, and a slice's count or an 'operator len' is bad.
+private function ConstLenBad_ ( byref c as Ctx, byval lp as ListPayload ptr, byval depth as int32, byval calls as int32 ptr ) as NodeId
+    if lp->count <> 1 then return NODE_NONE
+    dim as NodeId a = Unparen3_( c, cast( NodeId, c.ast->ChildSlot( lp->first ) ) )
+    select case LenReads_( c, a )
+    case 0 : return NODE_NONE
+    case 2 : return a
+    end select
+    if (c.ast->Kind( a ) = N_DEREF) orelse (c.ast->Kind( a ) = N_INDEX) then return a
+    if c.ast->Kind( a ) = N_MEMBER then     '' 'cptr( T ptr, 0 )->z' names no variable and reads one
+        dim as Symbol ptr ms = c.syms->SymbolAt( c.info->RefOf( a ) )
+        if ms = nullptr then ms = c.syms->SymbolAt( c.info->RefOf( c.ast->BinaryOf( a )->rhs ) )
+        if (ms <> nullptr) andalso (ms->kind = cast( uint8, SYM_FIELD )) then return a
+    end if
+    return ConstInitBad_( c, a, depth + 1, calls )
+end function
+
 private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth as int32, byval calls as int32 ptr = nullptr ) as NodeId
     if (e = NODE_NONE) orelse (depth > 4096) then return NODE_NONE
     select case c.ast->Kind( e )
@@ -849,6 +870,8 @@ private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth 
         dim as NodeKind tk = c.ast->Kind( lp->target )
         if (tk <> N_IDENT) andalso (tk <> N_MEMBER) then return NODE_NONE
         dim as Symbol ptr ps = CalledSym_( c, e )
+        '' A type's size, whatever 'operator len' another type has.
+        if IsOperatorLen_( c, ps ) then return ConstLenBad_( c, lp, depth, calls )
         '' A QUALIFIED CALL -- 'ns.F( 3 )', a module's 'mb.F( 3 )': its left side judged too. It was
         '' let be unjudged, so never computed, and 0 where Resolve read it (H5 stage 5).
         if tk = N_MEMBER then
@@ -875,8 +898,11 @@ private function ConstInitBad_ ( byref c as Ctx, byval e as NodeId, byval depth 
         select case Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
         '' None reads its operand's VALUE: 'typeof( x )', qb's '__typeof( a )' (qb/type-default-dim.bas)
         '' and '#assert defined( i )' (pp/assert.bas) are constants over a variable.
-        case "sizeof", "__sizeof", "len", "offsetof", "lbound", "ubound", "typeof", "__typeof", "defined"
+        case "sizeof", "__sizeof", "offsetof", "lbound", "ubound", "typeof", "__typeof", "defined"
             return NODE_NONE
+        case "len"
+            '' ...but the length of a TEXT is one: 'const K = len( s )' is fbc's 11, and was 0 here.
+            return ConstLenBad_( c, lp, depth, calls )
         end select
         for a as int32 = 0 to lp->count - 1
             dim as NodeId bad = ConstInitBad_( c, cast( NodeId, c.ast->ChildSlot( lp->first + a ) ), depth + 1, calls )

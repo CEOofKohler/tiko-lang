@@ -940,10 +940,10 @@ sub WalkStmt _
                 dim as Tko.ScopeId isc = iif( escope <> Tko.SCOPE_NONE, escope, here )
                 WalkExpr( c, ip->b, isc )
                 dim as Tko.Check.ConstVal ev = Tko.Check.ConstOf( _
-                    *c.ast, ip->b, *c.srcMgr, *c.names, 64, c.syms, isc, 0, nullptr, Tko.Check.CtfeCarried( c.info ) )
+                    *c.ast, ip->b, *c.srcMgr, *c.names, 64, c.syms, isc, 0, c.types, c.info )
                 '' An initialiser that will not fold leaves the running value alone:
                 '' wrong by ONE member rather than by all of them.
-                if ev.known then enumNext = ev.value
+                if ev.known then enumNext = ev.value else ip->extra = 1    '' ctfelate.tiko refuses one known later
             end if
             '' TWO symbols may carry one member: the enum's OWN scope always holds
             '' it, and the enclosing scope holds it too when the name was free
@@ -1266,7 +1266,7 @@ sub WalkStmt _
                 '' BITS. Nothing else uses a field's payload, and the layout needs a
                 '' number rather than an expression to place the field at all.
                 dim as Tko.Check.ConstVal wv = Tko.Check.ConstOf( _
-                    *c.ast, sp->b, *c.srcMgr, *c.names, 64, c.syms, here, 0, nullptr, Tko.Check.CtfeCarried( c.info ) )
+                    *c.ast, sp->b, *c.srcMgr, *c.names, 64, c.syms, here, 0, c.types, c.info )
                 if wv.known andalso (wv.value > 0) andalso (wv.value <= 64) then
                     fs->flags or= Tko.SYMF_BITFIELD
                     fs->payload = cast( int32, wv.value )
