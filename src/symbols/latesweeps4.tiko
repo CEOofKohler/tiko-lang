@@ -891,9 +891,9 @@ private sub CheckSubAsValue_ ( byref c as Ctx, byval id as NodeId )
     dim as ListPayload ptr lp = c.ast->ListOf( id )
     dim as NodeId tgt = lp->target
     if tgt = NODE_NONE then return
-    if (c.ast->Kind( tgt ) <> N_IDENT) andalso (c.ast->Kind( tgt ) <> N_MEMBER) then return
-    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( id ) )
-    if s = nullptr then s = c.syms->SymbolAt( c.info->RefOf( tgt ) )
+    dim as boolean named = (c.ast->Kind( tgt ) = N_IDENT) orelse (c.ast->Kind( tgt ) = N_MEMBER)
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( id ) )      '' unnamed: ptrcallsym.tiko's
+    if (s = nullptr) andalso named then s = c.syms->SymbolAt( c.info->RefOf( tgt ) )
     if s = nullptr then return
     dim as boolean isSub = false
     select case cast( SymbolKind, s->kind )
@@ -916,7 +916,7 @@ private sub CheckSubAsValue_ ( byref c as Ctx, byval id as NodeId )
         return
     end select
     if isSub = false then return
-    c.diags->Report( TKO0873, PointRange( c.ast->Loc( id ) ), c.names->Spelling( s->name ) )
+    c.diags->Report( TKO0873, PointRange( c.ast->Loc( id ) ), iif( named, c.names->Spelling( s->name ), "procedure pointer" ) )
 end sub
 
 function UStrArgNode_ ( byref c as Ctx, byval a as NodeId ) as boolean

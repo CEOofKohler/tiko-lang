@@ -1,0 +1,87 @@
+'' ptrcallsym.tiko -- the post-Check pass: A CALL THROUGH AN EXPRESSION GETS A SYMBOL TO NAME.
+''
+'' 'q( 4 )' over a variable or a field holding a procedure pointer binds the CALL to that
+'' variable, and lowering asks the binding in some forty places: is there a callee, what is its
+'' type. These calls bound to nothing, or to the wrong thing:
+''
+''     cptr( function( byval as long ) as u, p )( 4 ).n     cast( pt, p )( 4 )
+''     (q)( 4 )     (*pq)( 4 )     tbl( 1 )( 4 )     pick( )( 4 )
+''
+'' so a string result had no descriptor and a record or a byref result no address: TKO0994, a
+'' byref string read as its characters, a record's string field freed twice. Each such call is
+'' bound here to a stand-in, a field of no type that has the callee's own type, one for each
+'' type. Nothing looks it up, and only its type is read: the callee's VALUE comes from the
+'' target's node (LowerCalleeValue_), as it does for a field.
+''
+'' Results measured on fbc 1.10.1 and 1.20, 2026-12-23: tests/codegen/src/call-expr-callee.bas.
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "symbols/check.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+'' The signature a call through a procedure pointer or a delegate has, TYPE_NONE for any other callee.
+private function CalleeSig_( byref c as Ctx, byval tg as NodeId ) as TypeId
+    dim as TypeId t = c.info->TypeOf_( tg )
+    if t = TYPE_NONE then return TYPE_NONE
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    dim as TypeId p = c.types->CallableSig( t )
+    if c.types->Kind( p ) = TK_POINTER then p = c.types->Unqualify( c.types->Inner( p ) )
+    return iif( c.types->Kind( p ) = TK_PROC, p, TYPE_NONE )
+end function
+
+'' 'q( 4 )' THROUGH A POINTER TO A FUNCTION THAT RETURNS BY VALUE: no place to store to or to bind.
+'' Both reached lowering, TKO0994; fbc's errors 3 and 24.
+function PtrCallByval_( byref c as Ctx, byval id as NodeId ) as boolean
+    dim as NodeId tg = c.ast->ListOf( id )->target
+    if tg = NODE_NONE then return false
+    if c.ast->Kind( tg ) <> N_CALL then
+        dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( tg ) )
+        if (s <> nullptr) andalso (s->kind = cast( uint8, SYM_PROC )) then return false
+    end if
+    dim as TypeId p = CalleeSig_( c, tg )
+    if p = TYPE_NONE then return false
+    dim as TypeId r = c.types->Inner( p )
+    return (r <> TYPE_NONE) andalso (c.types->Kind( r ) <> TK_REFERENCE)
+end function
+
+'' The stand-in for a callee of type t.
+private function PtrCallSym_( byref c as Ctx, byref made as containers.Map( of uint32, uint32 ), byval t as TypeId, byval at_ as SourceLoc ) as SymbolId
+    dim as uint32 had
+    if made.TryGet( cast( uint32, t ), had ) then return cast( SymbolId, had )
+    dim as Symbol s
+    s.kind = cast( uint8, SYM_FIELD )
+    s.name = c.names->GetString( "$callee" )
+    s.parent = SCOPE_GLOBAL
+    s.type_ = t
+    s.loc = at_
+    c.syms->symbols.Push( s )
+    dim as SymbolId r = cast( SymbolId, c.syms->symbols.Count - 1 )
+    made.Put( cast( uint32, t ), cast( uint32, r ) )
+    return r
+end function
+
+sub BindExprCallees_( byref c as Ctx )
+    dim as containers.Map( of uint32, uint32 ) made
+    for i as int32 = 1 to c.ast->Count( ) - 1
+        dim as NodeId id = cast( NodeId, i )
+        if c.ast->Kind( id ) <> N_CALL then continue for
+        dim as NodeId tg = c.ast->ListOf( id )->target
+        if tg = NODE_NONE then continue for
+        select case c.ast->Kind( tg )
+        case N_IDENT, N_MEMBER : continue for      '' a name: bound by Resolve or Check
+        end select
+        if CalleeSig_( c, tg ) = TYPE_NONE then continue for
+        dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( tg ) )
+        if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+        c.info->SetRef( id, PtrCallSym_( c, made, t, c.ast->Loc( id ) ) )
+    next
+end sub
+
+end namespace

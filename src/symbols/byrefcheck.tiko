@@ -486,6 +486,10 @@ sub CheckByvalResultTarget_ ( byref c as Ctx, byval id as NodeId )
     end if
     if c.ast->Kind( sp->a ) <> N_CALL then return
     if c.info->AmbiguousOf( sp->a ) = AMB_PROPERTY_SET then return
+    if PtrCallByval_( c, sp->a ) then                                      '' ptrcallsym.tiko
+        c.diags->Report( TKO0932, PointRange( c.ast->Loc( sp->a ) ), "procedure pointer" )
+        return
+    end if
     dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
     if s = nullptr then
         dim as NodeId tg = c.ast->ListOf( sp->a )->target
