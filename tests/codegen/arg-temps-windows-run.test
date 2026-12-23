@@ -1,0 +1,28 @@
+'' A call's string copies live to the end of the statement: its result may point into one, and
+'' Linux reused the freed memory at once. The expected output is fbc-modern 1.20's.
+'' TEST: cli
+'' HOSTS: windows
+'' ARGS: -target windows-x86_64 tests/codegen/src/arg-temps.bas -o tests/codegen/argtempswindows.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-NOT: error
+'' RUN: tests/codegen/argtempswindows.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: byval AAAAAAAAAAAAAAAAAAAAAAAAAAAAA bbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccccccccccccccccccccccc
+'' EXPECT-RUN-OUT: byref AAAAAAAAAAAAAAAAAAAAAAAAAAAAA bbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccccccccccccccccccccccc
+'' EXPECT-RUN-OUT: pointer AAAAAAAAAAAAAAAAAAAAAAAAAAAAA bbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccccccccccccccccccccccc
+'' EXPECT-RUN-OUT: integer AAAAAAAAAAAAAAAAAAAAAAAAAAAAA bbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccccccccccccccccccccccc
+'' EXPECT-RUN-OUT: field AAAAAAAAAAAAAAAAAAAAAAAAAAAAA bbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccccccccccccccccccccccc
+'' EXPECT-RUN-OUT: byref result AAAAAAAAAAAAAAAAAAAAAAAAAAAAA bbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccccccccccccccccccccccc
+'' EXPECT-RUN-OUT: object AAAAAAAAAAAAAAAAAAAAAAAAAAAAA bbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccccccccccccccccccccccc
+'' EXPECT-RUN-OUT: nested AAAAAAAAAAAAAAAAAAAAAAAAAAAAAbbbbbbbbbbbbbbbbbbbbbbbbbbbbb bbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccccccccccccccccccccccc
+'' EXPECT-RUN-OUT: wide AAAAAAAAAAAAAAAAAAAAAAAAAAAAA bbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccccccccccccccccccccccc
+'' EXPECT-RUN-OUT: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAbbbbbbbbbbbbbbbbbbbbbbbbbbbbbccccccccccccccccccccccccccccc
+'' EXPECT-RUN-OUT:  3 4 10 6-1
+'' EXPECT-RUN-OUT: abc
+'' EXPECT-RUN-OUT:  3 4 21 3-1
+'' EXPECT-RUN-OUT: abc
+'' EXPECT-RUN-OUT:  3 4 10 6-1
+'' EXPECT-RUN-OUT: abc
+'' EXPECT-RUN-OUT:  3 4 21 3-1
+'' EXPECT-RUN-OUT: abc

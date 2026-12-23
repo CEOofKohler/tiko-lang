@@ -1,0 +1,10 @@
+'' WHERE A CALL'S STRING COPIES ARE FREED when it is not the statement's end: after a loop's
+'' condition and before its branch, after each FOR bound, in the 'iif' arm that made them, after a
+'' field initialiser -- and, for a SELECT, WITH or FOR EACH whose body reads what they hold, on
+'' every way out of it, RETURN included. One free per path, none on a path that made no copy.
+'' TEST: cli
+'' ARGS: --dump-ir tests/mir/src/arg-temps-paths.bas
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: verify: ok
+'' EXPECT-OUT: 0 statements not lowered
+'' GOLDEN: expected/arg-temps-paths.out

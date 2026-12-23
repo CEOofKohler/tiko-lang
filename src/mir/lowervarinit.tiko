@@ -33,9 +33,9 @@ sub LowerVarDecl_( byref c as Ctx, byval id as Tko.NodeId )
     '' EACH DECLARATOR IS A STATEMENT OF ITS OWN for its temporaries. Measured, fbc's
     '' 'dim as long x1 = takeR( mkH( 6 ) ), y1 = cnt( )' has destroyed the first
     '' declarator's temporary before the second one's initialiser runs.
-    dim as int32 vmark = c.udtTemps.Count
+    dim as TempMarks vmark = MarkTemps( c )
     for i as int32 = 0 to sp->count - 1
-        ReleaseUdtTemps_( c, vmark )
+        ReleaseTempsTo( c, vmark )
         dim as Tko.NodeId item = c.ast->ChildAt( sp->first, i )
         LowerVarItem_( c, id, item, isByrefLocal )
         LowerCollInit_( c, id, item )   '' 'dim a as Array( of integer ) = { 1, 2 }'

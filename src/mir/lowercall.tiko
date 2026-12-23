@@ -25,7 +25,7 @@ declare sub CopyBackUStrArgs_ _
       byref slots as containers.Array( of uint32 ) )
 declare sub DeleteStrArgTemps_ _
     ( byref c as Ctx, byref slots as containers.Array( of uint32 ), _
-      byref types as containers.Array( of uint32 ), byval defer as boolean = false )
+      byref types as containers.Array( of uint32 ) )
 
 
 declare function BareTypeLiteralArg_ _
@@ -1077,7 +1077,6 @@ private function LowerCallPartsBody_ _
     '' read through it -- 'struct INNER* vr$1 = FU( ); fb_PrintInt( 0,
     '' *(int32*)vr$1, 2 )' for 'fu( ).a' -- so field.addr applies to the call's
     '' result directly and loading the object first would copy it.
-    dim as boolean byrefDecl = byrefRet   '' before the aggregate adjustment: DeleteStrArgTemps_ defers on it
     if byrefRet then
         callTy = MT_PTR
         if mt = MT_AGG then byrefRet = false
@@ -1156,7 +1155,7 @@ private function LowerCallPartsBody_ _
                 dim as MirValue vr = Emit( c, vc )
                 CopyBackUStrArgs_( c, ustrBackNode, ustrBackSlot )
         CopyBackUStrArgs_( c, ustrBackNode, ustrBackSlot )
-    DeleteStrArgTemps_( c, strTemps, strTempTypes, byrefDecl )
+    DeleteStrArgTemps_( c, strTemps, strTempTypes )
                 c.stmt.lastCallOk = true
                 '' A HIDDEN-RESULT RETURN ANSWERS AS THE DIRECT AND POINTER PATHS DO: its
                 '' address when the caller asks for a pointer, a whole-aggregate load
@@ -1213,7 +1212,7 @@ private function LowerCallPartsBody_ _
         dim as MirValue iv = LowerDelegateCall_( c, ic, calleeNode, sretTmp.kind <> cast( uint8, MV_NONE ) )
         CopyBackUStrArgs_( c, ustrBackNode, ustrBackSlot )
         CopyBackUStrArgs_( c, ustrBackNode, ustrBackSlot )
-    DeleteStrArgTemps_( c, strTemps, strTempTypes, byrefDecl )
+    DeleteStrArgTemps_( c, strTemps, strTempTypes )
         c.stmt.lastCallOk = true
         '' See the byref comment above: an lvalue wants the reference itself.
     if byrefRet then
@@ -1235,7 +1234,7 @@ private function LowerCallPartsBody_ _
     ins.callee = fidx
     dim as MirValue cv = Emit( c, ins )
     CopyBackUStrArgs_( c, ustrBackNode, ustrBackSlot )
-    DeleteStrArgTemps_( c, strTemps, strTempTypes, byrefDecl )
+    DeleteStrArgTemps_( c, strTemps, strTempTypes )
     c.stmt.lastCallOk = true
 
     '' The RESULT is the VALUE in the temporary the callee filled in, not the pointer

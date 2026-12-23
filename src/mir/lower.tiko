@@ -541,9 +541,9 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
         c.curBlock = headB
         '' A UDT temporary made by the CONDITION dies here, not at the end of the
         '' loop: the head runs again on every iteration and the slot is the same one.
-        dim as int32 umark = c.udtTemps.Count
+        dim as TempMarks tm = MarkTemps( c )
         dim as MirValue cond = LowerCondition( c, sp->a )
-        ReleaseUdtTemps_( c, umark )
+        ReleaseTempsTo( c, tm )
         Terminate( c, MTERM_CONDBR, bodyB, exitB, cond )
         c.curBlock = bodyB
         c.breakTo.Push( exitB )
@@ -574,7 +574,9 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
         if LowerIntrinsicStmt( c, id ) = false then SkipStmt( c, id )
 
     case Tko.N_FOREACH
+        dim as int32 eachScope = c.scopeMark.Count
         if LowerForEachArray( c, id ) = false then SkipStmt( c, id )
+        if c.scopeMark.Count > eachScope then CloseScope( c )   '' EachTextScope_'s
 
     case Tko.N_DELETE_STMT
         if LowerDelete( c, id ) = false then SkipStmt( c, id )
@@ -597,6 +599,7 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
         dim as boolean wscope = false
         if wp->a <> Tko.NODE_NONE then
             dim as int32 wumark = c.udtTemps.Count
+            dim as TempMarks wtm = MarkTemps( c )
             dim as MirValue wa = LowerAddr( c, wp->a )
             '' A TEMPORARY SUBJECT LIVES AS LONG AS THE BODY, and dies on every way out of
             '' it. Left on the statement's list it died only when the WITH ended by falling
@@ -604,9 +607,10 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
             '' it, nor did 'exit for', 'continue', 'return' or 'goto' out of the body. fbc
             '' prints '+1-1' there and tiko printed '+1'. A scope of its own makes it a
             '' cleanup every exit already runs.
-            if (c.udtTemps.Count > wumark) andalso (c.curBlock >= 0) then
+            if ((c.udtTemps.Count > wumark) orelse TextTempsSince( c, wtm )) andalso (c.curBlock >= 0) then
                 PushScope( c, cast( uint32, wp->b ) or SCOPE_KEY_OPT )
                 wscope = true
+                ScopeTextTemps( c, wtm )
                 dim as int32 wk = wumark
                 while wk < c.udtTemps.Count
                     dim as Tko.TypeId wt = cast( Tko.TypeId, c.udtTempTypes[wk] )

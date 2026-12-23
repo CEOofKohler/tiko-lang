@@ -79,7 +79,11 @@ sub EmitModuleInit_( byref c as Ctx )
                         mic = cast( Tko.NodeId, c.modInitCall[i] )
                     end if
                     if mic <> Tko.NODE_NONE then
-                        if CtorCallOnAddr_( c, ga, gt, mic ) then continue for
+                        '' No statement end follows either, so its temporaries die here.
+                        dim as TempMarks gtm = MarkTemps( c )
+                        dim as boolean cco = CtorCallOnAddr_( c, ga, gt, mic )
+                        ReleaseTempsTo( c, gtm )
+                        if cco then continue for
                         '' ...OR THROUGH THE LOCAL DECLARATION'S OWN PATH, which passes an ARRAY by
                         '' descriptor: 'dim shared as UDT1 g = UDT1( tmp.array( ) )' built nothing at
                         '' all and the program faulted on g (structs/obj_global_with_temp3.bas).

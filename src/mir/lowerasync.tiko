@@ -596,9 +596,9 @@ function LowerForEachAwait_( byref c as Ctx, byval id as Tko.NodeId ) as boolean
     dim as int32 exitB = NewBlock( c, "each.exit" )
     Terminate( c, MTERM_BR, testB, -1, NoVal( ) )
     c.curBlock = testB
-    dim as int32 umark = c.udtTemps.Count             '' the awaiter's temporary dies each time round
+    dim as TempMarks tm = MarkTemps( c )              '' the awaiter's temporary dies each time round
     dim as MirValue cond = LowerCondition( c, cast( Tko.NodeId, c.ast->ChildSlot( sp->first ) ) )
-    ReleaseUdtTemps_( c, umark )
+    ReleaseTempsTo( c, tm )
     Terminate( c, MTERM_CONDBR, bodyB, exitB, cond )
     c.curBlock = bodyB
     c.breakTo.Push( exitB )

@@ -536,7 +536,11 @@ sub EmitCtorPrologue_ _
         RedimFieldInit_( c, fa, f )   '' 'redim a( 2 to 6 )' in the type -- lowerdesc.tiko
         '' AFTER the default initialisation, not instead of it: a field that needs a
         '' descriptor built still needs it, and the declared value goes on top.
-        if fi <> Tko.NODE_NONE then EmitFieldInit_( c, fa, f->type_, fi )
+        if fi <> Tko.NODE_NONE then
+            dim as TempMarks tm = MarkTemps( c )   '' no statement end follows
+            EmitFieldInit_( c, fa, f->type_, fi )
+            ReleaseTempsTo( c, tm )
+        end if
     next
 
     '' LAST, after the fields -- measured. A derived constructor therefore overwrites

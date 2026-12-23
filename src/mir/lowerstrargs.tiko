@@ -1132,29 +1132,18 @@ sub FlushStrCopyBacks( byref c as Ctx, byval mark as int32 )
     if (nodes.Count > 0) andalso (c.curBlock >= 0) then CopyBackUStrArgs_( c, nodes, slots )
 end sub
 
-'' ...and their release, after the call returns.
+'' ...and their release, AT THE END OF THE STATEMENT (or of the condition, or of the 'iif' or
+'' 'andalso' arm that holds the call), not after the call: the result may point into one of them.
+'' 'function f( byval s as string ) as zstring ptr' returning 'strptr( s )' does, and so does an
+'' address handed back as an integer or inside a UDT. fbc keeps every such copy that long. Deleted
+'' after the call, 'g( f( s ), t )' passed freed memory (temp-strings.bas, on Linux).
 private sub DeleteStrArgTemps_ _
     ( byref c as Ctx, byref slots as containers.Array( of uint32 ), _
-      byref types as containers.Array( of uint32 ), byval defer as boolean = false )
+      byref types as containers.Array( of uint32 ) )
 
-    '' A BYREF RESULT MAY BE ONE OF THEM: 'function g( byval s as string ) byref as string' returns
-    '' its own byval copy, which the caller owns -- fbc deletes it at the END OF THE STATEMENT, after
-    '' the result is read. Deleted here, 'g( s ) = "magic"' compared freed memory (temp-strings.bas).
-    if defer then
-        for k as int32 = 0 to slots.Count - 1
-            c.f->locals[cast( int32, slots[k] )].frontendType = cast( Tko.TypeId, types[k] )
-            c.strTemps.Push( slots[k] )
-        next
-        return
-    end if
-    for k as int32 = slots.Count - 1 to 0 step -1
-        dim as MirValue a
-        a.kind = cast( uint8, MV_LOCAL )
-        a.ty = cast( uint8, MT_PTR )
-        a.id = cast( int32, slots[k] )
-        dim as containers.Array( of uint32 ) args
-        args.Push( cast( uint32, a.kind ) ) : args.Push( cast( uint32, a.id ) )
-        EmitRtl( c, StrRtlFor_( c, cast( Tko.TypeId, types[k] ), RTL_STR_DELETE ), args )
+    for k as int32 = 0 to slots.Count - 1
+        c.f->locals[cast( int32, slots[k] )].frontendType = cast( Tko.TypeId, types[k] )
+        c.strTemps.Push( slots[k] )
     next
 end sub
 

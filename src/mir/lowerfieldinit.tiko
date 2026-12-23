@@ -341,12 +341,11 @@ private function CtorArgsOnAddr_ _
 
     EmitStructorCall( c, pick, -1, @addr, @cargs )
 
-    '' The temporaries die with the call, in reverse -- DeleteStrArgTemps_'s order. That
-    '' sub is the call path's own and private to it, so the release is spelled here.
-    for k as int32 = strTemps.Count - 1 to 0 step -1
-        dim as containers.Array( of uint32 ) dargs
-        dargs.Push( cast( uint32, MV_LOCAL ) ) : dargs.Push( strTemps[k] )
-        EmitRtl( c, StrRtlFor_( c, cast( Tko.TypeId, strTempTypes[k] ), RTL_STR_DELETE ), dargs )
+    '' The temporaries die with the statement, as a call's do -- DeleteStrArgTemps_, which is
+    '' the call path's own and private to it.
+    for k as int32 = 0 to strTemps.Count - 1
+        c.f->locals[cast( int32, strTemps[k] )].frontendType = cast( Tko.TypeId, strTempTypes[k] )
+        c.strTemps.Push( strTemps[k] )
     next
     return true
 end function

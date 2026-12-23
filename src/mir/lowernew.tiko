@@ -656,6 +656,7 @@ function LowerNew_ _
         dim as int32 joinB = NewBlock( c, "new.join" )
         Terminate( c, MTERM_CONDBR, bodyB, joinB, cond )
         c.curBlock = bodyB
+        dim as TempMarks gtm = MarkTemps( c )   '' what the guarded arm makes dies in it
         '' A PLACEMENT NEW'S CONSTRUCTOR ARGUMENTS ARE EVALUATED INSIDE THE GUARD.
         '' Measured, with a side-effecting placement expression and a side-effecting
         '' argument: the placement call runs before the branch and the argument call
@@ -720,6 +721,7 @@ function LowerNew_ _
         else
             CallImplicitCtor_( c, el, pv )
         end if
+        ReleaseTempsTo( c, gtm )
         Terminate( c, MTERM_BR, joinB, -1, NoVal( ) )
         c.curBlock = joinB
     end if

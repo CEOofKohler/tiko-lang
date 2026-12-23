@@ -535,15 +535,15 @@ function LowerAggIif_ _
     '' ...AND EACH ARM'S OWN TEMPORARIES DIE IN THAT ARM, exactly as the scalar
     '' form's do: the flush runs in the join, which both arms reach.
     c.curBlock = thenB
-    dim as int32 atm = c.udtTemps.Count
+    dim as TempMarks atm = MarkTemps( c )
     if AggIifArm_( c, taddr, thenE, slot, ft ) = false then return false
-    ReleaseUdtTemps_( c, atm )
+    ReleaseTempsTo( c, atm )
     Terminate( c, MTERM_BR, joinB, -1, NoVal( ) )
 
     c.curBlock = elseB
-    dim as int32 aem = c.udtTemps.Count
+    dim as TempMarks aem = MarkTemps( c )
     if AggIifArm_( c, taddr, elseE, slot, ft ) = false then return false
-    ReleaseUdtTemps_( c, aem )
+    ReleaseTempsTo( c, aem )
     Terminate( c, MTERM_BR, joinB, -1, NoVal( ) )
 
     c.curBlock = joinB

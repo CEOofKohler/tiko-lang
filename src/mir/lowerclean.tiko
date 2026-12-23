@@ -284,6 +284,41 @@ sub ReleaseWstrTemps_( byref c as Ctx, byval mark as int32 )
     wend
 end sub
 
+function MarkTemps( byref c as Ctx ) as TempMarks
+    dim as TempMarks m
+    m.udt = c.udtTemps.Count : m.str_ = c.strTemps.Count : m.wstr_ = c.wstrTemps.Count
+    return m
+end function
+
+sub ReleaseTempsTo( byref c as Ctx, byref m as TempMarks )
+    ReleaseUdtTemps_( c, m.udt )
+    ReleaseStrTemps_( c, m.str_ )
+    ReleaseWstrTemps_( c, m.wstr_ )
+end sub
+
+function TextTempsSince( byref c as Ctx, byref m as TempMarks ) as boolean
+    return (c.strTemps.Count > m.str_) orelse (c.wstrTemps.Count > m.wstr_)
+end function
+
+'' The string and wide temporaries since 'm' become cleanups of the scope the caller just opened,
+'' for a SELECT, WITH or FOR EACH whose body reads what its subject points into: on the
+'' statement's own list a RETURN or GOTO out of the body would leak them.
+sub ScopeTextTemps( byref c as Ctx, byref m as TempMarks )
+    FlushStrCopyBacks( c, m.str_ )
+    for k as int32 = m.str_ to c.strTemps.Count - 1
+        c.cleanupNode.Push( 0 )
+        c.cleanupSlot.Push( cast( int32, c.strTemps[k] ) )
+        c.cleanupType.Push( 0 )
+    next
+    while c.strTemps.Count > m.str_ : c.strTemps.Pop( ) : wend
+    for k as int32 = m.wstr_ to c.wstrTemps.Count - 1
+        c.cleanupNode.Push( CLEANUP_WSTR_DELETE )
+        c.cleanupSlot.Push( cast( int32, c.wstrTemps[k] ) )
+        c.cleanupType.Push( 0 )
+    next
+    while c.wstrTemps.Count > m.wstr_ : c.wstrTemps.Pop( ) : wend
+end sub
+
 '' ONE UDT OBJECT AT 'addr' DESTROYED: its written destructor, or the synthesised one.
 sub DestroyUdtAt_( byref c as Ctx, byval t as Tko.TypeId, byref addr as MirValue )
     dim as Tko.SymbolId dt = StructorWithArity( c, StructorOf( c, t, "__dtor" ), 0 )

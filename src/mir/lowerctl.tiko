@@ -416,6 +416,7 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
     '' destructor's count, and so does the one under 'select case makeS( 5 ).s', whose
     '' string is copied out first.
     dim as int32 smark = c.udtTemps.Count
+    dim as TempMarks stm = MarkTemps( c )
 
     '' A STRING SUBJECT IS COMPARED, NOT LOADED. 'select case s : case "a"' was
     '' loading the DESCRIPTOR'S first eight bytes and comparing them against the
@@ -559,7 +560,7 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
         StoreThrough( c, slotAddr, sv )
         '' A WIDE or USTRING subject, or a descriptor compared in place, still points into
         '' what it came from, so only a copied subject lets its temporaries go here.
-        if copySubj then ReleaseUdtTemps_( c, smark )
+        if copySubj then ReleaseTempsTo( c, stm )
     elseif (again <> Tko.NODE_NONE) andalso (mt <> MT_VOID) then
         slotAddr = LowerAddr( c, again )
         if slotAddr.kind = cast( uint8, MV_NONE ) then
@@ -596,7 +597,7 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
         Emit( c, st0 )
         '' An AGGREGATE subject keeps them to the end of the statement: its bytes are
         '' what the cases read.
-        if mt <> MT_AGG then ReleaseUdtTemps_( c, smark )
+        if mt <> MT_AGG then ReleaseTempsTo( c, stm )
     end if
 
     '' A WIDE SUBJECT'S TEMPORARIES ARE THE SELECT'S OWN SCOPE. Every case reads them, so
@@ -604,17 +605,11 @@ sub LowerSelect( byref c as Ctx, byval id as Tko.NodeId )
     '' them, and a RETURN out of a case leaked the chain: 'select case "a" & wstr( k )'
     '' in a function that returns from its case. Measured, fbc deletes the subject on
     '' that path before its 'goto' to the exit, and at the end of the SELECT.
-    dim as boolean wideScope = (strMode = 1)
+    '' A string subject compared in place over one of its call's copies is the same.
+    dim as boolean wideScope = (strMode = 1) orelse TextTempsSince( c, stm )
     if wideScope then
         PushScope( c, cast( uint32, id ) or SCOPE_KEY_OPT )
-        for k as int32 = swmark to c.wstrTemps.Count - 1
-            c.cleanupNode.Push( CLEANUP_WSTR_DELETE )
-            c.cleanupSlot.Push( cast( int32, c.wstrTemps[k] ) )
-            c.cleanupType.Push( 0 )
-        next
-        while c.wstrTemps.Count > swmark
-            c.wstrTemps.Pop( )
-        wend
+        ScopeTextTemps( c, stm )
     end if
 
     dim as Tko.ListPayload ptr lp = _
@@ -1287,9 +1282,9 @@ sub LowerDo( byref c as Ctx, byval id as Tko.NodeId )
     if condE <> Tko.NODE_NONE then
         '' A UDT temporary made by the CONDITION dies here, not at the end of the
         '' loop: the head runs again on every iteration and the slot is the same one.
-        dim as int32 umark = c.udtTemps.Count
+        dim as TempMarks tm = MarkTemps( c )
         dim as MirValue cond = LowerCondition( c, condE )
-        ReleaseUdtTemps_( c, umark )
+        ReleaseTempsTo( c, tm )
         '' UNTIL is the same test with the arms swapped, which is cheaper than
         '' emitting a negation and is exactly what fbc's own lowering does.
         if isUntil then
