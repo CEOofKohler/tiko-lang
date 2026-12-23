@@ -1,0 +1,51 @@
+'' RUN: 'sizeof' and 'len' of text, a constant's the same in a 'const' as at run time
+'' (symbols/constsize.tiko). Output identical to fbc-modern 1.20's.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/measure-text.bas -o tests/codegen/measuretext.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/measuretext.exe
+'' RUN: tests/codegen/measuretext.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: literal 3 2
+'' EXPECT-RUN-OUT: number 3 2
+'' EXPECT-RUN-OUT: numbers 3 2
+'' EXPECT-RUN-OUT: minus 4 3
+'' EXPECT-RUN-OUT: float 5 4
+'' EXPECT-RUN-OUT: named 7 6
+'' EXPECT-RUN-OUT: enum 4 3
+'' EXPECT-RUN-OUT: compare 4 3
+'' EXPECT-RUN-OUT: bool 5 4
+'' EXPECT-RUN-OUT: bool& 7 6
+'' EXPECT-RUN-OUT: single 4 3
+'' EXPECT-RUN-OUT: ubyte 3 2
+'' EXPECT-RUN-OUT: chr 3 2
+'' EXPECT-RUN-OUT: const 4 3
+'' EXPECT-RUN-OUT: const& 6 5
+'' EXPECT-RUN-OUT: escape 4 3
+'' EXPECT-RUN-OUT: str& 6 5
+'' EXPECT-RUN-OUT[windows]: wchr 4
+'' EXPECT-RUN-OUT[linux]: wchr 8
+'' EXPECT-RUN-OUT[windows]: wide& 6
+'' EXPECT-RUN-OUT[linux]: wide& 12
+'' EXPECT-RUN-OUT[windows]: wideconst 10
+'' EXPECT-RUN-OUT[linux]: wideconst 20
+'' EXPECT-RUN-OUT[windows]: wstr 8
+'' EXPECT-RUN-OUT[linux]: wstr 16
+'' EXPECT-RUN-OUT[windows]: wstr true 10
+'' EXPECT-RUN-OUT[linux]: wstr true 20
+'' EXPECT-RUN-OUT: nul 24
+'' EXPECT-RUN-OUT: wide nul 0
+'' EXPECT-RUN-OUT: run 24
+'' EXPECT-RUN-OUT: run num 24
+'' EXPECT-RUN-OUT: left 24
+'' EXPECT-RUN-OUT: vars 24
+'' EXPECT-RUN-OUT: zvar 9
+'' EXPECT-RUN-OUT[windows]: wvar 18
+'' EXPECT-RUN-OUT[linux]: wvar 36
+'' EXPECT-RUN-OUT: wide run 0
+'' EXPECT-RUN-OUT: wide run& 0
+'' EXPECT-RUN-OUT: wide left 0
+'' EXPECT-RUN-OUT: wide cut 1 1 2 3
+'' EXPECT-RUN-OUT: true [true]
+'' EXPECT-RUN-NOT: differs

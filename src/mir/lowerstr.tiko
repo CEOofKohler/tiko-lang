@@ -21,7 +21,7 @@ declare function WideConcatStep_ _
 
 '' Defined in lowerstrlen.tiko: 'len' / 'sizeof' over 'T.field' or 'ns.k', folded.
 declare function LowerStaticMemberLen_ _
-    ( byref c as Ctx, byval a as Tko.NodeId, byval isSizeof as boolean, _
+    ( byref c as Ctx, byval callE as Tko.NodeId, byval a as Tko.NodeId, byval isSizeof as boolean, _
       byref outv as MirValue ) as boolean
 
 '' Defined below; the wide-string helpers above it classify a narrow operand.
@@ -990,10 +990,11 @@ function LowerLen _
 
     dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
     if (isSizeof = false) andalso LowerSliceLen( c, a, outv ) then return true   '' a string slice, lowerslice.tiko
-    '' 'sizeof' OF A WIDE CONSTANT is (chars + 1) * wchar -- lowerwstrof.tiko WideConstChars_.
-    if isSizeof andalso (WideConstChars_( c, a ) >= 0) then
-        outv = ConstInt( c, (WideConstChars_( c, a ) + 1) * c.types->target.wcharBytes, MT_I64 )
-        return (outv.kind <> cast( uint8, MV_NONE ))
+    '' 'sizeof' IS THE CONSTANT IT IS IN A 'const' -- symbols/constsize.tiko, one rule for both. And 'len'
+    '' of a concatenation: 'len( K & "x" )' over 'const K = "a" & 5' was TKO0994.
+    if isSizeof orelse (c.ast->Kind( Unparen_( c, a ) ) = Tko.N_BINARY) then
+        dim as Tko.Check.ConstVal zv = Tko.Check.ConstOf( *c.ast, id, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, iif( c.info->ScopeOf( id ) = Tko.SCOPE_NONE, Tko.SCOPE_GLOBAL, c.info->ScopeOf( id ) ), 0, c.types, c.info )
+        if zv.known then outv = ConstInt( c, zv.value, MT_I64 ) : return (outv.kind <> cast( uint8, MV_NONE ))
     end if
 
     '' A USER-DEFINED 'operator len' WINS OVER THE INTRINSIC. Measured:
@@ -1042,15 +1043,7 @@ function LowerLen _
     '' to measure -- see LowerStaticMemberLen_, which is also where the phantom instance
     '' this used to allocate came from. Tried before the type test below because a
     '' string CONSTANT member has no type of its own to report.
-    if LowerStaticMemberLen_( c, a, isSizeof, outv ) then return true
-    '' ...AND 'sizeof' OF A STRING CONSTANT IS ITS BYTES AND THE NUL: 'sizeof( "ab" )' is 3, not the
-    '' 24 of the literal's STRING type. Narrow only, and not an escaped literal ('\u' stays raw).
-    dim as Tko.NodeId sza = Unparen_( c, a )
-    dim as boolean szEsc = false
-    if c.ast->Kind( sza ) = Tko.N_STRING_LIT then szEsc = (c.ast->LiteralOf( sza )->strKind = cast( uint8, Tko.STRK_ESCAPED ))
-    dim as string szt
-    if szEsc then szEsc = LitHasUnicodeEscape_( c, sza )   '' only a '\u' keeps it raw; '!"p\0q"' is 4 bytes
-    if isSizeof andalso (szEsc = false) andalso (TermIsWide_( c, a ) = false) andalso ConstStringTextOf_( c, a, szt, 1 ) then outv = ConstInt( c, len( szt ) + 1, MT_I64 ) : return (outv.kind <> cast( uint8, MV_NONE ))
+    if LowerStaticMemberLen_( c, id, a, isSizeof, outv ) then return true
 
     '' A NAME THAT IS BOTH A TYPE AND A PROCEDURE is, inside SIZEOF, the TYPE.
     '' An identifier in expression position prefers the VALUE class, so

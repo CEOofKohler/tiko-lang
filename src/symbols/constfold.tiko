@@ -779,11 +779,12 @@ private function ConstCall_ _
                 end if
             end if
         end if
+        zb = ConstOperandSize( zc, id, false )
+        if zb >= 0 then return CVW_( zb, intBits )
+        if zb = -2 then return CVNone_( )
         dim as int32 sl = ConstStrLen_( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), _
                                        src, names, syms, scope_, depth )
-        if sl >= 0 then return CVW_( cast( int64, sl ), 32 )
-        zb = ConstOperandSize( zc, id, false )
-        return iif( zb >= 0, CVW_( zb, intBits ), CVNone_( ) )
+        return iif( sl >= 0, CVW_( cast( int64, sl ), 32 ), CVNone_( ) )
     end if
 
     '' 'sizeof' OF A COMPILE-TIME STRING IS ITS BYTES AND THE NUL. Measured: 'sizeof( "://" )'
@@ -794,11 +795,13 @@ private function ConstCall_ _
     '' and fifteen AfxUrl* functions dropped the call that fills it. A string VARIABLE is not
     '' ConstStrLen_'s business, so 'sizeof( s )' keeps its descriptor's size.
     if (nm = "sizeof") andalso (cp->count = 1) then
+        if (types <> nullptr) andalso (info <> nullptr) andalso (syms <> nullptr) then
+            zb = ConstOperandSize( zc, id, true )
+            return iif( zb >= 0, CVW_( zb, intBits ), CVNone_( ) )
+        end if
         dim as int32 zl = ConstStrLen_( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), _
                                        src, names, syms, scope_, depth )
-        if zl >= 0 then return CVW_( cast( int64, zl + 1 ) * ConstTextUnit( zc, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ) ), 32 )
-        zb = ConstOperandSize( zc, id, true )
-        return iif( zb >= 0, CVW_( zb, intBits ), CVNone_( ) )
+        return iif( zl >= 0, CVW_( cast( int64, zl + 1 ), 32 ), CVNone_( ) )
     end if
 
     '' 'lbound( a [, d] )' AND 'ubound( a [, d] )' OF A FIXED ARRAY ARE ITS DECLARED BOUNDS.

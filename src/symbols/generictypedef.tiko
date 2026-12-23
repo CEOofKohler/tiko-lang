@@ -443,6 +443,23 @@ private sub ResolveBoundTypeRefs_ _
     end select
 end sub
 
+'' ONE BOUND'S CONSTANT VALUE. A FLOAT rounds half to even, as fbc's: '2.5' is 2, '3.5' 4. It was
+'' unknown here and made the array DYNAMIC -- a field 'x( 2.5 )' 72 bytes where fbc has 3 -- and
+'' 'dim a( -5.0 )' then escaped fbc's 182 (TKO0887). fbc-modern 1.20 and 1.10.1, 2026-12-23.
+private function BoundValue_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byval scope_ as Tko.ScopeId, byref v as int64 ) as boolean
+    dim as Tko.Check.ConstVal k = Tko.Check.ConstOf( *c.ast, e, *c.srcMgr, *c.names, _
+                                      c.types->target.pointerBits, c.syms, scope_, 0, c.types, c.info )
+    if k.known then v = k.value : return true
+    dim as float64 d
+    dim as Tko.Check.FloatSizes fs
+    fs.src = c.srcMgr : fs.types = c.types : fs.info = c.info
+    if Tko.Check.ConstFloatOf( *c.ast, e, d, 0, c.syms, scope_, c.names, @fs ) = false then return false
+    if abs( d ) > 9.0e18 then return false
+    v = Tko.Check.RoundHalfEven( d )
+    return true
+end function
+
 function ArrayFromPairs _
     ( byref c as Ctx, byval base_ as Tko.TypeId, _
       byref los as containers.Array( of uint32 ), byref his as containers.Array( of uint32 ), _
@@ -482,11 +499,7 @@ function ArrayFromPairs _
         ResolveBoundTypeRefs_( c, loN, cscope )
         ResolveBoundTypeRefs_( c, cast( Tko.NodeId, his[i] ), cscope )
         if loN <> Tko.NODE_NONE then
-            dim as Tko.Check.ConstVal lv = _
-                Tko.Check.ConstOf( *c.ast, loN, *c.srcMgr, *c.names, _
-                                   c.types->target.pointerBits, c.syms, cscope, 0, _
-                                   c.types, c.info )
-            if lv.known then lo = lv.value else known = false
+            if BoundValue_( c, loN, cscope, lo ) = false then known = false
         end if
         dim as int64 hi = lo - 1
         dim as Tko.NodeId hiN = cast( Tko.NodeId, his[i] )
@@ -499,11 +512,7 @@ function ArrayFromPairs _
             '' the size limit as 'LIMIT \ sizeof( zstring * 16 )', and without them that
             '' bound is not constant -- so the declaration silently became a DYNAMIC array
             '' and the size check had nothing to check.
-            dim as Tko.Check.ConstVal hv = _
-                Tko.Check.ConstOf( *c.ast, hiN, *c.srcMgr, *c.names, _
-                                   c.types->target.pointerBits, c.syms, cscope, 0, _
-                                   c.types, c.info )
-            if hv.known then hi = hv.value else known = false
+            if BoundValue_( c, hiN, cscope, hi ) = false then known = false
         else
             known = false
         end if

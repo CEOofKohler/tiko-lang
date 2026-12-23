@@ -219,7 +219,7 @@ function ConstStringTextOf_ _
                 if Tko.Check.ConstFloatOf( *c.ast, a0, fd, 0, c.syms, scope_ ) = false then
                     return false
                 end if
-                outText = Tko.Text.StrOfDouble( fd )
+                outText = iif( c.types->BuiltinOf( at0 ) = Tko.TY_SINGLE, Tko.Text.StrOfSingle( cast( float32, fd ) ), Tko.Text.StrOfDouble( fd ) )
                 return true
             end if
             '' WITH THE ARGUMENT'S OWN SCOPE. Passing none left scope 0, so a NAMED
@@ -231,6 +231,7 @@ function ConstStringTextOf_ _
                 *c.ast, a0, *c.srcMgr, *c.names, c.types->target.pointerBits, _
                 c.syms, scope_ )
             if iv.known = false then return false
+            if (c.types->Kind( at0 ) = Tko.TK_BUILTIN) andalso (c.types->BuiltinOf( at0 ) = Tko.TY_BOOLEAN) then outText = iif( iv.value <> 0, "true", "false" ) : return true
             if iv.bits = 128 then outText = Tko.Text.Dec128( cast( uint64, iv.hi ), cast( uint64, iv.value ), iv.uns = false ) : return true
             '' FreeBASIC's STR( ) writes no leading blank for a positive number --
             '' measured, '"16"' with length 3 including the terminator. That is not QB's

@@ -441,7 +441,7 @@ private function ExprIntrinsicType_ _
     case "allocate", "callocate", "reallocate" : return c.types->Pointer_( c.types->Builtin( Tko.TY_ANY ) )  '' ANY PTR, measured -- untyped, 'iif( b, callocate( n ), allocate( n ) )' was DROPPED, and DWSTRING.ResizeBuffer with it
     case "len", "sizeof"
         '' ...EXCEPT over a UDT with a user OPERATOR LEN: measured, typeof is that operator's result.
-        if (nm = "len") andalso (a0 <> Tko.TYPE_NONE) then
+        if (nm = "len") andalso (a0 <> Tko.TYPE_NONE) andalso (NamesType_( c, cp ) = false) then   '' 'len( T )' is the size
             dim as Tko.TypeId lu = c.types->Unqualify( a0 )
             if c.types->Kind( lu ) = Tko.TK_REFERENCE then lu = c.types->Unqualify( c.types->Inner( lu ) )
             if c.types->Kind( lu ) = Tko.TK_UDT then

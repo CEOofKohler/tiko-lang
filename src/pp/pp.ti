@@ -267,8 +267,10 @@ namespace Tko
         as boolean    profile          '' -profile: __FB_PROFILE__ = 1
         as int32       optLevel
         as boolean    isMainModule
-        as any ptr    queryCtx       '' passed back to queryFn
-        as any ptr    queryFn        '' PpQueryFn; NULL until Phase 5
+        '' 'sizeof( x )' and 'len( x )' of what the program declared, as a PpSizeFn (driver/ppsize.tiko).
+        '' NULL: such a condition is TKO0308.
+        as any ptr    sizeCtx
+        as any ptr    sizeFn
         '' '#cinclude': the driver's C importer (D16), as a PpCImportFn. The preprocessor
         '' never includes the importer -- it is handed a function that returns the
         '' binding's FileId, and treats that file as '#include' treats one. NULL: the
@@ -419,15 +421,6 @@ namespace Tko
     ''
     '' The buffer only grows, so an index handed out stays valid: the parser can
     '' backtrack freely.
-    ''
-    '' PpQueryFn is the hook that closes the semantic half of the gap. The
-    '' preprocessor calls it for 'typeof' and 'defined' of a symbol it cannot know
-    '' about. It is NULL until Phase 5 provides a symbol table, and while it is NULL
-    '' such conditions are reported unevaluable rather than guessed.
-    enum PpQueryKind
-        PPQ_DEFINED = 0      '' is this name a declared symbol?
-        PPQ_TYPEOF           '' an opaque type identity for comparison
-    end enum
 
     '' '#cinclude "h"': import the C header as written and return the binding's FileId,
     '' or FILE_NONE having reported why at 'at'. 'unicode' is whether UNICODE is defined
@@ -438,9 +431,11 @@ namespace Tko
         ( byval ctx as any ptr, byref header as string, byval unicode as boolean, _
           byval root as FileId, byval at as SourceLoc ) as FileId
 
-    type PpQueryFn as function _
-        ( byval ctx as any ptr, byval kind as PpQueryKind, byval name as InternId, _
-          byref answer as int64 ) as boolean
+    '' 'sizeof( x )' or 'len( x )' in a condition, x being tokens first to last of 'cond', macros
+    '' expanded, and 'outp' what the parser has been given so far. False when it is no constant.
+    type PpSizeFn as function cdecl _
+        ( byval ctx as any ptr, byval outp as PpResult ptr, byref cond as TokenVec, _
+          byval first as int32, byval last as int32, byval isLen as boolean, byref v as int64 ) as boolean
 
     type PpStream
         as any ptr engine        '' opaque PpEngine, owned
