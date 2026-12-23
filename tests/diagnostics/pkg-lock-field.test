@@ -1,0 +1,33 @@
+'' TKO1369: A [[package]] WITH A FIELD TIKO WOULD NOT HAVE WRITTEN. The version, id, rev, tree and
+'' native targets are parts of a path in the package store, and a git source is given to git, so
+'' each is checked when the lock is read and nothing is fetched.
+'' TEST: cli
+'' ENV: TIKO_PKGSTORE=build/.pkgd/lf/store
+'' CLEAN: build/.pkgd/lf
+'' WRITE: build/.pkgd/lf/tiko.toml :: [package]\nname = "a"\n
+'' WRITE: build/.pkgd/lf/main.tiko :: print 1\n
+'' WRITE: build/.pkgd/lf/tiko.lock :: version = 1\n\n[[package]]\nid = "o/csv"\nkind = "index"\nindex = "file:index"\nversion = "../1.0.0"\nsource = "x.tar.gz"\ntree = "sha256-tree1:0000000000000000000000000000000000000000000000000000000000000000"\ndeps = []\n
+'' STEP-EXIT: 1
+'' STEP: --print-graph build/.pkgd/lf/main.tiko
+'' STEP-OUT: error TKO1369: tiko.lock: build/.pkgd/lf/tiko.lock: [[package]] 'o/csv': version '../1.0.0' is not one tiko writes; delete it and build again
+'' WRITE: build/.pkgd/lf/tiko.lock :: version = 1\n\n[[package]]\nid = "../csv"\nkind = "index"\nindex = "file:index"\nversion = "1.0.0"\nsource = "x.tar.gz"\ntree = "sha256-tree1:0000000000000000000000000000000000000000000000000000000000000000"\ndeps = []\n
+'' STEP-EXIT: 1
+'' STEP: --print-graph build/.pkgd/lf/main.tiko
+'' STEP-OUT: error TKO1369: tiko.lock: build/.pkgd/lf/tiko.lock: [[package]] '../csv': id '../csv' is not one tiko writes; delete it and build again
+'' WRITE: build/.pkgd/lf/tiko.lock :: version = 1\n\n[[package]]\nid = "o/csv"\nkind = "index"\nindex = "file:index"\nversion = "1.0.0"\nsource = "x.tar.gz"\ntree = "sha256-tree1:../x"\ndeps = []\n
+'' STEP-EXIT: 1
+'' STEP: --print-graph build/.pkgd/lf/main.tiko
+'' STEP-OUT: error TKO1369: tiko.lock: build/.pkgd/lf/tiko.lock: [[package]] 'o/csv': tree 'sha256-tree1:../x' is not one tiko writes; delete it and build again
+'' WRITE: build/.pkgd/lf/tiko.lock :: version = 1\n\n[[package]]\nid = "o/csv"\nkind = "index"\nindex = "file:index"\nversion = "1.0.0"\nsource = "x.tar.gz"\ntree = "sha256-tree1:0000000000000000000000000000000000000000000000000000000000000000"\ndeps = []\nnatives = ["../x=x.tar.gz#sha256-tree1:0000000000000000000000000000000000000000000000000000000000000000"]\n
+'' STEP-EXIT: 1
+'' STEP: --print-graph build/.pkgd/lf/main.tiko
+'' STEP-OUT: error TKO1369: tiko.lock: build/.pkgd/lf/tiko.lock: [[package]] 'o/csv': natives '../x=x.tar.gz#sha256-tree1:0000000000000000000000000000000000000000000000000000000000000000' is not one tiko writes; delete it and build again
+'' WRITE: build/.pkgd/lf/tiko.lock :: version = 1\n\n[[package]]\nid = "git:h/x"\nkind = "git"\nsource = "https://example.invalid/x"\nrev = "HEAD"\ntree = "sha256-tree1:0000000000000000000000000000000000000000000000000000000000000000"\ndeps = []\n
+'' STEP-EXIT: 1
+'' STEP: --print-graph build/.pkgd/lf/main.tiko
+'' STEP-OUT: error TKO1369: tiko.lock: build/.pkgd/lf/tiko.lock: [[package]] 'git:h/x': rev 'HEAD' is not one tiko writes; delete it and build again
+'' WRITE: build/.pkgd/lf/tiko.lock :: version = 1\n\n[[package]]\nid = "git:h/x"\nkind = "git"\nsource = "--quiet@x"\nrev = "2903c43750015f65e59c621dce589fed2141b44f"\ntree = "sha256-tree1:0000000000000000000000000000000000000000000000000000000000000000"\ndeps = []\n
+'' ARGS: --print-graph build/.pkgd/lf/main.tiko
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: error TKO1369: tiko.lock: build/.pkgd/lf/tiko.lock: [[package]] 'git:h/x': source '--quiet@x' is not one tiko writes; delete it and build again
+'' EXPECT-MAX-DIAG: 1

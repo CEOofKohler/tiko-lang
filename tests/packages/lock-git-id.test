@@ -1,0 +1,12 @@
+'' A git IDENTITY'S PATH STAYS IN THE STORE: a segment of dots only is made underscores, so a lock
+'' whose id holds '..' is an entry below <store>/_git like any other.
+'' TEST: cli
+'' ENV: TIKO_PKGSTORE=build/.pkgt/gid/store
+'' CLEAN: build/.pkgt/gid
+'' COPY: tests/packages/src/fx => build/.pkgt/gid/fx
+'' WRITE: build/.pkgt/gid/app/tiko.toml :: [package]\nname = "a"\n\n[dependencies]\nscratch = { git = "../fx/scratch.bundle", tag = "v0.1.0" }\n
+'' WRITE: build/.pkgt/gid/app/tiko.lock :: version = 1\n\n[[root]]\nfrom = "a"\nname = "scratch"\nspec = "git+../fx/scratch.bundle#tag=v0.1.0"\nid = "git:fx/../../../out/scratch"\n\n[[package]]\nid = "git:fx/../../../out/scratch"\nkind = "git"\nsource = "build/.pkgt/gid/fx/scratch.bundle"\ntag = "v0.1.0"\nrev = "2903c43750015f65e59c621dce589fed2141b44f"\ntree = "sha256-tree1:de57ba6fef62b628e8bc5ee4c913c9635d2fcd8eaf29f844c753cef364400f36"\ndeps = []\n
+'' ARGS: fetch --manifest build/.pkgt/gid/app
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: build/.pkgt/gid/store/_git/fx/__/__/__/out/scratch/2903c43750015f65e59c621dce589fed2141b44f.tree
+'' EXPECT-NO-FILE: build/.pkgt/gid/out/scratch/2903c43750015f65e59c621dce589fed2141b44f.tree

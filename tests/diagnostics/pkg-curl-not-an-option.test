@@ -1,0 +1,15 @@
+'' TKO1365: A DOWNLOAD'S LOCATION IS NEVER A curl OPTION. A lock's index that starts with '-' makes
+'' a location curl would read as '-K<file>', a config file of the project's own; it is given with
+'' '--url', so the file is not read ('stderr' in it would make 'ran') and the fetch just fails.
+'' TEST: cli
+'' ENV: TIKO_FETCH=curl
+'' ENV: TIKO_PKGSTORE=build/.pkgd/cu/store
+'' CLEAN: build/.pkgd/cu
+'' WRITE: build/.pkgd/cu/tiko.toml :: [package]\nname = "a"\n
+'' WRITE: build/.pkgd/cu/main.tiko :: print 1\n
+'' WRITE: build/.pkgd/cu/cfg/x.tar.gz :: stderr = "build/.pkgd/cu/ran"\nurl = "https://127.0.0.1:1/"\n
+'' WRITE: build/.pkgd/cu/tiko.lock :: version = 1\n\n[[package]]\nid = "o/csv"\nkind = "index"\nindex = "-Kbuild/.pkgd/cu/cfg"\nversion = "1.0.0"\nsource = "x.tar.gz"\ntree = "sha256-tree1:0000000000000000000000000000000000000000000000000000000000000000"\ndeps = []\n
+'' ARGS: --print-graph build/.pkgd/cu/main.tiko
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: error TKO1365: fetching '-Kbuild/.pkgd/cu/cfg/x.tar.gz' failed: -Kbuild/.pkgd/cu/cfg/x.tar.gz: curl exited with
+'' EXPECT-NO-FILE: build/.pkgd/cu/ran
