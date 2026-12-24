@@ -124,7 +124,7 @@ a `\` at its end, is refused.
 
 A Numeric mask is a [tkFormat](tkReport) number pattern: `#` and `0` for the digits, `,` to group
 them in thousands, `.` and the number of `0` or `#` after it for the decimals, and anything around
-them as a prefix or a suffix (`$`, ` kg`, `%`). A `%` shows the value times 100: the value 0.125
+them as a prefix or a suffix (`$`, `kr. `, ` kg`, `%`). A `%` shows the value times 100: the value 0.125
 shows `12.5%`. A negative number shows its sign after the prefix, `$-1,234.00`, as a report prints
 it. A number holds at most 15 significant digits.
 

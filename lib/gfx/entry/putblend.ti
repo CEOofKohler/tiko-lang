@@ -76,13 +76,12 @@ sub TkoPutTrans alias "fb_hPutTrans" ( _
     end select
 end sub
 
-'' PRESET, AND, OR, XOR -- bitwise, 32bpp only here.
+'' PRESET, AND, OR, XOR -- bitwise.
 ''
 '' NO NARROW VARIANT, and that is measured rather than an omission:
 '' tools/abtest-putbpp.bas drives gfxlib2's 8- and 16-bpp PUT for these and
-'' finds them bytewise, so the 32-bit routine over (w * bpp) \ 4 dwords is the
-'' same operation. fb_GfxPut is what does that width conversion; a caller
-'' reaching these directly at a narrow depth gets the 32-bit read.
+'' finds them bytewise, so one routine over the row's w * bpp BYTES serves every
+'' depth. The width arrives in pixels, as every blender's does.
 sub TkoPutPReset alias "fb_hPutPReset" ( _
         byval src as any ptr, byval dst as any ptr, _
         byval w as long, byval h as long, _
@@ -90,7 +89,7 @@ sub TkoPutPReset alias "fb_hPutPReset" ( _
         byval alpha as long, byval blender as any ptr, byval param as any ptr )
     scope : dim as long ignored = alpha : end scope
     if (blender <> nullptr) orelse (param <> nullptr) then : end if
-    TkoGfx.PutPReset32( src, dst, w, h, src_pitch, dst_pitch )
+    TkoGfx.PutPResetBytes( src, dst, w * TkoGfx.PutBlendBpp, h, src_pitch, dst_pitch )
 end sub
 
 sub TkoPutAnd alias "fb_hPutAnd" ( _
@@ -100,7 +99,7 @@ sub TkoPutAnd alias "fb_hPutAnd" ( _
         byval alpha as long, byval blender as any ptr, byval param as any ptr )
     scope : dim as long ignored = alpha : end scope
     if (blender <> nullptr) orelse (param <> nullptr) then : end if
-    TkoGfx.PutAnd32( src, dst, w, h, src_pitch, dst_pitch )
+    TkoGfx.PutAndBytes( src, dst, w * TkoGfx.PutBlendBpp, h, src_pitch, dst_pitch )
 end sub
 
 sub TkoPutOr alias "fb_hPutOr" ( _
@@ -110,7 +109,7 @@ sub TkoPutOr alias "fb_hPutOr" ( _
         byval alpha as long, byval blender as any ptr, byval param as any ptr )
     scope : dim as long ignored = alpha : end scope
     if (blender <> nullptr) orelse (param <> nullptr) then : end if
-    TkoGfx.PutOr32( src, dst, w, h, src_pitch, dst_pitch )
+    TkoGfx.PutOrBytes( src, dst, w * TkoGfx.PutBlendBpp, h, src_pitch, dst_pitch )
 end sub
 
 sub TkoPutXor alias "fb_hPutXor" ( _
@@ -120,7 +119,7 @@ sub TkoPutXor alias "fb_hPutXor" ( _
         byval alpha as long, byval blender as any ptr, byval param as any ptr )
     scope : dim as long ignored = alpha : end scope
     if (blender <> nullptr) orelse (param <> nullptr) then : end if
-    TkoGfx.PutXor32( src, dst, w, h, src_pitch, dst_pitch )
+    TkoGfx.PutXorBytes( src, dst, w * TkoGfx.PutBlendBpp, h, src_pitch, dst_pitch )
 end sub
 
 '' ALPHA -- source alpha over destination, no alpha argument.

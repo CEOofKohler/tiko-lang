@@ -253,18 +253,8 @@ sub Window.ApplyLanguages( byref dlg as langdlg.LanguagesDialog )
     this.WriteLanguagesGenerated( path, text )
 
     ' the project's main uses them, before its first form is built
-    dim as ustring mainPath = fs.PathJoin( fs.PathParent( Proj.Path ), "main.tiko" ), outText
-    dim as ustring mainText = this.TextOf( mainPath )
     dim as boolean byHand = false
-    if (len( mainText ) > 0) andalso (dlg.Proj.Languages.Count( ) > 0) then
-        select case langfile.InstallIntoMain( mainText, outText )
-        case 1
-            dim as DocRef mainDoc = OpenDocAt_( Docs, mainPath )
-            if mainDoc then mainDoc->Main.ReplaceAllText( outText ) else discard fs.WriteAtomic( mainPath, outText )
-        case -1
-            byHand = true
-        end select
-    end if
+    if dlg.Proj.Languages.Count( ) > 0 then byHand = (this.InstallInMain( @langfile.InstallIntoMain ) = -1)
     if byHand then
         this.SetMessage( i18n.Tr( "designer.lang_main_by_hand", "main.tiko: add appLanguages.Register( ) and appLanguages.UseSystem( ) after tkApp_Init" ) )
     else

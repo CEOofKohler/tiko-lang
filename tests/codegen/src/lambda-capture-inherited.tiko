@@ -1,0 +1,49 @@
+dim shared as long total = 100
+type Root
+    as long total
+end type
+type Counter extends Root
+    as long steps
+end type
+type Tally extends Counter
+    as long own
+    declare sub Run( )
+    declare sub Shadowed( )
+end type
+sub Tally.Run( )
+    total = 1 : steps = 2 : own = 5
+    var add = sub[ byref total, byref steps, byref own ]( )
+        total += 10
+        steps += 1
+        own += 1
+    end sub
+    add( )
+    print "byref"; this.total; this.steps; this.own
+    var show = sub[ byval total ]( )
+        print "byval"; total
+    end sub
+    total = 2
+    show( )
+end sub
+'' A local of the name still comes first.
+sub Tally.Shadowed( )
+    dim as long total = 50
+    var add = sub[ byref total ]( )
+        total += 1
+    end sub
+    add( )
+    print "local"; total; this.total
+end sub
+sub Plain( )
+    var add = sub[ byref total ]( )
+        total += 1
+    end sub
+    add( )
+end sub
+
+dim as Tally t
+t.Run( )
+t.Shadowed( )
+print "module"; total
+Plain( )
+print "shared"; total

@@ -10,6 +10,10 @@ Returns the annual rate implied by a known principal, payment and term.
 LoanImpliedRate( principal, payment, termMonths, paymentFrequency, compounding )
 ```
 
+## Notes
+
+- For an accelerated frequency `payment` is the one posted, half or a quarter of the monthly payment, and `termMonths` is the monthly loan's term.
+
 ## Examples
 
 ```freebasic

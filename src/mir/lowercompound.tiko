@@ -38,14 +38,29 @@ function LowerCompoundAssign _
     ''     if( I == 0 ) goto SHORT;  vr = SIDE( );  TMP = -( vr != 0 );  goto JOIN;
     ''     SHORT: TMP = 0;  JOIN: I = TMP;
     if (op = Tko.KW_ANDALSO) orelse (op = Tko.KW_ORELSE) then
+        '' A BITFIELD AND A PROPERTY HAVE NO ADDRESS to store through. A property's was its getter's
+        '' code, and the program crashed.
+        if BitfieldShortCircuit_( c, target, value, (op = Tko.KW_ANDALSO) ) then return true
+        dim as int32 psc = PropertyCompound_( c, target, value, op ) : if psc >= 0 then return (psc = 1)
         dim as Tko.TypeId stt = c.info->TypeOf_( target )
         if stt = Tko.TYPE_NONE then return false
         dim as MirType smt = LowerType( stt, *c.types )
         if (smt = MT_VOID) orelse (smt = MT_AGG) then return false
+        '' THE TARGET IS READ AND THEN STORED TO, AND ITS CALLS ARE MADE ONCE. 'a( F( ) ) andalso= v'
+        '' called F for each, so it read one element and wrote another. A call in a subscript is made
+        '' ahead of both; past any other, 'F( )->x', the address is taken first and serves both.
+        dim as MirValue sa, cur
+        dim as MirValue ptr have_ = nullptr
+        if CallsAhead_( c, target ) = false then
+            sa = LowerAddr( c, target )
+            if sa.kind = cast( uint8, MV_NONE ) then return false
+            cur = LowerExprLoad( c, sa, smt )
+            have_ = @cur
+        end if
         dim as MirValue sv = LowerShortCircuitParts_( c, target, value, _
-                                                      (op = Tko.KW_ANDALSO), smt )
+                                                      (op = Tko.KW_ANDALSO), smt, have_ )
         if sv.kind = cast( uint8, MV_NONE ) then return false
-        dim as MirValue sa = LowerAddr( c, target )
+        if have_ = nullptr then sa = LowerAddr( c, target )
         if sa.kind = cast( uint8, MV_NONE ) then return false
         StoreThrough( c, sa, CoerceTy( c, sv, smt, stt, BoolDst_( c, stt ) ) )
         return true

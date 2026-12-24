@@ -1,0 +1,60 @@
+'' An app that only waits for its next tick uses no processor time, and the tick is on time.
+#import "std/tui"
+using tui
+
+extern "C"
+    declare function t_openpt alias "posix_openpt" ( byval flags as long ) as long
+    declare function t_grant alias "grantpt" ( byval fd as long ) as long
+    declare function t_unlock alias "unlockpt" ( byval fd as long ) as long
+    declare function t_name alias "ptsname" ( byval fd as long ) as zstring ptr
+    declare function t_open alias "open" ( byval p as zstring ptr, byval flags as int32, ... ) as int32
+    declare function t_dup alias "dup" ( byval fd as long ) as long
+    declare function t_dup2 alias "dup2" ( byval a as long, byval b as long ) as long
+    declare function t_clock alias "clock" ( ) as integer
+end extern
+
+type WaitApp extends TuiApp
+    as long ticks
+    declare function Init( ) as TuiCmd override
+    declare function Update( byref e as TuiEvent ) as TuiCmd override
+    declare sub View( byref f as TuiFrame ) override
+end type
+
+'' one long tick, then three short ones
+function WaitApp.Init( ) as TuiCmd
+    return TuiTick( 1500 )
+end function
+
+function WaitApp.Update( byref e as TuiEvent ) as TuiCmd
+    if e.kind <> TUIEVENT_TICK then return TuiNone( )
+    this.ticks += 1
+    if this.ticks = 4 then return TuiQuit( 0 )
+    return TuiTick( 50 )
+end function
+
+sub WaitApp.View( byref f as TuiFrame )
+    f.DrawText( 0, 0, "waiting", TuiStyleDefault( ) )
+end sub
+
+dim as long m = t_openpt( 2 or 256 )           '' O_RDWR or O_NOCTTY
+if m < 0 then print "no pty" : end 1
+t_grant( m )
+t_unlock( m )
+dim as long s = t_open( t_name( m ), 2 or 256 )
+if s < 0 then print "no pty" : end 1
+dim as long oldIn = t_dup( 0 ), oldOut = t_dup( 1 )
+t_dup2( s, 0 )
+t_dup2( s, 1 )
+
+dim as integer c0 = t_clock( )
+dim as double t0 = timer
+dim as WaitApp app
+dim as TuiRunResult r = TuiRun( app, TuiTermOptionsDefault( ) )
+dim as double elapsed = timer - t0
+dim as integer used = t_clock( ) - c0          '' microseconds of processor time
+
+t_dup2( oldIn, 0 )
+t_dup2( oldOut, 1 )
+print "ran: "; r.IsOk( ); app.ticks
+print "in time: "; cbool( ( elapsed > 1.6 ) andalso ( elapsed < 3 ) )
+print "idle: "; cbool( used < 500000 )

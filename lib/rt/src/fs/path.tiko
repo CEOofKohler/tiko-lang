@@ -209,6 +209,15 @@ private function hIsAbsolute( byval p as FB_UCHAR ptr, byval len_ as integer, _
 	return 1
 end function
 
+'' "C:" and nothing more: a root that a component follows with NO separator.
+'' Adding one makes another path, "C:\foo", which is the header's warning.
+private function hIsBareDrive( byval p as FB_UCHAR ptr, byval len_ as integer, _
+                               byval gram as int32 ) as int32
+	if( (gram <> FB_PATH_WIN32) orelse (len_ <> 2) ) then return 0
+	if( hIsAlpha( p[0] ) = 0 ) then return 0
+	return iif( p[1] = 58, 1, 0 )
+end function
+
 private function hIsDevicePath( byval p as FB_UCHAR ptr, byval len_ as integer, _
                                 byval gram as int32 ) as int32
 	if( gram <> FB_PATH_WIN32 ) then return 0
@@ -267,7 +276,7 @@ private function hNormalize( byval p as FB_UCHAR ptr, byval len_ as integer, _
 
 	dim as integer rootlen = any, at_ = any, o = any, clen = any, cstart = any, top = any
 	dim as integer stack_(0 to 511)
-	dim as int32 nstack = 0, isabs = any
+	dim as int32 nstack = 0, isabs = any, drive = any
 	dim as FB_UCHAR sep = hNativeSep( gram )
 
 	'' \?\ disables OS parsing, so the interior must not be rewritten.
@@ -278,6 +287,7 @@ private function hNormalize( byval p as FB_UCHAR ptr, byval len_ as integer, _
 
 	rootlen = hRootLen( p, len_, gram )
 	isabs = hIsAbsolute( p, len_, gram )
+	drive = hIsBareDrive( p, rootlen, gram )
 
 	'' The root's separators are normalised to native, but it is otherwise
 	'' untouched -- a UNC server name is not a component.
@@ -317,11 +327,12 @@ private function hNormalize( byval p as FB_UCHAR ptr, byval len_ as integer, _
 
 			'' Nothing to pop. An isabs path CLAMPS at its root and never
 			'' escapes it; a relative path has no root to clamp to, so the
-			'' '..' is kept.
-			if( isabs orelse (rootlen > 0) ) then continue do
+			'' '..' is kept. "C:" is relative too: "C:..\foo" starts in the
+			'' drive's current folder and climbs from there.
+			if( isabs orelse ((rootlen > 0) andalso (drive = 0)) ) then continue do
 		end if
 
-		if( o > 0 ) then
+		if( (o > 0) andalso ((drive = 0) orelse (o > rootlen)) ) then
 			if( out_[o - 1] <> sep ) then
 				out_[o] = sep
 				o += 1
@@ -567,7 +578,8 @@ end function
 '' B WINS OUTRIGHT when b is isabs OR merely rooted, and a is discarded.
 '' That discard is why Join( base, userInput ) is a security consideration
 '' rather than a convenience: a caller needing containment checks StartsWith
-'' afterwards. Exactly one separator is inserted, never a leading one, and
+'' afterwards. Exactly one separator is inserted, never a leading one and none
+'' after a drive alone ("C:" and "foo" are "C:foo", as Go and Python have it), and
 '' NOTHING is normalised -- a join that quietly resolved '..' would be doing so
 '' without knowing whether the previous component is a symlink.
 function tkort_UStrPathJoin2 alias "fb_UStrPathJoin2" _
@@ -592,7 +604,7 @@ function tkort_UStrPathJoin2 alias "fb_UStrPathJoin2" _
 	tkrt_UStrCopy2( dst->data, sa, la )
 	o = la
 
-	if( hIsSep( sa[la - 1], gram ) = 0 ) then
+	if( (hIsSep( sa[la - 1], gram ) = 0) andalso (hIsBareDrive( sa, la, gram ) = 0) ) then
 		dst->data[o] = sep
 		o += 1
 	end if
@@ -682,7 +694,7 @@ end function
 function tkort_UStrPathStartsWith alias "fb_UStrPathStartsWith" _
 	( byval p as FBUSTRING ptr, byval pre as FBUSTRING ptr, byval gram as int32 ) as int32
 	dim as FB_UCHAR ptr sp = any, spre = any, bp = any, bpre = any
-	dim as integer lp = any, lpre = any, np = any, npre = any, prerootlen = any
+	dim as integer lp = any, lpre = any, np = any, npre = any, prerootlen = any, clen = any
 	dim as int32 r = 0
 
 	hArg( p, @sp, @lp )
@@ -713,6 +725,12 @@ function tkort_UStrPathStartsWith alias "fb_UStrPathStartsWith" _
 			'' normalises with its separator kept.
 			if( hIsSep( bp[npre], gram ) orelse hIsSep( bpre[npre - 1], gram ) ) then
 				r = 1
+			elseif( hIsBareDrive( bpre, npre, gram ) ) then
+				'' A component follows "C:" at once. A ".." climbs out of the
+				'' folder "C:" stands for, so that one is not below it.
+				if( hNextComp( bp, np, gram, npre, @clen ) >= 0 ) then
+					if( hIsDotDot( bp + npre, clen ) = 0 ) then r = 1
+				end if
 			end if
 		end if
 	end if

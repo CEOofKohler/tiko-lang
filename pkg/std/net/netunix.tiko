@@ -119,6 +119,24 @@ private function hUnixFail( byval e as long, byref op as const ustring, byref su
     return hFailBool( e, op, subj )
 end function
 
+'' connect( ), with a timeout when ms >= 0. ON LINUX a listener whose queue is full refuses a
+'' connect that may not block with EAGAIN, at once, and there is nothing to poll for: try again
+'' until the time is up. EAGAIN is NET_TIMED_OUT then. The naps are added up, so no clock is read.
+private function hUnixConnect( byval fd as integer, byval sa as const ubyte ptr, byval n as long, byval ms as long ) as long
+    dim as long e = hConnect( fd, sa, n, ms )
+#if defined( __FB_LINUX__ ) or defined( __FB_ANDROID__ )
+    dim as long waited = 0
+    while( ( e = EAGAIN ) andalso ( waited < ms ) )
+        dim as long nap = ms - waited
+        if( nap > 5 ) then nap = 5
+        sleep nap, 1
+        waited += nap
+        e = hConnect( fd, sa, n, ms - waited )
+    wend
+#endif
+    return e
+end function
+
 '' The sockaddr_un's length, or the failure for a path that cannot have one.
 private function hUnixAddr( byref path as const ustring, byval buf as ubyte ptr, byref op as const ustring, _
         byref r as NetResultBool ) as int32
@@ -192,7 +210,7 @@ function UnixStream.Connect( byref path as const ustring, byval timeoutMs as int
     dim as integer fd
     dim as long e = hUnixSocket( fd )
     if( e <> 0 ) then return hUnixFail( e, "Connect", path )
-    e = hConnect( fd, @sa( 0 ), n, timeoutMs )
+    e = hUnixConnect( fd, @sa( 0 ), n, timeoutMs )
     if( e <> 0 ) then
         hCloseFd( fd )
         '' Windows says WSAECONNREFUSED for a path with nothing there (measured, build 26300);

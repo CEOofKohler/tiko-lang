@@ -3439,7 +3439,8 @@ type PSTORAGE_FAILURE_PREDICTION_CONFIG as _STORAGE_FAILURE_PREDICTION_CONFIG pt
 
 const STORAGE_FAILURE_PREDICTION_CONFIG_V1 = 1
 
-enum _STORAGE_SET_TYPE
+type _STORAGE_SET_TYPE as long
+enum
    PropertyStandardSet = 0,          ' // Sets the descriptor
    PropertyExistsSet,                ' // Used to test whether the descriptor is supported
    PropertySetMaxDefined             ' // use to validate the value
@@ -3489,7 +3490,8 @@ type PSTORAGE_MEDIUM_PRODUCT_TYPE_DESCRIPTOR AS _STORAGE_MEDIUM_PRODUCT_TYPE_DES
 #define STORAGE_MINIPORT_DESCRIPTOR_V1_SIZE     RTL_SIZEOF_THROUGH_FIELD(STORAGE_MINIPORT_DESCRIPTOR, IoTimeoutValue)
 '#endif
 
-enum _STORAGE_IDENTIFIER_CODE_SET
+type _STORAGE_IDENTIFIER_CODE_SET as long
+enum
    StorageIdCodeSetReserved = 0
    StorageIdCodeSetBinary = 1
    StorageIdCodeSetAscii = 2
@@ -3498,7 +3500,8 @@ end enum
 type STORAGE_IDENTIFIER_CODE_SET AS _STORAGE_IDENTIFIER_CODE_SET
 type PSTORAGE_IDENTIFIER_CODE_SET AS _STORAGE_IDENTIFIER_CODE_SET PTR
 
-enum _STORAGE_IDENTIFIER_TYPE
+type _STORAGE_IDENTIFIER_TYPE as long
+enum
    StorageIdTypeVendorSpecific = 0
    StorageIdTypeVendorId = 1
    StorageIdTypeEUI64 = 2
@@ -3516,7 +3519,8 @@ type PSTORAGE_IDENTIFIER_TYPE AS _STORAGE_IDENTIFIER_TYPE PTR
 #define StorageIdTypeNAA StorageIdTypeFCPHName
 
 ' // NAA formats (Used with StorageIdTypeNAA)
-enum _STORAGE_ID_NAA_FORMAT
+type _STORAGE_ID_NAA_FORMAT as long
+enum
    StorageIdNAAFormatIEEEExtended = 2
    StorageIdNAAFormatIEEERegistered = 3
    StorageIdNAAFormatIEEEERegisteredExtended = 5
@@ -3524,7 +3528,8 @@ end enum
 type STORAGE_ID_NAA_FORMAT AS _STORAGE_ID_NAA_FORMAT
 type PSTORAGE_ID_NAA_FORMAT AS _STORAGE_ID_NAA_FORMAT PTR
 
-enum _STORAGE_ASSOCIATION_TYPE
+type _STORAGE_ASSOCIATION_TYPE as long
+enum
    StorageIdAssocDevice = 0
    StorageIdAssocPort = 1
    StorageIdAssocTarget = 2
@@ -3639,7 +3644,8 @@ end type
 type STORAGE_DEVICE_RESILIENCY_DESCRIPTOR AS _STORAGE_DEVICE_RESILIENCY_DESCRIPTOR
 type PSTORAGE_DEVICE_RESILIENCY_DESCRIPTOR AS _STORAGE_DEVICE_RESILIENCY_DESCRIPTOR PTR
 
-enum _STORAGE_RPMB_FRAME_TYPE
+type _STORAGE_RPMB_FRAME_TYPE as long
+enum
    StorageRpmbFrameTypeUnknown = 0
    StorageRpmbFrameTypeStandard
    StorageRpmbFrameTypeMax
@@ -3660,7 +3666,8 @@ end type
 type STORAGE_RPMB_DESCRIPTOR AS _STORAGE_RPMB_DESCRIPTOR
 type PSTORAGE_RPMB_DESCRIPTOR AS _STORAGE_RPMB_DESCRIPTOR PTR
 
-enum _STORAGE_CRYPTO_ALGORITHM_ID
+type _STORAGE_CRYPTO_ALGORITHM_ID as long
+enum
    StorageCryptoAlgorithmUnknown = 0
    StorageCryptoAlgorithmXTSAES = 1
    StorageCryptoAlgorithmBitlockerAESCBC
@@ -3671,7 +3678,8 @@ end enum
 type STORAGE_CRYPTO_ALGORITHM_ID AS _STORAGE_CRYPTO_ALGORITHM_ID
 type PSTORAGE_CRYPTO_ALGORITHM_ID AS _STORAGE_CRYPTO_ALGORITHM_ID PTR
 
-enum _STORAGE_CRYPTO_KEY_SIZE
+type _STORAGE_CRYPTO_KEY_SIZE as long
+enum
    StorageCryptoKeySizeUnknown = 0
    StorageCryptoKeySize128Bits = 1
    StorageCryptoKeySize192Bits
@@ -3730,7 +3738,8 @@ type PSTORAGE_CRYPTO_DESCRIPTOR AS _STORAGE_CRYPTO_DESCRIPTOR PTR
 
 #define STORAGE_CRYPTO_DESCRIPTOR_VERSION_2           2
 
-enum _STORAGE_ICE_TYPE
+type _STORAGE_ICE_TYPE as long
+enum
    StorageIceTypeUnknown = 0
    StorageIceTypeUfs
    StorageIceTypeNvme
@@ -3765,7 +3774,8 @@ type PSTORAGE_CRYPTO_DESCRIPTOR_V2 AS _STORAGE_CRYPTO_DESCRIPTOR_V2 PTR
 #define STORAGE_TIER_FLAG_PARITY           (&h00800000)
 #define STORAGE_TIER_FLAG_SMR              (&h01000000)
 
-enum _STORAGE_TIER_MEDIA_TYPE
+type _STORAGE_TIER_MEDIA_TYPE as long
+enum
    StorageTierMediaTypeUnspecified = 0
    StorageTierMediaTypeDisk        = 1
    StorageTierMediaTypeSsd         = 2
@@ -3775,7 +3785,8 @@ end enum
 type STORAGE_TIER_MEDIA_TYPE AS _STORAGE_TIER_MEDIA_TYPE
 type PSTORAGE_TIER_MEDIA_TYPE AS _STORAGE_TIER_MEDIA_TYPE PTR
 
-enum _STORAGE_TIER_CLASS
+type _STORAGE_TIER_CLASS as long
+enum
    StorageTierClassUnspecified = 0
    StorageTierClassCapacity,
    StorageTierClassPerformance,
@@ -3816,7 +3827,8 @@ end type
 type STORAGE_DEVICE_FAULT_DOMAIN_DESCRIPTOR AS _STORAGE_DEVICE_FAULT_DOMAIN_DESCRIPTOR
 type PSTORAGE_DEVICE_FAULT_DOMAIN_DESCRIPTOR AS _STORAGE_DEVICE_FAULT_DOMAIN_DESCRIPTOR PTR
 
-enum _STORAGE_PROTOCOL_TYPE
+type _STORAGE_PROTOCOL_TYPE as long
+enum
    ProtocolTypeUnknown = &h00
    ProtocolTypeScsi
    ProtocolTypeAta
@@ -3829,7 +3841,8 @@ end enum
 type STORAGE_PROTOCOL_TYPE AS _STORAGE_PROTOCOL_TYPE
 type PSTORAGE_PROTOCOL_TYPE AS _STORAGE_PROTOCOL_TYPE PTR
 
-enum _STORAGE_PROTOCOL_NVME_DATA_TYPE
+type _STORAGE_PROTOCOL_NVME_DATA_TYPE as long
+enum
    NVMeDataTypeUnknown = 0
    NVMeDataTypeIdentify
    NVMeDataTypeLogPage
@@ -3840,7 +3853,8 @@ end enum
 type STORAGE_PROTOCOL_NVME_DATA_TYPE AS _STORAGE_PROTOCOL_NVME_DATA_TYPE
 type PSTORAGE_PROTOCOL_NVME_DATA_TYPE AS _STORAGE_PROTOCOL_NVME_DATA_TYPE PTR
 
-enum _STORAGE_PROTOCOL_ATA_DATA_TYPE
+type _STORAGE_PROTOCOL_ATA_DATA_TYPE as long
+enum
    AtaDataTypeUnknown = 0
    AtaDataTypeIdentify
    AtaDataTypeLogPage
@@ -3848,7 +3862,8 @@ end enum
 type STORAGE_PROTOCOL_ATA_DATA_TYPE AS _STORAGE_PROTOCOL_ATA_DATA_TYPE
 type PSTORAGE_PROTOCOL_ATA_DATA_TYPE AS _STORAGE_PROTOCOL_ATA_DATA_TYPE PTR
 
-enum _STORAGE_PROTOCOL_UFS_DATA_TYPE
+type _STORAGE_PROTOCOL_UFS_DATA_TYPE as long
+enum
    UfsDataTypeUnknown = 0
    UfsDataTypeQueryDescriptor
    UfsDataTypeQueryAttribute
@@ -3972,7 +3987,8 @@ type PSTORAGE_TEMPERATURE_THRESHOLD AS _STORAGE_TEMPERATURE_THRESHOLD PTR
 #define STORAGE_COMPONENT_ROLE_TIERING      &h00000002
 #define STORAGE_COMPONENT_ROLE_DATA         &h00000004
 
-enum _STORAGE_DEVICE_FORM_FACTOR
+type _STORAGE_DEVICE_FORM_FACTOR as long
+enum
    FormFactorUnknown = 0
    FormFactor3_5
    FormFactor2_5
@@ -3988,7 +4004,8 @@ end enum
 type STORAGE_DEVICE_FORM_FACTOR AS _STORAGE_DEVICE_FORM_FACTOR
 type PSTORAGE_DEVICE_FORM_FACTOR AS _STORAGE_DEVICE_FORM_FACTOR PTR
 
-enum _STORAGE_COMPONENT_HEALTH_STATUS
+type _STORAGE_COMPONENT_HEALTH_STATUS as long
+enum
    HealthStatusUnknown = 0
    HealthStatusNormal
    HealthStatusThrottled
@@ -4097,7 +4114,8 @@ type PSTORAGE_DEVICE_ATTRIBUTES_DESCRIPTOR AS _STORAGE_DEVICE_ATTRIBUTES_DESCRIP
 #define STORAGE_ATTRIBUTE_PERF_SIZE_INDEPENDENT     &h20
 
 ' // Constants for StorageDeviceManagementStatus
-enum _STORAGE_DISK_HEALTH_STATUS
+type _STORAGE_DISK_HEALTH_STATUS as long
+enum
    DiskHealthUnknown = 0
    DiskHealthUnhealthy
    DiskHealthWarning
@@ -4108,7 +4126,8 @@ type STORAGE_DISK_HEALTH_STATUS AS _STORAGE_DISK_HEALTH_STATUS
 type PSTORAGE_DISK_HEALTH_STATUS AS _STORAGE_DISK_HEALTH_STATUS PTR
 
 ' // Operational States
-enum _STORAGE_DISK_OPERATIONAL_STATUS
+type _STORAGE_DISK_OPERATIONAL_STATUS as long
+enum
    DiskOpStatusNone = 0
    DiskOpStatusUnknown
    DiskOpStatusOk
@@ -4123,7 +4142,8 @@ type STORAGE_DISK_OPERATIONAL_STATUS AS _STORAGE_DISK_OPERATIONAL_STATUS
 type PSTORAGE_DISK_OPERATIONAL_STATUS AS _STORAGE_DISK_OPERATIONAL_STATUS PTR
 
 ' // Operational Reasons
-enum _STORAGE_OPERATIONAL_STATUS_REASON
+type _STORAGE_OPERATIONAL_STATUS_REASON as long
+enum
    DiskOpReasonUnknown = 0
    DiskOpReasonScsiSenseCode
    DiskOpReasonMedia
@@ -4199,7 +4219,8 @@ type PSTORAGE_ADAPTER_SERIAL_NUMBER AS _STORAGE_ADAPTER_SERIAL_NUMBER PTR
 #define STORAGE_ADAPTER_SERIAL_NUMBER_V1_VERSION (sizeof(STORAGE_ADAPTER_SERIAL_NUMBER))
 #define STORAGE_ADAPTER_SERIAL_NUMBER_V1_SIZE (sizeof(STORAGE_ADAPTER_SERIAL_NUMBER))
 
-enum _STORAGE_ZONED_DEVICE_TYPES
+type _STORAGE_ZONED_DEVICE_TYPES as long
+enum
    ZonedDeviceTypeUnknown = 0
    ZonedDeviceTypeHostManaged
    ZonedDeviceTypeHostAware
@@ -4208,7 +4229,8 @@ end enum
 type STORAGE_ZONED_DEVICE_TYPES AS _STORAGE_ZONED_DEVICE_TYPES
 type PSTORAGE_ZONED_DEVICE_TYPES AS _STORAGE_ZONED_DEVICE_TYPES PTR
 
-enum _STORAGE_ZONE_TYPES
+type _STORAGE_ZONE_TYPES as long
+enum
    ZoneTypeUnknown = 0
    ZoneTypeConventional = 1
    ZoneTypeSequentialWriteRequired = 2
@@ -4316,7 +4338,8 @@ end type
 type STORAGE_HW_ENDURANCE_DATA_DESCRIPTOR AS _STORAGE_HW_ENDURANCE_DATA_DESCRIPTOR
 type PSTORAGE_HW_ENDURANCE_DATA_DESCRIPTOR AS _STORAGE_HW_ENDURANCE_DATA_DESCRIPTOR PTR
 
-enum _STORAGE_STACK_TYPE
+type _STORAGE_STACK_TYPE as long
+enum
    StorageStackTypeUnknown = 0
    StorageStackTypeScsi,
    StorageStackTypeNVMe,
@@ -4348,7 +4371,8 @@ end type
 type STORAGE_DEVICE_SELF_ENCRYPTION_PROPERTY AS _STORAGE_DEVICE_SELF_ENCRYPTION_PROPERTY
 type PSTORAGE_DEVICE_SELF_ENCRYPTION_PROPERTY AS _STORAGE_DEVICE_SELF_ENCRYPTION_PROPERTY PTR
 
-enum _STORAGE_ENCRYPTION_TYPE
+type _STORAGE_ENCRYPTION_TYPE as long
+enum
    StorageEncryptionTypeUnknown  = &h00
    StorageEncryptionTypeEDrive   = &h01
    StorageEncryptionTypeTcgOpal  = &h02
@@ -5039,7 +5063,8 @@ end type
 type DEVICE_DSM_REPORT_ZONES_PARAMETERS AS _DEVICE_DSM_REPORT_ZONES_PARAMETERS
 type PDEVICE_DSM_REPORT_ZONES_PARAMETERS AS _DEVICE_DSM_REPORT_ZONES_PARAMETERS PTR
 
-enum _STORAGE_ZONES_ATTRIBUTES
+type _STORAGE_ZONES_ATTRIBUTES as long
+enum
    ZonesAttributeTypeAndLengthMayDifferent       = 0
    ZonesAttributeTypeSameLengthSame              = 1
    ZonesAttributeTypeSameLastZoneLengthDifferent = 2
@@ -5048,7 +5073,8 @@ end enum
 type STORAGE_ZONES_ATTRIBUTES AS _STORAGE_ZONES_ATTRIBUTES
 type PSTORAGE_ZONES_ATTRIBUTES AS _STORAGE_ZONES_ATTRIBUTES PTR
 
-enum _STORAGE_ZONE_CONDITION
+type _STORAGE_ZONE_CONDITION as long
+enum
    ZoneConditionConventional     = &h00
    ZoneConditionEmpty            = &h01
    ZoneConditionImplicitlyOpened = &h02
@@ -6058,14 +6084,16 @@ type PSTORAGE_PRIORITY_HINT_SUPPORT AS _STORAGE_PRIORITY_HINT_SUPPORT PTR
 '// Output Buffer :
 '//      STORAGE_DIAGNOSTIC_DATA
 
-enum _STORAGE_DIAGNOSTIC_LEVEL
+type _STORAGE_DIAGNOSTIC_LEVEL as long
+enum
    StorageDiagnosticLevelDefault = 0
    StorageDiagnosticLevelMax
 end enum
 type STORAGE_DIAGNOSTIC_LEVEL AS _STORAGE_DIAGNOSTIC_LEVEL
 type PSTORAGE_DIAGNOSTIC_LEVEL AS _STORAGE_DIAGNOSTIC_LEVEL PTR
 
-enum _STORAGE_DIAGNOSTIC_TARGET_TYPE
+type _STORAGE_DIAGNOSTIC_TARGET_TYPE as long
+enum
    StorageDiagnosticTargetTypeUndefined = 0
    StorageDiagnosticTargetTypePort
    StorageDiagnosticTargetTypeMiniport
@@ -6178,7 +6206,8 @@ type PREMOVE_ELEMENT_AND_TRUNCATE_REQUEST AS _REMOVE_ELEMENT_AND_TRUNCATE_REQUES
 
 #define ERROR_HISTORY_DIRECTORY_ENTRY_DEFAULT_COUNT    8
 
-enum _DEVICE_INTERNAL_STATUS_DATA_REQUEST_TYPE
+type _DEVICE_INTERNAL_STATUS_DATA_REQUEST_TYPE as long
+enum
    DeviceInternalStatusDataRequestTypeUndefined = 0
    DeviceCurrentInternalStatusDataHeader
    DeviceCurrentInternalStatusData
@@ -6188,7 +6217,8 @@ end enum
 type DEVICE_INTERNAL_STATUS_DATA_REQUEST_TYPE AS _DEVICE_INTERNAL_STATUS_DATA_REQUEST_TYPE
 type PDEVICE_INTERNAL_STATUS_DATA_REQUEST_TYPE AS _DEVICE_INTERNAL_STATUS_DATA_REQUEST_TYPE PTR
 
-enum _DEVICE_INTERNAL_STATUS_DATA_SET
+type _DEVICE_INTERNAL_STATUS_DATA_SET as long
+enum
    DeviceStatusDataSetUndefined = 0
    DeviceStatusDataSet1,
    DeviceStatusDataSet2,
@@ -6233,7 +6263,8 @@ type PDEVICE_INTERNAL_STATUS_DATA AS _DEVICE_INTERNAL_STATUS_DATA PTR
 '// Output Buffer :
 '//      None
 
-enum _STORAGE_SANITIZE_METHOD
+type _STORAGE_SANITIZE_METHOD as long
+enum
    StorageSanitizeMethodDefault = 0
    StorageSanitizeMethodBlockErase
    StorageSanitizeMethodCryptoErase
@@ -6312,7 +6343,8 @@ type PPERSISTENT_RESERVE_COMMAND AS _PERSISTENT_RESERVE_COMMAND PTR
 #define STORAGE_DEVICE_TELEMETRY_REGKEY "\Registry\Machine\System\CurrentControlSet\Control\Storage\StorageTelemetry"
 
 '// Reasons for telemetry collection
-enum _DEVICEDUMP_COLLECTION_TYPE
+type _DEVICEDUMP_COLLECTION_TYPE as long
+enum
    TCCollectionBugCheck = 1                  ' // 1
    TCCollectionApplicationRequested          ' // 2 (Host Initiated - HITC)
    TCCollectionDeviceRequested                ' // 3 (Device initiated - DITC)
@@ -6561,7 +6593,8 @@ type PSTORAGE_IDLE_POWER AS _STORAGE_IDLE_POWER PTR
 '// Output Buffer:
 '//      A STORAGE_IDLE_POWERUP_REASON structure specifying what caused the power up.
 
-enum _STORAGE_POWERUP_REASON_TYPE
+type _STORAGE_POWERUP_REASON_TYPE as long
+enum
    StoragePowerupUnknown = 0
    StoragePowerupIO,
    StoragePowerupDeviceAttention
@@ -6601,7 +6634,8 @@ type PSTORAGE_IDLE_POWERUP_REASON AS _STORAGE_IDLE_POWERUP_REASON  PTR
 '//    power consumption level of the device.  This may be equal to, less than,
 '//    or greater than the desired cap, depending on what the device supports.
 '//
-enum _STORAGE_DEVICE_POWER_CAP_UNITS
+type _STORAGE_DEVICE_POWER_CAP_UNITS as long
+enum
    StorageDevicePowerCapUnitsPercent
    StorageDevicePowerCapUnitsMilliwatts
 end enum
@@ -6647,7 +6681,8 @@ type STORAGE_RPMB_DATA_FRAME AS _STORAGE_RPMB_DATA_FRAME
 type PSTORAGE_RPMB_DATA_FRAME AS _STORAGE_RPMB_DATA_FRAME PTR
 
 '// RPMB RequestOrResponseType Values
-enum _STORAGE_RPMB_COMMAND_TYPE
+type _STORAGE_RPMB_COMMAND_TYPE as long
+enum
    StorRpmbProgramAuthKey                 = &h00000001
    StorRpmbQueryWriteCounter              = &h00000002
    StorRpmbAuthenticatedWrite             = &h00000003
@@ -6709,7 +6744,8 @@ type PSTORAGE_EVENT_NOTIFICATION AS _STORAGE_EVENT_NOTIFICATION PTR
 '//      the Counters array.
 '//      See above for more details.
 '//
-enum _STORAGE_COUNTER_TYPE
+type _STORAGE_COUNTER_TYPE as long
+enum
    StorageCounterTypeUnknown = 0
    StorageCounterTypeTemperatureCelsius
    StorageCounterTypeTemperatureCelsiusMax
@@ -6957,7 +6993,8 @@ type PSTORAGE_PROTOCOL_COMMAND AS _STORAGE_PROTOCOL_COMMAND PTR
 '//      None.
 
 '// Valid Management Actions allowed on the Attribute
-enum _STORAGE_ATTRIBUTE_MGMT_ACTION
+type _STORAGE_ATTRIBUTE_MGMT_ACTION as long
+enum
    StorAttributeMgmt_ClearAttribute = 0
    StorAttributeMgmt_SetAttribute   = 1
    StorAttributeMgmt_ResetAttribute = 2
@@ -7100,7 +7137,8 @@ type PSCM_PHYSICAL_DEVICES AS _SCM_PHYSICAL_DEVICES PTR
 '// Output Buffer:
 '//      SCM_REGIONS
 
-enum _SCM_REGION_FLAG
+type _SCM_REGION_FLAG as long
+enum
    ScmRegionFlagNone = &h0
    ScmRegionFlagLabel = &h1
 end enum
@@ -7148,7 +7186,8 @@ type PSCM_REGIONS AS _SCM_REGIONS PTR
 
 '// Types of queries
 
-enum _SCM_BUS_QUERY_TYPE
+type _SCM_BUS_QUERY_TYPE as long
+enum
    ScmBusQuery_Descriptor = 0  ' // Retrieves the descriptor
    ScmBusQuery_IsSupported     ' // Used to test whether the descriptor is supported
    ScmBusQuery_Max
@@ -7169,7 +7208,8 @@ type PSCM_BUS_QUERY_TYPE AS _SCM_BUS_QUERY_TYPE PTR
 
 '// Types of sets
 
-enum _SCM_BUS_SET_TYPE
+type _SCM_BUS_SET_TYPE as long
+enum
     ScmBusSet_Descriptor = 0 ' // Retrieves the descriptor
     ScmBusSet_IsSupported    ' // Used to test whether the descriptor is supported
     ScmBusSet_Max
@@ -7177,7 +7217,8 @@ end enum
 type SCM_BUS_SET_TYPE AS _SCM_BUS_SET_TYPE
 type PSCM_BUS_SET_TYPE AS _SCM_BUS_SET_TYPE PTR
 
-enum _SCM_BUS_PROPERTY_ID
+type _SCM_BUS_PROPERTY_ID as long
+enum
    ScmBusProperty_RuntimeFwActivationInfo = 0
    ScmBusProperty_DedicatedMemoryInfo = 1
    ScmBusProperty_DedicatedMemoryState = 2
@@ -7200,7 +7241,8 @@ type PSCM_BUS_PROPERTY_QUERY AS _SCM_BUS_PROPERTY_QUERY PTR
 '// Output buffer for ScmBusProperty_RuntimeFwActivationInfo
 
 '// ScmBus Firmware Activation State
-enum _SCM_BUS_FIRMWARE_ACTIVATION_STATE
+type _SCM_BUS_FIRMWARE_ACTIVATION_STATE as long
+enum
    ScmBusFirmwareActivationState_Idle = 0    ' // NVDIMM is Idle for firmware update
    ScmBusFirmwareActivationState_Armed = 1   ' // NVDIMM is armed to activate the staging firmware
    ScmBusFirmwareActivationState_Busy = 2    ' // NVDIMM firmware activation is underway
@@ -7309,7 +7351,8 @@ type PSCM_LD_INTERLEAVE_SET_INFO AS _SCM_LD_INTERLEAVE_SET_INFO PTR
 
 '// Types of queries
 
-enum _SCM_PD_QUERY_TYPE
+type _SCM_PD_QUERY_TYPE as long
+enum
    ScmPhysicalDeviceQuery_Descriptor = 0   ' // Retrieves the descriptor
    ScmPhysicalDeviceQuery_IsSupported      '  // Used to test whether the descriptor is supported
    ScmPhysicalDeviceQuery_Max
@@ -7330,7 +7373,8 @@ type PSCM_PD_QUERY_TYPE AS _SCM_PD_QUERY_TYPE PTR
 
 '// Types of sets
 
-enum _SCM_PD_SET_TYPE
+type _SCM_PD_SET_TYPE as long
+enum
    ScmPhysicalDeviceSet_Descriptor = 0   ' // Retrieves the descriptor
    ScmPhysicalDeviceSet_IsSupported   ' // Used to test whether the descriptor is supported
    ScmPhysicalDeviceSet_Max
@@ -7338,7 +7382,8 @@ end enum
 type SCM_PD_SET_TYPE AS _SCM_PD_SET_TYPE
 TYPE PSCM_PD_SET_TYPE AS _SCM_PD_SET_TYPE PTR
 
-enum _SCM_PD_PROPERTY_ID
+type _SCM_PD_PROPERTY_ID as long
+enum
    ScmPhysicalDeviceProperty_DeviceInfo = 0
    ScmPhysicalDeviceProperty_ManagementStatus
    ScmPhysicalDeviceProperty_FirmwareInfo
@@ -7487,7 +7532,8 @@ type PSCM_PD_FIRMWARE_INFO AS _SCM_PD_FIRMWARE_INFO ptr
 '// ScmPhysicalDeviceQuery_Descriptor.
 
 '// Health states.
-enum _SCM_PD_HEALTH_STATUS
+type _SCM_PD_HEALTH_STATUS as long
+enum
    ScmPhysicalDeviceHealth_Unknown = 0
    ScmPhysicalDeviceHealth_Unhealthy
    ScmPhysicalDeviceHealth_Warning
@@ -7498,7 +7544,8 @@ type SCM_PD_HEALTH_STATUS AS _SCM_PD_HEALTH_STATUS
 type PSCM_PD_HEALTH_STATUS AS _SCM_PD_HEALTH_STATUS PTR
 
 '// Operational states.
-enum _SCM_PD_OPERATIONAL_STATUS
+type _SCM_PD_OPERATIONAL_STATUS as long
+enum
    ScmPhysicalDeviceOpStatus_Unknown = 0
    ScmPhysicalDeviceOpStatus_Ok
    ScmPhysicalDeviceOpStatus_PredictingFailure
@@ -7513,7 +7560,8 @@ type SCM_PD_OPERATIONAL_STATUS AS _SCM_PD_OPERATIONAL_STATUS
 type PSCM_PD_OPERATIONAL_STATUS AS _SCM_PD_OPERATIONAL_STATUS PTR
 
 '// Operational reasons.
-enum _SCM_PD_OPERATIONAL_STATUS_REASON
+type _SCM_PD_OPERATIONAL_STATUS_REASON as long
+enum
    ScmPhysicalDeviceOpReason_Unknown = 0
    ScmPhysicalDeviceOpReason_Media
    ScmPhysicalDeviceOpReason_ThresholdExceeded
@@ -7612,7 +7660,8 @@ type PSCM_PD_FIRMWARE_ACTIVATE AS _SCM_PD_FIRMWARE_ACTIVATE PTR
 '// Output buffer for ScmPhysicalDeviceProperty_RuntimeFwActivationInfo
 
 ' // ScmBus Physical Device Last Firmware Activation Status
-enum _SCM_PD_LAST_FW_ACTIVATION_STATUS
+type _SCM_PD_LAST_FW_ACTIVATION_STATUS as long
+enum
    ScmPdLastFwActivationStatus_None = 0                  ' // No Firmware Activation performed. Reset to None on boot
    ScmPdLastFwActivationStatus_Success = 1               ' // Success
    ScmPdLastFwActivationStatus_FwNotFound = 2            ' // No new staged firmware to activate
@@ -7626,7 +7675,8 @@ type SCM_PD_LAST_FW_ACTIVATION_STATUS AS _SCM_PD_LAST_FW_ACTIVATION_STATUS
 type PSCM_PD_LAST_FW_ACTIVATION_STATUS AS _SCM_PD_LAST_FW_ACTIVATION_STATUS PTR
 
 '// ScmBus Physical Device Firmware Activation State
-enum _SCM_PD_FIRMWARE_ACTIVATION_STATE
+type _SCM_PD_FIRMWARE_ACTIVATION_STATE as long
+enum
    ScmPdFirmwareActivationState_Idle = 0    ' // NVDIMM is Idle for firmware update
    ScmPdFirmwareActivationState_Armed = 1   ' // NVDIMM is armed to activate the staging firmware
    ScmPdFirmwareActivationState_Busy = 2    ' // NVDIMM firmware activation is underway
@@ -7715,7 +7765,8 @@ end type
 type SCM_PD_REINITIALIZE_MEDIA_INPUT AS _SCM_PD_REINITIALIZE_MEDIA_INPUT
 type PSCM_PD_REINITIALIZE_MEDIA_INPUT AS _SCM_PD_REINITIALIZE_MEDIA_INPUT PTR
 
-enum _SCM_PD_MEDIA_REINITIALIZATION_STATUS
+type _SCM_PD_MEDIA_REINITIALIZATION_STATUS as long
+enum
    ScmPhysicalDeviceReinit_Success = 0
    ScmPhysicalDeviceReinit_RebootNeeded
    ScmPhysicalDeviceReinit_ColdBootNeeded
@@ -8722,7 +8773,8 @@ type PCSV_NAMESPACE_INFO AS _CSV_NAMESPACE_INFO PTR
 
 '//========================= FSCTL_CSV_CONTROL =============================
 
-enum _CSV_CONTROL_OP 
+type _CSV_CONTROL_OP as long
+enum
    CsvControlStartRedirectFile                  = &h02
    CsvControlStopRedirectFile                   = &h03
    CsvControlQueryRedirectState                 = &h04
@@ -8795,7 +8847,8 @@ end type
 type CSV_QUERY_MDS_PATH AS _CSV_QUERY_MDS_PATH
 type PCSV_QUERY_MDS_PATH AS _CSV_QUERY_MDS_PATH PTR
 
-enum _CSVFS_DISK_CONNECTIVITY
+type _CSVFS_DISK_CONNECTIVITY as long
+enum
    CsvFsDiskConnectivityNone          = 0
    CsvFsDiskConnectivityMdsNodeOnly   = 1
    CsvFsDiskConnectivitySubsetOfNodes = 2
@@ -8855,7 +8908,8 @@ type PCSV_QUERY_VOLUME_ID AS _CSV_QUERY_VOLUME_ID PTR
 
 '//========================= FSCTL_LMR_QUERY_INFO =============================
 
-enum _LMR_QUERY_INFO_CLASS
+type _LMR_QUERY_INFO_CLASS as long
+enum
    LMRQuerySessionInfo = 1
 end enum
 type LMR_QUERY_INFO_CLASS AS _LMR_QUERY_INFO_CLASS
@@ -8892,7 +8946,8 @@ type PCSV_QUERY_VETO_FILE_DIRECT_IO_OUTPUT AS _CSV_QUERY_VETO_FILE_DIRECT_IO_OUT
 
 '#if (NTDDI_VERSION >= NTDDI_WIN10_RS5) || (NTDDI_VERSION >= NTDDI_WIN8) //Win8 check is for backward compatibility.
 '// Storage Reserve common definitions
-enum _STORAGE_RESERVE_ID
+type _STORAGE_RESERVE_ID as long
+enum
    StorageReserveIdNone = 0
    StorageReserveIdHard
    StorageReserveIdSoft
@@ -8968,7 +9023,8 @@ type PFILE_LEVEL_TRIM_OUTPUT AS _FILE_LEVEL_TRIM_OUTPUT PTR
 #define QUERY_FILE_LAYOUT_INCLUDE_STREAM_INFORMATION_FOR_REPARSE_ATTRIBUTE  (&h00004000)
 #define QUERY_FILE_LAYOUT_INCLUDE_STREAM_INFORMATION_FOR_EA_ATTRIBUTE   (&h00008000)
 
-enum _QUERY_FILE_LAYOUT_FILTER_TYPE
+type _QUERY_FILE_LAYOUT_FILTER_TYPE as long
+enum
    QUERY_FILE_LAYOUT_FILTER_TYPE_NONE = 0,
    QUERY_FILE_LAYOUT_FILTER_TYPE_CLUSTERS = 1,
    QUERY_FILE_LAYOUT_FILTER_TYPE_FILEID = 2,
@@ -9347,7 +9403,8 @@ type PWRITE_USN_REASON_INPUT AS _WRITE_USN_REASON_INPUT PTR
 #define FILE_STORAGE_TIER_FLAG_PARITY             (&h00800000)
 #define FILE_STORAGE_TIER_FLAG_SMR                (&h01000000)
 
-enum _FILE_STORAGE_TIER_MEDIA_TYPE
+type _FILE_STORAGE_TIER_MEDIA_TYPE as long
+enum
    FileStorageTierMediaTypeUnspecified = 0
    FileStorageTierMediaTypeDisk        = 1
    FileStorageTierMediaTypeSsd         = 2
@@ -9357,7 +9414,8 @@ end enum
 type FILE_STORAGE_TIER_MEDIA_TYPE AS _FILE_STORAGE_TIER_MEDIA_TYPE
 type PFILE_STORAGE_TIER_MEDIA_TYPE AS _FILE_STORAGE_TIER_MEDIA_TYPE PTR
 
-enum _FILE_STORAGE_TIER_CLASS
+type _FILE_STORAGE_TIER_CLASS as long
+enum
    FileStorageTierClassUnspecified = 0,
    FileStorageTierClassCapacity,
    FileStorageTierClassPerformance,
@@ -9665,7 +9723,8 @@ type PDUPLICATE_EXTENTS_DATA_EX32 AS _DUPLICATE_EXTENTS_DATA_EX32 PTR
 
 '//=============== FSCTL_QUERY_ASYNC_DUPLICATE_EXTENTS_STATUS ==================
 
-enum _DUPLICATE_EXTENTS_STATE
+type _DUPLICATE_EXTENTS_STATE as long
+enum
    FileSnapStateInactive = 0
    FileSnapStateSource,
    FileSnapStateTarget,
@@ -9695,7 +9754,8 @@ type PASYNC_DUPLICATE_EXTENTS_STATUS AS _ASYNC_DUPLICATE_EXTENTS_STATUS PTR
 #define REFS_SMR_VOLUME_INFO_OUTPUT_VERSION_V0      0
 #define REFS_SMR_VOLUME_INFO_OUTPUT_VERSION_V1      1
 
-enum _REFS_SMR_VOLUME_GC_STATE
+type _REFS_SMR_VOLUME_GC_STATE as long
+enum
    SmrGcStateInactive = 0
    SmrGcStatePaused = 1
    SmrGcStateActive = 2
@@ -9724,7 +9784,8 @@ type PREFS_SMR_VOLUME_INFO_OUTPUT AS _REFS_SMR_VOLUME_INFO_OUTPUT PTR
 
 #define REFS_SMR_VOLUME_GC_PARAMETERS_VERSION_V1    1
 
- enum _REFS_SMR_VOLUME_GC_ACTION
+type _REFS_SMR_VOLUME_GC_ACTION as long
+enum
    SmrGcActionStart = 1
    SmrGcActionStartFullSpeed = 2
    SmrGcActionPause = 3
@@ -9733,7 +9794,8 @@ end enum
 type REFS_SMR_VOLUME_GC_ACTION AS _REFS_SMR_VOLUME_GC_ACTION
 type PREFS_SMR_VOLUME_GC_ACTION AS _REFS_SMR_VOLUME_GC_ACTION PTR
 
-enum _REFS_SMR_VOLUME_GC_METHOD
+type _REFS_SMR_VOLUME_GC_METHOD as long
+enum
    SmrGcMethodCompaction = 1
    SmrGcMethodCompression = 2
    SmrGcMethodRotation = 3
@@ -9882,7 +9944,8 @@ type PSET_DAX_ALLOC_ALIGNMENT_HINT_INPUT AS _SET_DAX_ALLOC_ALIGNMENT_HINT_INPUT 
 '//  Configures file system-specific behaviors for files
 '//  used as backing stored for virtual storage devices.
 
-enum _VIRTUAL_STORAGE_BEHAVIOR_CODE
+type _VIRTUAL_STORAGE_BEHAVIOR_CODE as long
+enum
    VirtualStorageBehaviorUndefined = 0
    VirtualStorageBehaviorCacheWriteThrough = 1
    VirtualStorageBehaviorCacheWriteBack = 2
@@ -10139,7 +10202,8 @@ type PGET_FILTER_FILE_IDENTIFIER_OUTPUT AS _GET_FILTER_FILE_IDENTIFIER_OUTPUT PT
 '//  This FSCTL is used to control BypassIO operations on a given file in the  filter and file system stacks
 '//  Defines the various operations supported by the BypassIO FSCTL
 
-enum _FS_BPIO_OPERATIONS
+type _FS_BPIO_OPERATIONS as long
+enum
    FS_BPIO_OP_ENABLE = 1
    FS_BPIO_OP_DISABLE = 2
    FS_BPIO_OP_QUERY = 3
@@ -10153,7 +10217,8 @@ end enum
 type FS_BPIO_OPERATIONS AS _FS_BPIO_OPERATIONS
 
 '//  Defines the BypassIO INPUT flags
-enum _FS_BPIO_INFLAGS
+type _FS_BPIO_INFLAGS as long
+enum
    FSBPIO_INFL_None = 0
    FSBPIO_INFL_SKIP_STORAGE_STACK_QUERY = 1
 end enum
@@ -10170,7 +10235,8 @@ end type
 type FS_BPIO_INPUT AS _FS_BPIO_INPUT
 type PFS_BPIO_INPUT AS _FS_BPIO_INPUT PTR
 
-enum _FS_BPIO_OUTFLAGS
+type _FS_BPIO_OUTFLAGS as long
+enum
    FSBPIO_OUTFL_None = 0
    FSBPIO_OUTFL_VOLUME_STACK_BYPASS_PAUSED =   &h00000001
    FSBPIO_OUTFL_STREAM_BYPASS_PAUSED =         &h00000002

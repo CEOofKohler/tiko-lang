@@ -1,0 +1,19 @@
+'' RUN: a record passed by value in a C variadic tail is one argument, as C passes it: 1, 2, 4 or 8
+'' bytes in the slot itself, any other size the address of a copy (the callee's writes stay in it).
+'' It went out as one argument per byte.
+'' TEST: cli
+'' HOSTS: windows
+'' ARGS: -target windows-x86_64 tests/codegen/src/vararg-record.tiko -o tests/codegen/varargrecord.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/varargrecord.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: 200000001 77
+'' EXPECT-RUN-OUT: 400000003 77
+'' EXPECT-RUN-OUT: -5 77
+'' EXPECT-RUN-OUT:  2.5 77
+'' EXPECT-RUN-OUT: 200000001 77
+'' EXPECT-RUN-OUT:  7 8 9 77
+'' EXPECT-RUN-OUT:  7 8 9 77
+'' EXPECT-RUN-OUT:  10 11 77
+'' EXPECT-RUN-OUT:  10 11

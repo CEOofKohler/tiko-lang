@@ -750,15 +750,40 @@ function TkoConReadXY cdecl ( byval col as long, byval row as long, _
                         TkoGfx.ScreenCtx.surf.bpp * 8, col, row, colorflag ) )
 end function
 
-'' WIDTH cols, rows -- a QUERY here, never a resize.
+'' WIDTH cols, rows -- CHOOSES THE FONT. The screen keeps its size: what was asked for
+'' says how large a character cell is, and core/cells.ti's CellWidth knows which of
+'' those there is a font for. For any other nothing changes, and nothing is said.
 ''
-'' gfxlib2 answers WIDTH on a graphics screen with the geometry the MODE has;
-'' changing it would mean reopening the screen at a different character size,
-'' which SCREEN is for. The packed return is (rows shl 16) or cols.
+'' A SIZE THAT IS TAKEN STARTS THE SCREEN AFRESH, as gfx_width.c does: the character
+'' cells, the graphics VIEW, VIEW PRINT, and a clear screen.
+''
+'' Returns the size BEFORE the call, packed as (rows shl 16) or cols.
 function TkoConWidth cdecl ( byval cols as long, byval rows as long ) as long
     if TkoGfx.TheCon.live = 0 then return 0
-    scope : dim as long ignored = cols + rows : end scope
-    return (TkoGfx.TheCon.rows shl 16) or TkoGfx.TheCon.cols
+
+    dim as long fw, fh, ncols, nrows, changed
+    dim as ulong prev = TkoGfx.CellWidth( TkoGfx.TheCon.cp, _
+                            TkoGfx.ScreenCtx.surf.w, TkoGfx.ScreenCtx.surf.h, _
+                            TkoGfx.FONT_WIDTH, TkoGfx.TheCon.fh, cols, rows, _
+                            fw, fh, ncols, nrows, changed )
+    if changed = 0 then return cast( long, prev )
+
+    TkoGfx.TheCon.fidx = TkoGfx.FontIndexForHeight( fh )
+    TkoGfx.TheCon.fh   = fh
+    TkoGfx.TheCon.cols = ncols
+    TkoGfx.TheCon.rows = nrows
+    TkoGfx.TheCon.row  = 0
+    TkoGfx.TheCon.col  = 0
+    '' fb_Width resets the runtime's own VIEW PRINT rows once this has returned.
+    TkoGfx.TheCon.viewtop = 0
+    TkoGfx.TheCon.viewbot = nrows - 1
+    TkoGfx.CellsReset( TkoGfx.TheCon.cp, ncols, nrows, TkoGfx.TheScreen.num_pages, _
+                       TkoGfx.TheScreen.work_page, TkoGfx.TheCon.fg, TkoGfx.TheCon.bg )
+
+    TkoGfx.ViewReset( TkoGfx.ScreenCtx.vp, TkoGfx.ScreenCtx.surf )
+    TkoGfx.ClsAny( TkoGfx.ScreenCtx.surf, TkoGfx.ScreenCtx.vp, 0, TkoGfx.TheCon.bg, _
+                   TkoGfx.ScreenCtx.draw.last_x, TkoGfx.ScreenCtx.draw.last_y )
+    return cast( long, prev )
 end function
 
 function TkoConColor cdecl ( byval fc as ulong, byval bc as ulong, _
@@ -768,8 +793,13 @@ function TkoConColor cdecl ( byval fc as ulong, byval bc as ulong, _
     '' raster/color.ti owns the legacy rules and their depth dependence, and
     '' tools/abtest-color.bas compares them against gfxlib2. This only mirrors
     '' the result into the text attributes so the next PRINT uses it.
+    dim as long md = TkoGfx.TheScreen.mode
     dim as ulong prev = TkoGfx.Color32( TkoGfx.ScreenCtx.draw, _
-                            TkoGfx.ScreenCtx.surf.bpp * 8, fc, bc, flags )
+                            TkoGfx.ScreenCtx.surf.bpp * 8, fc, bc, flags, _
+                            md, TkoGfx.PaletteCurrent( ) )
+    '' In these COLOR writes the palette, and that is not shown until the LUT has it --
+    '' see entry/palette.ti.
+    if (md = 1) orelse ((md >= 7) andalso (md <= 9)) then TkoGfx.PaletteLutRebuild( )
     TkoGfx.TheCon.fg = TkoGfx.ScreenCtx.draw.fg_color
     TkoGfx.TheCon.bg = TkoGfx.ScreenCtx.draw.bg_color
     return prev

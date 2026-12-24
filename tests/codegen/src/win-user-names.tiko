@@ -1,0 +1,18 @@
+'' _WIN32_WINNT is Windows 10 unless the program says otherwise, so windows.bi declares what Windows 8
+'' added; and with UNICODE a name without A or W is the wide function.
+#include once "windows.bi"
+
+print "version " & hex( _WIN32_WINNT )
+print "WM_POINTERDOWN " & hex( WM_POINTERDOWN )
+print "WS_EX_NOREDIRECTIONBITMAP " & hex( WS_EX_NOREDIRECTIONBITMAP )
+print "QS_INPUT " & hex( QS_INPUT )
+print "QS_ALLINPUT " & hex( QS_ALLINPUT )
+print "SM_CONVERTIBLESLATEMODE " & hex( SM_CONVERTIBLESLATEMODE )
+print "POINTER_INFO " & sizeof( POINTER_INFO ) & " " & offsetof( POINTER_INFO, PerformanceCount )
+dim as any ptr info = @GetPointerInfo
+print "GetPointerInfo " & iif( info <> nullptr, "linked", "null" )
+
+dim as any ptr neutral = @MessageBoxTimeout
+dim as any ptr wide = @MessageBoxTimeoutW
+dim as any ptr narrow = @MessageBoxTimeoutA
+print "MessageBoxTimeout " & iif( neutral = wide, "wide", iif( neutral = narrow, "ansi", "neither" ) )

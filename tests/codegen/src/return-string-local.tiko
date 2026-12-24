@@ -64,6 +64,57 @@ function Conv( ) as ustring
     return r
 end function
 
+'' AN OBJECT DECLARED AFTER r whose destructor reads r by its address, as fbc lets it: one object, an
+'' object holding one, and arrays of them, fixed and dynamic. A string or a plain array after r, and an
+'' object before it, change nothing.
+type Watch
+    as string ptr p
+    declare destructor( )
+end type
+destructor Watch( )
+    if p then print "["; *p; "]";
+end destructor
+type Holder
+    as Watch w
+end type
+function Watched( ) as string
+    dim as string r = "text"
+    dim as Watch w
+    w.p = @r
+    g = strptr( r )
+    return r
+end function
+function Held( ) as ustring
+    dim as ustring r = "wide"
+    dim as string s = "held"
+    dim as Holder h
+    h.w.p = @s
+    g = strptr( r )
+    return r
+end function
+function WatchedFixed( ) as string
+    dim as string r = "fixed"
+    dim as Watch w( 0 to 1 )
+    w( 0 ).p = @r
+    return r
+end function
+function WatchedDyn( ) as string
+    dim as string r = "dyn"
+    dim as Watch w( any )
+    redim w( 0 to 1 )
+    w( 0 ).p = 0
+    w( 1 ).p = @r
+    return r
+end function
+function Before( ) as string
+    dim as Watch w
+    dim as string r = "before", after = "after"
+    dim as long n( any )
+    redim n( 0 to 3 )
+    g = strptr( r )
+    return r
+end function
+
 dim as string s = Narrow( )
 print "narrow: "; Same( strptr( s ) ); " "; len( s )
 dim as ustring u = Wide( )
@@ -80,6 +131,11 @@ s = Shar( ) : print "shared: "; s; " "; gs
 dim as string t = ByRefArg( gs ) : print "byref:  "; t; " "; gs
 print "result: "; Deferred( )
 print "conv:   "; Conv( )
+s = Watched( ) : print " object: "; Same( strptr( s ) ); " "; s
+u = Held( ) : print " held: "; Same( strptr( u ) ); " "; u
+s = WatchedFixed( ) : print " fixed: "; s
+s = WatchedDyn( ) : print " dynamic: "; s
+s = Before( ) : print "before: "; Same( strptr( s ) ); " "; s
 '' In a constant expression
 const K = len( Twice( ) )
 print "const:  "; K

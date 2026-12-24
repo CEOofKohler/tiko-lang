@@ -1,0 +1,16 @@
+'' linux-x86_64: a record of up to sixteen bytes with bit-fields goes in the registers its BITS
+'' ask for: a bit-field makes the eightbytes it lies in INTEGER, whatever its declared type would
+'' reach. A 'ulong : 24' that ends the record sent it to the stack, and one before a double sent
+'' the double in a general register, so a C function read neither.
+'' TEST: cli
+'' ARGS: -target linux-x86_64 --emit-ir tests/codegen/src/sysv-bitfield-record.bas
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: declare i64 @"takeBlock"(i64, i64, i64)
+'' EXPECT-OUT: declare { i64, i64 } @"makeBlock"(i64)
+'' EXPECT-OUT: declare i64 @"takeTagged"(i64, i64, i64)
+'' EXPECT-OUT: declare double @"takeMixed"(i64, double, i64)
+'' EXPECT-OUT: declare { i64, double } @"makeMixed"(i64)
+'' EXPECT-OUT: declare i64 @"takeAfter"(i64, i64)
+'' EXPECT-OUT: declare i64 @"takeOuter"(double, i64, i64)
+'' EXPECT-OUT: declare i64 @"takeLarge"(ptr byval([24 x i8]) align 8, i64)
+'' EXPECT-OUT: define i64 @"MYBLOCK"(i64 %p0, i64 %p1, i64 %p2)

@@ -1,0 +1,28 @@
+type T
+    b1 : 3 as long
+    b2 : 5 as long
+    n as long
+end type
+dim shared g as T, calls as long
+function f( ) byref as T
+    calls += 1
+    return g
+end function
+function mk( ) as T
+    dim as T x
+    x.b1 = 2 : x.b2 = 17 : x.n = 9
+    return x
+end function
+
+g.b1 = 5 : g.b2 = 9 : g.n = 7
+'' A bit field is unsigned: PRINT puts no space before it.
+print "call "; f( ).b1; " "; f( ).b2; f( ).n
+print "bare "; f.b1; " "; f.b2; f.n
+print "value "; mk.b1; " "; mk.b2; mk.n
+f.b1 = 3
+print "store "; g.b1; " "; g.b2; g.n
+calls = 0
+f.b2 -= 4
+print "once "; g.b1; " "; g.b2; g.n; calls
+swap f.b1, f.b2
+print "swap "; g.b1; " "; g.b2; g.n

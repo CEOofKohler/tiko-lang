@@ -1,0 +1,21 @@
+'' vendor/compression/codecs: CompressFile and DecompressFile refuse to write a file onto itself. The
+'' target was emptied first: compressing reported success, decompressing removed the file.
+'' TEST: cli
+'' HOSTS: windows
+'' NEEDS: pkg/vendor/compression/lib/compression.dll
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=pkg
+'' ENV: TIKO_MODCACHE=build/.compression/mc
+'' ARGS: -target windows-x86_64 tests/modules/src/compression/onto-itself.tiko -o build/.compression/onto-itself.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.compression/onto-itself.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: compress onto itself: refused
+'' EXPECT-RUN-OUT: contents: twenty-six letters of text
+'' EXPECT-RUN-OUT: another spelling: refused
+'' EXPECT-RUN-OUT: contents: twenty-six letters of text
+'' EXPECT-RUN-OUT: to another file: ok
+'' EXPECT-RUN-OUT: over an old file: ok
+'' EXPECT-RUN-OUT: decompress onto itself: refused
+'' EXPECT-RUN-OUT: decompress: ok
+'' EXPECT-RUN-OUT: contents: twenty-six letters of text

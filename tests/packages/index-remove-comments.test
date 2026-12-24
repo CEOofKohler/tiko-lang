@@ -1,0 +1,19 @@
+'' 'tiko remove' OF A [dependencies.x] BLOCK leaves the comment above the next table, as 'tiko
+'' remove' of a one-line dependency does. It went with the block, up to the next header. The
+'' block's .defines go too, with what is written between the two.
+'' TEST: cli
+'' ENV: TIKO_PKGSTORE=build/.pkgt/rmc/store
+'' ENV: TIKO_INDEX=file:build/.pkgt/rmc/index
+'' CLEAN: build/.pkgt/rmc
+'' COPY: tests/packages/src/index => build/.pkgt/rmc/index
+'' WRITE: build/.pkgt/rmc/app/tiko.toml :: [package]\nname = "app"\n\n[dependencies.tu]\npkg = "paulsquires/textutil"\nversion = "1.1"\n\n# The program. Keep -mt: the logger thread needs it.\n[target.app]\nmain = "main.tiko"\noptions = ["-mt"]\n
+'' WRITE: build/.pkgt/rmc/app/main.tiko :: print 1\n
+'' WRITE: build/.pkgt/rmc/two/tiko.toml :: [package]\nname = "two"\n\n[dependencies.tu]\npkg = "paulsquires/textutil"\nversion = "1.1"\n\n# how tu is built\n[dependencies.tu.defines]\nTU_FAST = "1"\n\n\n# The program.\n\n# Its name is short.\n[target.app]\nmain = "main.tiko"\n
+'' WRITE: build/.pkgt/rmc/two/main.tiko :: print 2\n
+'' STEP: remove tu --manifest build/.pkgt/rmc/two
+'' STEP-OUT: removed tu
+'' ARGS: remove tu --manifest build/.pkgt/rmc/app
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: removed tu
+'' EXPECT-FILE-HAS: build/.pkgt/rmc/app/tiko.toml :: name = "app"\n\n# The program. Keep -mt: the logger thread needs it.\n[target.app]\nmain = "main.tiko"\noptions = ["-mt"]\n
+'' EXPECT-FILE-HAS: build/.pkgt/rmc/two/tiko.toml :: name = "two"\n\n# The program.\n\n# Its name is short.\n[target.app]\n

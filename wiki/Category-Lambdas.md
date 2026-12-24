@@ -167,7 +167,7 @@ tiko reports, one case per file:
 | --- | --- |
 | 33 captures in one list | no diagnostic -- tiko accepted all 33 |
 | a capture with no explicit BYVAL or BYREF | `TKO0413: every lambda capture needs an explicit 'byval' or 'byref'` |
-| a captured variable that is not declared | no diagnostic from the front end; the build then fails in clang on the IR tiko emitted (`TKO0113: clang failed`) |
+| a captured variable that is not declared, is declared further down, or is a module variable that is not `shared` captured in a procedure | `TKO0743: 'total' is not declared` |
 | a capturing lambda converted to a procedure pointer | `TKO0738: no conversion between these two types` |
 | a capturing lambda converted to a delegate, capturing a procedure's variable byref | warning `TKO1311` |
 | a malformed lambda header (source ends inside it) | `TKO0401: expected ')'` |

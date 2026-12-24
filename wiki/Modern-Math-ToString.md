@@ -16,6 +16,7 @@ ToString( int64 )
 
 - shortest string that reads back EXACTLY
 - controlled
+- with `grouping` on, a whole number below 1e15 is written out, `100,000` and not `1e+05`; an exponent is never grouped
 
 ## Examples
 

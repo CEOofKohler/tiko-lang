@@ -397,7 +397,8 @@ sub JsonDecoder.Unknown_( )
     if n->Kind( ) <> JSON_OBJECT then return
     for i as int32 = 0 to n->Count( ) - 1
         dim as ustring k = n->KeyAt( i )
-        if instr( seen[ top ], "|" & k & "|" ) = 0 then
+        '' a key with a '|' in it names no field, though two neighbours in 'seen' can spell it
+        if ( instr( k, "|" ) > 0 ) orelse ( instr( seen[ top ], "|" & k & "|" ) = 0 ) then
             dim as ustring p
             for j as int32 = 1 to path.Count( ) - 1
                 p = JsonPathJoin_( p, path[ j ] )
@@ -503,7 +504,11 @@ sub JsonDecoder.Visit( byval nm as ustring, byref x as single )
     dim as JsonValue ptr v = Find_( nm )
     if v = 0 then return
     dim as Optional( of float64 ) o = v->AsFloat( )
-    if o.HasValue( ) then x = o.Value( ) else Wrong_( nm, "a number" )
+    if o.HasValue( ) = false then Wrong_( nm, "a number" ) : return
+    dim as float64 d = abs( o.Value( ) )
+    '' 2^128 - 2^103: from here on a finite number rounds to a single's infinity
+    if ( d >= 3.4028235677973366e38 ) andalso ( d <= 1.7976931348623157e308 ) then Range_( nm ) : return
+    x = o.Value( )
 end sub
 sub JsonDecoder.Visit( byval nm as ustring, byref x as double )
     dim as JsonValue ptr v = Find_( nm )

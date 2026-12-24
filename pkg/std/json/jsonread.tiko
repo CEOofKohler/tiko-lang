@@ -174,7 +174,10 @@ function JrEscape_( byref p as JsonReader_, byref outs as ustring ) as boolean
         elseif( ( u >= &hDC00 ) andalso ( u <= &hDFFF ) ) then
             return JrLone_( p, outs, at )
         else
-            outs &= wchr( u )
+            '' not wchr( ): wchr( 0 ) is an empty text, and \u0000 is a character
+            dim as ustring one = " "
+            one[0] = cast( ushort, u )
+            outs &= one
         end if
     case else
         return JrFail_( p, JSON_INVALID_ESCAPE, "invalid escape", at )

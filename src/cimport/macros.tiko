@@ -8,8 +8,8 @@
 ''     __auto_type __tko_probe_17 = (MAX_PATH);
 ''
 '' and clang_Cursor_Evaluate reads the initialiser back. An integer becomes 'const
-'' MAX_PATH = 260' -- decimal, with 'ull' when clang says it is unsigned -- a float its
-'' FreeBASIC STR( ), and a string a quoted literal.
+'' MAX_PATH = 260' -- decimal, with 'ull' when clang says it is unsigned -- a float the
+'' shortest spelling that reads back the same, and a string a quoted literal.
 ''
 '' A MACRO THAT IS NOT AN EXPRESSION -- a keyword, a statement, half of one -- breaks the
 '' probe parse. Its line in the unit says which probe it was; that one is dropped and the
@@ -17,6 +17,11 @@
 '' gets that far: rpc.h's '#define RpcTryExcept __try {' opens a block that clang's error
 '' recovery closes at the END of the unit, and the errors it reports there cost the last
 '' three probes their values -- windows.h's SOFTKEYBOARD_TYPE_T1 among them.
+''
+'' A LIST IS NOT AN EXPRESSION either: '#define VERSION 3,10,349,0' fills a resource script's
+'' statement. In the probe's parentheses it became C's comma operator, whose value is the last
+'' item's, so ProbeLine_ writes the macro a second time where a comma cannot be the operator.
+'' '(3, 4)', in brackets of its own, still is one.
 ''
 '' WHAT IS LEFT is asked a second question: what does it EXPAND to? Windows spells ~1,100
 '' names as macros standing for another name --
@@ -162,7 +167,11 @@ private function FloatText_( byval d as float64 ) as string
         snprintf( @buf, 40, "%.*g", digits, d )
         if strtod( @buf, nullptr ) = d then exit for
     next
-    return buf
+    '' A WHOLE VALUE KEEPS ITS POINT: '%g' writes 10.0 as '10', and 'const SCALE = 10' is an INTEGER,
+    '' whose division, overload and variadic argument are all another type's.
+    dim as string r = buf
+    if (instr( r, "." ) = 0) andalso (instr( r, "e" ) = 0) then r &= ".0"
+    return r
 end function
 
 private function ValueText_( byref x as CImp, byval vd as CXCursor ) as string
@@ -290,9 +299,10 @@ private function ProbeVisit_ cdecl _
         end if
     case PM_FIELD
         '' The field's own type is the target, so an unsigned value needs no 'ull' -- one
-        '' that fits a LONGINT reads back the same without it.
+        '' that fits a LONGINT reads back the same without it -- and a whole float no '.0'.
         dim as string r = ValueText_( *xp, c )
         if (right( r, 3 ) = "ull") andalso (len( r ) - 3 < 19) then r = left( r, len( r ) - 3 )
+        if right( r, 2 ) = ".0" then r = left( r, len( r ) - 2 )
         p->values[i] = r
     case else
         p->values[i] = ValueText_( *xp, c )
@@ -395,6 +405,13 @@ end function
 
 '' ---------------------------------------------------------------- the pass
 
+'' Macro 'nm's value probe, line i. _Generic's operand may hold no comma of its own, so a macro
+'' that is a list -- or names one -- is an error on the line, and has no value.
+private function ProbeLine_( byval i as int32, byref nm as string ) as string
+    return "__auto_type __tko_probe_" & i & " = (" & nm & "); _Static_assert( _Generic( " & nm & _
+           ", default: 1 ), """" );"
+end function
+
 private function IsIdent_( byref s as string ) as boolean
     if len( s ) = 0 then return false
     for i as int32 = 0 to len( s ) - 1
@@ -449,7 +466,7 @@ sub MacroValuesFor( byref x as CImp, byref names as Tko.StrVec, byref values as 
     dim as boolean live( 0 to n - 1 )
     dim as string vals( 0 to n - 1 )
     for i as int32 = 0 to n - 1
-        lines( i ) = "__auto_type __tko_probe_" & i & " = (" & names[i] & ");"
+        lines( i ) = ProbeLine_( i, names[i] )
         live( i ) = true
     next
     if ProbeParse_( x, lines(), live(), n, chr( 10 ), "__tko_probe_", PM_VALUE, vals() ) = false then
@@ -510,7 +527,7 @@ sub MacroPass( byref x as CImp )
     dim as boolean live( 0 to n - 1 )
     dim as string values( 0 to n - 1 )
     for i as int32 = 0 to n - 1
-        lines( i ) = "__auto_type __tko_probe_" & i & " = (" & x.macroNames[i] & ");"
+        lines( i ) = ProbeLine_( i, x.macroNames[i] )
         live( i ) = true
     next
     if (x.opts->macroValState = 1) andalso (x.opts->macroValues.Count = n) then

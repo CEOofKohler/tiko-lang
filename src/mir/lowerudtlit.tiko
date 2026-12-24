@@ -354,7 +354,7 @@ function LowerUdtParenInit_ _
                             return LowerUdtParenInit_( c, slot, t, inLit, selfv )
                         end if
                     end if
-                    dim as MirValue csrc = LowerAddr( c, only_ )
+                    dim as MirValue csrc = InitSourceAddr_( c, only_ )
                     if csrc.kind = cast( uint8, MV_NONE ) then return false
                     if lcc <> Tko.SYMBOL_NONE then
                         dim as containers.Array( of uint32 ) largs
@@ -655,7 +655,7 @@ function LowerFieldList_ _
             if c.types->Kind( landT ) = Tko.TK_UDT then
                 lsz = SizeOfType( c, landT )
             elseif fmt = MT_VOID then
-                ov = CoerceTy( c, ov, MT_I64, c.info->TypeOf_( e ) )
+                ov = BitVal_( c, ov, c.info->TypeOf_( e ), BoolDst_( c, c.types->Unqualify( c.udts->fields[fFt[cur]].type_ ) ) )
                 bLeaf.Push( cast( uint32, cur ) )
                 bVal.Push( cast( uint32, ov.kind ) ) : bVal.Push( cast( uint32, ov.id ) ) : bVal.Push( cast( uint32, ov.ty ) )
                 cur += 1
@@ -694,7 +694,7 @@ function LowerFieldList_ _
             end if
         end if
         if (wholeUdt = false) andalso (fmt = MT_VOID) then
-            dim as MirValue bv = LowerNumArg_( c, e, MT_I64 )
+            dim as MirValue bv = LowerNumArg_( c, e, MT_I64, BoolDst_( c, c.types->Unqualify( c.udts->fields[fFt[cur]].type_ ) ) )
             if (bv.kind = cast( uint8, MV_NONE )) orelse (bv.ty = cast( uint8, MT_AGG )) then return false
             bLeaf.Push( cast( uint32, cur ) )
             bVal.Push( cast( uint32, bv.kind ) ) : bVal.Push( cast( uint32, bv.id ) ) : bVal.Push( cast( uint32, bv.ty ) )
@@ -1467,16 +1467,18 @@ function FoldAggInit_ _
             dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf128( _
                 *c.ast, e, *c.srcMgr, *c.names, c.types->target.pointerBits, _
                 c.syms, fsc, 0, c.types, c.info )
+            dim as Tko.TypeId lbt = c.types->Unqualify( t )
+            if c.types->Kind( lbt ) = Tko.TK_ARRAY then lbt = c.types->Inner( lbt )
+            if i < cast( int32, fFt.Count ) then lbt = cast( Tko.TypeId, fFt[i] )
+            '' A FLOAT IS CONVERTED, as in a global of its own: '{ 2 ^ 60, (2 ^ -1) * 8 }'.
+            if (cv.known = false) andalso (fmt <> MT_I128) then cv.known = StaticIntOf_( c, e, lbt, fsc, cv.value )
             if cv.known = false then return false
             bits = cv.value
             bitsHi = cast( int64, Tko.Check.Const128Wide( cv ).hi )   '' an int128 field's high bytes
             '' ...ZERO-EXTENDED when it is an unsigned 32-bit one -- see InitSharedGlobal.
             if cv.uns andalso (cv.bits = 32) then bits = bits and &hFFFFFFFFll
             '' A BOOLEAN IS THE BYTE 1, as a store at run time leaves it: 'true' folds to -1.
-            dim as Tko.TypeId lbt = c.types->Unqualify( t )
-            if c.types->Kind( lbt ) = Tko.TK_ARRAY then lbt = c.types->Inner( lbt )
-            if i < cast( int32, fFt.Count ) then lbt = cast( Tko.TypeId, fFt[i] )
-            if IsBooleanType( c, lbt ) andalso (bits <> 0) then bits = 1
+            if IsBooleanType( c, lbt ) andalso Tko.Check.ConstIsTrue( cv ) then bits = 1
         end if
 
         if (off < 0) orelse (off + wid > size_) then return false
