@@ -102,7 +102,8 @@ scope
         & !"g = '''\nfirst\n  second'''\n" _
         & !"h = '''a'''''\n" _
         & !"i = \"\"\"q\"\"\"\"\"\n" _
-        & !"j = \"\"\n" )
+        & !"j = \"\"\n" _
+        & !"k = \"x\\u0000y\"\n" )
     Check( "escapes", PStr( v, "a" ) = !"tab\tq\"bs\\" )
     Check( "unicode", PStr( v, "b" ) = wchr( 233, &hD83D, &hDE00 ) )
     Check( "1.1 escapes", PStr( v, "c" ) = wchr( 27 ) & "A" )
@@ -113,6 +114,8 @@ scope
     Check( "ml literal quotes", PStr( v, "h" ) = "a''" )
     Check( "ml basic quotes", PStr( v, "i" ) = !"q\"\"" )
     Check( "empty", PStr( v, "j" ) = "" andalso PKind( v, "j" ) = config.TOML_STRING )
+    dim as ustring z = PStr( v, "k" )
+    Check( "NUL", len( z ) = 3 andalso z[0] = 120 andalso z[1] = 0 andalso z[2] = 121 )
     Check( "string round trip", RoundTrips( v ) )
 end scope
 

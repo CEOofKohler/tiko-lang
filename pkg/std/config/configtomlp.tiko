@@ -158,7 +158,12 @@ function TpHexVal_( byval c as long ) as long
 end function
 
 function TpCodePoint_( byval cp as ulong ) as ustring
-    if( cp < &h10000 ) then return wchr( cp )
+    if( cp < &h10000 ) then
+        '' not wchr( ): wchr( 0 ) is an empty text, and \u0000 is a character
+        dim as ustring one = " "
+        one[0] = cast( ushort, cp )
+        return one
+    end if
     cp -= &h10000
     return wchr( &hD800 + ( cp shr 10 ) ) & wchr( &hDC00 + ( cp and &h3FF ) )
 end function
