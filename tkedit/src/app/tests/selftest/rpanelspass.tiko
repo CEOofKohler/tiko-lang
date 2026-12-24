@@ -20,10 +20,13 @@
 #import "tka/documents"
 #import "tka/mainwin"
 #import "tkd/rcanvas"
+#import "tkd/rmodel"
 #import "tkd/rpanels"
 #import "tkd/redits"
 #import "vendor/tkControls/tkApp"
 #import "vendor/tkControls/tkTest"
+#import "vendor/tkControls/tkButton"
+#import "vendor/tkControls/tkComboBox"
 #import "vendor/tkControls/tkListTree"
 #import "vendor/tkControls/tkScrollPanel"
 #import "vendor/tkControls/tkPrint"
@@ -205,6 +208,12 @@ public sub RPanelsPass( byref t as Tally, byval sc as single )
     RpClickRow( h, ps->ToolList, RpRowOf( ps->ToolList, "+ group_header" ) )
     dim as ustring gh = RpBandOfKind( c, "group_header" )
     t.Check( (len( gh ) > 0) andalso (c->SelBand = gh) andalso (RpEditOf( ps, "group" ) <> 0), P( sc, "rpanels: + group_header inserts one, picked, its rows in the inspector: " & gh ) )
+    dim as long nCombo, nBtn, nRound
+    for each r as rpanels.RRow in ps->Rows
+        if r.Kind = rmodel.RPropKind.RPropEnum then nCombo += 1 : nRound -= (tkComboBox.tkComboBox_GetCornerCurvature( r.Edit ) <> 0)
+        if r.Btn then nBtn += 1 : nRound -= (tkButton.tkButton_GetCornerCurvature( r.Btn ) <> 0)
+    next
+    t.Check( (nCombo + nBtn > 0) andalso (nRound = 0), P( sc, strings.Format( "rpanels: its combo boxes and buttons are square: {} and {}, {} round", nCombo, nBtn, nRound ) ) )
     RpClickRow( h, ps->ToolList, RpRowOf( ps->ToolList, "+ page_header" ) )
     RpClickRow( h, ps->ToolList, RpRowOf( ps->ToolList, "+ page_header" ) )
     t.Check( instr( mw.Message, "page_header" ) > 0, P( sc, "rpanels: a second page header is refused, and says why: " & mw.Message ) )

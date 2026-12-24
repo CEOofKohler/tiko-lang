@@ -39,6 +39,7 @@ probes (`CountRenderedTones`, `HashRenderedPart`, through the real paint path).
   `pImage` is a `tkImageFile ptr` (draw it with `tkImage_Paint`).
 - Fonts are `TTF_Font ptr`, borrowed; with no text font the host's default measures and paints.
 - `GetTooltipHandle` returns the `TK_TIP ptr`. Added `GetHotItem`, `GetPressedItem`.
+- A disabled item shows its tooltip too (vendor's did not); it is still neither hot nor clickable.
 - Added `PaintItemDefault( p )`: the stock item, for an item-paint callback (the form designer's
   Paint event).
 

@@ -455,6 +455,12 @@ sub RunPass( byval fScale as single )
     tkTest_PushMotion( h, CX( I_HELP ), CY() )
     tkTest_Check( "a new item hides it at once", tkTooltip_IsVisible( tp ) = false )
     tkTest_Check( "no text: the callback supplies one", WaitTip( h, tp, true, 1500 ) andalso gTipAsks > 0 )
+    dim as long hotZone
+    tkToolbar_SetEnabled( t, I_OPEN, false )
+    tkTest_PushMotion( h, CX( I_OPEN ), CY() )
+    tkTest_Check( "a disabled item shows its tip, and is not hot", WaitTip( h, tp, false, 200 ) andalso WaitTip( h, tp, true, 1500 ) andalso _
+                  (tkTooltip_GetToolIndex( tp ) = I_OPEN) andalso (tkToolbar_GetHotItem( t, hotZone ) = -1) )
+    tkToolbar_SetEnabled( t, I_OPEN, true )
     tkTest_PushMotion( h, 2, h->root->ch - 2 )
     tkTest_Check( "tip hides on leave", WaitTip( h, tp, false, 800 ) )
 

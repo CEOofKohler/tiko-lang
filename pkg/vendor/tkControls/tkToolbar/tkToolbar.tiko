@@ -685,6 +685,15 @@ private function HotItemAt( byval pTB as TKTOOLBAR_STATE ptr, byval x as single,
     return idx
 end function
 
+' The item whose tooltip the pointer asks for: a disabled one has its own too, which is when its
+' name is wanted most. The overflow button and the gaps have none.
+private function TipItemAt( byval pTB as TKTOOLBAR_STATE ptr, byval x as single, byval y as single ) as long
+    if (x < 0) orelse (y < 0) orelse (x >= pTB->hWin->cw) orelse (y >= pTB->hWin->ch) then return -1
+    dim as long nZone
+    dim as long idx = pTB->HitTestZone( x, y, nZone )
+    return iif( nZone = TBR_ZONE_OVERFLOW, -1, idx )
+end function
+
 private function ResolveTooltipText( byval pTB as TKTOOLBAR_STATE ptr, byval idx as long ) as ustring
     if (pTB = 0) orelse (pTB->IsValidItem( idx ) = false) then return ""
     if len( pTB->items(idx).wszTooltip ) then return pTB->items(idx).wszTooltip
@@ -1191,8 +1200,8 @@ private function tkToolbar_Proc( byval w as TK_WIDGET ptr, byval m as TK_MSG ptr
             pTB->nHotZone = nZone
             pTB->bOverflowHot = bOverHot
             tkWidget_Invalidate( w )
-            if bItemChanged then tkTipHost_SetToolIndex( @pTB->tip, idx )
         end if
+        tkTipHost_SetToolIndex( @pTB->tip, TipItemAt( pTB, m->x, m->y ) )
         CallMessage( pTB, m, idx, nZone )
         return true
 
