@@ -1,8 +1,8 @@
 # tkEdit
 
 A minimalist, keyboard-driven editor for the tiko language, on tkControls (SDL3 + SDL_ttf): one
-editor fills the window, no toolbar and no tabs, a menu bar that shows only on Ctrl+Shift+M, and
-configuration in TOML files only. Windows, Linux and macOS (Apple Silicon); on a Mac every Ctrl
+editor fills the window; the menu bar, the toolbar, the tab strip and the explorer each turn off in
+Settings > Appearance; configuration is TOML files. Windows, Linux and macOS (Apple Silicon); on a Mac every Ctrl
 chord below is Cmd.
 Spec and records: `C:\dev\docs\tkEdit` (PLAN.md, KEYS.md, CONFIG.md, FINDINGS.md).
 

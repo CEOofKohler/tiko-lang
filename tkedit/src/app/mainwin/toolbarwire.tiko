@@ -1,0 +1,117 @@
+'    tkEdit - a minimalist keyboard-driven editor for the tiko compiler
+'    Copyright (C) 2026 Paul Squires, PlanetSquires Software
+'
+'    This Source Code Form is subject to the terms of the Mozilla Public
+'    License, v. 2.0. If a copy of the MPL was not distributed with this
+'    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+'
+' toolbarwire -- the toolbar ([ui] toolbar; Settings > Appearance), under the menu bar and as wide as
+' the window. Each button is a command of the table, run through Execute as its key and its menu row
+' are; its tooltip is the command's name and the key in force. Run is Build and Run (F5).
+#module "mainwin"
+
+#import "tkc/cmdids"
+#import "tkc/i18n"
+#import "tka/editor"
+#import "vendor/tkControls/tkApp"
+#import "vendor/tkControls/tkToolbar"
+using cmdids
+using tkApp
+using tkHost
+using tkToolbar
+
+const TOOLBAR_CY = 32                     ' unscaled
+const TOOLBAR_ICON_PT = 12                ' its icons: 16 px at 100%, larger than the controls' own
+
+' PsIcons copies of Fluent's (tools/add-psicons.py)
+const TBG_NEW = &hE4DB                    ' document_add
+const TBG_OPEN = &hF42E                   ' folder_open
+const TBG_SAVE = &hF67F                   ' save
+const TBG_CUT = &hF33A                    ' cut
+const TBG_COPY = &hF32B                   ' copy
+const TBG_PASTE = &hF2D5                  ' clipboard_paste
+const TBG_FIND = &hF68F                   ' search
+const TBG_UNDO = &hF199                   ' arrow_undo
+const TBG_REDO = &hF16E                   ' arrow_redo
+const TBG_COMPILE = &hEE86                ' wrench
+const TBG_RUN = &hF605                    ' play
+const TBG_DEBUG = &hE206                  ' bug
+
+sub Window.CreateToolbar( byval root as TK_WIDGET ptr )
+    toolBar = tkToolbar_Create( root, ID_TOOLBAR )
+    ' opened on the window's host, which resizes it when the DPI changes and closes it with the window
+    tkToolbar_SetGlyphFont( toolBar, tkHost_OpenFont( tkForm_Host( form ), "mem:" & FONT_GLYPH, TOOLBAR_ICON_PT ) )
+    this.AddTool( TBG_NEW, Cmd.FileNew )
+    this.AddTool( TBG_OPEN, Cmd.FileOpen )
+    this.AddTool( TBG_SAVE, Cmd.FileSave )
+    tkToolbar_AddSeparator( toolBar )
+    this.AddTool( TBG_CUT, Cmd.Cut )
+    this.AddTool( TBG_COPY, Cmd.Copy )
+    this.AddTool( TBG_PASTE, Cmd.Paste )
+    this.AddTool( TBG_FIND, Cmd.Find )
+    tkToolbar_AddSeparator( toolBar )
+    this.AddTool( TBG_UNDO, Cmd.Undo )
+    this.AddTool( TBG_REDO, Cmd.Redo )
+    tkToolbar_AddSeparator( toolBar )
+    this.AddTool( TBG_COMPILE, Cmd.Compile )
+    this.AddTool( TBG_RUN, Cmd.BuildExecute )
+    this.AddTool( TBG_DEBUG, Cmd.StartDebugging )
+    tkToolbar_SetClickCallback( toolBar, sub( byval hBar as TK_WIDGET ptr, byval idx as long, byval id as long )
+        dim as Window ptr mw = WindowOfWidget( hBar )
+        if mw = 0 then exit sub
+        mw->Execute( cast( Cmd, id ) )
+        ' an edit is the editor's, wherever the focus was; the rest leave it where they put it
+        if mw->Keys.Commands( ).Info( cast( Cmd, id ) ).Group = MenuGroup.Edit then mw->FocusEditor( )
+    end sub )
+    tkWidget_Show( toolBar, false )
+end sub
+
+sub Window.AddTool( byval glyph as ulong, byval id as Cmd )
+    tkToolbar_AddItem( toolBar, TBR_KIND_COMMAND, wchr( glyph ), "", clng( id ) )
+end sub
+
+function Window.ToolbarHeight( ) as long
+    if (toolBar = 0) orelse (Prefs.ShowToolbar = false) then return 0
+    return tkForm_Scale( form, TOOLBAR_CY )
+end function
+
+' The menu bar and the toolbar: where the explorer, the tab strip and the start panel begin.
+function Window.TopHeight( ) as long
+    return this.MenuHeight( ) + this.ToolbarHeight( )
+end function
+
+' The tooltips -- "Save (Ctrl+S)" -- in the interface's language, with the keys in force.
+sub Window.LabelToolbar( )
+    if toolBar = 0 then exit sub
+    for i as long = 0 to tkToolbar_GetCount( toolBar ) - 1
+        dim as long id = tkToolbar_GetItemID( toolBar, i )
+        if id <= 0 then continue for             ' a separator
+        dim as cmdids.CommandInfo ci = Keys.Commands( ).Info( cast( Cmd, id ) )
+        dim as ustring tip = i18n.Tr( "commands." & ci.Name, ci.Description )
+        if right( tip, 3 ) = "..." then tip = left( tip, len( tip ) - 3 )
+        dim as ustring k = this.ShortcutText( cast( Cmd, id ) )
+        if len( k ) then tip &= " (" & k & ")"
+        tkToolbar_SetTooltipText( toolBar, i, tip )
+    next
+end sub
+
+' What would do nothing now is greyed: what the menus grey (CanRun), and in a text view Undo, Redo,
+' Cut and Copy as its right-click menu does.
+sub Window.SyncToolbar( )
+    if this.ToolbarHeight( ) = 0 then exit sub
+    dim as DocRef d = this.Active( )
+    dim as boolean text_ = (d <> 0) andalso (d->Surface( ) = 0)
+    for i as long = 0 to tkToolbar_GetCount( toolBar ) - 1
+        dim as long id = tkToolbar_GetItemID( toolBar, i )
+        if id <= 0 then continue for
+        dim as boolean on_ = this.CanRun( cast( Cmd, id ) )
+        if on_ andalso text_ then
+            select case cast( Cmd, id )
+            case Cmd.Undo : on_ = d->Main.CanUndo( )
+            case Cmd.Redo : on_ = d->Main.CanRedo( )
+            case Cmd.Cut, Cmd.Copy : on_ = d->Main.SelectionLength( ) > 0
+            end select
+        end if
+        if tkToolbar_GetEnabled( toolBar, i ) <> on_ then tkToolbar_SetEnabled( toolBar, i, on_ )
+    next
+end sub
