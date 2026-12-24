@@ -10,6 +10,8 @@
 #include once "win/wtypes.bi"
 #include once "win/uxtheme.bi"
 
+' dwmapi.h is inside pshpack1.h: its structures are packed to one byte, FIELD = 1 here.
+
 extern "Windows"
 
 ' // Blur behind data structures
@@ -17,7 +19,7 @@ CONST DWM_BB_ENABLE                = &h00000001   ' // fEnable has been specifie
 CONST DWM_BB_BLURREGION            = &h00000002   ' // hRgnBlur has been specified
 CONST DWM_BB_TRANSITIONONMAXIMIZED = &h00000004   ' // fTransitionOnMaximized has been specified
 
-TYPE _DWM_BLURBEHIND
+TYPE _DWM_BLURBEHIND FIELD = 1
 	dwFlags AS DWORD
 	fEnable AS BOOL
 	hRgnBlur AS HRGN
@@ -111,7 +113,7 @@ CONST DWM_TNP_OPACITY              = &h00000004   ' // A value for the "opacity"
 CONST DWM_TNP_VISIBLE              = &h00000008   ' // A value for the "fVisible" member has been specified.
 CONST DWM_TNP_SOURCECLIENTAREAONLY = &h00000010   ' // A value for the "fSourceClientAreaOnly" member has been specified.
 
-TYPE _DWM_THUMBNAIL_PROPERTIES
+TYPE _DWM_THUMBNAIL_PROPERTIES FIELD = 1
 	dwFlags AS DWORD                ' // Specifies which members of this struct have been specified
 	rcDestination AS RECT           ' // The area in the destination window where the thumbnail will be rendered
 	rcSource AS RECT                ' // The region of the source window to use as the thumbnail.  By default, the entire window is used as the thumbnail
@@ -134,7 +136,7 @@ END TYPE
 
 TYPE UNSIGNED_RATIO AS _UNSIGNED_RATIO
 
-TYPE _DWM_TIMING_INFO
+TYPE _DWM_TIMING_INFO FIELD = 1
 	cbSize AS UINT32                            ' // ize of the structure
    ' // Data on DWM composition overall
 	rateRefresh AS UNSIGNED_RATIO               ' // Monitor refresh rate
@@ -209,7 +211,7 @@ END ENUM
 #define c_DwmMaxMonitors 16
 #define c_DwmMaxAdapters 16
 
-TYPE _DWM_PRESENT_PARAMETERS
+TYPE _DWM_PRESENT_PARAMETERS FIELD = 1
 	cbSize AS UINT32
 	fQueue AS BOOL
 	cRefreshStart AS DWM_FRAME_COUNT
