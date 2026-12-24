@@ -124,7 +124,7 @@ A `JsonValue` is a plain value: copying an object copies the whole tree. `Equals
 | `EscapeNonAscii` | `false` | every character past U+007F as a `\u` escape (a surrogate pair past U+FFFF) |
 | `EscapeHtml` | `false` | `<`, `>` and `&` as `\u` escapes too, for JSON inside HTML |
 
-Floats are written as the shortest text that reads back as the same `float64`, with `.0` added when it would otherwise read as an integer, so a value survives `Parse( v.ToJson( ) )` with its kind. `NaN` and the infinities have no JSON spelling: `ToJson` of one is runtime error 1. `json.Quote( s )` gives the JSON string literal of `s` on its own, for code that writes JSON by hand.
+Floats are written as the shortest text that reads back as the same `float64`, with `.0` added when it would otherwise read as an integer, so a value survives `Parse( v.ToJson( ) )` with its kind. An unpaired UTF-16 surrogate in a string is written as U+FFFD, since no JSON text can hold one. `NaN` and the infinities have no JSON spelling: `ToJson` of one is runtime error 1. `json.Quote( s )` gives the JSON string literal of `s` on its own, for code that writes JSON by hand.
 
 ## A Type Of Your Own
 
