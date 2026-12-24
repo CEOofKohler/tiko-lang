@@ -1,0 +1,74 @@
+'' A bzip2 block whose compressed size is exactly the writer's 64 KB buffer. The search mixes bytes
+'' of high and low entropy until the first block is 65536 bytes long.
+#import "std/containers"
+#import "std/fs"
+#import "vendor/compression/codecs"
+
+const TOTAL = 130000               '' more than one level-1 block (99981 bytes), less than two
+const FULL = 65536
+dim shared as ubyte noisy( 0 to TOTAL - 1 ), plain( 0 to TOTAL - 1 ), buf( 0 to TOTAL - 1 )
+
+'' Write TOTAL bytes, the first k of them noisy; the size of the block that came out.
+function FirstBlock( byval k as long, byref wrote as boolean ) as longint
+    for i as long = 0 to TOTAL - 1
+        if i < k then buf( i ) = noisy( i ) else buf( i ) = plain( i )
+    next
+    dim as fs.MemoryStream ms
+    dim as codecs.CompressWriter w = codecs.CompressWriter( ms, codecs.CODEC_BZIP2, 1 )
+    dim as fs.FsResultI64 r = w.Write( @buf( 0 ), TOTAL )
+    wrote = r.IsOk( )
+    return ms.Length( )
+end function
+
+'' Leaves in buf the bytes that fill the buffer; FALSE when this seed has none.
+function Search( byval seed as uint32, byref wrote as boolean ) as boolean
+    dim as uint32 x = seed
+    for i as long = 0 to TOTAL - 1
+        x = x * 1103515245u + 12345u : noisy( i ) = ( x shr 16 ) and 255
+        x = x * 1103515245u + 12345u : plain( i ) = 65 + ( ( x shr 16 ) and 3 )
+    next
+    dim as long lo = 0, hi = 99000
+    while hi - lo > 1
+        dim as long m = ( lo + hi ) \ 2
+        dim as longint n = FirstBlock( m, wrote )
+        if n = FULL then return true
+        if n < FULL then lo = m else hi = m
+    wend
+    for d as long = 1 to 40
+        if FirstBlock( lo - d, wrote ) = FULL then return true
+        if FirstBlock( hi + d, wrote ) = FULL then return true
+    next
+    return false
+end function
+
+dim as boolean found = false, wrote = false
+for seed as uint32 = 1 to 5
+    found = Search( seed, wrote )
+    if found then exit for
+next
+print "found a block of 65536 bytes: "; found
+print "written: "; wrote
+
+'' the same bytes, there and back
+dim as containers.Array( of ubyte ) bytes
+bytes.Reserve( TOTAL )
+dim as ubyte ptr p = bytes.Data( )
+for i as long = 0 to TOTAL - 1
+    p[i] = buf( i )
+next
+bytes.SetCount( TOTAL )
+dim as codecs.BytesResult packed = codecs.CompressBytes( bytes, codecs.CODEC_BZIP2, 1 )
+print "compressed: "; packed.IsOk( )
+if packed.IsOk( ) then
+    dim as codecs.BytesResult back = codecs.DecompressBytes( packed.Value( ) )
+    dim as long same = 0
+    if back.IsOk( ) then
+        if back.Value( ).Count( ) = TOTAL then
+            p = back.Value( ).Data( )
+            for i as long = 0 to TOTAL - 1
+                if p[i] = buf( i ) then same += 1
+            next
+        end if
+    end if
+    print "bytes that came back: " & same
+end if
