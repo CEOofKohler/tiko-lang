@@ -18,14 +18,18 @@
 '' tiko accepted every one. A const FILE NUMBER, a const GET position and 'put #1, , v' over a
 '' const are fbc's -- only what the statement WRITES is judged. The call-with-parentheses half of
 '' the last two rows is assigncheck.tiko's (TKO0699); this is the paren-less half.
+''
+'' A field of a const object is as const as the object, 'read k.n' and 'lset k.s, x', and in a const
+'' method so is a field of 'this' (TKO0664, constcall.tiko).
 
-'' A CONSTANT, or an array of them.
+'' A CONSTANT, an array of them, or a part of one.
 function ConstOut_ ( byref c as Ctx, byval n as NodeId ) as boolean
     if n = NODE_NONE then return false
     dim as TypeId t = c.info->TypeOf_( n )
     if t = TYPE_NONE then return false
     if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Inner( t )
     if c.types->IsConst( t ) then return true
+    if Tko.MemberConst.PlaceOfConst( *c.ast, *c.syms, *c.types, *c.info, n ) then return true
     t = c.types->Unqualify( t )
     if (c.types->Kind( t ) = TK_ARRAY) orelse c.types->IsDynArray( t ) then
         dim as TypeId et = c.types->Inner( t )
@@ -104,8 +108,9 @@ end function
 '' With no 'verb', only a constant is judged.
 private sub ConstOutReport_ ( byref c as Ctx, byval n as NodeId, byref verb as string )
     if (len( verb ) > 0) andalso ValueOutput_( c, n, verb ) then return
+    if ThisPlaceRefused_( c, n ) then return
     if ConstOut_( c, n ) = false then return
-    c.diags->Report( TKO0617, PointRange( c.ast->Loc( n ) ), SpellOf_( c, Unparen3_( c, n ) ) )
+    c.diags->Report( TKO0617, PointRange( c.ast->Loc( n ) ), TargetSpelling_( c, Unparen3_( c, n ) ) )
 end sub
 
 sub CheckConstOutput_ ( byref c as Ctx, byval id as NodeId )
@@ -136,11 +141,9 @@ sub CheckConstOutput_ ( byref c as Ctx, byval id as NodeId )
             if ldi < sp->count then
                 if ValueOutput_( c, c.ast->ChildAt( sp->first, ldi ), "line input" ) then return
             end if
-            for i as int32 = 0 to sp->count - 1
-                ConstOutReport_( c, c.ast->ChildAt( sp->first, i ), "" )
-            next
             if ldi < sp->count then
                 dim as NodeId ld = c.ast->ChildAt( sp->first, ldi )
+                ConstOutReport_( c, ld, "" )
                 dim as TypeId lt = c.info->TypeOf_( ld )
                 if LineInputDst_( c, lt ) = false then
                     c.diags->Report( TKO0967, PointRange( c.ast->Loc( ld ) ), c.types->Name( lt ) )
