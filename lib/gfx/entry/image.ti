@@ -189,13 +189,12 @@ function TkoGfxGet alias "fb_GfxGet" ( _
     if x1 > x2 then swap x1, x2
     if y1 > y2 then swap y1, y2
 
-    '' Clipped to the surface, as gfxlib2 does: a GET partly off-screen returns
-    '' the part that exists rather than failing.
-    if x1 < 0 then x1 = 0
-    if y1 < 0 then y1 = 0
-    if x2 >= c->surf.w then x2 = c->surf.w - 1
-    if y2 >= c->surf.h then y2 = c->surf.h - 1
-    if (x1 > x2) orelse (y1 > y2) then return TkoGfx.GfxResult( FB_RTERROR_ILLEGALFUNCTIONCALL )
+    '' BOTH CORNERS MUST BE INSIDE THE CLIP BOX -- the VIEW, or the whole surface
+    '' without one. gfxlib2 refuses the rest and does not touch the buffer.
+    if (x1 < c->surf.clip_x1) orelse (y1 < c->surf.clip_y1) orelse _
+       (x2 > c->surf.clip_x2) orelse (y2 > c->surf.clip_y2) then
+        return TkoGfx.GfxResult( FB_RTERROR_ILLEGALFUNCTIONCALL )
+    end if
 
     dim as long w = x2 - x1 + 1
     dim as long h = y2 - y1 + 1
@@ -292,20 +291,22 @@ function TkoGfxPut alias "fb_GfxPut" ( _
     if ry2 >= sh then ry2 = sh - 1
     if (rx1 > rx2) orelse (ry1 > ry2) then return TkoGfx.GfxResult( FB_RTERROR_ILLEGALFUNCTIONCALL )
 
-    '' Clip the DESTINATION rectangle, trimming the source to match rather than
-    '' letting a partly off-screen PUT write outside the surface.
+    '' Clip the DESTINATION rectangle to the clip box -- the VIEW, or the whole
+    '' surface without one -- trimming the source to match.
     dim as long w = rx2 - rx1 + 1
     dim as long h = ry2 - ry1 + 1
 
-    if dx < 0 then
-        rx1 -= dx : w += dx : dx = 0
+    dim as long cx1 = c->surf.clip_x1, cy1 = c->surf.clip_y1
+    dim as long cx2 = c->surf.clip_x2, cy2 = c->surf.clip_y2
+    if (dx > cx2) orelse (dy > cy2) orelse (dx + w <= cx1) orelse (dy + h <= cy1) then return 0
+    if dx < cx1 then
+        rx1 += cx1 - dx : w -= cx1 - dx : dx = cx1
     end if
-    if dy < 0 then
-        ry1 -= dy : h += dy : dy = 0
+    if dy < cy1 then
+        ry1 += cy1 - dy : h -= cy1 - dy : dy = cy1
     end if
-    if dx + w > c->surf.w then w = c->surf.w - dx
-    if dy + h > c->surf.h then h = c->surf.h - dy
-    if (w <= 0) orelse (h <= 0) then return 0
+    if dx + w > cx2 + 1 then w = cx2 + 1 - dx
+    if dy + h > cy2 + 1 then h = cy2 + 1 - dy
 
     dim as ubyte ptr sp = cptr( ubyte ptr, spx ) + ry1 * spitch + rx1 * sbpp
     dim as ubyte ptr dp = TkoGfx.SurfaceRowAddr( c->surf, dy ) + dx * c->surf.bpp
