@@ -151,11 +151,20 @@ private function IntOf_ _
     end select
     '' THE LAST RESORT: a constant expression, 'const' names and all.
     BindExpr_( c, n, here )
+    return EarlyValue_( c, n, here, v )
+end function
+
+'' A CONSTANT CONDITION'S VALUE THIS EARLY, for '#assert' and 'when'. Known without any layout, it
+'' is read again with the types: a 'cast' to a typedef narrows as that type.
+function EarlyValue_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byval here as Tko.ScopeId, byref v as int64 ) as boolean
     dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf( _
-        *c.ast, n, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, here, 0, nullptr, _
+        *c.ast, e, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, here, 0, nullptr, _
         Tko.Check.CtfeCarried( c.info ) )
     if cv.known = false then return false
-    v = cv.value
+    dim as Tko.Check.ConstVal tv = Tko.Check.ConstOf( _
+        *c.ast, e, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, here, 0, c.types, c.info )
+    v = iif( tv.known, tv.value, cv.value )
     return true
 end function
 
