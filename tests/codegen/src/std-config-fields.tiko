@@ -23,6 +23,12 @@ type Settings
     as int32 WeekStart
 end type
 
+type Ratio
+    derive fields
+    as float64 R
+    as float32 S
+end type
+
 type AppState
     derive fields
     as Array( of Fast ) Fasts
@@ -104,6 +110,21 @@ Expect( "rev = 1" & chr( 10 ) & "colour = ""red""", true )
 Expect( "rev = 1" & chr( 10 ) & "colour = ""red""", false )
 Expect( "small = 300", false )
 Expect( "marks = 3", false )
+
+'' A SINGLE'S RANGE ('inf' is a TOML number), and a '|' in a key: R and S are neighbours, so the
+'' names already seen spell "R|S".
+sub ExpectRatio( byref text as const ustring )
+    dim as Ratio x
+    dim as config.TomlValue t = config.ParseToml( text ).Value( )
+    dim as config.ConfigResultBool d = config.DecodeToml( t, x, config.TOML_NAMES_AS_DECLARED, true )
+    if d.IsOk( ) then print "S ="; x.S else print d.Failure( ).Message( )
+end sub
+ExpectRatio( "S = 1.5" )
+ExpectRatio( "S = -1e300" )
+ExpectRatio( """R|S"" = 1" )
+dim as Ratio big
+dim as config.TomlValue bigT = config.ParseToml( "S = inf" ).Value( )
+Check( "single inf", config.DecodeToml( bigT, big ).IsOk( ) andalso ( big.S > 3.5e38 ) )
 
 '' DECLARED-CASE KEYS by default.
 dim as config.ConfigResultToml e3 = config.EncodeToml( s.Cfg )
