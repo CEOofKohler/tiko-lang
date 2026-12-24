@@ -525,7 +525,8 @@ function LowerPredeclared _
         end if
         '' AN int128 CONSTANT is both halves (ConstOf128); anything narrower is its low word.
         if mt = MT_I128 then return ConstInt128( c, cv.value, cast( int64, Tko.Check.Const128Wide( cv ).hi ), mt )
-        return ConstInt( c, cv.value, mt )
+        '' ...widened by its own signedness: 'const N = iif( 1, &hFFFFFFFFul, 5ll )' is 4294967295.
+        return ConstInt( c, iif( mt = MT_I64, Tko.Check.ConstTo64( cv ), cv.value ), mt )
     end if
     return v
 end function
