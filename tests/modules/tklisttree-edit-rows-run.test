@@ -1,0 +1,28 @@
+'' vendor/tkControls/tkListTree: rows inserted, deleted or moved while a label is edited take the edit
+'' and the caret with them. Both kept the old index: the new label was written into another row.
+'' TEST: cli
+'' HOSTS: windows
+'' NEEDS: pkg/vendor/SDL3/lib/SDL3_ttf.dll
+'' NEEDS: pkg/vendor/tkControls/fonts/Inter-Regular.ttf
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=pkg
+'' ENV: TIKO_MODCACHE=build/.tkcontrols/mc
+'' ENV: SDL_VIDEO_DRIVER=dummy
+'' ENV: SDL_RENDER_DRIVER=software
+'' ARGS: -target windows-x86_64 tests/modules/src/tkcontrols/listtree-edit-rows.tiko -o build/.tkcontrols/listtree-edit-rows.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.tkcontrols/listtree-edit-rows.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: row 2 = B2
+'' EXPECT-RUN-OUT: inserted above: New A B2 C D, editor at row 2
+'' EXPECT-RUN-OUT: row 1 = B2
+'' EXPECT-RUN-OUT: inserted below: A B2 New C D, editor at row 1
+'' EXPECT-RUN-OUT: row 0 = B2
+'' EXPECT-RUN-OUT: deleted above: B2 C D, editor at row 0
+'' EXPECT-RUN-OUT: row 3 = B2
+'' EXPECT-RUN-OUT: in an update: Y X A B2 C, editor at row 3
+'' EXPECT-RUN-OUT: row 0 = B2
+'' EXPECT-RUN-OUT: moved: B2 C D A, editor at row 0
+'' EXPECT-RUN-OUT: caret: B
+'' EXPECT-RUN-OUT: caret: B
+'' EXPECT-RUN-OUT: now at C
