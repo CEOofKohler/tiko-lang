@@ -1,0 +1,22 @@
+'' vendor/tkControls/tkDataGrid: a date typed into a date cell is stored. The editor is a tkDatePicker,
+'' which had no parse callback, so the text was thrown away and the old date kept, without an error.
+'' TEST: cli
+'' HOSTS: windows
+'' NEEDS: pkg/vendor/SDL3/lib/SDL3_ttf.dll
+'' NEEDS: pkg/vendor/tkControls/fonts/Inter-Regular.ttf
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=pkg
+'' ENV: TIKO_MODCACHE=build/.tkcontrols/mc
+'' ENV: SDL_VIDEO_DRIVER=dummy
+'' ENV: SDL_RENDER_DRIVER=software
+'' ARGS: -target windows-x86_64 tests/modules/src/tkcontrols/grid-date.tiko -o build/.tkcontrols/grid-date.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.tkcontrols/grid-date.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: Enter: 2027-03-04, editing false
+'' EXPECT-RUN-OUT: typed on the cell: 2028-02-29
+'' EXPECT-RUN-OUT: no such day: editing true, Not a date (yyyy-mm-dd)
+'' EXPECT-RUN-OUT: Esc: 2026-11-22, editing false
+'' EXPECT-RUN-OUT: cleared: []
+'' EXPECT-RUN-OUT: focus left: 2027-05-06
+'' EXPECT-RUN-OUT: picked: 2027-07-08

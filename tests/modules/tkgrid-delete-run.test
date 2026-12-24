@@ -1,0 +1,20 @@
+'' vendor/tkControls/tkDataGrid: Delete on whole rows takes the rows on show. Ctrl+A and Delete in a
+'' filtered grid deleted the rows the filter hid as well, though Ctrl+C copied only the others.
+'' TEST: cli
+'' HOSTS: windows
+'' NEEDS: pkg/vendor/SDL3/lib/SDL3_ttf.dll
+'' NEEDS: pkg/vendor/tkControls/fonts/Inter-Regular.ttf
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=pkg
+'' ENV: TIKO_MODCACHE=build/.tkcontrols/mc
+'' ENV: SDL_VIDEO_DRIVER=dummy
+'' ENV: SDL_RENDER_DRIVER=software
+'' ARGS: -target windows-x86_64 tests/modules/src/tkcontrols/grid-delete.tiko -o build/.tkcontrols/grid-delete.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.tkcontrols/grid-delete.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: all, filtered: asked 2+2 0+1, left Bob Eve.
+'' EXPECT-RUN-OUT: rows, then filtered: asked 2+1 0+1, left Bob Dave Eve.
+'' EXPECT-RUN-OUT: hidden row: asked, left Alice Bob Carol Dave Eve.
+'' EXPECT-RUN-OUT: rows, no filter: asked 1+2, left Alice Dave Eve.
+'' EXPECT-RUN-OUT: all, no filter: asked 0+5, left.

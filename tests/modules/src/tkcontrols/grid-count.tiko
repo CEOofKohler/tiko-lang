@@ -1,0 +1,44 @@
+'' A COUNT total is a number, also under a combo column and under a masked one.
+#import "vendor/tkControls/tkDataGrid"
+using tkDataGrid
+using tkMask
+using tkHost
+using tkPaint
+
+sub ShowTotal( byval g as TK_WIDGET ptr, byval col as integer, byval kind as long, byref what as const ustring )
+    tkDataGrid_SetColumnSummary( g, col, kind )
+    print what & ": " & tkDataGrid_GetSummaryText( g, col ) & "."
+end sub
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+dim as TK_HOST ptr h = tkHost_Create( "grid-count", 640, 480, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if h = 0 then print "no window" : end 1
+tkHost_Show( h )
+dim as TK_WIDGET ptr g = tkDataGrid_Create( tkHost_Root( h ), 500 )
+tkWidget_SetPos( g, 10, 10, 400, 300 )
+tkDataGrid_AddColumnEx( g, "Colour", TKDG_COL_COMBO, 100, TKDG_INT )
+dim as ustring items( 0 to 3 ) = { "Red", "Green", "Blue", "Black" }
+tkDataGrid_SetColumnItems( g, 0, items( ) )
+tkDataGrid_AddColumnEx( g, "Price", TKDG_COL_NUMBER, 100 )
+dim as TKDATAGRID_COLUMN ci
+tkDataGrid_GetColumnInfo( g, 1, ci )
+ci.maskKind = TKMASK_NUMERIC
+ci.mask = "$#,##0.00"
+tkDataGrid_SetColumnInfo( g, 1, ci )
+tkDataGrid_SetRowCount( g, 3 )
+for r as integer = 0 to 2
+    tkDataGrid_SetCellText( g, r, 0, "1" )
+    tkDataGrid_SetCellText( g, r, 1, "2.5" )
+next
+
+ShowTotal( g, 0, TKDG_SUM_COUNT, "colours" )
+ShowTotal( g, 1, TKDG_SUM_COUNT, "prices" )
+ShowTotal( g, 0, TKDG_SUM_SUM, "sum of item numbers" )
+'' these are values of the column: an item, an amount
+ShowTotal( g, 0, TKDG_SUM_MAX, "highest colour" )
+ShowTotal( g, 1, TKDG_SUM_SUM, "sum of prices" )
+
+tkHost_Destroy( h )
+TTF_Quit( )
+SDL_Quit( )
