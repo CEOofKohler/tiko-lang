@@ -93,6 +93,17 @@ private sub DriveResources( byval payload as any ptr )
         dlg->ShowSelected( )
         gResAppBox = tkWidget_IsVisible( dlg->ChkAppIcon )
         dlg->AppIconToggled( gResStep = 4 )
+    case 6
+        ' out and in again from files/ itself, then a second one on the same file, out again
+        for r as long = 0 to tkListTree_GetCount( dlg->List ) - 1
+            if tkListTree_GetItemData( dlg->List, r ) = resfile_Find_( dlg, "red" ) then tkListTree_SetCurSel( dlg->List, r )
+        next
+        dim as ustring again = gPickPath            ' each pick takes it
+        dlg->RemoveSelected( )
+        dlg->AddPressed( )
+        gPickPath = again
+        dlg->AddPressed( )
+        dlg->RemoveSelected( )
     end select
     dlg->Finish( true )
 end sub
@@ -139,6 +150,12 @@ public sub ResourcePass( byref t as Tally, byval sc as single )
     dim as ustring gen = fs.ReadAllText( fs.PathJoin( resDir, "appResources.design.tiko" ) ).ValueOr( none )
     t.Check( instr( gen, "tkHost_AddResourceData( ""res:red""" ) > 0, P( sc, "the module builds it in" ) )
     t.Check( tkHost_HasResource( "res:red" ), P( sc, "and this process knows it by name" ) )
+    ' removed and picked again from files/, twice, one of them removed: the file is still used, so it stays
+    gPickPath = fs.PathJoin( resDir, "files", "red.bmp" )
+    t.Check( OpenCenter( mw, 6 ), P( sc, "the image removed and added again from files/, OK" ) )
+    tkres = fs.ReadAllText( fs.PathJoin( resDir, "appResources.tkres" ) ).ValueOr( none )
+    t.Check( (instr( tkres, "name = ""red""" ) > 0) andalso (instr( tkres, "red2" ) = 0), P( sc, "the .tkres has it once: " & tkres ) )
+    t.Check( fs.IsFile( fs.PathJoin( resDir, "files", "red.bmp" ) ), P( sc, "and its file is still in files/" ) )
 
     ' ---- a Button wearing it
     dim as DocRef d = mw.Active( )
