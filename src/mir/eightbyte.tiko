@@ -105,6 +105,13 @@ private sub FoldField_ _
         memory = true
         return
     end if
+    '' A LEAF OFF ITS NATURAL ALIGNMENT SENDS THE WHOLE RECORD TO MEMORY (psABI 3.2.3), however
+    '' small it is: 'type T field = 1 : a as ubyte : b as long' is five bytes on the stack. A
+    '' bit-field never does; the caller has taken those.
+    if (off mod c.types->Layout( b ).align) <> 0 then
+        memory = true
+        return
+    end if
     dim as boolean sse = IsSseLeaf_( c, b )
     dim as int32 lo = off \ 8
     dim as int32 hi = (off + sz - 1) \ 8
