@@ -1924,8 +1924,13 @@ public function tkCodeEdit_GetText( byval hEdit as TK_WIDGET ptr ) as ustring
 end function
 
 public sub tkCodeEdit_SetText( byval hEdit as TK_WIDGET ptr, byref s as const ustring )
-    dim as ustring t = s
-    tkCodeEdit_SendText( hEdit, SCI_SETTEXT, 0, t )
+    ' SCI_SETTEXT stops at the first NUL, so it only empties the document; SCI_APPENDTEXT is given the
+    ' length and fills it. One undo step, as SCI_SETTEXT alone is
+    dim as string u8 = s
+    tkCodeEdit_Send( hEdit, SCI_BEGINUNDOACTION )
+    tkCodeEdit_SendText( hEdit, SCI_SETTEXT, 0, "" )
+    if len( u8 ) then tkCodeEdit_Send( hEdit, SCI_APPENDTEXT, len( u8 ), cast( integer, strptr( u8 ) ) )
+    tkCodeEdit_Send( hEdit, SCI_ENDUNDOACTION )
 end sub
 
 ' The font every style uses (one file; per-style faces are tkCodeEdit_SetFontFace's), in
