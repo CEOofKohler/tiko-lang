@@ -546,6 +546,29 @@ function SymbolTable.Lookup _
     return decl
 end function
 
+'' THE OPERATOR AFTER ID, among those of its spelling: the next overload in its scope, then the
+'' first in the nearest scope outside it that has any. A name hides the same name further out; an
+'' operator's spelling does not -- fbc keeps every global operator in one table -- so a namespace
+'' with a '+' over one type leaves the module's '+' over another in reach. Lookup answered the
+'' namespace's alone, and 'x + y' over the other type was the built-in '+' of their casts.
+function SymbolTable.NextOperator( byval id as SymbolId ) as SymbolId
+    dim as Symbol ptr s = this.SymbolAt( id )
+    if s = nullptr then return SYMBOL_NONE
+    if s->nextOverload <> SYMBOL_NONE then return s->nextOverload
+    dim as ScopeId sc = s->parent
+    dim as int32 guard = 0
+    while guard < SCOPE_WALK_MAX
+        guard += 1
+        dim as SymScope ptr ss = this.ScopeAt( sc )
+        if ss = nullptr then exit while
+        sc = ss->parent
+        if sc = SCOPE_NONE then exit while
+        dim as SymbolId got = this.LookupLocal( sc, s->name )
+        if got <> SYMBOL_NONE then return got
+    wend
+    return SYMBOL_NONE
+end function
+
 '' A LOCAL THAT SHADOWS AN OUTER NAME, born at its own declaration. LiveGen already
 '' answers SYMBOL_NONE for a symbol a lookup is above, and a local has no 'olderGen'
 '' to fall back to, so the walking Lookup carries on into the enclosing scope on its
