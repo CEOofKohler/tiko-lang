@@ -171,8 +171,10 @@ private function hTempDirWide( byval buf as FB_UCHAR ptr, byval cap as int32 ) a
 	if( (n = 0) orelse (n > cap) ) then return 0
 
 	'' GetTempPathW always ends with a separator; drop it so the result composes
-	'' with PathJoin like every other path this module returns.
+	'' with PathJoin like every other path this module returns. NOT a drive's root:
+	'' "R:" without it is that drive's current folder.
 	while( (n > 1) andalso ((buf[n - 1] = 92) orelse (buf[n - 1] = 47)) )
+		if( (n = 3) andalso (buf[1] = 58) ) then exit while
 		n -= 1
 	wend
 
@@ -534,7 +536,7 @@ private function hCreateTemp( byval prefix as FBUSTRING ptr, byval wantdir as in
 		for i = 0 to dirlen - 1
 			w[n] = dirbuf(i) : n += 1
 		next
-		w[n] = 92 : n += 1
+		if( w[n - 1] <> 92 ) then w[n] = 92 : n += 1
 		for i = 0 to prelen - 1
 			w[n] = pres[i] : n += 1
 		next
