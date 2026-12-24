@@ -14,7 +14,7 @@ NextPow2( byval x as T ) as T
 
 - **At or above**: a value that is already a power of two comes back unchanged, which is what a capacity computation wants.
 - Zero gives 1.
-- A value with no power of two above it in the type saturates rather than wrapping to zero.
+- A value with no power of two above it in the type gives the type's largest value, rather than wrapping to zero.
 
 ## Examples
 
