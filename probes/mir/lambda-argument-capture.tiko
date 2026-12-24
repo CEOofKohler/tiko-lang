@@ -1,0 +1,22 @@
+'' A capturing lambda written as a by-reference argument is destroyed after the call.
+type Counted
+    as long v
+    declare constructor( )
+    declare constructor( byref o as Counted )
+    declare destructor( )
+end type
+dim shared as long live
+constructor Counted( ) : live += 1 : end constructor
+constructor Counted( byref o as Counted ) : v = o.v : live += 1 : end constructor
+destructor Counted( ) : live -= 1 : end destructor
+
+sub Apply( of F )( byref f as F )
+    f( )
+end sub
+
+dim as Counted k
+k.v = 7
+Apply( sub[ byval k ]( )
+    print "inside"; k.v; live
+end sub )
+print "after"; live
