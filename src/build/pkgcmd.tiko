@@ -446,8 +446,9 @@ private function Vendor_ _
             return Tko.EXIT_USER_ERROR
         end if
     end if
-    '' FROM THE USER'S STORE: the marker goes first, so the lock step does not read vendor/.
-    if had then TKO_DISCARD fs.RemoveFile( marker )
+    '' FROM THE USER'S STORE, not from vendor/ itself. Its marker stays until every package is there
+    '' to copy, so a run that cannot fetch one leaves the project vendored as it was.
+    ctx.options.pkgNoVendor = true
     ctx.options.pkgAskIndex = true
     if Tko.Pkg.LockStep( ctx, mdir, m ) = false then return Tko.EXIT_USER_ERROR
     dim as string root = ctx.pkgStoreRoot
