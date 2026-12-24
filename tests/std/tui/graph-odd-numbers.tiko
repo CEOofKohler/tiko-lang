@@ -1,0 +1,76 @@
+'' The charts with samples that are NaN or infinite, and with a flat series of large numbers.
+#import "std/tui"
+using tui
+
+dim shared as long done_
+
+function Graph( byval a as double, byval b as double, byval c as double, byval kind_ as ubyte ) as string
+    dim as TuiSeries s
+    s.data.Push( a )
+    s.data.Push( b )
+    s.data.Push( c )
+    dim as TuiGraph g
+    g.graphKind = kind_
+    g.autoScale = TRUE
+    g.series.Push( s )
+    dim as TuiScreen scr
+    scr.Resize( 24, 5 )
+    dim as TuiFrame ptr f = scr.BeginFrame( )
+    g.Render( *f, f->Area( ) )
+    return scr.Render( TUIDEPTH_MONO )
+end function
+
+function NoGraph( ) as string
+    dim as TuiScreen scr
+    scr.Resize( 24, 5 )
+    dim as TuiFrame ptr f = scr.BeginFrame( )
+    return scr.Render( TUIDEPTH_MONO )
+end function
+
+function Spark( byval a as double, byval b as double ) as string
+    dim as TuiSparkline k
+    k.data.Push( a )
+    k.data.Push( b )
+    dim as TuiScreen scr
+    scr.Resize( 8, 1 )
+    dim as TuiFrame ptr f = scr.BeginFrame( )
+    k.Render( *f, f->Area( ) )
+    return scr.Render( TUIDEPTH_MONO )
+end function
+
+function Gauge( byval r as double ) as string
+    dim as TuiGauge g
+    g.ratio = r
+    g.showLabel = TRUE
+    dim as TuiScreen scr
+    scr.Resize( 20, 1 )
+    dim as TuiFrame ptr f = scr.BeginFrame( )
+    g.Render( *f, f->Area( ) )
+    return scr.Render( TUIDEPTH_MONO )
+end function
+
+sub DrawAll( byval unused as any ptr )
+    dim as double zero = 0
+    dim as double nan_ = zero / zero, inf_ = 1 / zero
+    dim as string blank = NoGraph( )
+    for k as long = TUIGRAPH_BRAILLE to TUIGRAPH_BLOCK
+        print "kind"; k
+        print " all nan is empty: "; cbool( Graph( nan_, nan_, nan_, k ) = blank )
+        print " one nan is a gap: "; cbool( Graph( 1, nan_, 3, k ) <> blank ); " "; cbool( Graph( 1, nan_, 3, k ) <> Graph( 1, 3, 3, k ) )
+        print " infinite is the top: "; cbool( Graph( 1, inf_, 3, k ) = Graph( 1, 3, 3, k ) )
+        print " minus infinite is the bottom: "; cbool( Graph( 1, -inf_, 3, k ) = Graph( 1, 1, 3, k ) )
+        print " flat and large: "; cbool( Graph( 1e17, 1e17, 1e17, k ) = Graph( 5, 5, 5, k ) )
+    next
+    print "sparkline infinite: "; cbool( Spark( 4, inf_ ) = Spark( 4, 4 ) )
+    print "gauge nan: "; cbool( Gauge( nan_ ) = Gauge( 0 ) ); " "; cbool( instr( Gauge( 0.5 ), "50%" ) > 0 )
+    done_ = 1
+end sub
+
+'' NaN in a braille graph drew for hours: a thread, so that the test ends
+dim as any ptr th = threadcreate( @DrawAll, 0, 1 shl 20 )
+for i as long = 1 to 40
+    if done_ <> 0 then exit for
+    sleep 100, 1
+next
+if done_ <> 0 then print "drawn" else print "still drawing after 4 seconds"
+end 0

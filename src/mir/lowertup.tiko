@@ -49,9 +49,9 @@ function LowerTupleCompare _
 
     '' EACH SIDE'S ADDRESS ONCE, in a slot so it survives the blocks below.
     dim as int32 pbytes = c.types->target.pointerBits \ 8
-    dim as MirValue la = LowerAddr( c, bp->lhs )
+    dim as MirValue la = InitSourceAddr_( c, bp->lhs )
     if la.kind = cast( uint8, MV_NONE ) then return false
-    dim as MirValue ra = LowerAddr( c, bp->rhs )
+    dim as MirValue ra = InitSourceAddr_( c, bp->rhs )
     if ra.kind = cast( uint8, MV_NONE ) then return false
     dim as int32 lslot = NewTempLocal( c, MT_PTR, pbytes )
     dim as int32 rslot = NewTempLocal( c, MT_PTR, pbytes )
@@ -248,12 +248,9 @@ function TupleElemCmp_ _
         if ucs = nullptr then return none_
         dim as MirType urt = MT_I64
         if ucs->type_ <> Tko.TYPE_NONE then urt = LowerType( ucs->type_, *c.types )
-        dim as containers.Array( of uint32 ) uargs
-        uargs.Push( cast( uint32, laddr.kind ) ) : uargs.Push( cast( uint32, laddr.id ) )
-        uargs.Push( cast( uint32, raddr.kind ) ) : uargs.Push( cast( uint32, raddr.id ) )
         '' RAW, AS EVERY ELEMENT IS: the chain above negates a 1/0 into FreeBASIC's -1/0, and the
         '' operator already answers -1 -- negated, 't1 = t2' printed 1 where fbc-modern prints -1.
-        dim as MirValue ures = EmitDirectCall_( c, ucmp, urt, uargs )
+        dim as MirValue ures = CallCmpOpAt_( c, ucmp, urt, et, laddr, raddr )
         if (ures.kind = cast( uint8, MV_NONE )) orelse (urt = MT_VOID) orelse (urt = MT_AGG) then return ures
         dim as MirInst unz
         unz.op = cast( uint16, BinOpFor( Tko.TK_NE, urt, false ) )
@@ -417,7 +414,7 @@ function LowerDestructure _
 
     '' THE RIGHT SIDE ONCE. An addressable value is read where it is; anything else --
     '' a call, a literal -- is built into a temporary first, which is what fbc does.
-    dim as MirValue src = LowerAddr( c, value )
+    dim as MirValue src = InitSourceAddr_( c, value )
     if src.kind = cast( uint8, MV_NONE ) then
         dim as int32 vsz = SizeOfType( c, vt )
         if vsz <= 0 then return false

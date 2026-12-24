@@ -841,8 +841,8 @@ end function
 function Window.GlyphFontPaths( ) as Array( of Setting )
     dim as Array( of Setting ) out_
     dim as glyphfile.GlyphDoc gd
-    dim as ustring gp = this.GlyphsPath( ), gdir
-    glyphfile.Load( gp, gd )
+    dim as ustring gp = this.GlyphsPath( ), gdir, e
+    glyphfile.Load( gp, gd, e )
     if len( gp ) then gdir = fs.PathParent( gp )
     for each x as glyphfile.GlyphFontRef in gd.Fonts
         dim as ustring path = glyphfile.FontPath( x, gdir, this.PkgDir( ) )
@@ -930,8 +930,11 @@ end function
 function Window.PickGlyph( byref current as const ustring, byref picked as ustring ) as boolean
     picked = ""
     dim as glyphdlg.GlyphDialog dlg
-    dim as ustring gp = this.GlyphsPath( ), gdir
-    glyphfile.Load( gp, GlyphList )
+    dim as ustring gp = this.GlyphsPath( ), gdir, e
+    if glyphfile.Load( gp, GlyphList, e ) = false then
+        this.SetMessage( fs.PathFileName( gp ) & ": " & e )
+        return false                            ' rather than write over what couldn't be read
+    end if
     GlyphListChanged = false
     if len( gp ) then gdir = fs.PathParent( gp )
     for each x as glyphfile.GlyphFontRef in GlyphList.Fonts
@@ -974,12 +977,13 @@ end function
 ' The project's glyphs (GLYPHS.md V4): every "<font>:<hex>" its forms use (open ones as they stand),
 ' numbered in appGlyphs.tkglyphs [codes], built into appGlyphs/glyphs.ttf with the generated module
 ' beside it and the source fonts' licences in licenses/; main.tiko made to use it; codegen told the
-' numbering. Nothing is written while no form uses a glyph.
-sub Window.BuildGlyphs( )
+' numbering. Nothing is written while no form uses a glyph. False, with a message and nothing written,
+' when the list can't be read: it may hold the numbers the project's glyphs have.
+function Window.BuildGlyphs( ) as boolean
     dim as Array( of Setting ) noCodes
     codegen.SetGlyphCodes( noCodes )
     dim as ustring gp = this.GlyphsPath( ), none, e
-    if len( gp ) = 0 then exit sub
+    if len( gp ) = 0 then return true
     dim as Array( of ustring ) used, files
     ProjectRefFiles_( fs.PathParent( Proj.Path ), files, 0 )
     for each p as ustring in files
@@ -1014,9 +1018,12 @@ sub Window.BuildGlyphs( )
             next
         next
     next
-    if used.Count( ) = 0 then exit sub
+    if used.Count( ) = 0 then return true
     dim as glyphfile.GlyphDoc gd
-    glyphfile.Load( gp, gd )
+    if glyphfile.Load( gp, gd, e ) = false then
+        this.SetMessage( fs.PathFileName( gp ) & ": " & e )
+        return false
+    end if
     dim as boolean numbered = glyphfile.AssignCodes( gd, used )
     dim as ustring gdir = fs.PathParent( gp ), tkg = glyphfile.Render( gd )
     discard fs.CreateDirAll( gdir )
@@ -1095,7 +1102,8 @@ sub Window.BuildGlyphs( )
         end select
     end if
     codegen.SetGlyphCodes( gd.Codes )
-end sub
+    return true
+end function
 
 ' Every resource of the open project known to this process by its name, as a file: the canvas and
 ' the Test Form show "res:<name>" as the program will. Names from before are taken back first.
@@ -1128,6 +1136,12 @@ function Window.EditResources( byref kind_ as const ustring, byref current as co
     if CreateResourceFiles_( projDir ) = false then
         this.SetMessage( resfile.RES_MODULE & ": " & i18n.Tr( "message.cannot_create", "can't be created" ) )
         return false
+    end if
+    dim as resfile.ResourceDoc asItIs
+    dim as ustring resPath = this.ResourcesPath( ), e
+    if resfile.Load( resPath, asItIs, e ) = false then
+        this.SetMessage( fs.PathFileName( resPath ) & ": " & e )
+        return false                            ' rather than write over what couldn't be read
     end if
     ResDlg = new resdlg.ResourceDialog
     ResDlg->Owner = @this
@@ -1531,7 +1545,9 @@ function Window.WriteGenerated( byval d as DocRef ) as boolean
         this.SetMessage( fs.PathFileName( d->Path ) & ": " & problems[0] )
         return false
     end if
-    if GlyphsReady = false then this.BuildGlyphs( )        ' the numbering its glyphs are written at
+    if GlyphsReady = false then                         ' the numbering its glyphs are written at
+        if this.BuildGlyphs( ) = false then return false
+    end if
     dim as ustring generated = codegen.Generate( d->Designer->Doc, moduleName, fs.PathFileName( d->Path ), d->Text( ) )
     dim as ustring target = DesignPathOf_( d->Path ), none
     if fs.IsFile( target ) then
@@ -1549,7 +1565,7 @@ end function
 function Window.PrepareForms( ) as boolean
     dim as boolean ok = true
     ' the project's glyphs first, once: every form's code is written at their numbering
-    this.BuildGlyphs( )
+    if this.BuildGlyphs( ) = false then return false
     GlyphsReady = true
     for each d as DocRef in Docs
         if d->Designer then
@@ -1714,6 +1730,12 @@ sub Window.OpenThemeCenterOn( byref path as const ustring, byval forEditor as bo
     if ThemeDlg then
         if ThemeDlg->Win then tkForm_Show( ThemeDlg->Win )
         exit sub
+    end if
+    dim as themefile.ThemeDoc asItIs
+    dim as ustring e
+    if themefile.Load( path, asItIs, e ) = false then
+        this.SetMessage( fs.PathFileName( path ) & ": " & e )
+        exit sub                                ' rather than write over what couldn't be read
     end if
     ThemeDlg = new themecenter.ThemeDialog
     ThemeDlg->Host = @this

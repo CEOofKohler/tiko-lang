@@ -443,6 +443,31 @@ function LowerStmtCall _
                            sp->first, sp->count, MT_VOID )
 end function
 
+'' A PAREN-LESS PROCEDURE AS THE BASE OF A METHOD OR A PROPERTY IS A CALL, and its result is the
+'' receiver. 'TS.Big.Ticks' over 'static function Big( ) as TS': fbc prints 77, and LowerAddr
+'' handed the getter the procedure's CODE -- 5516144493562382419. False when 'base_' names no
+'' procedure, or an open WITH's subject, which was called already; 'bt' is its type.
+function BareCallReceiver_ _
+    ( byref c as Ctx, byval base_ as Tko.NodeId, byval bt as Tko.TypeId, _
+      byref outv as MirValue ) as boolean
+    if (bt = Tko.TYPE_NONE) orelse IsWithSubject_( c, base_ ) then return false
+    if (c.ast->Kind( base_ ) <> Tko.N_IDENT) andalso (c.ast->Kind( base_ ) <> Tko.N_MEMBER) then return false
+    dim as Tko.Symbol ptr ls = c.syms->SymbolAt( c.info->RefOf( base_ ) )
+    if (ls = nullptr) orelse (ls->kind <> cast( uint8, Tko.SYM_PROC )) then return false
+    '' ...A BYREF ONE'S RESULT IS THE OBJECT'S ADDRESS: 'c.Parent.Has( k )' copied it through an unsized
+    '' aggregate load, invalid IR (fbc-examples r2ir01), and 'f.P = 4' set the copy's P. fbc passes the
+    '' returned pointer.
+    dim as Tko.NodeId lpn = cast( Tko.NodeId, ls->payload )
+    if (lpn <> Tko.NODE_NONE) andalso (c.ast->Kind( lpn ) = Tko.N_PROC) then
+        if (c.ast->Flags( lpn ) and Tko.NF_BYREF) <> 0 then
+            outv = LowerCallParts( c, base_, c.info->RefOf( base_ ), 0, 0, MT_PTR, true )
+            if outv.kind <> cast( uint8, MV_NONE ) then return true
+        end if
+    end if
+    outv = ByrefTemp_( c, base_, bt )
+    return true
+end function
+
 '' The implicit THIS for a call through 'obj.M( )' or 'p->M( )', or MV_NONE when the
 '' callee is not an instance method.
 ''
@@ -520,7 +545,7 @@ function ReceiverOf _
         dim as Tko.SymbolId aop = Tko.Check.ArrowOperatorFor( _
             *c.types, *c.syms, *c.names, *c.ast, *c.info, ubt )
         if aop <> Tko.SYMBOL_NONE then
-            dim as MirValue hself = LowerAddr( c, mb->lhs )
+            dim as MirValue hself = InitSourceAddr_( c, mb->lhs )
             if hself.kind <> cast( uint8, MV_NONE ) then
                 dim as containers.Array( of uint32 ) aargs
                 aargs.Push( cast( uint32, hself.kind ) )
@@ -579,28 +604,7 @@ function ReceiverOf _
             return v
         end if
     end if
-    '' A PAREN-LESS PROCEDURE AS THE BASE IS A CALL, and its result is the receiver.
-    '' 'TS.Big.Ticks' over 'static function Big( ) as TS': fbc prints 77, and LowerAddr
-    '' handed the getter the procedure's CODE -- 5516144493562382419. A field read off
-    '' the same base was already right; only a method or property call was not.
-    if (c.ast->Kind( mb->lhs ) = Tko.N_IDENT) orelse (c.ast->Kind( mb->lhs ) = Tko.N_MEMBER) then
-        dim as Tko.Symbol ptr ls = c.syms->SymbolAt( c.info->RefOf( mb->lhs ) )
-        if (ls <> nullptr) andalso (bt <> Tko.TYPE_NONE) then
-            '' ...A BYREF ONE'S RESULT IS THE OBJECT'S ADDRESS: 'c.Parent.Has( k )' copied it through an unsized
-            '' aggregate load, invalid IR (fbc-examples r2ir01). fbc passes the returned pointer.
-            if ls->kind = cast( uint8, Tko.SYM_PROC ) then
-                dim as Tko.NodeId lpn = cast( Tko.NodeId, ls->payload )
-                if (lpn <> Tko.NODE_NONE) andalso (c.ast->Kind( lpn ) = Tko.N_PROC) then
-                    if (c.ast->Flags( lpn ) and Tko.NF_BYREF) <> 0 then
-                        dim as MirValue brv = LowerCallParts( c, mb->lhs, c.info->RefOf( mb->lhs ), _
-                                                              0, 0, MT_PTR, true )
-                        if brv.kind <> cast( uint8, MV_NONE ) then return brv
-                    end if
-                end if
-                return ByrefTemp_( c, mb->lhs, bt )
-            end if
-        end if
-    end if
+    if BareCallReceiver_( c, mb->lhs, bt, v ) then return v
     return LowerAddr( c, mb->lhs )
 end function
 

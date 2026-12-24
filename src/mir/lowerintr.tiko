@@ -924,7 +924,7 @@ end function
 '' result back into it.
 function LowerShortCircuitParts_ _
     ( byref c as Ctx, byval lhsE as Tko.NodeId, byval rhsE as Tko.NodeId, _
-      byval isAnd as boolean, byval mt as MirType ) as MirValue
+      byval isAnd as boolean, byval mt as MirType, byval lhsV as MirValue ptr = nullptr ) as MirValue
 
     dim as MirValue v
 
@@ -950,7 +950,8 @@ function LowerShortCircuitParts_ _
     dst.ty = cast( uint8, MT_PTR )
     dst.id = slot
 
-    dim as MirValue l = LowerExpr( c, lhsE )
+    dim as MirValue l
+    if lhsV <> nullptr then l = *lhsV else l = LowerExpr( c, lhsE )
     if l.kind = cast( uint8, MV_NONE ) then return v
 
     dim as int32 rhsB = NewBlock( c, "sc.rhs" )

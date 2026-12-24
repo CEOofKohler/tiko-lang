@@ -132,9 +132,14 @@ end function
 public function CurrencyFromParts overload ( byval whole as longint, byval tenThousandths as longint ) as Currency
     dim as Currency w = CurrencyFromInt( whole )
     if( hIsInv( w ) ) then return CurrencyInvalid( )
-    dim as longint r = w.raw_
-    if( whole < 0 ) then r -= tenThousandths else r += tenThousandths
-    function = CurrencyFromRaw( r )
+    dim as longint r = w.raw_, part = tenThousandths
+    if( whole < 0 ) then
+        if( part = MIN_VALUE_LONGINT ) then return CurrencyInvalid( )
+        part = -part
+    end if
+    if( part > 0 andalso r > MAX_VALUE_LONGINT - part ) then return CurrencyInvalid( )
+    if( part < 0 andalso r < ( MIN_VALUE_LONGINT + 1 ) - part ) then return CurrencyInvalid( )
+    function = CurrencyFromRaw( r + part )
 end function
 
 '' NAMED, because it is not exact: the DOUBLE 0.1 is not one tenth.  Rounds
@@ -216,6 +221,7 @@ end function
 '' makes, applied to the scaled integer -- which is why rank 1 was built first.
 '' ===========================================================================
 
+'' MIN_VALUE_LONGINT, which is Invalid's own pattern, when the rounded value is past the type.
 function hQuantize( byval value as longint, byval unit as longint, byval mode as long ) as longint
     if( unit <= 1 ) then return value
 
@@ -264,7 +270,11 @@ function hQuantize( byval value as longint, byval unit as longint, byval mode as
     end select
 
     if( away = false ) then return q * unit
-    if( neg ) then return ( q - 1 ) * unit
+    if( neg ) then
+        if( q - 1 < ( MIN_VALUE_LONGINT + 1 ) \ unit ) then return MIN_VALUE_LONGINT
+        return ( q - 1 ) * unit
+    end if
+    if( q + 1 > MAX_VALUE_LONGINT \ unit ) then return MIN_VALUE_LONGINT
     function = ( q + 1 ) * unit
 end function
 

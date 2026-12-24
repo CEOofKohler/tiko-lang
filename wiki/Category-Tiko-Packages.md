@@ -118,7 +118,8 @@ testkit = { pkg = "acme/testkit", version = "0.3" }
   | `"=1.2.3"` | exactly 1.2.3: an application's own `tiko.toml` only, never a published package's |
 
   There are no ranges, no `*` and no `latest`. A pre-release (`1.3.0-beta`) is chosen only when the
-  requirement names a pre-release of the same version. `pkg` without `version` is `TKO1360`.
+  requirement names a pre-release of the same version. `tiko add` and `tiko update` keep to that: to
+  ask for one, name it, `tiko add owner/name@1.3.0-beta`. `pkg` without `version` is `TKO1360`.
 - **One version per package per program.** When two packages need the same third one, tiko takes the
   highest of their minimums: the lowest version that satisfies everyone (minimal version selection).
   It never takes a newer version just because one exists. Two requirements in different major

@@ -390,7 +390,14 @@ function Coder.Advance( byref inp as const ubyte ptr, byref inLeft as uinteger, 
             case BZ_FLUSH_OK  : st = STEP_MORE
             case BZ_FINISH_OK : st = STEP_MORE
             case BZ_STREAM_END : st = STEP_END
-            case else : errText = "error " & r : return STEP_ERROR
+            case else
+                '' BZ_RUN with no input left and no output waiting is refused as a wrong call: the step
+                '' before it took the last input and filled the buffer exactly. Nothing is wrong.
+                if act <> ACT_RUN orelse r <> BZ_PARAM_ERROR orelse inLeft > 0 then
+                    errText = "error " & r
+                    return STEP_ERROR
+                end if
+                st = STEP_DONE
             end select
         else
             r = BZ2_bzDecompress( @b )

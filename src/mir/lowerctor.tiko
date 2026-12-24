@@ -172,7 +172,7 @@ private function CtorArgValue_ _
             '' 'ctor(wstring)' and 'x'). AfxNova's user Left builds its result that way.
             '' A NARROW ONE IS WIDENED: 'WS( n & "!" )' was not lowered at all.
             if WideRefCtorArg_( c, argNode, u, outv ) then return true
-            dim as MirValue ra = LowerAddr( c, argNode )
+            dim as MirValue ra : if BareCallObject_( c, argNode, ra ) = false then ra = LowerAddr( c, argNode )
             if ra.kind <> cast( uint8, MV_NONE ) then
                 outv = ra
                 return true
@@ -442,7 +442,7 @@ function LowerConvCtorInit_ _
         end if
         dim as Tko.TypeId iu = c.types->Unqualify( it )
         if (tookAddr = false) andalso (IsStringType( c, iu ) = false) then
-            dim as MirValue ra = LowerAddr( c, init_ )
+            dim as MirValue ra : if BareCallObject_( c, init_, ra ) = false then ra = LowerAddr( c, init_ )
             '' ...AND AN RVALUE GETS A TEMPORARY. 'dim c as UDT = 2' over a byref
             '' parameter has no address to take, and fbc materialises one: measured,
             '' 'TMP$ = 2; _ZN3UDTC1ERKi( &C, &TMP$ )'. ByrefTemp_ is the same
@@ -671,7 +671,7 @@ private function ImplicitCopyCall_ _
     if NeedsLetBody_( c, t ) = false then return false
     dim as Tko.NodeId a = cast( Tko.NodeId, c.ast->ChildSlot( cp->first ) )
     if c.types->Unqualify( c.info->TypeOf_( a ) ) <> c.types->Unqualify( t ) then return false
-    dim as MirValue src = LowerAddr( c, a )
+    dim as MirValue src = InitSourceAddr_( c, a )
     if src.kind = cast( uint8, MV_NONE ) then return false
     dim as MirValue dst
     if selfv <> nullptr then
