@@ -1,0 +1,14 @@
+'' RUN: a record of up to 8 bytes in a C variadic tail is one register of its fields' class: Dbl goes
+'' in a float register, the others in a general one. It went out as one argument per byte.
+'' TEST: cli
+'' HOSTS: linux
+'' ARGS: -target linux-x86_64 tests/codegen/src/vararg-record.tiko -o tests/codegen/varargrecordlinux.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/linux-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/varargrecordlinux.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: 200000001 77
+'' EXPECT-RUN-OUT: 400000003 77
+'' EXPECT-RUN-OUT: -5 77
+'' EXPECT-RUN-OUT:  2.5 77
+'' EXPECT-RUN-OUT: 200000001 77
