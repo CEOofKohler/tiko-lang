@@ -422,7 +422,7 @@ function LowerUdtIndexOp_ _
     dim as Tko.SymbolId ixs = c.info->RefOf( id )
     if ixs = Tko.SYMBOL_NONE then return false
 
-    dim as MirValue self_ = LowerAddr( c, sp->target )
+    dim as MirValue self_ = InitSourceAddr_( c, sp->target )
     if self_.kind = cast( uint8, MV_NONE ) then return false
     dim as Tko.NodeId ie = cast( Tko.NodeId, c.ast->ChildSlot( sp->first ) )
 
@@ -1011,7 +1011,7 @@ function LowerUserBinaryOp_ _
     dim as int32 cbMark = c.strTemps.Count
     if ptypes.Count = 1 then
         '' The RECEIVER is the left operand, by address.
-        dim as MirValue self_ = LowerAddr( c, bp->lhs )
+        dim as MirValue self_ = InitSourceAddr_( c, bp->lhs )
         if self_.kind = cast( uint8, MV_NONE ) then return false
         args.Push( cast( uint32, self_.kind ) ) : args.Push( cast( uint32, self_.id ) )
     else
@@ -1112,7 +1112,7 @@ function LowerCompoundUserOp_ _
         end if
     end if
 
-    dim as MirValue da = LowerAddr( c, target )
+    dim as MirValue da = InitSourceAddr_( c, target )
     if da.kind = cast( uint8, MV_NONE ) then return false
 
     dim as MirType rmt = LowerType( ot, *c.types )
@@ -1234,7 +1234,7 @@ function LowerUserUnaryOpSym_ _
     if (c.ast->Flags( pn ) and Tko.NF_BYREF) <> 0 then rmt = MT_PTR
 
     if np = 0 then
-        dim as MirValue self_ = LowerAddr( c, operand )
+        dim as MirValue self_ = InitSourceAddr_( c, operand )
         if self_.kind = cast( uint8, MV_NONE ) then return false
         outv = EmitMemberCall( c, op, self_, rmt )
         return (outv.kind <> cast( uint8, MV_NONE ))

@@ -1166,9 +1166,9 @@ function LowerDerivedCompare_ _
     if c.types->Kind( lt ) <> Tko.TK_UDT then return false
     dim as Tko.NodeId ln
     if (Tko.Check.DeriveMaskOf( *c.ast, *c.syms, *c.types, lt, ln ) and iif( ordOp <> 0, Tko.DERIVE_ORDER, Tko.DERIVE_EQUAL )) = 0 then return false
-    dim as MirValue la = LowerAddr( c, bp->lhs )
+    dim as MirValue la = InitSourceAddr_( c, bp->lhs )
     if la.kind = cast( uint8, MV_NONE ) then return false
-    dim as MirValue ra = LowerAddr( c, bp->rhs )
+    dim as MirValue ra = InitSourceAddr_( c, bp->rhs )
     if ra.kind = cast( uint8, MV_NONE ) then return false
     dim as MirValue r
     if ordOp <> 0 then
@@ -1207,7 +1207,7 @@ function LowerHashValue_( byref c as Ctx, byval id as Tko.NodeId, byref outv as 
         if EmitStrTerm( c, args, an, hk = Tko.Check.HK_USTRING ) = false then return false
         v = EmitRtl( c, iif( hk = Tko.Check.HK_STRING, RTL_HASH_STR, RTL_HASH_USTR ), args )
     case Tko.Check.HK_ZFIX, Tko.Check.HK_WFIX, Tko.Check.HK_DERIVED, Tko.Check.HK_METHOD
-        dim as MirValue a = LowerAddr( c, an )
+        dim as MirValue a = InitSourceAddr_( c, an )
         if a.kind = cast( uint8, MV_NONE ) then return false
         v = HashAt_( c, a, at, hk )
     case else
@@ -1250,7 +1250,7 @@ function LowerDeriveText_ _
     if c.types->Kind( bt ) <> Tko.TK_UDT then return false
     dim as Tko.NodeId ln
     if (Tko.Check.DeriveMaskOf( *c.ast, *c.syms, *c.types, bt, ln ) and Tko.DERIVE_TEXT) = 0 then return false
-    dim as MirValue a = iif( viaPtr, LowerExpr( c, mp->lhs ), LowerAddr( c, mp->lhs ) )
+    dim as MirValue a = iif( viaPtr, LowerExpr( c, mp->lhs ), InitSourceAddr_( c, mp->lhs ) )
     if a.kind = cast( uint8, MV_NONE ) then return false
     outv = CallDerived_( c, bt, DERIVED_TEXT_KIND, a, nullptr )
     return outv.kind <> cast( uint8, MV_NONE )
