@@ -1,0 +1,73 @@
+'' numeric: the complex functions near zero and far from it. CAtan and the three made from it lost
+'' the imaginary part of a small argument, and where Cosh overflows CSec, CCsc, CSech and CCsch
+'' were NaN, as was the zero part of CSin, CCos, CSinh and CCosh on an axis.
+'' The expected values were worked out with 45 digits.
+#import "std/numeric"
+using numeric
+
+dim shared as long nPass, nFail
+
+sub Near( byval got as double, byval want as double, byref what as const ustring, byref part as const ustring )
+    dim as boolean ok
+    if want = 0.0 or IsInfinite( want ) then
+        ok = ( got = want ) and ( IsNegative( got ) = IsNegative( want ) )
+    else
+        ok = ( abs( got / want - 1.0 ) < 1e-13 )
+    end if
+    if ok then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ", "; part; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+sub Check( byref got as Complex, byval re as double, byval im as double, byref what as const ustring )
+    Near( got.re, re, what, "real part" )
+    Near( got.im, im, what, "imaginary part" )
+end sub
+
+const as double HALF_PI = 1.5707963267948966
+dim as double inf_ = Infinity( )
+
+'' small
+Check( CAtan( CSet( 1e-9, 1e-9 ) ), 1e-9, 1e-9, "CAtan 1e-9" )
+Check( CAtan( CSet( 1e-17, -3e-17 ) ), 1e-17, -3e-17, "CAtan 1e-17" )
+Check( CAtanh( CSet( -1e-17, 3e-17 ) ), -1e-17, 3e-17, "CAtanh 1e-17" )
+Check( CAcot( CSet( 1e17, 1e17 ) ), 5e-18, -5e-18, "CAcot 1e17" )
+Check( CAcoth( CSet( 1e17, 1e17 ) ), 5e-18, -5e-18, "CAcoth 1e17" )
+'' ordinary, beside +-i, and large
+Check( CAtan( CSet( 3, 4 ) ), 1.4483069952314644, 0.15899719167999918, "CAtan 3+4i" )
+Check( CAtan( CSet( -0.5, -0.25 ) ), -0.4842544903299662, -0.20058661813123432, "CAtan -0.5-0.25i" )
+Check( CAtan( CSet( 1e-9, 1 ) ), 0.7853981636474483, 10.708206508753179, "CAtan 1e-9+i" )
+Check( CAtan( CSet( 1e-200, -1 ) ), 0.7853981633974483, -230.60508288968454, "CAtan 1e-200-i" )
+Check( CAtan( CSet( 1e200, 1e200 ) ), HALF_PI, 5e-201, "CAtan 1e200" )
+
+'' where Cosh has overflowed
+Check( CSech( CSet( 800, 0 ) ), 0.0, -0.0, "CSech 800" )
+Check( CSec( CSet( 0, 800 ) ), 0.0, 0.0, "CSec 800i" )
+Near( CAbs( CSec( CSet( 1, 800 ) ) ), 0.0, "CSec 1+800i", "modulus" )
+Near( CAbs( CCsc( CSet( 1, -800 ) ) ), 0.0, "CCsc 1-800i", "modulus" )
+Near( CAbs( CCsch( CSet( 800, 1 ) ) ), 0.0, "CCsch 800+i", "modulus" )
+'' and where it is about to: 2 * exp( -705 ) times cos( 1 ) and sin( 1 )
+const as double MC = 7.178886298115230e-307, MS = 1.1180452975103895e-306
+Check( CSech( CSet( 705, 1 ) ), MC, -MS, "CSech 705+i" )
+Check( CSech( CSet( -705, 1 ) ), MC, MS, "CSech -705+i" )
+Check( CCsch( CSet( 705, 1 ) ), MC, -MS, "CCsch 705+i" )
+Check( CCsch( CSet( -705, 1 ) ), -MC, -MS, "CCsch -705+i" )
+Check( CSec( CSet( 1, 705 ) ), MC, MS, "CSec 1+705i" )
+Check( CSec( CSet( 1, -705 ) ), MC, -MS, "CSec 1-705i" )
+Check( CCsc( CSet( 1, 705 ) ), MS, -MC, "CCsc 1+705i" )
+Check( CCsc( CSet( 1, -705 ) ), MS, MC, "CCsc 1-705i" )
+'' the same thing by division, 15 further in
+Check( CSech( CSet( 690, 1 ) ), 2.3467904023540688e-300, -3.6549095007722128e-300, "CSech 690+i" )
+
+'' a zero part stays zero
+Check( CSin( CSet( 0, 800 ) ), 0.0, inf_, "CSin 800i" )
+Check( CCos( CSet( 0, 800 ) ), inf_, -0.0, "CCos 800i" )
+Check( CSinh( CSet( -800, 0 ) ), -inf_, 0.0, "CSinh -800" )
+Check( CCosh( CSet( -800, 0 ) ), inf_, -0.0, "CCosh -800" )
+Check( CCosh( CSet( 0, 0 ) ), 1.0, 0.0, "CCosh 0" )
+Check( CCos( CSet( 0, 0 ) ), 1.0, -0.0, "CCos 0" )
+
+print "complex-small-large: "; nPass; " passed,"; nFail; " failed"

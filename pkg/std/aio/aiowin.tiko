@@ -159,12 +159,39 @@ private function Start_( byval op as AioOp ptr ) as boolean
     return true
 end function
 
+'' A READ BEHIND A CANCELLED ONE THE KERNEL STILL HOLDS waits for that one's completion: it may yet
+'' bring bytes, and they come first. It is the socket's 'rd' until then.
 function OpIssue_( byval op as AioOp ptr ) as boolean
+    dim as AioSock ptr s = op->s
+    if (op->kind = OP_READ) andalso (s->gone <> 0) then
+        if s->rd <> 0 then error 1         '' two readers at once
+        s->rd = op
+        return true
+    end if
     return Start_( op )
 end function
 
-'' THE COMPLETION, on the loop's thread. A detached record only needs freeing; a WriteAll that is
-'' not all written yet goes again; anything else is finished.
+'' A cancelled operation's completion: its record is freed, with what a read brought after all
+'' handed to the socket, and the read that waited behind it goes on.
+private sub DetachedEnd_( byval op as AioOp ptr, byval res as int64 )
+    dim as AioSock ptr s = op->s
+    SockRef_( s )                          '' the record may hold the last reference
+    if op->kind = OP_READ then
+        op->done_ = res
+        Keep_( op )
+    end if
+    if s->gone = op then s->gone = 0
+    OpFinish_( op )
+    dim as AioOp ptr w = s->rd
+    if (w <> 0) andalso (s->gone = 0) then
+        s->rd = 0
+        if TakeKept_( w ) orelse (Start_( w ) = false) then OpFinish_( w )
+    end if
+    SockRelease_( s )
+end sub
+
+'' THE COMPLETION, on the loop's thread. A detached record is freed; a WriteAll that is not all
+'' written yet goes again; anything else is finished.
 sub OpEvent_( byval rop as async.ReactorOp ptr, byval res as int64, byval status as int32 )
     dim as AioOp ptr op = cast( AioOp ptr, rop )
     if status <> 0 then
@@ -174,7 +201,7 @@ sub OpEvent_( byval rop as async.ReactorOp ptr, byval res as int64, byval status
         end if
     end if
     if op->detached then
-        OpFinish_( op )
+        DetachedEnd_( op, res )
         return
     end if
     if op->err_ = 0 then
@@ -199,10 +226,19 @@ sub OpEvent_( byval rop as async.ReactorOp ptr, byval res as int64, byval status
 end sub
 
 '' A pending operation whose task is gone: the kernel is told, and the record waits for the
-'' aborted completion before it is freed.
+'' aborted completion before it is freed. A read still waiting behind such a one never reached the
+'' kernel, and is freed now.
 sub OpCancel_( byval op as AioOp ptr )
+    dim as AioSock ptr s = op->s
+    if s->rd = op then
+        s->rd = 0
+        op->pending = false
+        OpFree_( op )
+        return
+    end if
     op->detached = true
-    tkw_CancelIoEx( cast( any ptr, op->s->fd ), @op->rop )
+    if op->kind = OP_READ then s->gone = op
+    tkw_CancelIoEx( cast( any ptr, s->fd ), @op->rop )
 end sub
 
 #endif

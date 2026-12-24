@@ -171,6 +171,7 @@ A callback whose **parameters** differ from the C type is also `TKO0833`. Treat 
 ## What does not come across
 
 - **Function-like macros.** `#define MAKEINTRESOURCE(i) ((LPWSTR)((ULONG_PTR)(i)))` is C code, not a value, and translating it would mean compiling C expressions. A macro translated *nearly* right is worse than one not translated at all. Write the expansion yourself.
+- **Macros that are a list.** `#define VERSION 3,10,349,0` is text for a resource script, not one value.
 - **Macros whose value is a string**, such as `#define VERSION "1.2"`.
 - **`static inline` functions.** They have no symbol to link against.
 - **`NULL`.** Use [`nullptr`](Category-Nullptr).

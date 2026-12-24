@@ -1,0 +1,72 @@
+'' A plain SELECT CASE over ranges that reach the ends of a 64-bit subject: 2^63 values and more,
+'' which stay a chain of compares.
+function Sign3( byval x as longint ) as string
+    select case x
+    case 0
+        return "zero"
+    case 1 to 9223372036854775807
+        return "positive"
+    case else
+        return "negative"
+    end select
+end function
+function NonNeg( byval x as longint ) as string
+    select case x
+    case 0 to 9223372036854775807
+        return "non-negative"
+    case else
+        return "negative"
+    end select
+end function
+function Neg( byval x as longint ) as string
+    select case x
+    case -9223372036854775807 - 1 to -1
+        return "negative"
+    case else
+        return "non-negative"
+    end select
+end function
+function Every( byval x as longint ) as string
+    select case x
+    case 7
+        return "seven"
+    case -9223372036854775807 - 1 to 9223372036854775807
+        return "any"
+    end select
+    return "none"
+end function
+function LowHalf( byval x as ulongint ) as string
+    select case x
+    case 0 to 9223372036854775807ull
+        return "low"
+    case else
+        return "high"
+    end select
+end function
+function EveryU( byval x as ulongint ) as string
+    select case x
+    case 0 to 18446744073709551615ull
+        return "any"
+    end select
+    return "none"
+end function
+'' ...and short ranges at the ends, which may be a table
+function Ends( byval x as longint ) as string
+    select case x
+    case -9223372036854775807 - 1 to -9223372036854775806
+        return "first"
+    case 9223372036854775805 to 9223372036854775807
+        return "last"
+    case else
+        return "between"
+    end select
+end function
+
+dim as longint lo = -9223372036854775807 - 1, hi = 9223372036854775807
+print Sign3( 0 ); " "; Sign3( 5 ); " "; Sign3( hi ); " "; Sign3( -5 )
+print NonNeg( 0 ); " "; NonNeg( hi ); " "; NonNeg( -7 ); " "; NonNeg( lo )
+print Neg( lo ); " "; Neg( -1 ); " "; Neg( 0 ); " "; Neg( hi )
+print Every( 7 ); " "; Every( lo ); " "; Every( 0 ); " "; Every( hi )
+print LowHalf( 0 ); " "; LowHalf( 9223372036854775807ull ); " "; LowHalf( 9223372036854775808ull )
+print EveryU( 0 ); " "; EveryU( 18446744073709551615ull )
+print Ends( lo ); " "; Ends( lo + 2 ); " "; Ends( lo + 3 ); " "; Ends( hi - 3 ); " "; Ends( hi - 2 ); " "; Ends( hi )

@@ -13,6 +13,8 @@ Glob( pattern, results )
 ## Notes
 
 - FsResultLong; fills Array( of ustring )
+- a pattern with no folder in it, such as `*.txt`, looks in the current folder; the paths begin with `./`, or `.\` on Windows
+- `*` in a folder's place matches one level: `src/*/main.tiko`
 
 ## Examples
 

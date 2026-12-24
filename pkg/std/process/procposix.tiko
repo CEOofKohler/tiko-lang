@@ -58,6 +58,9 @@ extern "C"
     declare function tkp_getpid alias "getpid" ( ) as pid_t
     declare function tkp_access alias "access" ( byval path as const zstring ptr, byval mode as long ) as long
     declare function tkp_usleep alias "usleep" ( byval us as ulong ) as long
+    '' std/chrono's C kernel, which is the runtime's and not chrono's API
+    declare function tkp_MonoTimestamp alias "fb_DtMonoTimestamp" ( ) as longint
+    declare function tkp_MonoFrequency alias "fb_DtMonoFrequency" ( ) as longint
 end extern
 
 const TKP_CHUNK = 65536
@@ -293,13 +296,19 @@ private function hStatusOf( byval st as long ) as ExitStatus
     return ExitStatus( -1, st and &h7F )
 end function
 
+'' Seconds on the monotonic clock. Not timer: here that is the time of day, and somebody may set it
+'' during a wait.
+private function hMonoSeconds( ) as double
+    return cdbl( tkp_MonoTimestamp( ) ) / cdbl( tkp_MonoFrequency( ) )
+end function
+
 '' No pidfd and no SIGCHLD handler: a bounded wait polls waitpid( WNOHANG ), sleeping
 '' 1 ms at first and up to 10 ms between looks.
 function Child.WaitTimeout( byval ms as long ) as ProcResultMaybe
     if( this.hReaped ) then return Ok( of ProcMaybeStatus, ProcError )( Some( of ExitStatus )( this.hStatus ) )
     if( this.hRunning = FALSE ) then return ProcFail( of ProcMaybeStatus )( PROC_NOT_STARTED, 0, "Wait", "" )
     dim as long st = 0, r
-    dim as double t0 = timer
+    dim as double t0 = hMonoSeconds( )
     dim as ulong nap = 1000
     do
         r = tkp_waitpid( cast( pid_t, this.hPid ), @st, iif( ms < 0, 0, WNOHANG ) )
@@ -308,7 +317,7 @@ function Child.WaitTimeout( byval ms as long ) as ProcResultMaybe
             if( hErrno( ) = EINTR ) then continue do
             return ProcFail( of ProcMaybeStatus )( PROC_UNKNOWN, hErrno( ), "Wait", "" )
         end if
-        dim as double left_ = ms / 1000.0 - ( timer - t0 )
+        dim as double left_ = ms / 1000.0 - ( hMonoSeconds( ) - t0 )
         if( left_ <= 0 ) then return Ok( of ProcMaybeStatus, ProcError )( None( of ExitStatus )( ) )
         dim as ulong us = nap
         if( left_ * 1000000.0 < us ) then us = cast( ulong, left_ * 1000000.0 ) + 1

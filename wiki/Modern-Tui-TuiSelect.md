@@ -17,7 +17,7 @@ end type
 
 ## Description
 
-A dropdown. When open it draws OUTSIDE its own area, over whatever is beneath -- that is what a dropdown is, and it uses a frame layer to do it.
+A dropdown. When open it draws OUTSIDE its own area, over whatever is beneath -- that is what a dropdown is, and it uses a frame layer to do it. It shows maxVisible options at a time (6 when that is 0), or as many as there are rows below it, and scrolls to keep the highlighted one in view.
 
 ## Example
 

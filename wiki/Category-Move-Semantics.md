@@ -37,8 +37,8 @@ for it explicitly.
 Everything else copies, as it always did: returning a `shared` variable, a `byref`
 parameter, a field or an array element, and assigning from a variable. An assignment
 over a type with a hand-written `operator let` still runs that `let`. So does returning a
-string while a [`defer`](Category-Defer) is still to run in the function, since the deferred
-statement may read it.
+string while a [`defer`](Category-Defer) is still to run in the function, or the destructor of
+an object declared after the string, since either may read it.
 
 ## move( x )
 

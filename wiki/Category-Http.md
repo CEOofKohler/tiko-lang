@@ -117,7 +117,7 @@ Read the body to its end and `Close` the stream, and the connection goes back to
 
 ## Redirects
 
-A `301`, `302`, `303`, `307` or `308` with a `Location` is followed, up to `MaxRedirects` times; more than that is `HTTP_TOO_MANY_REDIRECTS`. A `303`, or a `301` or `302` answering a `POST`, becomes a `GET` without a body; `307` and `308` repeat the same method and body. The `Authorization` header is dropped when the redirect leads to another host.
+A `301`, `302`, `303`, `307` or `308` with a `Location` is followed, up to `MaxRedirects` times; more than that is `HTTP_TOO_MANY_REDIRECTS`. A `303`, or a `301` or `302` answering a `POST`, becomes a `GET` without a body; `307` and `308` repeat the same method and body. The `Authorization` header, and a user and password written in the URL, are dropped when the redirect leads to another scheme, host or port; on the same one they are kept.
 
 ## TLS On Its Own
 
@@ -204,6 +204,8 @@ What it refuses, closing the connection after the reply:
 - a head that is too large: 431;
 - a body that is too large: 413;
 - a transfer coding other than chunked: 501.
+
+After such a reply it reads and drops what the client is still sending, for up to 5 seconds, so that the client gets to see the reply and not a reset connection. `Client` and `AsyncClient` look for a reply themselves when a server closes the connection in the middle of an upload.
 
 A reply it cannot send is replaced by 500: no status, or a header containing a line break.
 

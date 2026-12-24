@@ -12,7 +12,7 @@ TuiLeaveSeq( byval o as TuiTermOptions ) as string
 
 ## Description
 
-The sequence Leave writes -- every mode Enter set, undone in reverse. It is deliberately short: the emergency restore path writes it from a fixed async-signal-safe buffer after a crash, so it must fit.
+The sequence Leave writes -- every mode Enter set, undone in reverse. It always shows the cursor, also with hideCursor off, because a frame without a cursor hides it. It is deliberately short: the emergency restore path writes it from a fixed async-signal-safe buffer after a crash, so it must fit.
 
 ## Example
 

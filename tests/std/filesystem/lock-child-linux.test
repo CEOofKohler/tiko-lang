@@ -1,0 +1,13 @@
+'' fs.FileLock is free after Release( ) though a program started meanwhile still runs: the child
+'' inherited the descriptor, and the lock with it.
+'' TEST: cli
+'' HOSTS: linux
+'' ARGS: -target linux-x86_64 tests/std/filesystem/lock-child-linux.tiko -o tests/std/filesystem/lock-child-linux.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/linux-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/std/filesystem/lock-child-linux.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: first: true
+'' EXPECT-RUN-OUT: started: true
+'' EXPECT-RUN-OUT: while held: false
+'' EXPECT-RUN-OUT: after release: true

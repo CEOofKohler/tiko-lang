@@ -356,7 +356,7 @@ function ByrefCastInit_ _
     if bcast = Tko.SYMBOL_NONE then return false
     if DirectUdtCtor_( c, pt, au ) then return false
     if UdtCastArgOk_( c, au, pt ) then return false
-    if viaThis then ThisObjectAddr_( c, init_, au, bself ) else bself = LowerAddr( c, init_ )
+    if viaThis then ThisObjectAddr_( c, init_, au, bself ) else bself = InitSourceAddr_( c, init_ )
     if bself.kind = cast( uint8, MV_NONE ) then return false
     dim as MirValue bref = CastResultAddr_( c, bcast, bIsRef, bself, pt )
     if bref.kind = cast( uint8, MV_NONE ) then return false
@@ -1005,7 +1005,7 @@ function UserConvOperand_ _
                     ru = c.types->Unqualify( c.types->Inner( ru ) )
                 end if
                 if ru = pu then
-                    dim as MirValue self_ = LowerAddr( c, e )
+                    dim as MirValue self_ = InitSourceAddr_( c, e )
                     if self_.kind = cast( uint8, MV_NONE ) then return false
                     outa = EmitMemberCall( c, cur, self_, MT_PTR )
                     return (outa.kind <> cast( uint8, MV_NONE ))
@@ -1392,7 +1392,7 @@ function LetViaCast_ _
         dim as Tko.SymbolId lpc = Tko.SYMBOL_NONE
         if pt <> Tko.TYPE_NONE then lpc = UdtPtrCast_( c, avt, pt, lIsRef )
         if lpc <> Tko.SYMBOL_NONE then
-            dim as MirValue lself = LowerAddr( c, value )
+            dim as MirValue lself = InitSourceAddr_( c, value )
             if lself.kind = cast( uint8, MV_NONE ) then return false
             dim as MirValue lref = CastResultAddr_( c, lpc, lIsRef, lself, pt )
             if lref.kind = cast( uint8, MV_NONE ) then return false
@@ -1406,7 +1406,7 @@ function LetViaCast_ _
         end if
         if (pt <> Tko.TYPE_NONE) andalso UdtCastArgOk_( c, avt, pt ) then
             dim as Tko.SymbolId cs = UdtCastToUdt_( c, avt, pt )
-            dim as MirValue self_ = LowerAddr( c, value )
+            dim as MirValue self_ = InitSourceAddr_( c, value )
             if self_.kind = cast( uint8, MV_NONE ) then return false
             dim as MirValue cv = CastResultValue_( c, cs, UdtByrefCast_( c, avt, pt ) <> Tko.SYMBOL_NONE, self_, pt )
             if cv.kind = cast( uint8, MV_NONE ) then return false

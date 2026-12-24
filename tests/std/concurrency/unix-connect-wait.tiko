@@ -1,0 +1,59 @@
+'' std/net: UnixStream.Connect with a timeout, to a server whose queue of waiting connections is
+'' full. It waits for room, as Connect without one does, and gives up when the time has passed. On
+'' Linux it said NET_TIMED_OUT after no time at all. -mt: the server accepts on another thread.
+#import "std/net"
+#import "std/fs"
+#import "std/tasks"
+
+dim shared as int32 nPass, nFail
+dim shared as net.UnixListener server
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what
+    end if
+end sub
+
+sub AcceptLater( )
+    dim as net.UnixStream s
+    sleep 150, 1
+    discard server.Accept( s, 5000 )
+end sub
+
+sub Main_( )
+    dim as ustring p = "/tmp/tiko-unix-connect-wait.sock"
+    Check( server.Bind( p, 1, true ).IsOk( ), "Bind" )
+
+    '' Nobody accepts, so the queue fills: some connects succeed, and then one cannot.
+    dim as net.UnixStream s( 0 to 15 )
+    dim as boolean full = false
+    for i as int32 = 0 to 15
+        dim as double t = timer
+        dim as net.NetResultBool r = s( i ).Connect( p, 300 )
+        t = timer - t
+        if r.IsOk( ) then continue for
+        full = true
+        Check( r.Failure( ).Code( ) = net.NET_TIMED_OUT, "timed out" )
+        Check( t > 0.25, "after its time" )
+        exit for
+    next
+    Check( full, "the queue filled" )
+
+    '' With a timeout of 0 it does not wait.
+    dim as net.UnixStream now_
+    dim as double t0 = timer
+    Check( now_.Connect( p, 0 ).IsOk( ) = false, "no room, no wait" )
+    Check( timer - t0 < 0.2, "at once" )
+
+    '' Room is made while it waits.
+    dim as net.UnixStream late
+    spawn AcceptLater( )
+    Check( late.Connect( p, 5000 ).IsOk( ), "connected when there was room" )
+    discard server.Close( )
+end sub
+
+Main_( )
+print "unix-connect-wait: "; nPass; " passed,"; nFail; " failed"

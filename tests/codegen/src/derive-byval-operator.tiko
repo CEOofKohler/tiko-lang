@@ -1,0 +1,77 @@
+'' A derived comparison calls a field's own operator with what its parameters take.
+type Pt
+    as long x, y
+end type
+operator = ( byval a as Pt, byval b as Pt ) as boolean
+    return (a.x = b.x) andalso (a.y = b.y)
+end operator
+operator <> ( byval a as Pt, byval b as Pt ) as boolean
+    return (a.x <> b.x) orelse (a.y <> b.y)
+end operator
+operator < ( byval a as Pt, byval b as Pt ) as boolean : return a.x < b.x : end operator
+operator > ( byval a as Pt, byval b as Pt ) as boolean : return a.x > b.x : end operator
+operator <= ( byval a as Pt, byval b as Pt ) as boolean : return a.x <= b.x : end operator
+operator >= ( byval a as Pt, byval b as Pt ) as boolean : return a.x >= b.x : end operator
+
+'' Passed byval as the address of a copy: it has a copy constructor and a destructor.
+dim shared as long live
+type Owner
+    as long v
+    declare constructor( )
+    declare constructor( byref o as const Owner )
+    declare destructor( )
+end type
+constructor Owner( ) : live += 1 : end constructor
+constructor Owner( byref o as const Owner ) : v = o.v : live += 1 : end constructor
+destructor Owner( ) : live -= 1 : end destructor
+operator = ( byval a as Owner, byval b as Owner ) as boolean : return a.v = b.v : end operator
+
+'' One operand of each kind.
+type Half
+    as long v
+end type
+operator = ( byref a as const Half, byval b as Half ) as boolean : return a.v = b.v : end operator
+
+type Item
+    derive equal, order
+    as long id
+    as Pt spot
+end type
+type Pack
+    derive equal
+    as Owner held( 0 to 1 )
+end type
+type Both
+    derive equal
+    as Half h
+end type
+
+function N( byval b as boolean ) as string
+    return iif( b, "1", "0" )
+end function
+
+dim as Item a, b
+a.id = 1 : a.spot.x = 2 : a.spot.y = 3
+b = a
+dim as string r = "equal " & N( a = b )
+b.spot.y = 4
+print r & " " & N( a = b )
+b.spot.x = 5
+print "order " & N( a < b ) & " " & N( a > b ) & " " & N( a <= b ) & " " & N( a >= b )
+
+dim as Pack p, q
+p.held( 0 ).v = 1 : q.held( 0 ).v = 1
+p.held( 1 ).v = 7 : q.held( 1 ).v = 7
+r = "owner " & N( p = q )
+q.held( 1 ).v = 8
+print r & " " & N( p = q ) & " live " & live
+
+dim as Both m, w
+m.h.v = 3 : w.h.v = 3
+r = "mixed " & N( m = w )
+w.h.v = 4
+print r & " " & N( m = w )
+
+dim as ( long, Pt ) t1 = ( 5, a.spot ), t2 = ( 5, a.spot )
+r = "tuple " & N( t1 = t2 )
+print r & " " & N( t1 <> t2 )

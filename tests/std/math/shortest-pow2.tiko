@@ -1,0 +1,68 @@
+'' numeric.ToString and strings.Format: the shortest text that reads back, for powers of two. The
+'' double below a power of two is half as far away as the one above, so the nearest 16 digits can
+'' miss while the next 16-digit number up reads back.
+#import "std/numeric"
+#import "std/strings"
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+'' 2 to the power k, exactly, down to the smallest double
+function TwoTo( byval k as long ) as double
+    dim as double r = 1.0
+    for i as long = 1 to abs( k )
+        if k < 0 then r = r / 2.0 else r = r * 2.0
+    next
+    return r
+end function
+
+sub Both( byval k as long, byref want as const ustring )
+    dim as double v = TwoTo( k )
+    Check( numeric.ToString( v ), want, "ToString, 2^" & k )
+    Check( strings.Format( "{}", v ), want, "Format, 2^" & k )
+end sub
+
+sub BothSingle( byval k as long, byref want as const ustring )
+    dim as single v = TwoTo( k )
+    Check( numeric.ToString( v ), want, "ToString of a single, 2^" & k )
+    Check( strings.Format( "{}", v ), want, "Format of a single, 2^" & k )
+end sub
+
+'' one digit shorter than the nearest text that reads back
+Both( -24, "5.960464477539063e-08" )
+Both( -44, "5.684341886080802e-14" )
+Both( 89, "6.189700196426902e+26" )
+Both( 976, "6.386688990511104e+293" )
+Both( -1017, "7.120236347223045e-307" )
+BothSingle( -96, "1.2621775e-29" )
+BothSingle( 87, "1.5474251e+26" )
+BothSingle( 90, "1.2379401e+27" )
+
+'' the nearest text is already the shortest
+Both( 0, "1" )
+Both( -3, "0.125" )
+Both( 60, "1152921504606846976" )
+Both( -1022, "2.2250738585072014e-308" )
+Both( -1074, "5e-324" )
+Both( 1023, "8.98846567431158e+307" )
+BothSingle( -24, "5.9604645e-08" )
+
+'' and every power of two reads back
+dim as long lost = 0
+for k as long = -1074 to 1023
+    dim as double v = TwoTo( k )
+    dim as string t = numeric.ToString( v )
+    if numeric.TryParseDouble( t ).Value( ) <> v then lost += 1
+    if numeric.TryParseDouble( numeric.ToString( -v ) ).Value( ) <> -v then lost += 1
+next
+Check( str( lost ), "0", "powers of two that do not read back" )
+
+print "shortest-pow2: "; nPass; " passed,"; nFail; " failed"

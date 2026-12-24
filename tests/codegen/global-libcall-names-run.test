@@ -1,0 +1,17 @@
+'' RUN: a 'dim shared' named like a C function that LLVM calls without the module declaring it:
+'' 'int( d )' is 'llvm.floor', which is a call of 'floor' on an x86-64 without SSE4.1, and the
+'' only 'floor' of the object file was the variable, so the program jumped into its data.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/global-libcall-names.bas -o tests/codegen/globallibcallnames.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/globallibcallnames.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  2 3
+'' EXPECT-RUN-OUT:  2 4
+'' EXPECT-RUN-OUT:  2 5
+'' EXPECT-RUN-OUT:  0 6
+'' EXPECT-RUN-OUT:  1 7
+'' EXPECT-RUN-OUT:  1 8
+'' EXPECT-RUN-OUT:  0 9
+'' EXPECT-RUN-OUT:  12 10 11

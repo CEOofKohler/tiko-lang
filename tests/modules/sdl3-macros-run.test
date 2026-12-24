@@ -1,0 +1,31 @@
+'' vendor/SDL3: macros that divide gave a fraction where C gives a whole number, SDL_BYTESPERPIXEL was
+'' wrong for the YUV formats, SDL_SwapFloat swapped nothing and SDL_Swap16, 32 and 64 did not compile.
+'' Nothing of SDL is called: -O 2 drops the headers' own functions, and no library is linked.
+'' TEST: cli
+'' HOSTS: windows
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.vsdl3macros
+'' ARGS: -target windows-x86_64 -O 2 tests/modules/src/vsdl3/macros.tiko -o build/.vsdl3macros/macros.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.vsdl3macros/macros.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: version: 3.4.4
+'' EXPECT-RUN-OUT: minor: 4
+'' EXPECT-RUN-OUT: major is 3: yes
+'' EXPECT-RUN-OUT: seconds: 5
+'' EXPECT-RUN-OUT: ms: 5999
+'' EXPECT-RUN-OUT: us: 5999999
+'' EXPECT-RUN-OUT: there and back: 1234
+'' EXPECT-RUN-OUT: frames: 12
+'' EXPECT-RUN-OUT: XRGB8888: 4
+'' EXPECT-RUN-OUT: RGB24: 3
+'' EXPECT-RUN-OUT: YUY2: 2
+'' EXPECT-RUN-OUT: P010: 2
+'' EXPECT-RUN-OUT: YV12: 1
+'' EXPECT-RUN-OUT: swap 16: 3412
+'' EXPECT-RUN-OUT: swap 32: F8563412
+'' EXPECT-RUN-OUT: swap 64: F0DEBC9A78563412
+'' EXPECT-RUN-OUT: swap float: 0000803F
+'' EXPECT-RUN-OUT: and back: 1
+'' EXPECT-RUN-OUT: to big endian: 78563412
+'' EXPECT-RUN-OUT: to little endian: 12345678

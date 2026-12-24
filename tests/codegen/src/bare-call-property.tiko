@@ -1,0 +1,40 @@
+type Thing
+    v as long
+    declare property P( ) as long
+    declare property P( byval n as long )
+end type
+property Thing.P( ) as long
+    return v
+end property
+property Thing.P( byval n as long )
+    v = n
+end property
+type H
+    t as Thing
+    declare function Ref( ) byref as Thing
+end type
+function H.Ref( ) byref as Thing
+    return t
+end function
+dim shared g as Thing
+function f( ) byref as Thing
+    return g
+end function
+function mk( ) as Thing
+    dim as Thing x
+    x.v = 9
+    return x
+end function
+
+f( ).P = 4
+print "call"; g.v; f.P
+f.P = 5
+print "bare"; g.v
+f.P += 2
+print "compound"; g.v
+dim as H h1
+h1.Ref( ).P = 6
+print "method call"; h1.t.v; h1.Ref.P
+h1.Ref.P = 7
+print "method"; h1.t.v
+print "value"; mk( ).P; mk.P

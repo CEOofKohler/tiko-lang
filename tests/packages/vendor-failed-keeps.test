@@ -1,0 +1,24 @@
+'' A 'tiko vendor' THAT CANNOT FETCH LEAVES THE PROJECT VENDORED: with an empty user store and
+'' --offline it is TKO1361, and the project still has its vendor/ for a store. The marker went
+'' first, so the project no longer used vendor/ and the next 'tiko vendor' refused the directory.
+'' That one fills the user's store again and makes vendor/ from it.
+'' TEST: cli
+'' ENV: TIKO_PKGSTORE=build/.pkgt/vfk/store
+'' ENV: TIKO_INDEX=file:build/.pkgt/vfk/index
+'' CLEAN: build/.pkgt/vfk
+'' COPY: tests/packages/src => build/.pkgt/vfk
+'' STEP: vendor --manifest build/.pkgt/vfk/ix/edit
+'' STEP-OUT: vendored 2 packages into
+'' CLEAN: build/.pkgt/vfk/store
+'' STEP-EXIT: 1
+'' STEP: vendor --offline --manifest build/.pkgt/vfk/ix/edit
+'' STEP-OUT: TKO1361
+'' STEP: fetch --offline --locked --manifest build/.pkgt/vfk/ix/edit
+'' STEP-OUT: ix/edit/vendor/paulsquires/csv/1.3.0
+'' STEP: vendor --manifest build/.pkgt/vfk/ix/edit
+'' STEP-OUT: vendored 2 packages into
+'' ARGS: fetch --offline --locked --manifest build/.pkgt/vfk/ix/edit
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: ix/edit/vendor/paulsquires/csv/1.3.0
+'' EXPECT-FILE-HAS: build/.pkgt/vfk/store/paulsquires/csv/1.3.0.tree :: sha256-tree1:
+'' EXPECT-FILE-HAS: build/.pkgt/vfk/ix/edit/vendor/tiko-vendor.toml :: Made by 'tiko vendor'

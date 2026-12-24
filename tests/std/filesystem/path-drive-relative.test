@@ -1,0 +1,27 @@
+'' PathNormalize( "C:foo" ) and PathJoin( "C:", "foo" ) gave "C:\foo", another path, and "C:../foo"
+'' lost its "..". So CreateDirAll( "C:foo" ) made a folder in the drive's root.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/std/filesystem/path-drive-relative.tiko -o tests/std/filesystem/path-drive-relative.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/std/filesystem/path-drive-relative.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: [1] C:foo
+'' EXPECT-RUN-OUT: [2] C:foo
+'' EXPECT-RUN-OUT: [3] C:..\foo
+'' EXPECT-RUN-OUT: [4] C:..\..\foo
+'' EXPECT-RUN-OUT: [5] C:
+'' EXPECT-RUN-OUT: [6] C:\foo
+'' EXPECT-RUN-OUT: [7] C:a\b\c
+'' EXPECT-RUN-OUT: [8] C:foo
+'' EXPECT-RUN-OUT: [9] C:foo\bar
+'' EXPECT-RUN-OUT: [10] C:\foo
+'' EXPECT-RUN-OUT: [11] ab\foo
+'' EXPECT-RUN-OUT: [12] C:/foo
+'' EXPECT-RUN-OUT: [13] false true
+'' EXPECT-RUN-OUT: [14] true true
+'' EXPECT-RUN-OUT: [15] false false
+'' EXPECT-RUN-OUT: [16] b ?
+'' EXPECT-RUN-OUT: [17] C:\ C: C:a
+'' EXPECT-RUN-OUT[windows]: [18] true true
+'' EXPECT-RUN-OUT[windows]: [19] :made true

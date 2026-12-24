@@ -204,6 +204,15 @@ sub TuiCanvas.Blit( byref f as TuiFrame, byval area as TuiRect )
     next
 end sub
 
+'' ============================================================== odd numbers
+
+'' FALSE for NaN and for the infinities. A NaN comes from 0.0 / 0.0, a load or a
+'' share with nothing to divide by. No comparison is true of it, so it passes
+'' every clamp below, and clng( ) then makes some huge number of it.
+function TuiFinite_( byval v as double ) as boolean
+    return ( v - v = 0.0 )
+end function
+
 '' ============================================================== graph
 
 public enum TuiGraphKind
@@ -258,6 +267,7 @@ sub TuiGraph.hBounds( byref lo as double, byref hi as double )
     for s as long = 0 to series.Count( ) - 1
         for i as long = 0 to series[s].data.Count( ) - 1
             dim as double v = series[s].data[i]
+            if( TuiFinite_( v ) = FALSE ) then continue for
             if( first ) then
                 lo = v : hi = v : first = FALSE
             else
@@ -279,6 +289,8 @@ sub TuiGraph.Render( byref f as TuiFrame, byval area as TuiRect )
     dim as double lo, hi
     hBounds( lo, hi )
     dim as double span = hi - lo
+    '' hi = lo + 1.0 is lo itself for a large lo
+    if( span <= 0.0 ) then span = 1.0
 
     if( graphKind = TUIGRAPH_BRAILLE ) then
         dim as TuiCanvas c = TuiCanvas( area.w, area.h )
@@ -298,6 +310,11 @@ sub TuiGraph.Render( byref f as TuiFrame, byval area as TuiRect )
                 if( i >= n ) then i = n - 1
 
                 dim as double t = ( series[s].data[i] - lo ) / span
+                '' no number, no dot: the line has a gap there
+                if( t <> t ) then
+                    prevX = -1
+                    continue for
+                end if
                 if( t < 0.0 ) then t = 0.0
                 if( t > 1.0 ) then t = 1.0
                 dim as long py = dh - 1 - clng( t * ( dh - 1 ) )
@@ -329,6 +346,7 @@ sub TuiGraph.Render( byref f as TuiFrame, byval area as TuiRect )
             if( i >= n ) then i = n - 1
 
             dim as double t = ( series[s].data[i] - lo ) / span
+            if( t <> t ) then continue for
             if( t < 0.0 ) then t = 0.0
             if( t > 1.0 ) then t = 1.0
 
@@ -371,7 +389,9 @@ sub TuiSparkline.Render( byref f as TuiFrame, byval area as TuiRect )
     dim as double hi = maxValue
     if( hi <= 0.0 ) then
         for i as long = 0 to n - 1
-            if( data[i] > hi ) then hi = data[i]
+            if( TuiFinite_( data[i] ) ) then
+                if( data[i] > hi ) then hi = data[i]
+            end if
         next
     end if
     if( hi <= 0.0 ) then hi = 1.0
@@ -382,6 +402,7 @@ sub TuiSparkline.Render( byref f as TuiFrame, byval area as TuiRect )
         if( i >= n ) then i = n - 1
 
         dim as double t = data[i] / hi
+        if( t <> t ) then continue for
         if( t < 0.0 ) then t = 0.0
         if( t > 1.0 ) then t = 1.0
 
@@ -427,7 +448,9 @@ sub TuiBarChart.Render( byref f as TuiFrame, byval area as TuiRect )
     dim as double hi = maxValue
     if( hi <= 0.0 ) then
         for i as long = 0 to n - 1
-            if( bars[i].value > hi ) then hi = bars[i].value
+            if( TuiFinite_( bars[i].value ) ) then
+                if( bars[i].value > hi ) then hi = bars[i].value
+            end if
         next
     end if
     if( hi <= 0.0 ) then hi = 1.0
@@ -471,6 +494,7 @@ sub TuiBarChart.Render( byref f as TuiFrame, byval area as TuiRect )
         dim as double t = bars[i].value / hi
         if( t < 0.0 ) then t = 0.0
         if( t > 1.0 ) then t = 1.0
+        if( t <> t ) then t = 0.0
 
         dim as long h = area.h
         if( showLabels andalso ( h > 1 ) ) then h -= 1
@@ -535,6 +559,7 @@ sub TuiMeter.Render( byref f as TuiFrame, byval area as TuiRect )
     dim as double r = ratio
     if( r < 0.0 ) then r = 0.0
     if( r > 1.0 ) then r = 1.0
+    if( r <> r ) then r = 0.0
 
     dim as ustring full_, hatch
     TuiAppendCp( full_, &h2588 )        '' FULL BLOCK
