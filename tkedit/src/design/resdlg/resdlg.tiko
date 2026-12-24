@@ -446,7 +446,9 @@ function ResourceDialog.AddFiles( byref paths as Array( of ustring ) ) as long
             fault = problem
             continue for
         end if
-        Added.Push( Doc.Items[i].File )
+        ' a file picked in files/ itself was not copied: it isn't deleted at once if this resource goes
+        dim as ustring inFiles = fs.PathJoin( Dir_, resfile.FILES_DIR, Doc.Items[i].File )
+        if fs.PathEquals( fs.PathNormalize( p ), fs.PathNormalize( inFiles ) ) = false then Added.Push( Doc.Items[i].File )
         last = i
         n += 1
     next
@@ -482,18 +484,21 @@ function ResourceDialog.RemoveSelected( ) as boolean
                                            resfile.RefOf( nm ), where ) ) = false then return false
         end if
     end if
-    dim as long a = -1
-    for k as long = 0 to Added.Count( ) - 1
-        if Added[k] = Doc.Items[i].File then a = k
-    next
-    if a >= 0 then
-        discard fs.RemoveFile( fs.PathJoin( Dir_, resfile.FILES_DIR, Doc.Items[i].File ) )   ' added and gone again
-        Added.Remove( a )
-    else
-        Removed.Push( Doc.Items[i].File )
-    end if
+    dim as ustring file = Doc.Items[i].File
     if lcase( Doc.AppIcon ) = lcase( nm ) then Doc.AppIcon = ""      ' the program's icon goes with it
     Doc.Items.Remove( i )
+    if resfile.UsesFile( Doc, file ) = false then                    ' else another resource has it still
+        dim as long a = -1
+        for k as long = 0 to Added.Count( ) - 1
+            if Added[k] = file then a = k
+        next
+        if a >= 0 then
+            discard fs.RemoveFile( fs.PathJoin( Dir_, resfile.FILES_DIR, file ) )   ' added and gone again
+            Added.Remove( a )
+        else
+            Removed.Push( file )
+        end if
+    end if
     this.Fill( iif( i < Doc.Items.Count( ), i, Doc.Items.Count( ) - 1 ) )
     this.ShowSelected( )
     return true
