@@ -300,6 +300,24 @@ sub Main_( )
     Check( "retry after drop", r.IsOk( ) )
     if r.IsOk( ) then Same( "retry body", r.Value( ).Text( ), "hello" )
 
+    '' two dropped connections in the pool: the retry dials, it does not take the other one
+    scope
+        dim two as http.Client
+        dim s1 as http.ResponseStream
+        dim s2 as http.ResponseStream
+        dim as Array( of ubyte ) b1, b2
+        Check( "drop 1", two.Open( http.Request( "GET", base_ & "/drop" ), s1 ).IsOk( ) )
+        Check( "drop 2", two.Open( http.Request( "GET", base_ & "/drop" ), s2 ).IsOk( ) )
+        Check( "drop bodies", s1.ReadToEnd( b1 ).IsOk( ) andalso s2.ReadToEnd( b2 ).IsOk( ) )
+        s1.Close( )
+        s2.Close( )
+        Check( "two idle", two.IdleCount( ) = 2 )
+        sleep 100, 1
+        r = two.Fetch( base_ & "/len" )
+        Check( "retry past two", r.IsOk( ) )
+        if r.IsOk( ) then Same( "retry past two body", r.Value( ).Text( ), "hello" )
+    end scope
+
     '' ResponseStream: the body at the caller's pace
     dim rs as http.ResponseStream
     Check( "Open", cl.Open( http.Request( "GET", base_ & "/big" ), rs ).IsOk( ) )
