@@ -106,6 +106,32 @@ private function AsReq_( byref v as string ) as string
     return v
 end function
 
+'' A string for tiko.toml, quoted.
+private function Q_( byref s as string ) as string
+    dim as string r = ""
+    for i as int32 = 0 to len( s ) - 1
+        select case s[i]
+        case 34 : r &= "\"""
+        case 92 : r &= "\\"
+        case else : r &= chr( s[i] )
+        end select
+    next
+    return """" & r & """"
+end function
+
+'' A --url or --git as tiko.toml has it: a local one with '/', so that a path typed the Windows way
+'' is the same dependency on every system. What is local is SourceLocation's rule (pkgstore.tiko).
+private function Written_( byref loc as string ) as string
+    dim as string r = loc
+    dim as boolean local_ = (lcase( left( r, 5 ) ) = "file:") orelse ((instr( r, "://" ) = 0) andalso (instr( r, "@" ) = 0))
+    if local_ then
+        for i as int32 = 0 to len( r ) - 1
+            if r[i] = 92 then r[i] = 47
+        next
+    end if
+    return Q_( r )
+end function
+
 '' THE EDIT, THEN THE LOCK STEP; tiko.toml put back on failure.
 private function Apply_ _
     ( byref ctx as Tko.CompilerContext, byref mdir as string, byref mpath as string, _
@@ -149,13 +175,13 @@ private function Add_ _
             TKO_DISCARD fs.CreateDirAll( Tko.Modules.DirOfFile( final_ ) )
             TKO_DISCARD fs.MoveFile( tmpEntry, final_ )
         end if
-        inline_ = "{ url = """ & a.pkgUrl & """, hash = """ & have & """ }"
+        inline_ = "{ url = " & Written_( a.pkgUrl ) & ", hash = " & Q_( have ) & " }"
     elseif len( a.pkgGit ) > 0 then
         if (len( lname ) = 0) orelse (len( a.pkgTag ) = 0) then
             ctx.diags.ReportGlobal( Tko.TKO1373, a.pkgGit, "a git dependency needs --as <name> and --tag <tag>" )
             return Tko.EXIT_USER_ERROR
         end if
-        inline_ = "{ git = """ & a.pkgGit & """, tag = """ & a.pkgTag & """ }"
+        inline_ = "{ git = " & Written_( a.pkgGit ) & ", tag = " & Q_( a.pkgTag ) & " }"
     else
         if a.words.Count <> 1 then
             ctx.diags.ReportGlobal( Tko.TKO1373, "tiko add", "give one package, owner/name[@version], or --url / --git" )
