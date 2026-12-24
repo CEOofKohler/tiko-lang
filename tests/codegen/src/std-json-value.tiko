@@ -225,6 +225,13 @@ scope
     Check( "escapes back", json.Parse( w ).Value( ).StringOr( "" ) = s )
     Check( "Quote", json.Quote( "a" & wchr( 34 ) & "b" ) = Q( "'a\'b'" ) )
     Check( "DEL stays raw", json.Quote( wchr( 127 ) ) = wchr( 34 ) & wchr( 127 ) & wchr( 34 ) )
+    '' an unpaired surrogate goes out as U+FFFD, so that the text can be read back
+    dim as ustring hi = wchr( &hD834 ), lo = wchr( &hDD1E ), rep = wchr( &hFFFD )
+    dim as ustring half = "a" & hi & "b" & lo & hi & hi & lo & lo & hi
+    dim as ustring whole = "a" & rep & "b" & rep & rep & hi & lo & rep & rep
+    Check( "unpaired", json.Quote( half ) = wchr( 34 ) & whole & wchr( 34 ) )
+    Check( "unpaired back", json.Parse( json.Quote( half ) ).ValueOr( json.JsonValue( ) ).StringOr( "" ) = whole )
+    Check( "unpaired escaped", json.Quote( hi & "x" & hi & lo, o ) = Q( "'\ufffdx\ud834\udd1e'" ) )
 end scope
 
 '' ------------------------------------------------------------ writer goldens
