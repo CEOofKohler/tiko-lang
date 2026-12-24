@@ -132,6 +132,8 @@ public type ChanCore
     as ChanWaiterCore ptr     slast
     as ChanWaiterCore ptr     rfirst
     as ChanWaiterCore ptr     rlast
+    '' the waiter a SELECT's poll has claimed for its commit; set and taken under one hold of lok
+    as ChanWaiterCore ptr     held
 end type
 
 type ChanState( of T )
@@ -318,6 +320,21 @@ function hPopRecv( byval s as ChanCore ptr ) as ChanWaiterCore ptr
         w = nxt
     wend
     return nullptr
+end function
+
+'' The waiter SELECT's poll claimed (hReady), else the next one that can be: for the commits.
+function hTakeSend( byval s as ChanCore ptr ) as ChanWaiterCore ptr
+    dim as ChanWaiterCore ptr w = s->held
+    s->held = nullptr
+    if( w ) then return w
+    return hPopSend( s )
+end function
+
+function hTakeRecv( byval s as ChanCore ptr ) as ChanWaiterCore ptr
+    dim as ChanWaiterCore ptr w = s->held
+    s->held = nullptr
+    if( w ) then return w
+    return hPopRecv( s )
 end function
 
 '' ------------------------------------------------ exposed for SELECT
@@ -956,7 +973,7 @@ function ChanCommitRecvLocked( of T ) _
         return TRUE
     end if
 
-    dim as ChanWaiterCore ptr w2 = hPopSend( @s->core )
+    dim as ChanWaiterCore ptr w2 = hTakeSend( @s->core )
     if( w2 ) then
         *dst = *(cptr( ChanWaiter( of T ) ptr, w2 )->slot)
         w2->closedwake = FALSE
@@ -982,7 +999,7 @@ function ChanCommitSendLocked( of T ) _
         return FALSE
     end if
 
-    dim as ChanWaiterCore ptr w = hPopRecv( @s->core )
+    dim as ChanWaiterCore ptr w = hTakeRecv( @s->core )
     if( w ) then
         *(cptr( ChanWaiter( of T ) ptr, w )->slot) = *src
         w->closedwake = FALSE
@@ -1000,6 +1017,7 @@ function ChanCommitSendLocked( of T ) _
         return TRUE
     end if
 
+    '' not reached: the poll found the channel closed, room in its buffer, or a receiver
     MutexUnlock( s->core.lok )
     return FALSE
 end function
