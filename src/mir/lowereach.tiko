@@ -532,7 +532,7 @@ function LowerForEachIter _
             if IsBooleanType( c, lvt ) <> IsBooleanType( c, elT ) then
                 if (lmt <> MT_VOID) andalso (lmt <> MT_AGG) then ev = CoerceTy( c, ev, lmt, elT, lvt )
             elseif (lmt <> MT_VOID) andalso (lmt <> MT_AGG) andalso (lmt <> emt) then
-                ev = Coerce( c, ev, lmt, IsUnsignedType( c, elT ) )
+                ev = Coerce( c, ev, lmt, IsUnsignedType( c, elT ), IsUnsignedType( c, lvt ) )
                 if ev.kind = cast( uint8, MV_NONE ) then return false
             end if
         end if
@@ -845,7 +845,9 @@ private function EachEmit_ _
             '' sum as a negative number.
             dim as boolean uns = true
             if sq.elT <> Tko.TYPE_NONE then uns = IsUnsignedType( c, sq.elT )
-            ev = Coerce( c, ev, vmt, uns )
+            '' ...AND THE VARIABLE'S OWN SIGN DECIDES A FLOAT ELEMENT'S CONVERSION, as in an
+            '' assignment (CoerceTy): 3000000000.0 into an 'as ulong' variable gave 2147483648.
+            ev = Coerce( c, ev, vmt, uns, IsUnsignedType( c, c.info->TypeOf_( sp->a ) ) )
             if ev.kind = cast( uint8, MV_NONE ) then return false
         end if
         dim as MirInst stv
