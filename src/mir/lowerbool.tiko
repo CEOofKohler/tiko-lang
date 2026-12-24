@@ -41,6 +41,16 @@ function BoolDst_( byref c as Ctx, byval t as Tko.TypeId ) as Tko.TypeId
     return Tko.TYPE_NONE
 end function
 
+'' v AS THE i64 A BITFIELD IS STORED FROM. A boolean field ('dst', BoolDst_'s answer) is true for a
+'' number that is not zero, and a fraction is rounded first: fbc 1.10.1 stores false for 0.5 there,
+'' where a plain boolean is true.
+function BitVal_ _
+    ( byref c as Ctx, byref v as MirValue, byval srcTid as Tko.TypeId, byval dst as Tko.TypeId ) as MirValue
+    if (dst = Tko.TYPE_NONE) orelse (IsFloatTy( cast( MirType, v.ty ) ) = false) then return CoerceTy( c, v, MT_I64, srcTid, dst )
+    dim as MirValue n = CoerceTy( c, v, MT_I64, srcTid )
+    return CoerceTy( c, n, MT_I64, Tko.TYPE_NONE, dst )
+end function
+
 '' v, LOWERED FROM THE NODE 'e', AS A 'pt': an argument, whose conversion starts from its own type.
 '' Constructor, 'let', property and operator arguments named the parameter's as both, so a boolean
 '' went into a number as its stored 1 and a 'ulong' into a 'longint' sign-extended. fbc 1.10.1 and

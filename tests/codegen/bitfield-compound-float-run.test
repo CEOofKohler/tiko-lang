@@ -1,0 +1,24 @@
+'' RUN: 'x.a op= v' over a bitfield works in the type 'x.a op v' has, then converts, as over any other
+'' target. A float operand was rounded first, so '*= 1.5' over 4 gave 8 and '+= 0.5' did nothing, and
+'' '/=' and '^=' did not build.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/bitfield-compound-float.bas -o tests/codegen/bfcompfloat.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/bfcompfloat.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: *= 1.5 is 6 beside 77
+'' EXPECT-RUN-OUT: += 0.5 is 2 beside 77
+'' EXPECT-RUN-OUT: -= 2.5 is 6 beside 77
+'' EXPECT-RUN-OUT: -= 3.5 is 254 beside 77
+'' EXPECT-RUN-OUT: *= single is 8 beside 77
+'' EXPECT-RUN-OUT: /= 2 is 4 beside 77
+'' EXPECT-RUN-OUT: /= 4 is 2 beside 77
+'' EXPECT-RUN-OUT: ^= 2 is 9 beside 77
+'' EXPECT-RUN-OUT: += 1 is 8 beside 77
+'' EXPECT-RUN-OUT: -= 2 is 255 beside 77
+'' EXPECT-RUN-OUT: idiv 2 is 4 beside 77
+'' EXPECT-RUN-OUT: mod= 4 is 1 beside 77
+'' EXPECT-RUN-OUT: and= 6 is 4 beside 77
+'' EXPECT-RUN-OUT: shl= 2 is 20 beside 77
+'' EXPECT-RUN-OUT: boolean 0 -1 0
