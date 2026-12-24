@@ -12,6 +12,7 @@
 
 #import "std/containers"
 #import "std/fs"
+#import "std/outcome"
 #import "std/strings"
 #import "tkc/i18n"
 #import "tkc/docencoding"
@@ -43,6 +44,7 @@
 #import "vendor/tkControls/tkFileDialog"
 #import "vendor/tkControls/tkMessageBox"
 using containers
+using outcome
 using tkMeta
 using tkApp
 using tkHost
@@ -152,6 +154,33 @@ end function
 sub Window.PutCodeText( byval d as DocRef, byref newText as const ustring )
     d->ApplyFormText( newText )
 end sub
+
+' The project's main.tiko made to use one of the designer's modules, as a new project's does: install
+' is the module's InstallIntoMain, and its answer is given back. An open main.tiko takes the change as
+' an edit; a closed one keeps its encoding and line breaks. -1 as well when it can't be read or
+' written: the caller then tells the person what to add. 0 when there is none.
+function Window.InstallInMain( byval install as InstallProc ) as long
+    dim as ustring mainPath = fs.PathJoin( fs.PathParent( Proj.Path ), "main.tiko" ), outText
+    dim as DocRef mainDoc = this.FindOpen( mainPath )
+    dim as docencoding.LoadedText was
+    if mainDoc then
+        was.Text = mainDoc->Text( )
+    else
+        if fs.IsFile( mainPath ) = false then return 0
+        dim as Result( of docencoding.LoadedText, fs.FsError ) r = docencoding.LoadFile( mainPath )
+        if r.IsOk( ) = false then return -1
+        was = r.Value( )
+    end if
+    if len( was.Text ) = 0 then return 0
+    dim as long answer = install( codegen.WithoutCr( was.Text ), outText )
+    if answer <> 1 then return answer
+    if mainDoc then
+        this.PutCodeText( mainDoc, outText )
+    elseif docencoding.RewriteFile( mainPath, was, outText ).IsOk( ) = false then
+        return -1
+    end if
+    return 1
+end function
 
 ' Makes sure `event_` of control name_ ("" is the form) has a handler with a body; jump: and go there.
 sub Window.WireHandler( byval c as canvas.FormCanvas ptr, byref name_ as const ustring, byref event_ as const ustring, byval jump as boolean )
@@ -1082,17 +1111,8 @@ sub Window.BuildGlyphs( )
         next
     end if
     ' main.tiko uses it, as a new project's would
-    dim as ustring mainPath = fs.PathJoin( fs.PathParent( Proj.Path ), "main.tiko" ), outText
-    dim as DocRef mainDoc = OpenDocAt_( Docs, mainPath )
-    dim as ustring mainText
-    if mainDoc then mainText = mainDoc->Text( ) else mainText = fs.ReadAllText( mainPath ).ValueOr( none )
-    if len( mainText ) then
-        select case glyphfile.InstallIntoMain( codegen.WithoutCr( mainText ), outText )
-        case 1
-            if mainDoc then mainDoc->Main.ReplaceAllText( outText ) else discard fs.WriteAtomic( mainPath, outText )
-        case -1
-            this.SetMessage( i18n.Tr( "designer.glyph_main_by_hand", "main.tiko: add appGlyphs.ApplyOptions( options ) just before tkApp_Init" ) )
-        end select
+    if this.InstallInMain( @glyphfile.InstallIntoMain ) = -1 then
+        this.SetMessage( i18n.Tr( "designer.glyph_main_by_hand", "main.tiko: add appGlyphs.ApplyOptions( options ) just before tkApp_Init" ) )
     end if
     codegen.SetGlyphCodes( gd.Codes )
 end sub
@@ -1266,19 +1286,7 @@ sub Window.ApplyResources( byref dlg as resdlg.ResourceDialog )
     end if
 
     ' the project's main registers them, as a new project's does
-    dim as ustring mainPath = fs.PathJoin( fs.PathParent( Proj.Path ), "main.tiko" ), outText
-    dim as DocRef mainDoc = OpenDocAt_( Docs, mainPath )
-    dim as ustring mainText
-    if mainDoc then mainText = mainDoc->Text( ) else mainText = fs.ReadAllText( mainPath ).ValueOr( none )
-    dim as boolean byHand = false
-    if len( mainText ) then
-        select case resfile.InstallIntoMain( codegen.WithoutCr( mainText ), outText )
-        case 1
-            if mainDoc then mainDoc->Main.ReplaceAllText( outText ) else discard fs.WriteAtomic( mainPath, outText )
-        case -1
-            byHand = true
-        end select
-    end if
+    dim as boolean byHand = (this.InstallInMain( @resfile.InstallIntoMain ) = -1)
     for each d as DocRef in Docs
         if d->Designer then d->Designer->Rebuild( )
     next
@@ -1800,25 +1808,9 @@ function Window.SaveTheme( byval tc as themecenter.ThemeDialog ptr ) as boolean
     if this.WriteThemeGenerated( tc->Path, text ) = false then return false
     ' the project's main installs the theme, as a new project's does
     if ProjOpen then
-        dim as ustring mainPath = fs.PathJoin( fs.PathParent( Proj.Path ), "main.tiko" ), none, outText
-        dim as DocRef mainDoc = 0
-        for each d as DocRef in Docs
-            if (len( d->Path ) > 0) andalso fs.PathEquals( d->Path, mainPath ) then mainDoc = d
-        next
-        dim as ustring mainText
-        if mainDoc then mainText = mainDoc->Text( ) else mainText = fs.ReadAllText( mainPath ).ValueOr( none )
-        if len( mainText ) then
-            select case themefile.InstallIntoMain( codegen.WithoutCr( mainText ), outText )
-            case 1
-                if mainDoc then
-                    mainDoc->Main.ReplaceAllText( outText )
-                else
-                    discard fs.WriteAtomic( mainPath, outText )
-                end if
-            case -1
-                this.SetMessage( i18n.Tr( "designer.theme_main_by_hand", "main.tiko: add appTheme.ApplyOptions and appTheme.Install around tkApp_Init" ) )
-                return true
-            end select
+        if this.InstallInMain( @themefile.InstallIntoMain ) = -1 then
+            this.SetMessage( i18n.Tr( "designer.theme_main_by_hand", "main.tiko: add appTheme.ApplyOptions and appTheme.Install around tkApp_Init" ) )
+            return true
         end if
     end if
     this.RefreshFormThemes( )
