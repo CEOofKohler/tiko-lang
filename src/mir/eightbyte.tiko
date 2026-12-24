@@ -23,6 +23,22 @@ private function IsSseLeaf_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
     return false
 end function
 
+'' One class added to eightbyte 'e'. Past sixteen bytes, which the caller has already ruled out,
+'' is memory.
+private sub MergeClass_ _
+    ( byval e as int32, byval cls as uint32, _
+      byref cls0 as uint32, byref cls1 as uint32, byref memory as boolean )
+
+    select case e
+    case 0
+        if (cls0 = TKO_EB_NONE) orelse (cls = TKO_EB_INTEGER) then cls0 = cls
+    case 1
+        if (cls1 = TKO_EB_NONE) orelse (cls = TKO_EB_INTEGER) then cls1 = cls
+    case else
+        memory = true
+    end select
+end sub
+
 '' Fold one field's contribution into the eightbyte it lands in.
 ''
 '' MERGING IS 'INTEGER WINS', which is what a union measured as: 'union{ double; long
@@ -64,7 +80,18 @@ private sub FoldField_ _
         dim as int32 count = c.udts->udts[li].count
         for i as int32 = 0 to count - 1
             dim as Tko.UdtField ptr f = @c.udts->fields[first + i]
-            FoldField_( c, f->type_, off + f->offset, cls0, cls1, memory )
+            if f->bitWidth > 0 then
+                '' A BIT-FIELD IS INTEGER IN THE EIGHTBYTES ITS BITS ARE IN, and in no other: its
+                '' declared type may reach past them. The 'ulong : 24' of '{ longint, ulong,
+                '' ulong : 8, ulong : 24 }' starts at byte 13, and four bytes from there would
+                '' pass the end of the record.
+                dim as int32 bit0 = (off + f->offset) * 8 + f->bitOffset
+                for e as int32 = bit0 \ 64 to (bit0 + f->bitWidth - 1) \ 64
+                    MergeClass_( e, TKO_EB_INTEGER, cls0, cls1, memory )
+                next
+            else
+                FoldField_( c, f->type_, off + f->offset, cls0, cls1, memory )
+            end if
             if memory then return
         next
         return
@@ -78,22 +105,21 @@ private sub FoldField_ _
         memory = true
         return
     end if
+    '' A LEAF OFF ITS NATURAL ALIGNMENT SENDS THE WHOLE RECORD TO MEMORY (psABI 3.2.3), however
+    '' small it is: 'type T field = 1 : a as ubyte : b as long' is five bytes on the stack. A
+    '' bit-field never does; the caller has taken those.
+    if (off mod c.types->Layout( b ).align) <> 0 then
+        memory = true
+        return
+    end if
     dim as boolean sse = IsSseLeaf_( c, b )
     dim as int32 lo = off \ 8
     dim as int32 hi = (off + sz - 1) \ 8
     for e as int32 = lo to hi
         dim as uint32 add = TKO_EB_INTEGER
         if sse andalso (lo = hi) then add = TKO_EB_SSE
-        select case e
-        case 0
-            if (cls0 = TKO_EB_NONE) orelse (add = TKO_EB_INTEGER) then cls0 = add
-        case 1
-            if (cls1 = TKO_EB_NONE) orelse (add = TKO_EB_INTEGER) then cls1 = add
-        case else
-            '' Past sixteen bytes, which the caller has already ruled out.
-            memory = true
-            return
-        end select
+        MergeClass_( e, add, cls0, cls1, memory )
+        if memory then return
     next
 end sub
 

@@ -1,0 +1,14 @@
+'' RUN on Linux: records with bit-fields arrive in, and leave in, the registers the SysV x86-64
+'' convention gives them. A procedure called through a type that spells those registers out reads
+'' the same values; it read its stack instead.
+'' TEST: cli
+'' HOSTS: linux
+'' ARGS: -target linux-x86_64 tests/codegen/src/sysv-bitfield-record-run.bas -o tests/codegen/sysvbitfieldrecord.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/linux-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/sysvbitfieldrecord.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  12345
+'' EXPECT-RUN-OUT:  12345
+'' EXPECT-RUN-OUT:  7 40300000002
+'' EXPECT-RUN-OUT:  12345
