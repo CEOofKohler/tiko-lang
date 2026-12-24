@@ -244,7 +244,8 @@ private sub EmitEnum_( byref x as CImp, byval c as CXCursor )
     end if
     dim as EnumBody_ eb
     eb.x = @x
-    select case Unwrap( x, it ).kind
+    '' THE CANONICAL TYPE decides the sign: 'enum Level : u8_t' is over a typedef.
+    select case x.api->getCanonicalType( it ).kind
     case 4, 5, 8, 9, 10, 11     '' Char_U UChar UShort UInt ULong ULongLong
         eb.unsigned_ = true
     end select
