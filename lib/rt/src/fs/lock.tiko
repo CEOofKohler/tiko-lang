@@ -237,7 +237,9 @@ function tkort_UStrFsLockAcquire alias "fb_UStrFsLockAcquire" _
 	'' Created if absent -- the normal case for a lock guarding a directory
 	'' rather than a document. DEFFILEMODE (0666) so a lock shared between users
 	'' works; the umask narrows it as the system intends.
-	fd = u_open( path_, O_RDWR or O_CREAT, DEFFILEMODE )
+	'' Close-on-exec: the lock belongs to the open file, so a program started
+	'' while it is held would keep it after Release( ), which only closes.
+	fd = u_open( path_, O_RDWR or O_CREAT or O_CLOEXEC, DEFFILEMODE )
 	free( path_ )
 
 	if( fd < 0 ) then return tkrt_FsMapOsError( )

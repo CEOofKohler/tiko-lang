@@ -407,6 +407,10 @@ end function
 
 public function RemoveDirAll( byref p as const ustring ) as FsResultI64
     dim as string narrow = p
+    '' O_NOFOLLOW looks at the last name only: in "link/" that is the directory behind the link
+    while( ( len( narrow ) > 1 ) andalso ( right( narrow, 1 ) = "/" ) )
+        narrow = left( narrow, len( narrow ) - 1 )
+    wend
     dim as long fd = fbt_open( strptr( narrow ), FBT_OPEN_DIR )
     if( fd < 0 ) then
         '' rule 5: p itself a link is refused, and so is a file
