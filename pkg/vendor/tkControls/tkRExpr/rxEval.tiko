@@ -627,8 +627,9 @@ sub RxCallFn( byval x as TK_REXPR ptr, byval id as int32, byval nArgs as int32, 
         if nArgs = 2 then dec = ArgInt( st[b + 1] )
         if dec < 0 then dec = 0
         if dec > 15 then dec = 15
-        dim as float64 m = 10 ^ dec
-        a0->n = sgn( v ) * int( abs( v ) * m + 0.5 ) / m
+        dim as float64 m = 10 ^ dec, a = abs( v ), w = 0
+        if a * m >= 1e14 then w = int( a )      ' a long number: only its fraction is scaled (tkFormat_Fixed)
+        a0->n = sgn( v ) * (w + int( (a - w) * m + 0.5 ) / m)
         a0->k = TKV_FLOAT
     case RXF_SGN
         a0->i = sgn( ArgNum( *a0 ) ) : a0->k = TKV_INT
