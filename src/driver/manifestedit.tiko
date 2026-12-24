@@ -209,23 +209,36 @@ function ManifestSetDep _
     return ""
 end function
 
+'' Is header hd dependency lname's own table, or its .defines?
+private function DepHeader_( byref hd as string, byref lname as string ) as boolean
+    return (hd = "dependencies." & lname) orelse (hd = "dev-dependencies." & lname) orelse _
+           (hd = "dependencies." & lname & ".defines") orelse (hd = "dev-dependencies." & lname & ".defines")
+end function
+
 function ManifestRemoveDep( byref text_ as string, byref lname as string ) as string
     dim as Tko.StrVec ls, out_
     dim as string nl
     dim as boolean endNl
     Split_( text_, ls, nl, endNl )
-    '' A [dependencies.x] BLOCK, and its .defines: from its header to the next header.
+    '' A [dependencies.x] BLOCK, and its .defines: from its header to its last key, and the blank
+    '' lines after that. A comment below them is about the next table and stays, unless that table
+    '' goes as well.
     dim as boolean found = false
     dim as int32 i = 0
     while i < ls.Count
-        dim as string hd = Header_( ls[i] )
-        if (hd = "dependencies." & lname) orelse (hd = "dev-dependencies." & lname) orelse _
-           (hd = "dependencies." & lname & ".defines") orelse (hd = "dev-dependencies." & lname & ".defines") then
+        if DepHeader_( Header_( ls[i] ), lname ) then
             found = true
             i += 1
+            dim as int32 past = i
             while (i < ls.Count) andalso (len( Header_( ls[i] ) ) = 0)
                 i += 1
+                if len( Key_( ls[i - 1] ) ) > 0 then past = i
             wend
+            if (i < ls.Count) andalso DepHeader_( Header_( ls[i] ), lname ) then continue while
+            while (past < i) andalso (len( trim( ls[past], any " " & chr( 9 ) ) ) = 0)
+                past += 1
+            wend
+            i = past
             continue while
         end if
         out_.Push( ls[i] )
