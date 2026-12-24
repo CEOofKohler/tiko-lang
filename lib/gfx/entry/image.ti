@@ -56,12 +56,20 @@ const PUTMODE_AND    = 3
 const PUTMODE_OR     = 4
 const PUTMODE_XOR    = 5
 const PUTMODE_ALPHA  = 6
+const PUTMODE_ADD    = 7
 const PUTMODE_CUSTOM = 8
 const PUTMODE_BLEND  = 9
 
 end namespace
 
 extern "c"
+
+'' PUT's ADD blender. entry/misc.ti defines it, and that file comes after this one.
+declare sub TkoPutAdd alias "fb_hPutAdd" ( _
+        byval src as any ptr, byval dst as any ptr, _
+        byval w as long, byval h as long, _
+        byval src_pitch as long, byval dst_pitch as long, _
+        byval alpha as long, byval blender as any ptr, byval param as any ptr )
 
 '' IMAGECREATE( w, h [, colour [, depth ]] )
 ''
@@ -329,6 +337,8 @@ function TkoGfxPut alias "fb_GfxPut" ( _
         TkoPutXor( sp, dp, w, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
     case TkoGfx.PUTMODE_ALPHA
         TkoPutAlpha( sp, dp, w, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
+    case TkoGfx.PUTMODE_ADD
+        TkoPutAdd( sp, dp, w, h, spitch, c->surf.pitch, alpha, nullptr, nullptr )
     case TkoGfx.PUTMODE_BLEND
         TkoPutBlend( sp, dp, w, h, spitch, c->surf.pitch, alpha, nullptr, nullptr )
     case TkoGfx.PUTMODE_CUSTOM
