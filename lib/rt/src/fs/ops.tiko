@@ -927,7 +927,7 @@ function tkort_UStrFsCopyFile alias "fb_UStrFsCopyFile" _
 	( byval s as FBUSTRING ptr, byval d as FBUSTRING ptr, byval overwrite as int32 ) as int32
 
 	dim as zstring ptr sp = any, dp = any
-	dim as struct_stat st = any
+	dim as struct_stat st = any, dst = any
 	dim as uint8 buf( 0 to COPY_CHUNK_ - 1 ) = any
 	dim as int32 sfd = any, dfd = any, flags = any, r = FB_FS_OK
 	dim as mode_t mode_ = any
@@ -955,6 +955,16 @@ function tkort_UStrFsCopyFile alias "fb_UStrFsCopyFile" _
 		mode_ = DEFFILEMODE
 	else
 		mode_ = st.st_mode
+
+		'' O_TRUNC below would empty a file being copied onto itself, whatever
+		'' name or link reached it. Windows refuses that as a sharing violation.
+		if( (overwrite <> 0) andalso (u_stat( dp, @dst ) = 0) ) then
+			if( (dst.st_dev = st.st_dev) andalso (dst.st_ino = st.st_ino) ) then
+				u_close( sfd )
+				free( sp ) : free( dp )
+				return FB_FS_IN_USE
+			end if
+		end if
 	end if
 
 	'' O_EXCL is what makes "do not overwrite" the default and atomic.
