@@ -33,15 +33,17 @@ using containers
 ''   Windows  CreateFileW, reached through hLogK32 (logerror.tiko), with
 ''            FILE_APPEND_DATA, so every write lands at the end even when
 ''            another process appends to the same file.
-''   POSIX    FreeBASIC's OPEN ... FOR BINARY plus a seek to the end. A path
-''            there is bytes, and a ustring converts to UTF-8, so OPEN is
-''            exactly right. NOT `ACCESS WRITE`: that truncates -- measured.
+''   POSIX    FreeBASIC's OPEN ... FOR APPEND, which is O_APPEND: every write
+''            lands at the end there too. FOR BINARY plus one seek to the end
+''            does not do that: each writer keeps its own position, and two
+''            programs with one log write over each other's records. A path is
+''            bytes, and a ustring converts to UTF-8, so OPEN is exactly right.
 ''
 '' ---------------------------------------------------------------------------
 '' ROTATION
 ''
 '' app.log is ALWAYS the live file. Rotating renames app.1.log to app.2.log
-'' and so on, then app.log to app.1.log, and deletes anything numbered past
+'' and so on, then app.log to app.1.log, and THEN deletes anything numbered past
 '' maxbackups. Numbered-and-shifted, not timestamped, because a fixed live name
 '' is what a tail, a shortcut and a support request can all refer to.
 ''
@@ -54,8 +56,9 @@ using containers
 '' sink KEEPS WRITING to the live file and counts the failure in
 '' RotateFailures( ). It does not stop, it does not retry per record, and it
 '' does not queue: the next attempt waits for another maxbytes, or the next
-'' day. A too-large log is a far better outcome than a lost one. Every failure
-'' is reported through OnLogError (logerror.tiko), throttled.
+'' day. The backups keep their names and none is deleted. A too-large log is a
+'' far better outcome than a lost one. Every failure is reported through
+'' OnLogError (logerror.tiko), throttled.
 
 
 
@@ -279,12 +282,11 @@ function FileSink.hOpen( ) as boolean
             this.m_why = "open failed: no free file number"
             return FALSE
         end if
-        dim as long e = open( p8 for binary as #f )
+        dim as long e = open( p8 for append as #f )
         if( e <> 0 ) then
             this.m_why = "open failed (fb error " + str( e ) + ")"
             return FALSE
         end if
-        seek #f, lof( f ) + 1
         this.m_fn = f
     #endif
     this.m_why = ""
@@ -351,54 +353,49 @@ function FileSink.hWriteBytes( byref u8 as string ) as boolean
 end function
 
 '' Close, shift, rename, reopen. TRUE when the live file was renamed away.
+''
+'' NOTHING IS DELETED UNTIL THE LIVE FILE HAS MOVED. Deleting the oldest backup
+'' first cost one at every refused rotation, until none was left.
 function FileSink.hRotate( ) as boolean
     this.hCloseFile( )
 
+    '' The backups below the first free number, and the live file as number 0,
+    '' move up by one; with maxbackups of them the oldest is maxbackups + 1 for
+    '' a moment. A gap an interrupted rotation left is filled first.
     dim as boolean ok = TRUE
-    dim as long top
-    if( this.maxbackups > 0 ) then
-        '' Everything numbered maxbackups or higher goes -- including any
-        '' left over from a larger maxbackups an earlier run used.
-        dim as long n = this.maxbackups
-        while( Exists( this.BackupPath( n ) ) )
-            dim as FsResultBool rr = RemoveFile( this.BackupPath( n ) )
-            if( rr.IsOk( ) = FALSE ) then
-                this.m_why = "rotation failed: " + rr.Failure( ).Message( )
-                this.m_os  = rr.Failure( ).OsCode( )
-                ok = FALSE
-                exit while
-            end if
-            n += 1
-        wend
-        top = this.maxbackups - 1
-    else
-        top = 0
-        while( Exists( this.BackupPath( top + 1 ) ) )
-            top += 1
-        wend
-    end if
-
-    if( ok ) then
-        for n as long = top to 1 step -1
-            if( Exists( this.BackupPath( n ) ) ) then
-                dim as FsResultBool rr = MoveFile( this.BackupPath( n ), this.BackupPath( n + 1 ), TRUE )
-                if( rr.IsOk( ) = FALSE ) then
-                    this.m_why = "rotation failed: " + rr.Failure( ).Message( )
-                    this.m_os  = rr.Failure( ).OsCode( )
-                    ok = FALSE
-                    exit for
-                end if
-            end if
-        next
-    end if
-
-    if( ok ) then
-        dim as FsResultBool rr = MoveFile( this.m_path, this.BackupPath( 1 ), TRUE )
+    dim as long gap = 1
+    while( ( this.maxbackups <= 0 orelse gap <= this.maxbackups ) andalso Exists( this.BackupPath( gap ) ) )
+        gap += 1
+    wend
+    dim as long moved = gap                       '' the lowest number that has moved
+    for n as long = gap - 1 to 0 step -1
+        dim as ustring src = this.m_path
+        if( n > 0 ) then src = this.BackupPath( n )
+        dim as FsResultBool rr = MoveFile( src, this.BackupPath( n + 1 ), TRUE )
         if( rr.IsOk( ) = FALSE ) then
             this.m_why = "rotation failed: " + rr.Failure( ).Message( )
             this.m_os  = rr.Failure( ).OsCode( )
             ok = FALSE
+            exit for
         end if
+        moved = n
+    next
+
+    if( ok = FALSE ) then
+        '' the backups that did move go back
+        for n as long = moved to gap - 1
+            MoveFile( this.BackupPath( n + 1 ), this.BackupPath( n ) )
+        next
+    elseif( this.maxbackups > 0 ) then
+        '' Everything numbered past maxbackups goes -- including any left over
+        '' from a larger maxbackups an earlier run used. One that cannot be
+        '' deleted is not a failed rotation: the next one replaces it, or fails
+        '' and is reported.
+        dim as long n = this.maxbackups + 1
+        while( Exists( this.BackupPath( n ) ) )
+            if( RemoveFile( this.BackupPath( n ) ).IsOk( ) = FALSE ) then exit while
+            n += 1
+        wend
     end if
 
     '' Reopen either way: a fresh live file if the rename worked, the same

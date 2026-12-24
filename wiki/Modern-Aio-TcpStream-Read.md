@@ -15,7 +15,7 @@ dim as aio.BufResult r = await s.Read( move( buf ) )
 - Reads what has arrived, up to the buffer's `Capacity`, and gives the buffer back in the result with its `Count` set to the bytes read. A buffer with no capacity gets 64 KiB.
 - **0 bytes is the end of the stream**: the peer closed its side.
 - The buffer is moved in because the operating system may fill it after the call returns. Get it back with `r.Value( )` and pass it in again: no allocation per read.
-- A task cancelled during a read is destroyed at once; the read is aborted and its buffer freed when the operating system reports it.
+- A task cancelled during a read is destroyed at once; the read is aborted and its buffer freed when the operating system reports it. Bytes that had already arrived are not lost: the next read on the stream gives them first.
 - A second read on the same stream while one is pending is runtime error 1.
 
 ## Examples

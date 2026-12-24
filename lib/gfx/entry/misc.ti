@@ -137,19 +137,19 @@ end function
 '' PUT ..., ADD -- the tenth blender, and the one src/mir/rtl.ti files under
 '' RTL_H_PUT_ADD rather than with the other nine.
 ''
-'' 16bpp has its own, A/B-checked in tools/abtest-putbpp.bas; 8bpp is bytewise
-'' and reaches the 32-bit routine through fb_GfxPut's width conversion.
+'' 16bpp has its own and 8bpp is OR, both A/B-checked in tools/abtest-putbpp.bas.
+'' Only the multiplier's low byte counts, so the -1 an omitted one is sent as is 255.
 sub TkoPutAdd alias "fb_hPutAdd" ( _
         byval src as any ptr, byval dst as any ptr, _
         byval w as long, byval h as long, _
         byval src_pitch as long, byval dst_pitch as long, _
         byval alpha as long, byval blender as any ptr, byval param as any ptr )
     if (blender <> nullptr) orelse (param <> nullptr) then : end if
-    if TkoGfx.PutBlendBpp = 2 then
-        TkoGfx.PutAdd16( src, dst, w, h, src_pitch, dst_pitch, alpha )
-    else
-        TkoGfx.PutAdd32( src, dst, w, h, src_pitch, dst_pitch, alpha )
-    end if
+    select case TkoGfx.PutBlendBpp
+    case 1 : TkoGfx.PutOrBytes( src, dst, w, h, src_pitch, dst_pitch )
+    case 2 : TkoGfx.PutAdd16( src, dst, w, h, src_pitch, dst_pitch, alpha and &hFF )
+    case else : TkoGfx.PutAdd32( src, dst, w, h, src_pitch, dst_pitch, alpha and &hFF )
+    end select
 end sub
 
 '' fb_hPixelSetAlpha4 -- fill 'size' 32-bit pixels with 'colour' blended by its own alpha:

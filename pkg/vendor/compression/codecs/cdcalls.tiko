@@ -75,12 +75,22 @@ public function DecompressText( bytes as Array( of ubyte ), byval c as Codec = C
     return Ok( of ustring, FsError )( ms.ToUtf8Text( ) )
 end function
 
-'' The file src compressed into dst (created, or replaced). On a failure dst is removed.
+'' src and dst name one file: creating dst would empty src before it is read. A dst that is not there
+'' yet is another file.
+private function SamePlace( byref src as const ustring, byref dst as const ustring ) as boolean
+    dim as FsResultBool r = SameFile( src, dst )
+    if r.IsOk( ) = false then return false
+    return r.Value( )
+end function
+
+'' The file src compressed into dst (created, or replaced). On a failure dst is removed; a dst that is
+'' src itself is refused (FS_INVALID_ARGUMENT) and left as it was.
 public function CompressFile( byref src as const ustring, byref dst as const ustring, byval c as Codec, _
                               byval level as integer = LEVEL_DEFAULT ) as FsResultBool
     dim as fs.File fin
     dim as FsResultBool r = fin.OpenRead( src )
     if r.IsOk( ) = false then return r
+    if SamePlace( src, dst ) then return FsFail( of boolean )( FS_INVALID_ARGUMENT, "CompressFile onto itself", dst )
     dim as fs.File fout
     r = fout.Create( dst )
     if r.IsOk( ) = false then return r
@@ -102,12 +112,14 @@ public function CompressFile( byref src as const ustring, byref dst as const ust
 end function
 
 '' The compressed file src, decompressed into dst; c = CODEC_DETECT reads the format. No size limit: the
-'' output goes to disk, not memory. On a failure dst is removed.
+'' output goes to disk, not memory. On a failure dst is removed; a dst that is src itself is refused
+'' (FS_INVALID_ARGUMENT) and left as it was.
 public function DecompressFile( byref src as const ustring, byref dst as const ustring, _
                                 byval c as Codec = CODEC_DETECT ) as FsResultBool
     dim as fs.File fin
     dim as FsResultBool r = fin.OpenRead( src )
     if r.IsOk( ) = false then return r
+    if SamePlace( src, dst ) then return FsFail( of boolean )( FS_INVALID_ARGUMENT, "DecompressFile onto itself", dst )
     dim as fs.File fout
     r = fout.Create( dst )
     if r.IsOk( ) = false then return r

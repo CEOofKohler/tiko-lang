@@ -103,11 +103,6 @@ public function CurrencyFromRaw overload ( byval scaled as longint ) as Currency
     function = c
 end function
 
-function llabs_( byval v as longint ) as longint
-    if( v < 0 ) then return -v
-    function = v
-end function
-
 function hIsInv( byval c as Currency ) as boolean
     function = ( c.raw_ = MIN_VALUE_LONGINT )
 end function
@@ -528,6 +523,39 @@ end function
 '' to the total, exactly.
 '' ===========================================================================
 
+'' |v|, MIN_VALUE_LONGINT's included.
+function hMagnitude( byval v as longint ) as ulongint
+    if( v < 0 ) then return 0ull - cast( ulongint, v )
+    return cast( ulongint, v )
+end function
+
+'' a * b in full: hi * 2^64 + lo.
+sub hMulWide( byval a as ulongint, byval b as ulongint, byref hi as ulongint, byref lo as ulongint )
+    dim as ulongint al = a and &hFFFFFFFFull, ah = a shr 32
+    dim as ulongint bl = b and &hFFFFFFFFull, bh = b shr 32
+    dim as ulongint ll = al * bl, lh = al * bh, hl = ah * bl
+    dim as ulongint middle = ( ll shr 32 ) + ( lh and &hFFFFFFFFull ) + ( hl and &hFFFFFFFFull )
+    lo = ( middle shl 32 ) or ( ll and &hFFFFFFFFull )
+    hi = ah * bh + ( lh shr 32 ) + ( hl shr 32 ) + ( middle shr 32 )
+end sub
+
+'' ( hi * 2^64 + lo ) \ d and its remainder, for hi < d: the quotient then fits in 64 bits.
+function hDivWide( byval hi as ulongint, byval lo as ulongint, byval d as ulongint, byref remainder as ulongint ) as ulongint
+    dim as ulongint q = 0
+    for i as long = 1 to 64
+        dim as boolean carry = ( ( hi shr 63 ) <> 0 )
+        hi = ( hi shl 1 ) or ( lo shr 63 )
+        lo = lo shl 1
+        q = q shl 1
+        if( carry orelse ( hi >= d ) ) then
+            hi -= d
+            q += 1
+        end if
+    next
+    remainder = hi
+    return q
+end function
+
 public sub Apportion overload ( byval total as Currency, weights( ) as longint, result( ) as Currency )
     dim as long lo = lbound( weights ), hi = ubound( weights )
     dim as long n = hi - lo + 1
@@ -536,9 +564,19 @@ public sub Apportion overload ( byval total as Currency, weights( ) as longint, 
     redim result( lo to hi )
 
     dim as longint sumw = 0
+    dim as boolean bad = ( total.raw_ = MIN_VALUE_LONGINT )
     for i as long = lo to hi
-        sumw += weights( i )
+        dim as longint w = weights( i )
+        if( ( w > 0 ) andalso ( sumw > 9223372036854775807ll - w ) ) then bad = true
+        if( ( w < 0 ) andalso ( sumw < MIN_VALUE_LONGINT - w ) ) then bad = true
+        sumw += w
     next
+    if( bad ) then
+        for i as long = lo to hi
+            result( i ) = CurrencyInvalid( )
+        next
+        exit sub
+    end if
     if( sumw = 0 ) then
         for i as long = lo to hi
             result( i ) = CurrencyFromRaw( 0 )
@@ -546,15 +584,31 @@ public sub Apportion overload ( byval total as Currency, weights( ) as longint, 
         exit sub
     end if
 
+    '' total * weight takes up to 128 bits, and 64-bit arithmetic wraps on it without a word.
+    '' Each share is cut towards zero, so what is left over has the total's own sign.  A share of
+    '' that sign wants the leftover by its remainder's size, whichever the sign is; one of the
+    '' other sign (a negative weight) wants it by how little was cut.
     dim as longint assigned = 0
+    dim as ulongint den = hMagnitude( sumw )
     redim as longint rem_( lo to hi )
     for i as long = lo to hi
-        dim as longint num = total.raw_ * weights( i )
-        dim as longint q = num \ sumw
-        dim as longint r = num mod sumw
-        if( r < 0 ) then r += llabs_( sumw )
+        dim as ulongint phi, plo, r
+        hMulWide( hMagnitude( total.raw_ ), hMagnitude( weights( i ) ), phi, plo )
+        dim as ulongint mag = 0
+        if( phi < den ) then mag = hDivWide( phi, plo, den, r )
+        if( ( phi >= den ) orelse ( mag > 9223372036854775807ull ) ) then
+            '' only weights of mixed sign give a share this much larger than the total
+            for k as long = lo to hi
+                result( k ) = CurrencyInvalid( )
+            next
+            exit sub
+        end if
+        dim as boolean opposite = ( ( weights( i ) < 0 ) <> ( sumw < 0 ) )
+        dim as longint q = cast( longint, mag )
+        if( opposite <> ( total.raw_ < 0 ) ) then q = -q
+        if( opposite andalso ( r <> 0 ) ) then r = den - r
         result( i ) = CurrencyFromRaw( q )
-        rem_( i ) = r
+        rem_( i ) = cast( longint, r )
         assigned += q
     next
 
@@ -626,17 +680,32 @@ public type CurrencyAccum
     declare function Total( ) as Currency
 end type
 
-'' 128-bit signed add of a 64-bit value, sign-extended.
-sub hAccAdd( byref a as CurrencyAccum, byval v as longint )
-    dim as ulongint addlo = cast( ulongint, v )
-    dim as longint  addhi = 0
-    if( v < 0 ) then addhi = -1
+'' Add the 128-bit magnitude maghi * 2^64 + maglo, negated when neg.  Leaving the signed
+'' 128-bit range sets overflow_, so Total( ) is Invalid rather than wrong.
+sub hAccAddWide( byref a as CurrencyAccum, byval maghi as ulongint, byval maglo as ulongint, byval neg as boolean )
+    if( ( maghi shr 63 ) <> 0 ) then
+        a.overflow_ = true
+        exit sub
+    end if
+    if( neg ) then
+        maglo = 0ull - maglo
+        maghi = not maghi
+        if( maglo = 0 ) then maghi += 1
+    end if
 
-    dim as ulongint newlo = a.lo_ + addlo
-    dim as longint carry = 0
-    if( newlo < a.lo_ ) then carry = 1
+    dim as boolean wasneg = ( a.hi_ < 0 )
+    dim as boolean addneg = ( ( maghi shr 63 ) <> 0 )
+    dim as ulongint newlo = a.lo_ + maglo
+    dim as ulongint newhi = cast( ulongint, a.hi_ ) + maghi
+    if( newlo < maglo ) then newhi += 1
     a.lo_ = newlo
-    a.hi_ = a.hi_ + addhi + carry
+    a.hi_ = cast( longint, newhi )
+    if( ( wasneg = addneg ) andalso ( ( a.hi_ < 0 ) <> wasneg ) ) then a.overflow_ = true
+end sub
+
+'' Add a signed 64-bit value.
+sub hAccAdd( byref a as CurrencyAccum, byval v as longint )
+    hAccAddWide( a, 0, hMagnitude( v ), v < 0 )
 end sub
 
 sub CurrencyAccum.Reset( )
@@ -657,11 +726,10 @@ sub CurrencyAccum.Add( byref c as Currency )
         exit sub
     end if
     this.count_ += 1
-    '' raw * 10^8 may exceed 64 bits, so split it
-    dim as longint q = c.raw_ \ 10000
-    dim as longint r = c.raw_ mod 10000
-    hAccAdd( this, q * 1000000000000ll )
-    hAccAdd( this, r * CURRENCY_ACCUM_STEP )
+    '' raw * 10^8 passes 64 bits from 922,337.2037 up, so it is multiplied in 128
+    dim as ulongint hi, lo
+    hMulWide( hMagnitude( c.raw_ ), CURRENCY_ACCUM_STEP, hi, lo )
+    hAccAddWide( this, hi, lo, c.raw_ < 0 )
 end sub
 
 '' Exact: c * num / den, at scale 12.  |num| must be at most 10^9; anything
@@ -676,11 +744,19 @@ sub CurrencyAccum.AddScaled( byref c as Currency, byval num as longint, byval de
         exit sub
     end if
     this.count_ += 1
-    '' ( raw * 10^8 * num ) / den, keeping the 10^8 split so nothing overflows
-    dim as longint q = c.raw_ \ den
-    dim as longint r = c.raw_ mod den
-    hAccAdd( this, q * CURRENCY_ACCUM_STEP * num )
-    hAccAdd( this, ( r * CURRENCY_ACCUM_STEP \ den ) * num )
+    '' raw * 10^8 * num is below 2^63 * 2^27 * 2^30, so 128 bits hold it; then one division
+    dim as ulongint hi, lo, nhi, nlo
+    hMulWide( hMagnitude( c.raw_ ), CURRENCY_ACCUM_STEP, hi, lo )
+    hMulWide( lo, hMagnitude( num ), nhi, nlo )
+    nhi += hi * hMagnitude( num )
+
+    dim as ulongint d = hMagnitude( den ), r
+    dim as ulongint qhi = nhi \ d
+    dim as ulongint qlo = hDivWide( nhi mod d, nlo, d, r )
+    dim as boolean neg = ( c.raw_ < 0 )
+    if( num < 0 ) then neg = not neg
+    if( den < 0 ) then neg = not neg
+    hAccAddWide( this, qhi, qlo, neg )
 end sub
 
 '' Convenient but not exact: the rate is a DOUBLE.
@@ -701,14 +777,24 @@ end sub
 '' Quantise 10^12 -> 10^4, half-to-even, exactly once.
 function CurrencyAccum.Total( ) as Currency
     if( this.overflow_ ) then return CurrencyInvalid( )
-    '' the accumulated value must fit in 64 bits for the division below
-    dim as boolean pos_ok = ( this.hi_ = 0 )
-    dim as boolean neg_ok = ( this.hi_ = -1 andalso this.lo_ >= &h8000000000000000ull )
-    if( ( pos_ok orelse neg_ok ) = false ) then return CurrencyInvalid( )
+    dim as boolean neg = ( this.hi_ < 0 )
+    dim as ulongint hi = cast( ulongint, this.hi_ ), lo = this.lo_
+    if( neg ) then
+        lo = 0ull - lo
+        hi = not hi
+        if( lo = 0 ) then hi += 1
+    end if
 
-    dim as longint v = cast( longint, this.lo_ )
-    if( pos_ok andalso this.lo_ > 9223372036854775807ull ) then return CurrencyInvalid( )
+    '' the total itself has to fit a Currency; the accumulator holds far more
+    if( hi >= CURRENCY_ACCUM_STEP ) then return CurrencyInvalid( )
+    dim as ulongint r
+    dim as ulongint q = hDivWide( hi, lo, CURRENCY_ACCUM_STEP, r )
+    dim as ulongint half = CURRENCY_ACCUM_STEP \ 2
+    if( ( r > half ) orelse ( ( r = half ) andalso ( ( q and 1 ) <> 0 ) ) ) then q += 1
+    if( q > 9223372036854775807ull ) then return CurrencyInvalid( )
 
-    function = CurrencyFromRaw( hQuantize( v, CURRENCY_ACCUM_STEP, CUR_HALF_EVEN ) \ CURRENCY_ACCUM_STEP )
+    dim as longint v = cast( longint, q )
+    if( neg ) then v = -v
+    function = CurrencyFromRaw( v )
 end function
 

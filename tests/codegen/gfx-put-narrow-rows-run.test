@@ -1,0 +1,18 @@
+'' RUN: a graphics PUT with PRESET, AND, OR or XOR -- XOR is the default -- draws whole rows at 8
+'' and 16 bits a pixel. The row was cut to whole dwords: on an 8-bit screen a 7-wide image lost
+'' its last three columns and a 3-wide one was not drawn at all.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/gfx-put-narrow-rows.bas -o tests/codegen/gfxputnarrowrows.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_INCLUDE=toolchains/tiko-windows/inc
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/gfxputnarrowrows.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: preset 12 245 245 245 245 245 245 245 12 | 12 245 245 245 245 245 245 245 12
+'' EXPECT-RUN-OUT: and 12 8 8 8 8 8 8 8 12
+'' EXPECT-RUN-OUT: or 12 14 14 14 14 14 14 14 12
+'' EXPECT-RUN-OUT: xor 12 6 6 6 6 6 6 6 12
+'' EXPECT-RUN-OUT: three 12 6 6 6 12
+'' EXPECT-RUN-OUT: right edge 12 12 6 6
+'' EXPECT-RUN-OUT: left edge 6 6 6 12 12
+'' EXPECT-RUN-OUT: 16 bits 0 65535 65535 65535 0

@@ -600,7 +600,8 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
         if wp->a <> Tko.NODE_NONE then
             dim as int32 wumark = c.udtTemps.Count
             dim as TempMarks wtm = MarkTemps( c )
-            dim as MirValue wa = LowerAddr( c, wp->a )
+            dim as MirValue wa
+            if BareCallObject_( c, wp->a, wa ) = false then wa = LowerAddr( c, wp->a )   '' 'with f': what f answers
             '' A TEMPORARY SUBJECT LIVES AS LONG AS THE BODY, and dies on every way out of
             '' it. Left on the statement's list it died only when the WITH ended by falling
             '' out of the bottom: 'with mk( 1 ) : if .v = 1 then exit sub' never destroyed

@@ -1,0 +1,49 @@
+type Inner
+    n as long
+    declare function Twice( ) as long
+end type
+function Inner.Twice( ) as long
+    return n * 2
+end function
+type Handle
+    link as Inner ptr
+end type
+operator -> ( byref h as Handle ) byref as Inner
+    return *h.link
+end operator
+type Row
+    v( 0 to 3 ) as long
+    declare operator [] ( byval i as long ) byref as long
+    declare operator += ( byval k as long )
+end type
+operator Row.[] ( byval i as long ) byref as long
+    return v( i )
+end operator
+operator Row.+= ( byval k as long )
+    v( 0 ) += k
+    v( 2 ) += k
+end operator
+dim shared x as Inner, hh as Handle, r as Row
+function cur( ) byref as Handle
+    return hh
+end function
+function made( ) as Handle
+    dim as Handle h
+    h.link = @x
+    return h
+end function
+function rows( ) byref as Row
+    return r
+end function
+
+x.n = 21
+hh.link = @x
+print "call"; cur( )->n; cur( )->Twice( )
+print "bare"; cur->n; cur->Twice( )
+print "value"; made->n; made->Twice( )
+cur->n = 4
+print "store"; x.n
+r.v( 2 ) = 8
+print "index"; rows[ 2 ]
+rows += 1
+print "add"; r.v( 0 ); r.v( 2 )

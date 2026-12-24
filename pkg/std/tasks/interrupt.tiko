@@ -24,8 +24,8 @@ dim shared as long tkint_lock
 
 private sub hIntWatch( byval p as any ptr )
     dim as CtxState ptr s = cptr( CtxState ptr, p )
-    os.WaitInterrupt( -1 )
-    hCtxCancel( s, FALSE )
+    '' FALSE: nothing is being caught (any more), which is no reason to cancel
+    if( os.WaitInterrupt( -1 ) ) then hCtxCancel( s, FALSE )
     hCtxRelease( s )
 end sub
 

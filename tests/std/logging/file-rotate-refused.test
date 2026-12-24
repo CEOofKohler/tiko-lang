@@ -1,0 +1,11 @@
+'' A log rotation the system refuses deletes nothing: the oldest backup went at every attempt,
+'' until none was left. Each column is a backup, app.1.log first, and the records it holds.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/std/logging/file-rotate-refused.tiko -o tests/std/logging/file-rotate-refused.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/std/logging/file-rotate-refused.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: full 3 2 1 - - refused:0
+'' EXPECT-RUN-OUT: after three refusals 3 2 1 - - refused:3
+'' EXPECT-RUN-OUT: working again 7 3 2 - - refused:3

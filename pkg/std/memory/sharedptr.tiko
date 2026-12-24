@@ -292,21 +292,21 @@ destructor SharedPtr( of T )( )
     this.hRelease( )
 end destructor
 
-'' Release the old target BEFORE taking the new one, and do nothing at all when
-'' they are the same block.  Both halves matter: without the early-out, 'sp = sp'
-'' releases the last reference and destroys the object it is about to re-take;
-'' without the ordering, assigning a handle into a container slot that holds the
-'' only other reference destroys the object while the right-hand side still
-'' names it.
+'' Take the new target BEFORE releasing the old one, and read 'rhs' only before
+'' the release: 'rhs' may live inside the object the release destroys.  That is
+'' what 'head = head->next' is -- with the release first it destroyed the whole
+'' list and then read the freed node's 'next'.  'sp = sp' falls out of the same
+'' order; the early-out only saves the two counts.
 operator SharedPtr( of T ).let( byref rhs as SharedPtr( of T ) )
-    if( this.ctl = rhs.ctl ) then
+    dim as SpCtl ptr c = rhs.ctl
+    if( this.ctl = c ) then
         exit operator
     end if
-    this.hRelease( )
-    this.ctl = rhs.ctl
-    if( this.ctl ) then
-        hRefInc( @this.ctl->strong )
+    if( c ) then
+        hRefInc( @c->strong )
     end if
+    this.hRelease( )
+    this.ctl = c
 end operator
 
 sub SharedPtr( of T ).hAdopt( byval c as SpCtl ptr )
