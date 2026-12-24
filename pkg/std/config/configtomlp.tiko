@@ -158,7 +158,12 @@ function TpHexVal_( byval c as long ) as long
 end function
 
 function TpCodePoint_( byval cp as ulong ) as ustring
-    if( cp < &h10000 ) then return wchr( cp )
+    if( cp < &h10000 ) then
+        '' not wchr( ): wchr( 0 ) is an empty text, and \u0000 is a character
+        dim as ustring one = " "
+        one[0] = cast( ushort, cp )
+        return one
+    end if
     cp -= &h10000
     return wchr( &hD800 + ( cp shr 10 ) ) & wchr( &hDC00 + ( cp and &h3FF ) )
 end function
@@ -552,7 +557,8 @@ function TpAtom_( byref p as TomlParser_, byref v as TomlValue ) as boolean
         v.hBool = FALSE
         return TRUE
     end if
-    dim as boolean isDate = ( len( t ) >= 10 ) andalso ( t[4] = 45 ) andalso TpIsDigit_( t[0] )
+    '' "1.5e-00010" has its '-' in the same place: a date has a digit before it
+    dim as boolean isDate = ( len( t ) >= 10 ) andalso ( t[4] = 45 ) andalso TpIsDigit_( t[0] ) andalso TpIsDigit_( t[3] )
     dim as boolean isTime = ( len( t ) >= 5 ) andalso ( t[2] = 58 ) andalso TpIsDigit_( t[0] )
     if( isDate orelse isTime ) then return TpDateTime_( p, t, at, v )
     return TpNumber_( p, t, at, v )
@@ -651,7 +657,6 @@ function TpInsert_( byref p as TomlParser_, byval tbl as TomlValue ptr, byref ke
         dim as TomlValue ptr c = t->Find( keys[k] )
         if( c = 0 ) then
             c = t->AddKid_( keys[k], TomlValue.NewTable( ) )
-            p.pending.Push( c )
         elseif( c->hKind <> TOML_TABLE ) then
             return TpFail_( p, CFG_TYPE_REDEFINED, "'" & TpKeyText_( keys, k ) & "' is not a table", at )
         elseif( ( c->hFlags and TKF_FROZEN ) <> 0 ) then
@@ -659,6 +664,9 @@ function TpInsert_( byref p as TomlParser_, byval tbl as TomlValue ptr, byref ke
         elseif( ( c->hFlags and TKF_EXPLICIT ) <> 0 ) then
             return TpFail_( p, CFG_DUPLICATE_KEY, "table '" & TpKeyText_( keys, k ) & "' already defined", at )
         end if
+        '' A table that was only passed through by an earlier [a.b.c] is defined here too: no
+        '' header may open it again.
+        p.pending.Push( c )
         t = c
     next
     if( t->Find( keys[last] ) <> 0 ) then
