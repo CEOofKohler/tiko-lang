@@ -33,9 +33,11 @@ using containers
 ''   Windows  CreateFileW, reached through hLogK32 (logerror.tiko), with
 ''            FILE_APPEND_DATA, so every write lands at the end even when
 ''            another process appends to the same file.
-''   POSIX    FreeBASIC's OPEN ... FOR BINARY plus a seek to the end. A path
-''            there is bytes, and a ustring converts to UTF-8, so OPEN is
-''            exactly right. NOT `ACCESS WRITE`: that truncates -- measured.
+''   POSIX    FreeBASIC's OPEN ... FOR APPEND, which is O_APPEND: every write
+''            lands at the end there too. FOR BINARY plus one seek to the end
+''            does not do that: each writer keeps its own position, and two
+''            programs with one log write over each other's records. A path is
+''            bytes, and a ustring converts to UTF-8, so OPEN is exactly right.
 ''
 '' ---------------------------------------------------------------------------
 '' ROTATION
@@ -279,12 +281,11 @@ function FileSink.hOpen( ) as boolean
             this.m_why = "open failed: no free file number"
             return FALSE
         end if
-        dim as long e = open( p8 for binary as #f )
+        dim as long e = open( p8 for append as #f )
         if( e <> 0 ) then
             this.m_why = "open failed (fb error " + str( e ) + ")"
             return FALSE
         end if
-        seek #f, lof( f ) + 1
         this.m_fn = f
     #endif
     this.m_why = ""
