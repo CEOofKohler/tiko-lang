@@ -517,6 +517,32 @@ function LowerSliceCtor _
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
 
+'' ARE THE BOUNDS WORKED OUT BEFORE THE SOURCE IS READ? Where one of them has a call: 's[0 to F( )]'
+'' read s's text and length, ran F, which gave s another text, and checked and cut the old one.
+'' 's[F( )]' reads s after the call too (lowerlate.tiko). The calls in the source's own subscripts are
+'' made here, ahead of the bounds'. A source that is itself a call's result stays in front.
+private function BoundsFirst_ _
+    ( byref c as Ctx, byval src as Tko.NodeId, byval loN as Tko.NodeId, byval hiN as Tko.NodeId ) as boolean
+
+    if (HasCall_( c, loN ) = false) andalso (HasCall_( c, hiN ) = false) then return false
+    dim as int32 mark = c.pinNode.Count
+    PinAhead_( c, src )
+    return (HasCall_( c, src ) = false) orelse (c.pinNode.Count > mark)
+end function
+
+'' The two bounds, as i64.
+private function SliceBounds_ _
+    ( byref c as Ctx, byval loN as Tko.NodeId, byval hiN as Tko.NodeId, _
+      byref lo as MirValue, byref hi as MirValue ) as boolean
+
+    lo = LowerExpr( c, loN )
+    hi = LowerExpr( c, hiN )
+    if (lo.kind = cast( uint8, MV_NONE )) orelse (hi.kind = cast( uint8, MV_NONE )) then return false
+    lo = CoerceTy( c, lo, MT_I64, c.info->TypeOf_( loN ) )
+    hi = CoerceTy( c, hi, MT_I64, c.info->TypeOf_( hiN ) )
+    return true
+end function
+
 '' '__tko_slice( src, lo, hi )' -- the slice VALUE.
 function LowerSliceCall _
     ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
@@ -531,17 +557,18 @@ function LowerSliceCall _
     dim as Slices.SliceUnit su = Slices.SliceSourceOf( *c.types, *c.names, c.info->TypeOf_( src ), ss )
     if su = Slices.SU_NONE then return false
 
+    dim as Tko.NodeId loN = c.ast->ChildAt( cp->first, 1 )
+    dim as Tko.NodeId hiN = c.ast->ChildAt( cp->first, 2 )
+    dim as MirValue lo, hi
+    dim as int32 pinMark = c.pinNode.Count
+    dim as boolean ahead = BoundsFirst_( c, src, loN, hiN )
+    if ahead andalso (SliceBounds_( c, loN, hiN, lo, hi ) = false) then return false
+
     dim as MirValue dataV, lenV, anchorV
     dim as boolean lenKnown
     if SourceParts_( c, src, ss, su, dataV, lenV, anchorV, lenKnown ) = false then return false
-
-    dim as Tko.NodeId loN = c.ast->ChildAt( cp->first, 1 )
-    dim as Tko.NodeId hiN = c.ast->ChildAt( cp->first, 2 )
-    dim as MirValue lo = LowerExpr( c, loN )
-    dim as MirValue hi = LowerExpr( c, hiN )
-    if (lo.kind = cast( uint8, MV_NONE )) orelse (hi.kind = cast( uint8, MV_NONE )) then return false
-    lo = CoerceTy( c, lo, MT_I64, c.info->TypeOf_( loN ) )
-    hi = CoerceTy( c, hi, MT_I64, c.info->TypeOf_( hiN ) )
+    UnpinTo_( c, pinMark )
+    if (ahead = false) andalso (SliceBounds_( c, loN, hiN, lo, hi ) = false) then return false
     dim as MirValue one = ConstInt( c, 1, MT_I64 )
     dim as MirValue hi1 = Op2_( c, M_ADD, MT_I64, hi, one )
 
@@ -816,14 +843,16 @@ function LowerSpanCall _
     dim as Tko.NodeId loN = c.ast->ChildAt( cp->first, 1 )
     dim as Tko.NodeId hiN = c.ast->ChildAt( cp->first, 2 )
 
+    '' The bounds first where one has a call, as LowerSliceCall has it.
+    dim as MirValue lo, hi
+    dim as int32 pinMark = c.pinNode.Count
+    dim as boolean ahead = BoundsFirst_( c, src, loN, hiN )
+    if ahead andalso (SliceBounds_( c, loN, hiN, lo, hi ) = false) then return false
+
     dim as MirValue dataV, lbV, ubV, anchorV
     if SpanSourceParts_( c, id, src, dataV, lbV, ubV, anchorV ) = false then return false
-
-    dim as MirValue lo = LowerExpr( c, loN )
-    dim as MirValue hi = LowerExpr( c, hiN )
-    if (lo.kind = cast( uint8, MV_NONE )) orelse (hi.kind = cast( uint8, MV_NONE )) then return false
-    lo = CoerceTy( c, lo, MT_I64, c.info->TypeOf_( loN ) )
-    hi = CoerceTy( c, hi, MT_I64, c.info->TypeOf_( hiN ) )
+    UnpinTo_( c, pinMark )
+    if (ahead = false) andalso (SliceBounds_( c, loN, hiN, lo, hi ) = false) then return false
     dim as MirValue one = ConstInt( c, 1, MT_I64 )
     dim as MirValue hi1 = Op2_( c, M_ADD, MT_I64, hi, one )
     dim as MirValue ub1 = Op2_( c, M_ADD, MT_I64, ubV, one )
