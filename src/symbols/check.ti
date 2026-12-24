@@ -460,10 +460,14 @@ namespace Tko.Check
     '' N_TYPEREF. A constant folds from its INITIALISER, and the initialiser knows
     '' nothing about the type it is being stored in: 'const v as ubyte = not u' is
     '' 255 to fbc and was -1 here. Pointers and proc types are returned unchanged.
+    '' 'types' and 'info' tell what a TYPEDEF is; without them only the keywords and the
+    '' prelude's sized names are known.
     declare function ClampConstToTypeRef _
         ( byref ast as Tko.AstArena, byval tref as Tko.NodeId, _
           byref v as ConstVal, byval intBits as int32, _
-          byval names as Tko.Interner ptr = nullptr ) as ConstVal
+          byval names as Tko.Interner ptr = nullptr, _
+          byval types as Tko.TypeContext ptr = nullptr, _
+          byval info as Tko.SemanticInfo ptr = nullptr ) as ConstVal
 
     '' A folded value as the 64-bit number it is: ConstOf128 keeps an unsigned 32-bit one
     '' sign-extended beside 'uns', and whoever reads 'value' at 64 bits has to widen it.

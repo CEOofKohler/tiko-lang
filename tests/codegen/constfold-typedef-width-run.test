@@ -1,0 +1,21 @@
+'' RUN: a constant declared with a sized name, a typedef or 'integer<N>' has that type's width and
+'' sign in every further fold, as one declared with the keyword has: 'const as uint8 K = 300' was
+'' 44 printed and 300 in 'K + 1'.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/constfold-typedef-width.bas -o tests/codegen/constfoldtypedefwidth.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/constfoldtypedefwidth.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: K 44
+'' EXPECT-RUN-OUT: KNext  45
+'' EXPECT-RUN-OUT: HalfBits 9223372036854775807
+'' EXPECT-RUN-OUT: MNext  4294967296
+'' EXPECT-RUN-OUT: M \ 2  2147483647
+'' EXPECT-RUN-OUT: STwice -51072
+'' EXPECT-RUN-OUT: QTwice  88
+'' EXPECT-RUN-OUT: HNext  4294967296
+'' EXPECT-RUN-OUT: SizedNext  45
+'' EXPECT-RUN-OUT: KKeyNext  45
+'' EXPECT-RUN-OUT: Low  45 46
+'' EXPECT-RUN-OUT: arr  44
