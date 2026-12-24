@@ -668,6 +668,22 @@ function TypeNameWins _
     return false
 end function
 
+'' 'len( msg )' WITH A VARIABLE 'msg' AND A TYPE 'MSG' IN VIEW IS THE TYPE'S SIZE, and TypeNameWins
+'' said so: fbc's warning 37, "Ambiguous len( )", over a variable, a parameter or a constant.
+'' Measured on fbc 1.10.1, 2026-12-23: a procedure of the name, 'msg.f', '(msg)' and 'dim T as T'
+'' over a TYPE T itself are silent, and 'dim msg as MSG' over an alias is not.
+sub WarnLenNamesType _
+    ( byref diags as Tko.DiagnosticEngine, byref types as Tko.TypeContext, byref names as Tko.Interner, _
+      byval at_ as Tko.SourceLoc, byref fn as string, byval v as Tko.Symbol ptr, byval t as Tko.Symbol ptr )
+    select case cast( Tko.SymbolKind, v->kind )
+    case Tko.SYM_VARIABLE, Tko.SYM_PARAMETER, Tko.SYM_CONSTANT
+    case else : return
+    end select
+    if (t->kind = cast( uint8, Tko.SYM_UDT )) andalso (t->type_ <> Tko.TYPE_NONE) andalso _
+       (types.Unqualify( v->type_ ) = types.Unqualify( t->type_ )) then return
+    diags.Report( Tko.TKO1433, Tko.PointRange( at_ ), fn, names.Spelling( v->name ) )
+end sub
+
 '' IS THIS CALL THE INTRINSIC? Not a procedure of the program's own spelled 'len' -- but an
 '' 'operator len' leaves it one for every type but its own.
 private function IsMeasure_( byref c as SizeCtx, byval callE as Tko.NodeId ) as boolean
