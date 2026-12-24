@@ -209,6 +209,22 @@ function hLoanPostPeriods overload ( byval f as PaymentFrequency ) as long
     return clng( f )
 end function
 
+'' The k'th (from 0) of 24 dates a year: two in every month, the first payment's day of the month
+'' and one 15 days from it, both kept inside their month.  Stepping by 15 days instead is 360
+'' days for 24 payments, so the dates drift five days earlier every year.
+function hSemimonthlyDate( byref first as LocalDate, byval k as long ) as LocalDate
+    dim as LocalDate due = first.AddMonths( k \ 2 )
+    if( ( k mod 2 ) = 0 ) then return due
+    if( first.Day > 15 ) then
+        '' from the 16th on, the other date is in the next month
+        return first.StartOfMonth( ).AddMonths( k \ 2 + 1 ).AddDays( first.Day - 16 )
+    end if
+    dim as LocalDate last = due.EndOfMonth( )
+    due = due.AddDays( 15 )
+    if( due > last ) then return last
+    return due
+end function
+
 function hLoanValidate overload ( byref t as LoanTerms ) as FinanceErrorCode
     if( t.Principal_.IsValid( ) = FALSE ) then return FIN_INVALID_TERM
     if( t.Principal_.IsZero( ) ) then return FIN_INVALID_TERM
@@ -475,7 +491,7 @@ sub AmortizationIterator.hAdvance( )
         case 1  : this.m_cur.DueDate_ = this.m_terms.FirstPaymentDate_.AddMonths( k * 12 )
         case 26 : this.m_cur.DueDate_ = this.m_terms.FirstPaymentDate_.AddDays( k * 14 )
         case 52 : this.m_cur.DueDate_ = this.m_terms.FirstPaymentDate_.AddDays( k * 7 )
-        case 24 : this.m_cur.DueDate_ = this.m_terms.FirstPaymentDate_.AddDays( k * 15 )
+        case 24 : this.m_cur.DueDate_ = hSemimonthlyDate( this.m_terms.FirstPaymentDate_, k )
         case else : this.m_cur.DueDate_ = LocalDate.Invalid( )
         end select
     else

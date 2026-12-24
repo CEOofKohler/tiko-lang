@@ -1,0 +1,42 @@
+'' money: a semimonthly loan's due dates keep to the calendar, two in every month.
+#import "std/money"
+#import "std/chrono"
+using money, chrono
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+'' The due dates of a loan first paid on `first`, for the periods given.
+function Dates( byval first as LocalDate, periods( ) as long ) as ustring
+    dim as LoanTerms t = LoanTermsUsMortgage( DecimalParse( "12000" ).Value( ), DecimalParse( "0.06" ).Value( ), 3 )
+    t.PaymentFrequency_ = PAY_SEMIMONTHLY
+    t.FirstPaymentDate_ = first
+    dim as ustring r = ""
+    for i as long = lbound( periods ) to ubound( periods )
+        if i > lbound( periods ) then r &= " "
+        r &= LoanRowAt( t, periods( i ) ).Value( ).DueDate_.ToIsoString( )
+    next
+    return r
+end function
+
+dim as long early( 0 to 5 ) = { 1, 2, 3, 4, 25, 49 }
+Check( Dates( LocalDate( 2026, 1, 1 ), early( ) ), _
+       "2026-01-01 2026-01-16 2026-02-01 2026-02-16 2027-01-01 2028-01-01", "from the 1st" )
+
+dim as long five( 0 to 4 ) = { 1, 2, 3, 4, 5 }
+Check( Dates( LocalDate( 2026, 1, 15 ), five( ) ), _
+       "2026-01-15 2026-01-30 2026-02-15 2026-02-28 2026-03-15", "from the 15th, February's end" )
+Check( Dates( LocalDate( 2026, 1, 16 ), five( ) ), _
+       "2026-01-16 2026-02-01 2026-02-16 2026-03-01 2026-03-16", "from the 16th" )
+Check( Dates( LocalDate( 2026, 1, 31 ), five( ) ), _
+       "2026-01-31 2026-02-16 2026-02-28 2026-03-16 2026-03-31", "from the 31st" )
+
+print "semimonthly: "; nPass; " passed,"; nFail; " failed"
