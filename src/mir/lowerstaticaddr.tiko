@@ -26,6 +26,23 @@ function StaticFloatOf_ _
     return true
 end function
 
+'' ...AND AS STORED IN AN INTEGER of type 't': rounded half to even, over the whole range of an
+'' unsigned 64-bit one -- 'dim shared as ulongint u = 2 ^ 63'.
+function StaticIntOf_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byval t as Tko.TypeId, byval vscope as Tko.ScopeId, _
+      byref outv as int64 ) as boolean
+    dim as float64 d
+    if StaticFloatOf_( c, e, vscope, d ) = false then return false
+    if IsBooleanType( c, c.types->Unqualify( t ) ) then
+        outv = iif( d <> 0, 1, 0 )
+    elseif IsUnsignedType( c, c.types->Unqualify( t ) ) andalso (d >= 9223372036854775808.0) then
+        outv = cast( int64, culngint( d ) )
+    else
+        outv = Tko.Check.RoundHalfEven( d )
+    end if
+    return true
+end function
+
 '' THE ADDRESS AN INITIALISER HOLDS, as a pointer-table entry: kind 1 and a global's index for '@g',
 '' '@a( 2 )' and '@"lit"' -- a string literal already lives in a global of its own -- with 'bias' the
 '' bytes past it, and kind 2 and a function's emitted name for '@f' and '@deallocate'. A conversion
