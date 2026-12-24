@@ -1504,8 +1504,10 @@ sub Window.ReconcileDesigner( byval d as DocRef )
     if code then
         text = code->Text( )
     else
-        dim as ustring none
-        text = fs.ReadAllText( path ).ValueOr( none )
+        ' code that can't be read says nothing about its handlers
+        dim as fs.FsResultUStr r = fs.ReadAllText( path )
+        if r.IsOk( ) = false then exit sub
+        text = r.Value( )
     end if
     dim as FormDoc trial = d->Designer->Doc
     dim as Array( of ustring ) unbound
