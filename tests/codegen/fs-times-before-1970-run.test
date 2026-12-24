@@ -1,0 +1,13 @@
+'' RUN: SetTimes takes a time before 1970 that is not a whole second. On Linux and macOS it failed:
+'' the fraction came out negative, which the system refuses.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/fs-times-before-1970.tiko -o tests/codegen/fstimesbefore1970.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/fstimesbefore1970.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: whole second: ok
+'' EXPECT-RUN-OUT: half a second: ok
+'' EXPECT-RUN-OUT: a year and a tick: ok
+'' EXPECT-RUN-OUT: the epoch: ok
+'' EXPECT-RUN-OUT: after it: ok
