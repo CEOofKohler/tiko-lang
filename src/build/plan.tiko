@@ -5,6 +5,7 @@
 #include once "build/plan.ti"
 #include once "driver/cmdline.ti"
 #include once "driver/modresolve.ti"
+#include once "support/text.ti"
 
 namespace Tko.Build
 
@@ -161,9 +162,11 @@ function ProfileFlags _
             end if
         next
         chain.Push( cur )
+        '' LOWER CASE, as the manifest keeps the name in [profile.<name>]: inherits = "Fast" is
+        '' [profile.Fast], and "Release" the built-in one.
         dim as string parent = ""
         for k as int32 = 0 to m.prfName.Count - 1
-            if (m.prfName[k] = cur) andalso (m.prfKey[k] = "inherits") then parent = m.prfVal[k]
+            if (m.prfName[k] = cur) andalso (m.prfKey[k] = "inherits") then parent = Tko.Text.LowerAscii( m.prfVal[k] )
         next
         if len( parent ) = 0 then exit do
         if ProfileExists( m, parent ) = false then
