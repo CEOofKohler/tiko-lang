@@ -367,6 +367,12 @@ sub Tree( )
     Check( instr( g8, "b.GlyphLeft = wchr( &hE000 )" ) > 0, "at the project's numbering, not the source font's", g8 )
     dim as Array( of ustring ) r9
     Check( formtree.Process( proj, false, r9 ) = 0, "and --check-forms agrees" )
+
+    ' Glyphs whose numbers can't be read are not written at other ones.
+    discard fs.WriteAllText( proj & "/appGlyphs/appGlyphs.tkglyphs", "<<<<<<< HEAD" & LF & "format = 1" & LF )
+    dim as Array( of ustring ) r10
+    Check( formtree.Process( proj, true, r10 ) = 1, "a damaged glyph list is a problem" )
+    Check( fs.ReadAllText( proj & "/frmG/frmG.design.tiko" ).ValueOr( none ) = g8, "and the form's code is left as it was" )
 end sub
 
 function Names( byval a as ustring, byval b as ustring = "", byval c_ as ustring = "" ) as Array( of ustring )
@@ -2152,6 +2158,14 @@ sub ResourceSuite( )
     resfile.Check( bad, "", probs )
     Check( probs.Count( ) = 5, "resources: bad name, bad kind, a path for a file, a name taken, an unknown key", strings.Join( probs, " | " ) )
     Check( resfile.Parse( "format = 2" & LF, bad, e ) = false, "resources: a newer format is refused" )
+    const as string damaged = "tests/bin/damaged.tkres"
+    dim as resfile.ResourceDoc onDisk
+    discard fs.CreateDirAll( "tests/bin" )
+    discard fs.WriteAllText( damaged, t )
+    Check( resfile.Load( damaged, onDisk, e ) andalso (onDisk.Items.Count( ) = 2), "resources: read from the disk", e )
+    discard fs.WriteAllText( damaged, "<<<<<<< HEAD" & LF & t )
+    e = ""
+    Check( (resfile.Load( damaged, onDisk, e ) = false) andalso (len( e ) > 0), "resources: a damaged file is refused, with why" )
 
     ' AddFile copies into files/, numbers a clash, names from the stem
     dim as ustring dir_ = fs.PathJoin( fs.TempDir( ).ValueOr( none ), "designall-res" )
@@ -2273,6 +2287,13 @@ sub ThemeSuite( byval bAccept as boolean )
     dim as themefile.ThemeDoc d
     dim as ustring e
     Check( themefile.Parse( golden, d, e ), "the golden theme parses", e )
+    dim as themefile.ThemeDoc onDisk
+    const as string damaged = "tests/bin/damaged.tktheme"
+    discard fs.CreateDirAll( "tests/bin" )
+    discard fs.WriteAllText( damaged, "<<<<<<< HEAD" & LF & golden )
+    Check( themefile.Load( "tests/bin/none.tktheme", onDisk, e ), "a theme not made yet is no fault", e )
+    Check( (themefile.Load( damaged, onDisk, e ) = false) andalso (len( e ) > 0), "a damaged theme is refused, with why" )
+    e = ""
     dim as Array( of ustring ) p
     themefile.Check( d, p )
     dim as ustring first_
@@ -2525,6 +2546,19 @@ sub GlyphFileSuite( )
     dim as long i = glyphfile.AddFont( d, dir_ & "/appGlyphs", src, problem )
     Check( (i = 5) andalso (d.Fonts[i].Key = "MyIcons") andalso (d.Fonts[i].File = "fonts/My Icons.ttf") _
            andalso (len( glyphfile.FontPath( d.Fonts[i], dir_ & "/appGlyphs", "" ) ) > 0), "glyphs: Add copies it in under a key", problem )
+
+    ' a list on the disk: none is the defaults, a damaged or newer one is refused, not taken for empty
+    dim as ustring list = dir_ & "/appGlyphs.tkglyphs"
+    dim as glyphfile.GlyphDoc d3 = d2
+    e = ""
+    Check( glyphfile.Load( list, d3, e ) andalso (d3.Fonts.Count( ) = 5) andalso (d3.Codes.Count( ) = 0), "glyphs: no file is the defaults, no number kept", e )
+    discard fs.WriteAllText( list, t )
+    Check( glyphfile.Load( list, d3, e ) andalso (glyphfile.Render( d3 ) = t), "glyphs: a file is what it says", e )
+    discard fs.WriteAllText( list, "<<<<<<< HEAD" & LF & t )
+    Check( (glyphfile.Load( list, d3, e ) = false) andalso (len( e ) > 0) andalso (d3.Fonts.Count( ) = 5), "glyphs: a damaged file is refused, with why" )
+    e = ""
+    discard fs.WriteAllText( list, "format = 2" & LF )
+    Check( (glyphfile.Load( list, d3, e ) = false) andalso (instr( e, "format 2" ) > 0), "glyphs: so is a newer format", e )
 end sub
 
 ' GLYPHS.md V4: one font of glyphs from five, each at its new code (the tree's fonts: vendorfetch.sh)

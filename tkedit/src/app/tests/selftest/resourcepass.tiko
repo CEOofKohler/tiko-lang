@@ -337,6 +337,25 @@ public sub ResourcePass( byref t as Tally, byval sc as single )
     next
     t.Check( instr( formGen, "Button1.GlyphLeft = wchr( &hE000 )" ) > 0, P( sc, "glyphs: the form's code writes the new number" ) )
 
+    ' a list or a theme that can't be read (a merge left half done) is not written over
+    const as string HALF_MERGED = "<<<<<<< HEAD"
+    dim as ustring tkgPath = fs.PathJoin( gdir, "appGlyphs.tkglyphs" ), tkresPath = mw.ResourcesPath( ), chosen
+    dim as ustring themePath = mw.ProjectThemePath( ), resText = fs.ReadAllText( tkresPath ).ValueOr( none )
+    discard fs.WriteAllText( tkgPath, HALF_MERGED & wchr( 10 ) & tkg )
+    t.Check( (mw.BuildGlyphs( ) = false) andalso (instr( mw.Message, "appGlyphs.tkglyphs" ) > 0), P( sc, "damaged: the glyphs aren't built: " & mw.Message ) )
+    t.Check( mw.PickGlyph( "", chosen ) = false, P( sc, "damaged: nor picked" ) )
+    t.Check( fs.ReadAllText( tkgPath ).ValueOr( none ) = HALF_MERGED & wchr( 10 ) & tkg, P( sc, "damaged: the glyph list is as it was" ) )
+    discard fs.WriteAllText( tkgPath, tkg )
+    discard fs.WriteAllText( tkresPath, HALF_MERGED & wchr( 10 ) & resText )
+    t.Check( (mw.EditResources( "", "", chosen ) = false) andalso (instr( mw.Message, "appResources.tkres" ) > 0) _
+             andalso (fs.ReadAllText( tkresPath ).ValueOr( none ) = HALF_MERGED & wchr( 10 ) & resText), _
+             P( sc, "damaged: the Resource Center doesn't open: " & mw.Message ) )
+    discard fs.WriteAllText( tkresPath, resText )
+    discard fs.CreateDirAll( fs.PathParent( themePath ) )
+    discard fs.WriteAllText( themePath, HALF_MERGED )
+    mw.OpenThemeCenter( )
+    t.Check( (mw.ThemeDlg = 0) andalso (instr( mw.Message, "appTheme.tktheme" ) > 0), P( sc, "damaged: nor the Theme Center: " & mw.Message ) )
+
     for each dd as DocRef in mw.Docs
         dd->Main.SetSavePoint( )
     next
