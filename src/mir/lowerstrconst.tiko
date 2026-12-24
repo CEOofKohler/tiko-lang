@@ -157,7 +157,7 @@ function ConstStringTextOf_ _
                 dim as Tko.NodeId cArg = c.ast->ChildAt( wp->first, i )
                 dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf( _
                     *c.ast, cArg, *c.srcMgr, *c.names, c.types->target.pointerBits, _
-                    c.syms, scope_ )
+                    c.syms, scope_, 0, c.types, c.info )
                 if cv.known = false then return false
                 if (cv.value < 0) orelse (cv.value > 255) then return false
                 ct += chr( cast( int32, cv.value ) )
@@ -216,7 +216,7 @@ function ConstStringTextOf_ _
             end if
             if isFlt then
                 dim as float64 fd = 0
-                if Tko.Check.ConstFloatOf( *c.ast, a0, fd, 0, c.syms, scope_ ) = false then
+                if Tko.Check.ConstFloatTyped( *c.ast, a0, fd, *c.srcMgr, *c.names, c.syms, scope_, c.types, c.info ) = false then
                     return false
                 end if
                 outText = iif( c.types->BuiltinOf( at0 ) = Tko.TY_SINGLE, Tko.Text.StrOfSingle( cast( float32, fd ) ), Tko.Text.StrOfDouble( fd ) )
@@ -229,14 +229,15 @@ function ConstStringTextOf_ _
             '' never mention str. 'str( 5 )' folded, which is why this looked fine.
             dim as Tko.Check.ConstVal iv = Tko.Check.ConstOf128( _
                 *c.ast, a0, *c.srcMgr, *c.names, c.types->target.pointerBits, _
-                c.syms, scope_ )
+                c.syms, scope_, 0, c.types, c.info )
             if iv.known = false then return false
             if (c.types->Kind( at0 ) = Tko.TK_BUILTIN) andalso (c.types->BuiltinOf( at0 ) = Tko.TY_BOOLEAN) then outText = iif( iv.value <> 0, "true", "false" ) : return true
             if iv.bits = 128 then outText = Tko.Text.Dec128( cast( uint64, iv.hi ), cast( uint64, iv.value ), iv.uns = false ) : return true
             '' FreeBASIC's STR( ) writes no leading blank for a positive number --
             '' measured, '"16"' with length 3 including the terminator. That is not QB's
             '' STR$.
-            outText = trim( str( iv.value ) )
+            dim as int64 n64 = Tko.Check.ConstTo64( iv )
+            outText = iif( iv.uns, trim( str( cast( uint64, n64 ) ) ), trim( str( n64 ) ) )
             return true
         end if
 
@@ -410,7 +411,7 @@ function ConstWideUnitsOf_ _
         if LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( wp->target )->name ) <> "wchr" then return false
         for i as int32 = 0 to wp->count - 1
             dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf( *c.ast, c.ast->ChildAt( wp->first, i ), _
-                *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, scope_ )
+                *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, scope_, 0, c.types, c.info )
             if (cv.known = false) orelse (cv.value < 0) orelse (cv.value > &h10FFFF) then return false
             dim as uint32 cp = cast( uint32, cv.value )
             if (cp > &hFFFF) andalso (c.types->target.wcharBytes = 2) then

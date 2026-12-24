@@ -1,0 +1,167 @@
+'' constname.tiko -- THE VALUE OF A NAMED CONSTANT, for the constant folder (constfold.tiko).
+''
+'' EACH ONE IS FOLDED ONCE PER FOLD. Every use used to fold the initialiser again, sixteen names
+'' deep and no deeper. So the seventeenth of 'const C1 = C0 + 1 : const C2 = C1 + 1 ...' had no
+'' value -- an enum member initialised from it was 0, an array bounded by it dynamic -- and
+'' fifteen constants naming each other six times over were 6^14 folds. What a fold learns about a
+'' name is kept until that fold is done, and not longer: while Resolve runs, what a name means,
+'' an enum member's value and a type's size are still being worked out.
+
+#import "std/containers"
+#include once "symbols/check.ti"
+#include once "symbols/constname.ti"
+
+namespace Tko.Check
+
+'' How many constants deep a fold goes. Each level is real stack, and the editor's scan runs on a
+'' thread of 64 MB (api/tikoparser.tiko).
+const NAME_NEST_MAX = 1000
+
+'' A declaration is two keys: its integer value's, and with this bit its floating one's.
+const FOLD_FLOAT_KEY as uint32 = &h80000000ul
+
+'' A slot for 'key', open until FoldDone_: a constant defined by itself finds it so, and unknown.
+private function FoldOpen_( byref m as Tko.ConstFolds, byval key as uint32 ) as int32
+    dim as int32 k = m.known.Count
+    m.slotOf.Put( key, k )
+    m.known.Push( 0 )
+    m.uns.Push( 0 )
+    m.bits.Push( 0 )
+    m.lo.Push( 0 )
+    m.hi.Push( 0 )
+    m.flt.Push( 0 )
+    m.nest += 1
+    return k
+end function
+
+private sub FoldDone_( byref m as Tko.ConstFolds, byval k as int32, byref v as ConstVal, byval d as float64 )
+    m.nest -= 1
+    if m.nest > 0 then
+        m.known[k] = iif( v.known, 1, 0 )
+        m.uns[k] = iif( v.uns, 1, 0 )
+        m.bits[k] = v.bits
+        m.lo[k] = v.value
+        m.hi[k] = v.hi
+        m.flt[k] = d
+        return
+    end if
+    m.slotOf.Clear( )
+    m.known.Clear( )
+    m.uns.Clear( )
+    m.bits.Clear( )
+    m.lo.Clear( )
+    m.hi.Clear( )
+    m.flt.Clear( )
+end sub
+
+'' The N_VAR_ITEM that declares a constant of the program's, or NODE_NONE. A BUILTIN one -- 'true' --
+'' keeps its value in 'payload', where every other keeps this node.
+private function ConstItemOf_( byref ast as Tko.AstArena, byval s as Tko.Symbol ptr ) as Tko.NodeId
+    if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_CONSTANT )) then return Tko.NODE_NONE
+    if ((s->flags and Tko.SYMF_BUILTIN) <> 0) orelse (s->payload = 0) then return Tko.NODE_NONE
+    dim as Tko.NodeId item = cast( Tko.NodeId, s->payload )
+    if ast.Kind( item ) <> Tko.N_VAR_ITEM then return Tko.NODE_NONE
+    return item
+end function
+
+function NamedConst _
+    ( byref ast as Tko.AstArena, byval s as Tko.Symbol ptr, byref src as Tko.SourceManager, _
+      byref names as Tko.Interner, byval intBits as int32, byval syms as Tko.SymbolTable ptr, _
+      byval types as Tko.TypeContext ptr, byval info as Tko.SemanticInfo ptr ) as ConstVal
+
+    dim as ConstVal v
+    if s = nullptr then return v
+    '' AN ENUM MEMBER IS ITS NUMBER: Resolve worked the numbering out once and put THE VALUE in
+    '' 'payload'. 64 bits, not 32: an enum is INTEGER-sized -- 'print sizeof( E )' is 8 on win64 --
+    '' and a member declared 4000000000 came out -294967296 folded at 32.
+    if s->kind = cast( uint8, Tko.SYM_ENUMCONST ) then
+        v.known = true
+        v.bits = 64
+        v.value = s->payload
+        return v
+    end if
+    '' A PREDECLARED constant, 'true' and 'false', keeps its value there too, which SYMF_BUILTIN
+    '' says. Read as a node id it aborted the compiler: '#assert( X = true )'.
+    if (s->kind = cast( uint8, Tko.SYM_CONSTANT )) andalso ((s->flags and Tko.SYMF_BUILTIN) <> 0) then
+        v.known = true
+        v.bits = 32
+        v.value = cast( int64, cast( int32, s->payload ) )
+        return v
+    end if
+
+    dim as Tko.NodeId item = ConstItemOf_( ast, s )
+    if item = Tko.NODE_NONE then return v
+    dim as Tko.NodeId init = ast.StmtOf( item )->b
+    dim as Tko.NodeId tref = ast.StmtOf( item )->a
+    '' AT THE CONSTANT'S OWN DECLARED WIDTH AND SIGNEDNESS, not its initialiser's: 'const v as
+    '' ubyte = not u' was -1 where fbc has 255. A pointer is left alone (ClampConstToTypeRef).
+    ''
+    '' A literal names nothing, and is what most constants are: no table for it.
+    if ast.Kind( init ) = Tko.N_INT_LIT then
+        v = ConstOf128( ast, init, src, names, intBits, syms, s->parent, 0, types, info )
+        return ClampConstToTypeRef( ast, tref, v, intBits, @names, types, info )
+    end if
+
+    dim as int32 k = 0
+    if syms->folds.slotOf.TryGet( cast( uint32, item ), k ) then
+        v.known = (syms->folds.known[k] <> 0)
+        v.uns = (syms->folds.uns[k] <> 0)
+        v.bits = syms->folds.bits[k]
+        v.value = syms->folds.lo[k]
+        v.hi = syms->folds.hi[k]
+        return v
+    end if
+    if syms->folds.nest >= NAME_NEST_MAX then return v
+    k = FoldOpen_( syms->folds, cast( uint32, item ) )
+    v = ConstOf128( ast, init, src, names, intBits, syms, s->parent, 0, types, info )
+    '' A FLOAT DECLARED AS AN INTEGER is one: 'const as integer q = 2.5' is 2, '(2 ^ -1) * 8' 4.
+    if v.known = false then
+        dim as Tko.BuiltinType bt = RefBuiltin_( ast, tref, @names, types, info )
+        if (Tko.BuiltinClass( bt ) = Tko.TC_INT) orelse (Tko.BuiltinClass( bt ) = Tko.TC_INTPTR) then
+            dim as float64 d
+            if ConstFloatTyped( ast, init, d, src, names, syms, s->parent, types, info ) then v = FloatToInt_( d, bt )
+        end if
+    end if
+    v = ClampConstToTypeRef( ast, tref, v, intBits, @names, types, info )
+    FoldDone_( syms->folds, k, v, 0 )
+    return v
+end function
+
+function NamedFloat _
+    ( byref ast as Tko.AstArena, byval s as Tko.Symbol ptr, byref outd as float64, _
+      byval syms as Tko.SymbolTable ptr, byval names as Tko.Interner ptr, _
+      byval sized as FloatSizes ptr ) as boolean
+
+    dim as Tko.NodeId item = ConstItemOf_( ast, s )
+    if item = Tko.NODE_NONE then return false
+    '' AN INTEGER ONE IS WHAT ITS TYPE HOLDS: 'M / 2' over 'const as ulong M = -1' was -0.5.
+    if (sized <> nullptr) andalso (names <> nullptr) then
+        dim as Tko.BuiltinType bt = RefBuiltin_( ast, ast.StmtOf( item )->a, names, sized->types, sized->info )
+        if IntegerClass_( *sized->types, s->type_ ) orelse (Tko.BuiltinClass( bt ) = Tko.TC_INT) orelse (Tko.BuiltinClass( bt ) = Tko.TC_INTPTR) then
+            dim as ConstVal n = NamedConst( ast, s, *sized->src, *names, sized->types->target.pointerBits, syms, sized->types, sized->info )
+            if n.known then outd = ConstAsFloat_( n )
+            return n.known
+        end if
+    end if
+    dim as uint32 key = cast( uint32, item ) or FOLD_FLOAT_KEY
+    dim as int32 k = 0
+    if syms->folds.slotOf.TryGet( key, k ) then
+        if syms->folds.known[k] = 0 then return false
+        outd = syms->folds.flt[k]
+        return true
+    end if
+    if syms->folds.nest >= NAME_NEST_MAX then return false
+    k = FoldOpen_( syms->folds, key )
+    dim as ConstVal got
+    got.known = ConstFloatOf( ast, ast.StmtOf( item )->b, outd, 0, syms, s->parent, names, sized )
+    if got.known then
+        '' 'const KS as single = 1.1' holds the SINGLE value: 'fa * KS * 2.4f * 5.4f'
+        '' is 41641895 in fbc, as for a '1.1f' literal. A builtin's TypeId is its kind.
+        if s->type_ = cast( Tko.TypeId, Tko.TY_SINGLE ) then outd = cast( float32, outd )
+        if (s->type_ >= Tko.TY_BYTE) andalso (s->type_ <= Tko.TY_ULONGINT) andalso (abs( outd ) < 9e18) then outd = RoundHalfEven( outd )   '' 'const as integer q = 1.6' holds 2
+    end if
+    FoldDone_( syms->folds, k, got, outd )
+    return got.known
+end function
+
+end namespace

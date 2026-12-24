@@ -744,9 +744,8 @@ sub WalkStmt _
         '' the only trace that the check itself was missing.
         dim as Tko.StmtPayload ptr asp = StmtOf( c, id )
         WalkExpr( c, asp->a, here )
-        dim as Tko.Check.ConstVal av = Tko.Check.ConstOf( _
-            *c.ast, asp->a, *c.srcMgr, *c.names, _
-            c.types->target.pointerBits, c.syms, here, 0, nullptr, Tko.Check.CtfeCarried( c.info ) )
+        dim as int64 av
+        dim as boolean known = EarlyValue_( c, asp->a, here, av )
         '' REPORTED ONLY WHEN THE ANSWER IS KNOWN AND FALSE. fbc also rejects a
         '' condition that is not constant at all -- '#assert i = 1' over a variable is
         '' its error 11 -- but tiko-lang's constant evaluator cannot fold 'sizeof( T )', and
@@ -755,7 +754,7 @@ sub WalkStmt _
         '' have, so the check stays SILENT where it cannot tell. A missing diagnostic
         '' is a gap; a false one is a wrong compiler. TKO0605 is spelled and left for
         '' when sizeof folds.
-        if av.known andalso (av.value = 0) then
+        if known andalso (av = 0) then
             c.diags->Report( Tko.TKO0604, Tko.PointRange( c.ast->Loc( id ) ) )
         end if
         return
@@ -939,11 +938,9 @@ sub WalkStmt _
                 '' value -- 3 where fbc prints 4 -- with the name left unbound as well.
                 dim as Tko.ScopeId isc = iif( escope <> Tko.SCOPE_NONE, escope, here )
                 WalkExpr( c, ip->b, isc )
-                dim as Tko.Check.ConstVal ev = Tko.Check.ConstOf( _
-                    *c.ast, ip->b, *c.srcMgr, *c.names, 64, c.syms, isc, 0, c.types, c.info )
                 '' An initialiser that will not fold leaves the running value alone:
                 '' wrong by ONE member rather than by all of them.
-                if ev.known then enumNext = ev.value else ip->extra = 1    '' ctfelate.tiko refuses one known later
+                if BoundValue_( c, ip->b, isc, enumNext, true ) = false then ip->extra = 1    '' ctfelate.tiko refuses one known later
             end if
             '' TWO symbols may carry one member: the enum's OWN scope always holds
             '' it, and the enclosing scope holds it too when the name was free

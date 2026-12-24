@@ -1,0 +1,16 @@
+'' RUN: 'int' and 'fix' of an integer literal are that integer in a constant. They took it through a
+'' double, so 'int( 9223372036854775807 )' was negative and 'fix( 9007199254740993 )' one less.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/constfold-int-fix.bas -o tests/codegen/constfoldintfix.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/constfoldintfix.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: Top  9223372036854775807
+'' EXPECT-RUN-OUT: Past53  9007199254740993
+'' EXPECT-RUN-OUT: Bottom -9223372036854775807
+'' EXPECT-RUN-OUT: Unsigned 9223372036854775807
+'' EXPECT-RUN-OUT: 18446744073709551615
+'' EXPECT-RUN-OUT: Floored -3
+'' EXPECT-RUN-OUT: Cut -2
+'' EXPECT-RUN-OUT: Halved  3
