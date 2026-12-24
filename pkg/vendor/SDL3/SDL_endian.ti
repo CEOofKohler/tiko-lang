@@ -79,9 +79,18 @@ extern "C"
  #define HAS_BROKEN_BSWAP 0
 #endif
 
-#define SDL_Swap16(x) __builtin_bswap16(x)
-#define SDL_Swap32(x) __builtin_bswap32(x)
-#define SDL_Swap64(x) __builtin_bswap64(x)
+'' tiko: written out, since __builtin_bswap16 and its like are the C compiler's own
+private function SDL_Swap16(byval x as Uint16) as Uint16
+    return cast(Uint16, (x shl 8) or (x shr 8))
+end function
+
+private function SDL_Swap32(byval x as Uint32) as Uint32
+    return cast(Uint32, (x shl 24) or ((x and &h0000FF00u) shl 8) or ((x shr 8) and &h0000FF00u) or (x shr 24))
+end function
+
+private function SDL_Swap64(byval x as Uint64) as Uint64
+    return (cast(Uint64, SDL_Swap32(cast(Uint32, x))) shl 32) or cast(Uint64, SDL_Swap32(cast(Uint32, x shr 32)))
+end function
 
 private function SDL_SwapFloat(byval x as single) as single
 	union swapper
@@ -90,7 +99,7 @@ private function SDL_SwapFloat(byval x as single) as single
 	end union
 	dim swapper as swapper
 	swapper.f = x
-'	swapper.ui32 = SDL_Swap32(swapper.ui32)
+	swapper.ui32 = SDL_Swap32(swapper.ui32)
 	return swapper.f
 end function
 
