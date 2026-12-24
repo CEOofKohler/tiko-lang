@@ -1,0 +1,46 @@
+'' money: an amount too large to hold two decimals is still printed with them. Decimal.ToStringFixed
+'' answered "Invalid" from about 7.9e26 up, and MoneyFormat grouped that word, or took it for zero.
+#import "std/money"
+using money
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+dim as Decimal top = DecimalMaxValue( )
+Check( top.ToStringFixed( 0 ), "79228162514264337593543950335", "the largest, no decimals" )
+Check( top.ToStringFixed( 2 ), "79228162514264337593543950335.00", "the largest" )
+Check( DecimalMinValue( ).ToStringFixed( 1 ), "-79228162514264337593543950335.0", "the smallest" )
+
+'' one decimal of its own, and room for no second
+dim as Decimal almost = DecimalParse( "7922816251426433759354395033.5" ).Value( )
+Check( almost.ToStringFixed( 1 ), "7922816251426433759354395033.5", "its own decimal" )
+Check( almost.ToStringFixed( 3 ), "7922816251426433759354395033.500", "two more" )
+Check( almost.ToStringFixed( 0 ), "7922816251426433759354395034", "fewer" )
+
+'' as before
+Check( DecimalParse( "1.5" ).Value( ).ToStringFixed( 4 ), "1.5000", "an ordinary value" )
+Check( DecimalInvalid( ).ToStringFixed( 2 ), "Invalid", "an invalid value" )
+Check( top.ToStringFixed( 29 ), "Invalid", "more decimals than there can be" )
+Check( top.ToStringFixed( -1 ), "Invalid", "fewer than none" )
+
+dim as MoneyFormat m = top
+m.Symbol = ""
+m.DecimalPoint = "."
+m.ThousandsSep = ","
+m.Grouping = "3;0"
+m.FracDigits = 2
+Check( m.ToString( ), "79,228,162,514,264,337,593,543,950,335.00", "MoneyFormat" )
+m.ZeroText = "nothing"
+Check( m.ToString( ), "79,228,162,514,264,337,593,543,950,335.00", "not the zero text" )
+m.BlankIfZero = true
+Check( m.ToString( ), "79,228,162,514,264,337,593,543,950,335.00", "not blank" )
+
+print "moneyformat-huge: "; nPass; " passed,"; nFail; " failed"
