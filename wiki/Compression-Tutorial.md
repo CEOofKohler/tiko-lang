@@ -174,10 +174,12 @@ DecompressFile: ok
 - **`Finish( )` ends the compressed stream**, and its Result says whether the last bytes reached
   the file. The destructor finishes too, but cannot report a failure.
 - `Flush( )` pushes out everything written so far, so a reader of the file can decode it all.
+  bzip2 is the exception: it keeps the last bits of a block until more is written or `Finish( )`.
 - A writer and a reader **borrow** the stream they are given, as `std/fs`'s `TextWriter` does: it
   must outlive them.
 - `CompressFile( src, dst, format )` and `DecompressFile( src, dst )` are those streams over two
-  files; a failure removes the half-written `dst`.
+  files; a failure removes the half-written `dst`. Naming one file as both is refused, and the file
+  is left alone.
 
 ## 4. Zip archives
 
