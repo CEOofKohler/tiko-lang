@@ -1,0 +1,24 @@
+'' RUN: an integer in a floating constant expression has the value and the arithmetic of its own
+'' type. Over 'const as ulong M = -1' the compiler worked 'M / 2' out as -0.5, over 'const as ubyte
+'' K = 300' it gave 150 for 'K / 2', and the difference of two integers past 2 ^ 53 was taken in
+'' doubles.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/constfold-int-in-float.bas -o tests/codegen/constfoldintinfloat.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/constfoldintinfloat.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: ulong  2147483647.5
+'' EXPECT-RUN-OUT: ubyte  22
+'' EXPECT-RUN-OUT: byte -28
+'' EXPECT-RUN-OUT: ulongint  1
+'' EXPECT-RUN-OUT: long -1.5
+'' EXPECT-RUN-OUT: exact  0.5
+'' EXPECT-RUN-OUT: divided  4.5
+'' EXPECT-RUN-OUT: wider  2147483648
+'' EXPECT-RUN-OUT: const  2147483647.5
+'' EXPECT-RUN-OUT: shared  2147483647.5
+'' EXPECT-RUN-OUT: cint  2147483648
+'' EXPECT-RUN-OUT: str 2147483647.5
+'' EXPECT-RUN-OUT: chain  8589934590
+'' EXPECT-RUN-OUT: data  2147483647.5
