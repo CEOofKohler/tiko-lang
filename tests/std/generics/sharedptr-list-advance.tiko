@@ -1,0 +1,59 @@
+'' memory.SharedPtr: assigning from a handle that lives inside the object being released.
+#import "std/memory"
+using memory
+
+dim shared as long live
+
+type Item
+    as long v
+    as SharedPtr( of Item ) rest
+    declare constructor( )
+    declare destructor( )
+end type
+
+constructor Item( )
+    live += 1
+end constructor
+
+destructor Item( )
+    live -= 1
+    this.v = -1
+end destructor
+
+function MakeList( byval n as long ) as SharedPtr( of Item )
+    dim as SharedPtr( of Item ) head
+    for i as long = n to 1 step -1
+        dim as SharedPtr( of Item ) it = MakeShared( of Item )( )
+        it->v = i
+        it->rest = head
+        head = it
+    next
+    return head
+end function
+
+'' walk by dropping the head: each step may free one node and no more
+scope
+    dim as SharedPtr( of Item ) head = MakeList( 4 )
+    print "made:"; live
+    while head.IsNull( ) = false
+        print "at"; head->v; " live"; live
+        head = head->rest
+    wend
+    print "end: live"; live
+end scope
+
+'' unlink the second node through its own 'rest'
+scope
+    dim as SharedPtr( of Item ) head = MakeList( 3 )
+    head->rest = head->rest->rest
+    print "unlinked:"; head->v; head->rest->v; " live"; live
+end scope
+print "after: live"; live
+
+'' to itself
+scope
+    dim as SharedPtr( of Item ) one = MakeList( 1 )
+    one = one
+    print "itself:"; one->v; " count"; one.UseCount( ); " live"; live
+end scope
+print "done: live"; live
