@@ -1,0 +1,47 @@
+'' A compare-exchange writes its 'expected' operand only when it fails. The operand and the target
+'' are one variable here, so a write after the exchange undoes it; a lock-free push passes a field
+'' of the node it publishes, where the same write lands in another thread's hands.
+dim as long x = 5
+dim as boolean ok = __tko_atomic_cas( @x, @x, 9, 0, 4, 4 )
+print ok; x
+'' refused: 'expected' gets the value found and the target keeps its own
+dim as long y = 5, e = 4
+ok = __tko_atomic_cas( @y, @e, 9, 0, 4, 4 )
+print ok; y; e
+'' accepted: 'expected' keeps its value
+ok = __tko_atomic_cas( @y, @e, 9, 0, 4, 4 )
+print ok; y; e
+'' the same at another width, through a pointer value, and at orders only known at run time
+dim as ubyte b = 7
+dim as long order = 4
+ok = __tko_atomic_cas( @b, @b, 8, 0, order, order )
+print ok; " "; b
+dim as long a1 = 1, a2 = 2
+dim as long ptr p = @a1
+ok = __tko_atomic_cas( @p, @p, @a2, 0, 4, 4 )
+print ok; *p
+'' in a condition, as the retry loops write it
+dim as long n = 0, cur = 3
+do until __tko_atomic_cas( @n, @cur, cur + 1, 1, 4, 0 )
+loop
+print n; cur
+
+'' a push and a pop of a list, with 'next' itself as the expected value
+type Node
+    as Node ptr nxt
+    as long v
+end type
+dim as Node ptr head
+dim as Node nodes( 0 to 2 )
+for i as long = 0 to 2
+    nodes( i ).v = i + 1
+    nodes( i ).nxt = head
+    do until __tko_atomic_cas( @head, @nodes( i ).nxt, @nodes( i ), 1, 4, 0 )
+    loop
+next
+dim as Node ptr w = head
+while w
+    print w->v;
+    w = w->nxt
+wend
+print
