@@ -879,6 +879,14 @@ private function CasePromote_ _
         outMixed = true
         return true
     end if
+    '' A FLOAT CASE IS NOT ROUNDED TO THE SUBJECT: an integer beside a float is compared as that float, and
+    '' a single beside a double as a double, as lowerexpr.tiko does for one written out. Over 'dim as long
+    '' n = 2', 'case 2.5' became 2 and was taken, and 'case is < 2.5' was not. fbc: the other way round.
+    if IsFloatTy( vmt ) andalso ((MirTypeBits_( smt ) > 0) orelse ((smt = MT_F32) andalso (vmt = MT_F64))) then
+        pmt = vmt
+        puns = false
+        return true
+    end if
     '' A MIXED pair is promoted -- see lowerexpr.tiko -- and so is a WIDER value of the
     '' same signedness, unless it is a constant the subject's own width holds exactly.
     '' Narrowing the value to the subject was taken to be harmless at the same sign, and

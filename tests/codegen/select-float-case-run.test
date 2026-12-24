@@ -1,0 +1,20 @@
+'' RUN: a CASE value with a fraction over an integer subject is compared as a float. It was rounded to
+'' the subject's type first, so 'case 2.5' was taken for 2 and 'case is < 2.5' was not. A single
+'' subject beside a double CASE meets it as a double: 0.1 as a single is above 0.1.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/select-float-case.bas -o tests/codegen/selectfloatcase.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/selectfloatcase.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: a not equal
+'' EXPECT-RUN-OUT: b below
+'' EXPECT-RUN-OUT: c outside
+'' EXPECT-RUN-OUT: d inside
+'' EXPECT-RUN-OUT: e equal
+'' EXPECT-RUN-OUT: f above
+'' EXPECT-RUN-OUT: g below
+'' EXPECT-RUN-OUT: h above
+'' EXPECT-RUN-OUT: i inside
+'' EXPECT-RUN-OUT: j above
+'' EXPECT-RUN-OUT: k single
