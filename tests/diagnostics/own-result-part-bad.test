@@ -1,0 +1,12 @@
+'' 'f.a = 3' IN THE BODY OF A BY-VALUE f: fbc calls f again and stores into what that returns, which is lost
+'' (1.10.1 and 1.20 compile it). tiko refuses it, and stopped on TKO0994 before. 'f( ).a = 6', and a store
+'' through a pointer of the result, are calls and stay.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 --dump-ir tests/diagnostics/src/own-result-part-bad.bas
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: own-result-part-bad.bas(6,3): error TKO1433
+'' EXPECT-OUT: own-result-part-bad.bas(7,3): error TKO1433
+'' EXPECT-OUT: own-result-part-bad.bas(8,3): error TKO1433
+'' EXPECT-OUT: own-result-part-bad.bas(15,26): error TKO1433
+'' EXPECT-OUT: own-result-part-bad.bas(18,24): error TKO1433
+'' EXPECT-MAX-DIAG: 5

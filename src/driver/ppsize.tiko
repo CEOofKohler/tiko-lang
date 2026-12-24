@@ -38,10 +38,27 @@ private function Tok_( byval k as Tko.TokenKind, byval at as Tko.SourceLoc, byva
     return t
 end function
 
+'' TKO1432 over the condition's own operand, which the unit's own pass never sees: said for it, once.
+private sub SayMeasuredType_ _
+    ( byref ctx as Tko.CompilerContext, byref own as Tko.DiagnosticEngine, byval at as Tko.SourceLoc, _
+      byref nm as string, byval isLen as boolean )
+    for i as int32 = 0 to own.pending.Count - 1
+        if (own.pending[i].id <> Tko.TKO1432) orelse (own.pending[i].range.first <> at) then continue for
+        for k as int32 = 0 to ctx.diags.pending.Count - 1
+            if (ctx.diags.pending[k].id = Tko.TKO1432) andalso (ctx.diags.pending[k].range.first = at) then return
+        next
+        dim as string what = "variable"
+        if instr( own.pending[i].text, "not the parameter " ) > 0 then what = "parameter"
+        if instr( own.pending[i].text, "not the constant " ) > 0 then what = "constant"
+        ctx.diags.Report( Tko.TKO1432, Tko.PointRange( at ), iif( isLen, "len", "sizeof" ), nm, what )
+        return
+    next
+end sub
+
 '' The tokens of 'toks', then the constant. Parsed on its own: no stream, so no '#if' inside it.
 private function Fold_ _
     ( byref ctx as Tko.CompilerContext, byref pr as Tko.PpResult, byref toks as Tko.TokenVec, _
-      byval nm as Tko.InternId, byref v as int64 ) as boolean
+      byval nm as Tko.InternId, byref opnd as Tko.Token, byval isLen as boolean, byref v as int64 ) as boolean
 
     dim as Tko.DiagnosticEngine diags
     diags.Attach( @ctx.sources )
@@ -84,6 +101,9 @@ private function Fold_ _
     fu.errFlags = ctx.options.errFlags : fu.tikoChecks = ctx.options.tikoChecks
     dim as Tko.Resolve.Stats rst
     Tko.Resolve.Run( fu, rst, @p, ctx.options.maxInstDepth )
+    if opnd.kind = cast( uint16, Tko.TK_IDENT ) then
+        SayMeasuredType_( ctx, diags, opnd.loc, ctx.names.Spelling( cast( Tko.InternId, opnd.literal ) ), isLen )
+    end if
 
     for sid as int32 = syms.Count( ) to 1 step -1
         dim as Tko.Symbol ptr s = syms.SymbolAt( cast( Tko.SymbolId, sid ) )
@@ -152,7 +172,7 @@ private function Hook_ cdecl _
     toks.Push( Tok_( Tko.TK_RPAREN, at ) )
     toks.Push( Tok_( Tko.TK_EOL, at ) )
     toks.Push( Tok_( Tko.TK_EOF, at ) )
-    return Fold_( *ctx, *outp, toks, nm, v )
+    return Fold_( *ctx, *outp, toks, nm, cond[first], isLen, v )
 end function
 
 sub ConfigureHook( byref cfg as Tko.PpConfig, byref ctx as Tko.CompilerContext )

@@ -1,0 +1,15 @@
+'' vendor/compression/codecs COMPILES, without a warning: a field 'codec as Codec' stopped it (TKO0997) and
+'' nothing imported it. The C library is a stub in a copy of the package: only a link reads it.
+'' TEST: cli
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=build/.pcc/pkg
+'' ENV: TIKO_MODCACHE=build/.pcc/mc
+'' CLEAN: build/.pcc
+'' COPY: pkg/std => build/.pcc/pkg/std
+'' COPY: pkg/vendor/compression => build/.pcc/pkg/vendor/compression
+'' COPY: tests/modules/src/pkgcompile => build/.pcc/pkg/vendor/compression/lib
+'' STEP: -target windows-x86_64 -lib tests/modules/src/pkgcompile/stub.tiko -o build/.pcc/pkg/vendor/compression/lib/compression_windows_x86_64.lib
+'' ARGS: -target windows-x86_64 -c tests/modules/src/pkgcompile/codecs.tiko -o build/.pcc/codecs.o
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: build/.pcc/codecs.o
+'' EXPECT-MAX-DIAG: 0

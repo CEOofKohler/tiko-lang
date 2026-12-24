@@ -648,12 +648,16 @@ function LowerAddr _
             if bsy->type_ <> Tko.TYPE_NONE then
                 if UsesSretReturn( c, bsy->type_ ) then bmt = MT_PTR
             end if
+            '' ...AND SO IS A BYREF ONE: 'f.a = 3' over 'function f( ) byref as T' wrote a copy when T fits a
+            '' register, and the store was lost (fbc writes what f answers, in f's own body too).
+            dim as Tko.NodeId byn = iif( bsy->kind = cast( uint8, Tko.SYM_PROC ), cast( Tko.NodeId, bsy->payload ), Tko.NODE_NONE )
+            if (byn <> Tko.NODE_NONE) andalso (c.ast->Kind( byn ) = Tko.N_PROC) andalso ((c.ast->Flags( byn ) and Tko.NF_BYREF) <> 0) then bmt = MT_PTR
             if LowerBareProcCall_( c, mp->lhs, bmt, base_ ) then
                 bt = c.types->Unqualify( bsy->type_ )
                 '' An SRET result IS the temporary's address already; anything
                 '' narrower comes back as a VALUE and needs one of its own before a
                 '' field offset can be applied to it.
-                if UsesSretReturn( c, bsy->type_ ) = false then
+                if bmt <> MT_PTR then
                     dim as int32 btslot = _
                         NewTempLocal( c, MT_AGG, SizeOfType( c, bsy->type_ ) )
                     if btslot < 0 then return v

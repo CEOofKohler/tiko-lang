@@ -95,8 +95,9 @@ public function CompressFile( byref src as const ustring, byref dst as const ust
             if r.IsOk( ) = false then exit do
         loop
     end scope
-    fout.Close( )
-    if r.IsOk( ) = false then RemoveFile( dst )
+    dim as FsResultBool cr = fout.Close( )
+    if r.IsOk( ) then r = cr
+    if r.IsOk( ) = false then discard RemoveFile( dst )
     return r
 end function
 
@@ -121,7 +122,8 @@ public function DecompressFile( byref src as const ustring, byref dst as const u
             if r.IsOk( ) = false then exit do
         loop
     end scope
-    fout.Close( )
-    if r.IsOk( ) = false then RemoveFile( dst )
+    dim as FsResultBool cr = fout.Close( )
+    if r.IsOk( ) then r = cr
+    if r.IsOk( ) = false then discard RemoveFile( dst )
     return r
 end function

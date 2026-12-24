@@ -47,7 +47,7 @@ type Coder
                               byref outp as ubyte ptr, byref outLeft as uinteger, byval act as CoderAct ) as CoderStep
     declare sub Close( )
 
-    codec as Codec
+    kind as Codec                       '' not `codec`: a field hides the type of its name
     enc as boolean
     live as boolean
     errText as ustring
@@ -126,7 +126,7 @@ end function
 
 function Coder.Open( byval c as Codec, byval encode as boolean, byval level as integer ) as boolean
     this.Close( )
-    codec = c : enc = encode : errText = ""
+    kind = c : enc = encode : errText = ""
     dim as integer lv = PickLevel( c, level )
     dim as integer r
     select case c
@@ -191,7 +191,7 @@ end function
 
 sub Coder.Close( )
     if live = false then exit sub
-    select case codec
+    select case kind
     case CODEC_GZIP, CODEC_ZLIB, CODEC_DEFLATE
         if enc then deflateEnd( @z ) else inflateEnd( @z )
     case CODEC_ZSTD
@@ -261,7 +261,7 @@ function Coder.Advance( byref inp as const ubyte ptr, byref inLeft as uinteger, 
     dim as integer r
     dim as CoderStep st
 
-    select case codec
+    select case kind
     case CODEC_GZIP, CODEC_ZLIB, CODEC_DEFLATE
         z.next_in = cast( Bytef ptr, inp ) : z.avail_in = inLeft
         z.next_out = outp : z.avail_out = outLeft

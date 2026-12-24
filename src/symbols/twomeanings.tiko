@@ -1,0 +1,116 @@
+'' twomeanings.tiko -- A NAME THAT COULD MEAN TWO THINGS, and which of them Resolve took. Its own unit
+'' (build/sources.txt), called from resolveintr.tiko and resolveamb.tiko.
+''
+'' Measured on fbc 1.10.1 and 1.20, 2026-12-23, which agree:
+''
+''     sizeof( p ), len( p )   over 'type P' and 'dim p as string': the TYPE, and warning 37. A variable, a
+''                             parameter, a loop's counter or a constant alike, in '#if' and a 'const' too.
+''                             None for a 'p' that IS a P (or an array of them), a field, a procedure,
+''                             'sizeof( (p) )', 'sizeof( p.a )' or 'sizeof( N.p )'; an ALIAS always warns
+''                             A generic's own parameter or local is itself, and no warning (1.20)
+''
+''     in the body of f        'f = 1' sets the result. Everything else over the name CALLS f:
+''     f += 1   f( ) = 1       a byref f writes through what it answers, and f->a, *f, f.p[ 0 ] through a
+''     f.a = 1  f->a = 1       pointer it answers; a by-value f fills a temporary (stmtshape.tiko)
+''
+''     val "1"                 a STATEMENT, for val, valint, vallng, valuint and valulng: the call 'val( "1" )'
+
+#import "std/containers"
+#include once "symbols/resolvectx.ti"
+#include once "diag/diagids.ti"
+
+namespace Tko.Resolve
+
+function ResultTarget_( byref c as Ctx, byval sp as Tko.StmtPayload ptr, byval sid as Tko.SymbolId ) as boolean
+    select case c.ast->Kind( sp->a )
+    case Tko.N_IDENT
+    case Tko.N_MEMBER
+        if (c.ast->Flags( sp->a ) and Tko.NF_ARROW) <> 0 then return false
+        '' 'T.SF = 3' and 'N.F = 3' name the function; 'f.a = 3' only starts with it.
+        if (c.info->RefOf( sp->a ) <> sid) andalso (c.info->RefOf( c.ast->BinaryOf( sp->a )->rhs ) <> sid) then return false
+    case else
+        return false
+    end select
+    if cast( Tko.TokenKind, sp->op ) = Tko.TK_EQ then return true
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if (s = nullptr) orelse (s->payload = 0) then return true
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if c.ast->Kind( pn ) <> Tko.N_PROC then return true
+    return ((c.ast->Flags( pn ) and Tko.NF_BYREF) = 0)
+end function
+
+'' Declared inside a procedure -- in its parameters, its body or a block of it -- or, with 'template_', in one
+'' written generic, whose own body is walked too.
+private function InProc_( byref c as Ctx, byval sc as Tko.ScopeId, byval template_ as boolean = false ) as boolean
+    for guard as int32 = 0 to Tko.SCOPE_WALK_MAX - 1
+        dim as Tko.SymScope ptr ss = c.syms->ScopeAt( sc )
+        if ss = nullptr then return false
+        if ss->kind = cast( uint8, Tko.SCOPEK_PROC ) then
+            if template_ = false then return true
+            dim as Tko.Symbol ptr os = c.syms->SymbolAt( ss->owner )
+            dim as Tko.NodeId pn = iif( os <> nullptr, cast( Tko.NodeId, os->payload ), Tko.NODE_NONE )
+            if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return false
+            return ((StmtOf( c, pn )->extra and Tko.PF_GENERIC_PROC) <> 0)
+        end if
+        if ss->kind <> cast( uint8, Tko.SCOPEK_BLOCK ) then return false
+        sc = ss->parent
+    next
+    return false
+end function
+
+'' 'fn( root )' names the value v and the type t: true when it measures the type. TKO1432 says so, once for
+'' a place however many instances of a generic reach it.
+function MeasuredType_ _
+    ( byref c as Ctx, byval opnd as Tko.NodeId, byval root as Tko.NodeId, byref fn as string, _
+      byval v as Tko.Symbol ptr, byval t as Tko.Symbol ptr ) as boolean
+    if InProc_( c, v->parent, (c.gparamName.Count = 0) ) andalso (InProc_( c, t->parent ) = false) then return false
+    if opnd <> root then return true
+    dim as string what = "variable"
+    select case cast( Tko.SymbolKind, v->kind )
+    case Tko.SYM_VARIABLE
+    case Tko.SYM_PARAMETER : what = "parameter"
+    case Tko.SYM_CONSTANT  : what = "constant"
+    case else : return true
+    end select
+    if t->kind <> cast( uint8, Tko.SYM_TYPEDEF ) then
+        dim as Tko.TypeId vt = v->type_
+        if vt = Tko.TYPE_NONE then vt = EarlyVarType_( c, v, 0 )
+        if vt <> Tko.TYPE_NONE then
+            vt = c.types->Unqualify( vt )
+            if c.types->Kind( vt ) = Tko.TK_REFERENCE then vt = c.types->Unqualify( c.types->Inner( vt ) )
+            if c.types->Kind( vt ) = Tko.TK_ARRAY then vt = c.types->Unqualify( c.types->Inner( vt ) )
+            if vt = c.types->Unqualify( t->type_ ) then return true
+        end if
+    end if
+    dim as Tko.SourceLoc at = c.ast->Loc( root )
+    for i as int32 = 0 to c.diags->pending.Count - 1
+        if (c.diags->pending[i].id = Tko.TKO1432) andalso (c.diags->pending[i].range.first = at) then return true
+    next
+    c.diags->Report( Tko.TKO1432, Tko.PointRange( at ), fn, c.names->Spelling( v->name ), what )
+    return true
+end function
+
+'' 'val "1"': the call it is, and nothing left for the statement. 'val' alone and 'val "1", 5' stay as they
+'' are, for TKO0801.
+sub BuiltinStmt_( byref c as Ctx, byval sp as Tko.StmtPayload ptr )
+    if (sp->a = Tko.NODE_NONE) orelse (sp->count <> 1) orelse (sp->b <> Tko.NODE_NONE) then return
+    if (c.ast->Kind( sp->a ) <> Tko.N_IDENT) orelse (c.info->RefOf( sp->a ) <> Tko.SYMBOL_NONE) then return
+    select case Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( sp->a )->name ) )
+    case "val", "valint", "vallng", "valuint", "valulng"
+    case else : return
+    end select
+    dim as Tko.ListPayload lp
+    lp.target = sp->a : lp.first = sp->first : lp.count = 1
+    c.ast->PushList( lp )
+    dim as Tko.AstNode cn
+    cn.kind = cast( uint16, Tko.N_CALL )
+    cn.loc = c.ast->Loc( sp->a )
+    cn.data = cast( uint32, c.ast->ListPoolCount( ) - 1 )
+    c.ast->PushNode( cn )
+    c.info->Resize( c.ast->NodePoolCount( ) )
+    c.ast->OrFlags( sp->a, Tko.NF_CALL_TARGET )
+    sp->a = cast( Tko.NodeId, c.ast->NodePoolCount( ) - 1 )
+    sp->count = 0
+end sub
+
+end namespace
