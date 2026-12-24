@@ -152,6 +152,18 @@ print DecodeMsg( "[1]" )
 Check( "ignored when not strict", DecodeMsg( Q( "{'colour': 1}" ) ) = "decoded" )
 Check( "whole float into int", DecodeMsg( Q( "{'Rev': 3.0}" ) ) = "decoded" )
 
+'' ------------------------------------------------------------ a single's range; '|' in a key
+scope
+    dim as Ratio rt
+    dim as json.JsonResultBool r = json.DecodeText( Q( "{'S': 3.4028234e38}" ), rt )
+    Check( "largest single", r.IsOk( ) andalso ( rt.S > 3.4e38 ) andalso ( rt.S < 3.5e38 ) )
+    r = json.DecodeText( Q( "{'S': -1e300}" ), rt )
+    if r.IsOk( ) then print "decoded" else print r.Failure( ).Message( )
+    '' R and S are neighbours, so the names already seen spell this key
+    r = json.DecodeText( Q( "{'R|S': 1}" ), rt, json.JSON_NAMES_AS_DECLARED, true )
+    if r.IsOk( ) then print "decoded" else print r.Failure( ).Message( )
+end scope
+
 '' ------------------------------------------------------------ Encode refuses NaN
 scope
     dim as Ratio rt
