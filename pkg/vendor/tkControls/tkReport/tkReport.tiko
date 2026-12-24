@@ -40,10 +40,12 @@
 #import "../tkPrint" public
 #import "../tkBind" public
 #import "../tkRExpr" public
+#import "../tkFormat"
 #import "../tkListTree"
 using tkPrint
 using tkBind
 using tkRExpr
+using tkFormat
 using tkListTree
 using tkColumnHeader
 using tkHost
@@ -138,6 +140,8 @@ public type TKREPORT_SOURCE
     Rewind     as function( byval pCtx as any ptr ) as boolean
     ' optional (0 = the source can't): order the rows by these keys, most significant first
     Sort       as function( byval pCtx as any ptr, byval keys as TKREPORT_SORTKEY ptr, byval nKeys as long ) as boolean
+    ' optional: why MoveNext's last FALSE was an error and not the end of the rows ("" = it was the end)
+    ReadError  as function( byval pCtx as any ptr ) as ustring
 end type
 
 public type TKREPORT_ITEM
@@ -789,21 +793,7 @@ end function
 ' ---- formatting ----------------------------------------------------------------------------
 ' x with 'dec' decimals, thousands grouped with ',' when asked. Rounded half away from zero.
 function RpNumber( byval x as double, byval dec as long, byval grouped as boolean ) as string
-    dim as double p10 = 10 ^ dec
-    dim as longint n = clngint( int( abs( x ) * p10 + 0.5 ) )
-    dim as string ip = str( n \ clngint( p10 ) ), fp
-    if dec > 0 then fp = "." & right( string( dec, "0" ) & str( n mod clngint( p10 ) ), dec )
-    if grouped then
-        dim as string g
-        dim as long c = 0
-        for i as long = len( ip ) to 1 step -1
-            g = mid( ip, i, 1 ) & g
-            c += 1
-            if (c mod 3 = 0) andalso (i > 1) then g = "," & g
-        next
-        ip = g
-    end if
-    return iif( (x < 0) andalso (n <> 0), "-", "" ) & ip & fp
+    return tkFormat_Fixed( x, dec, grouped )
 end function
 
 ' A value as text: by fmt when given (numbers, dates "dd/mm/yyyy" (yyyy mm dd), times "hh:nn:ss",

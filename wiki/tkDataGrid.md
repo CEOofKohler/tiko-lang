@@ -82,7 +82,8 @@ tkDataGrid_SetRowCommittedCallback( g, @Grid_RowCommitted )
   `"(999) 000-0000"`, `TKMASK_NUMERIC` with `"$#,##0.00"`, `TKMASK_DATE` with `"dd/mm/yyyy"` ...) on a text
   or number column shows each value through the mask, edits it in a tkMaskEdit, and takes typed and
   pasted values through the mask into the column's kind: a phone as raw digits, a price as a float,
-  a date as a date. An incomplete value, one that does not match, or a date that does not exist is
+  a date as a date. A number is rounded to the mask's decimals; one of more than 15 digits does not fit a
+  mask, and its cell shows it plain. An incomplete value, one that does not match, or a date that does not exist is
   refused ("Incomplete", "Does not match the pattern", "Not a real date"). `GetCellDisplayText` is
   what a cell shows before CellFormatting. A REGEX mask needs `tkMaskEditRegex_Enable( )` first.
 - A column with `fillWeight > 0` shares the width the others leave; `minWidth` stops a drag;
@@ -397,7 +398,8 @@ Its own module, so a grid that does not read SQLite does not link it.
   not prepare.
 - The row count is `select count(*) from ( query )`; rows are read **a block at a time** (`select *
   from ( query ) … limit ? offset ?`) into an LRU of blocks, so a paint costs one query per block it
-  has not seen, not one per cell.
+  has not seen, not one per cell. When SQLite fails in either (a locked database), rows stay empty or
+  are missing until the next `Refresh`, and `LastError` says why.
 - **Sorting happens in SQL**: the grid's sort keys become the query's `order by` (text columns
   `collate nocase`); clearing the keys goes back to the query's own order. `GetOrderBy`.
 - **Filtering happens in SQL too**: the grid's column filters become a `where` on the wrapped query,

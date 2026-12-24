@@ -250,10 +250,10 @@ Three of them are where hand-rolled path code goes wrong:
 Each of these has a defensible opposite:
 
 1. **PathJoin yields b when b is absolute or rooted**, discarding a. This matches Go, Python, Rust and .NET. It also makes `PathJoin( base, userInput )` a security consideration rather than a convenience -- if you need containment, check PathStartsWith afterwards.
-2. PathJoin inserts exactly one separator and never a leading one. An empty argument contributes nothing.
+2. PathJoin inserts exactly one separator and never a leading one. An empty argument contributes nothing. A drive alone takes no separator: `PathJoin( "C:", "dev" )` is `"C:dev"`, on the drive's current folder, and `PathJoin( "C:\", "dev" )` is `"C:\dev"`.
 3. **PathJoin does not normalize.** `PathJoin( "a/b", ".." )` is `"a/b/.."`. A join that quietly resolved `..` would be resolving it without knowing whether b is a symlink.
 4. `PathNormalize( "" )` is `"."`. A root normalizes to itself.
-5. **`..` clamps at a root** and never escapes it: `"/a/../.."` is `"/"`. A relative path has no root to clamp to, so leading `..` survive: `"a/../../b"` is `"../b"`.
+5. **`..` clamps at a root** and never escapes it: `"/a/../.."` is `"/"`. A relative path has no root to clamp to, so leading `..` survive: `"a/../../b"` is `"../b"`. `C:` is relative in this respect too: `"C:../b"` is `"C:..\b"`.
 6. PathParent of a root is `""`, and of a single relative component is `""`. A trailing separator does not create a phantom empty component.
 7. PathFileName of a root is `""`.
 8. **The extension is the final `.` in the file name**, and only when that dot is neither the first character of the name nor the last:

@@ -267,7 +267,9 @@ indented). To draw your own mark, turn the twisty off and use `p->rcTwisty`, `p-
 `BeginEdit`, with `SetClickToEdit( h, true )` on a click on the row that is already current,
 and with `SetEnterEdits( h, true )` on Enter (which then no longer activates). Enter commits,
 Escape cancels, and focus leaving the editor commits. Because the editor sits over a row,
-scrolling, resizing the list or a fold setter commits it first.
+scrolling, resizing the list or a fold setter commits it first. Rows inserted, deleted or moved
+meanwhile take the editor along with its row, and `EndLabelEdit` gets the row's new index; an editor
+whose row leaves the view commits.
 
 - F2, Enter and click-to-edit all open the column `SetEditColumn` names (default 0). `BeginEdit(
   h, row, col )` can open any column; to edit another column from a click, find it with

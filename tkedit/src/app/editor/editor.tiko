@@ -605,14 +605,14 @@ private function U8Len( byref s as const ustring ) as long
     return len( raw )
 end function
 
-' Bytes [a, z) of the document as a ustring.
+' Bytes [a, z) of the document as a ustring, by length: a NUL is a character like any other.
 private function TextRange( byval w as TK_WIDGET ptr, byval a as integer, byval z as integer ) as ustring
     if z <= a then return ""
     dim as string raw = space( z - a )
     for i as integer = 0 to z - a - 1
         raw[i] = tkCodeEdit_Send( w, SCI_GETCHARAT, a + i )
     next
-    return *cast( zstring ptr, strptr( raw ) )
+    return raw
 end function
 
 function CodeView.LineTextAt( byval ln as long ) as ustring

@@ -679,7 +679,8 @@ function LockStep _
     '' the user's cache; else, warned, one below the package.
     dim as string root = ""
     dim as string vend = Tko.Modules.JoinPath( rootDir, "vendor" )
-    if fs.IsFile( Tko.Modules.JoinPath( vend, VENDOR_MARKER ) ) then root = Tko.Modules.AbsPath( vend )
+    dim as boolean vendored = fs.IsFile( Tko.Modules.JoinPath( vend, VENDOR_MARKER ) )
+    if vendored andalso (ctx.options.pkgNoVendor = false) then root = Tko.Modules.AbsPath( vend )
     if len( root ) = 0 then root = StoreRoot( "" )
     if len( root ) = 0 then
         dim as string local_ = Tko.Modules.JoinPath( rootDir, "out/pkgstore" )

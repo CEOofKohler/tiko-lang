@@ -357,7 +357,9 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
     end if
 
     for attempt as long = 1 to 2
-        dim as HttpConn ptr c = iif( cl.KeepAlive, hTakeIdle( cl, key ), cptr( HttpConn ptr, nullptr ) )
+        '' the retry dials: another idle connection may have been dropped by the server too
+        dim as HttpConn ptr c = nullptr
+        if( cl.KeepAlive andalso ( attempt = 1 ) ) then c = hTakeIdle( cl, key )
         dim as boolean reused = ( c <> nullptr )
         if( c = nullptr ) then
             dim as HttpResultBool d = hDial( cl, u, secure, port, key, op, url, c )

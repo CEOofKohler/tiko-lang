@@ -397,7 +397,8 @@ private async function AExchange_( byval cl as AsyncClient ptr, byval req as Req
     for attempt as int32 = 1 to 2
         AConnFree_( c )
         c = 0
-        if cl->KeepAlive then c = ATakeIdle_( cl, key )
+        '' the retry dials: another idle connection may have been dropped by the server too
+        if cl->KeepAlive andalso ( attempt = 1 ) then c = ATakeIdle_( cl, key )
         dim as boolean reused = ( c <> 0 )
         if c = 0 then
             dim as AConnResult_ d = await ADial_( cl, u.Host, port, secure, key, url )
