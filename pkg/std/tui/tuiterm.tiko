@@ -507,7 +507,9 @@ public function TuiEnterSeq( byval o as TuiTermOptions ) as string
     return s
 end function
 
-'' Exactly the reverse order of TuiEnterSeq, plus an SGR reset.
+'' Exactly the reverse order of TuiEnterSeq, plus an SGR reset. The cursor is
+'' shown whatever hideCursor said: a frame where no widget asks for the cursor
+'' hides it (TuiScreen.Render), so it can be off without Enter having done it.
 public function TuiLeaveSeq( byval o as TuiTermOptions ) as string
     dim as string s
     dim as string esc = chr( 27 )
@@ -515,7 +517,7 @@ public function TuiLeaveSeq( byval o as TuiTermOptions ) as string
     if( o.focusEvents )    then s &= esc & "[?1004l"
     if( o.bracketedPaste ) then s &= esc & "[?2004l"
     if( o.mouse )          then s &= esc & "[?1006l" & esc & "[?1003l" & esc & "[?1002l" & esc & "[?1000l"
-    if( o.hideCursor )     then s &= esc & "[?25h"
+    s &= esc & "[?25h"
     if( o.altScreen )      then s &= esc & "[?1049l"
     return s
 end function
