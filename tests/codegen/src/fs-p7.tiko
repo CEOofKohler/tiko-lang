@@ -28,12 +28,16 @@ Check( "exe exists", fs.IsFile( fs.ExecutablePath( ).ValueOr( "" ) ) )
 
 Check( "tilde", fs.ExpandHome( "~" ).ValueOr( "" ) = home )
 Check( "tilde slash", fs.ExpandHome( "~/x/y" ).ValueOr( "" ) = fs.PathJoin( home, "x/y" ) )
+Check( "tilde slashes", fs.ExpandHome( "~//x" ).ValueOr( "" ) = fs.PathJoin( home, "x" ) )
+Check( "tilde slash alone", fs.ExpandHome( "~/" ).ValueOr( "" ) = home )
+Check( "tilde slashes alone", fs.ExpandHome( "~//" ).ValueOr( "" ) = home )
 Check( "tilde user unchanged", fs.ExpandHome( "~bob/x" ).ValueOr( "" ) = "~bob/x" )
 Check( "plain unchanged", fs.ExpandHome( "a/~" ).ValueOr( "" ) = "a/~" )
 Check( "empty unchanged", fs.ExpandHome( "" ).IsOk( ) andalso ( fs.ExpandHome( "" ).ValueOr( "x" ) = "" ) )
 
 #ifdef __FB_WIN32__
     Check( "tilde backslash", fs.ExpandHome( "~" & chr( 92 ) & "x" ).ValueOr( "" ) = fs.PathJoin( home, "x" ) )
+    Check( "tilde mixed", fs.ExpandHome( "~/" & chr( 92 ) & "x" ).ValueOr( "" ) = fs.PathJoin( home, "x" ) )
     Check( "home = USERPROFILE", fs.PathEquals( home, environ( "USERPROFILE" ) ) )
     Check( "config = APPDATA", fs.PathEquals( fs.ConfigDir( ).ValueOr( "" ), environ( "APPDATA" ) ) )
     Check( "data = LOCALAPPDATA", fs.PathEquals( fs.DataDir( ).ValueOr( "" ), environ( "LOCALAPPDATA" ) ) )

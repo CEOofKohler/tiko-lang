@@ -274,5 +274,16 @@ public function ExpandHome( byref p as const ustring ) as FsResultUStr
     dim as FsResultUStr h = HomeDir( )
     if( h.IsOk( ) = FALSE ) then return Fail( of ustring, FsError )( FsError( h.Failure( ).Code( ), h.Failure( ).OsCode( ), "ExpandHome", p ) )
     if( len( p ) = 1 ) then return h
-    return Ok( of ustring, FsError )( PathJoin( h.Value( ), mid( p, 3 ) ) )
+    '' every separator after the "~" goes: "~//x" is "~/x", and a rest that still began with one
+    '' would be a rooted path, for which PathJoin drops the home directory
+    dim as long skip_ = 1
+    while( skip_ < len( p ) )
+#ifdef __FB_WIN32__
+        if( ( p[skip_] <> 47 ) andalso ( p[skip_] <> 92 ) ) then exit while
+#else
+        if( p[skip_] <> 47 ) then exit while
+#endif
+        skip_ += 1
+    wend
+    return Ok( of ustring, FsError )( PathJoin( h.Value( ), mid( p, skip_ + 1 ) ) )
 end function
