@@ -1,0 +1,25 @@
+'' A property of what a byref property answers.
+type Thing
+    v as long
+    declare property P( ) as long
+    declare property P( byval n as long )
+end type
+property Thing.P( ) as long
+    return v
+end property
+property Thing.P( byval n as long )
+    v = n
+end property
+type H
+    t as Thing
+    declare property Inner( ) byref as Thing
+end type
+property H.Inner( ) byref as Thing
+    return t
+end property
+
+dim as H h1
+h1.t.v = 3
+print h1.Inner.P
+h1.Inner.P = 8
+print h1.t.v; h1.Inner.P

@@ -1,0 +1,44 @@
+'' A folder renamed inside a watched tree: later changes in it carry its new name.
+#import "std/fs"
+#import "std/containers"
+
+using fs, containers
+
+function ParentOfCreated( byref w as FileWatcher, byref leaf as const ustring ) as ustring
+    dim as Array( of FsChange ) ch
+    for attempt as long = 1 to 8
+        dim as FsResultLong n = w.Poll( ch, 300 )
+        if n.IsOk( ) = false then exit for
+        for i as long = 0 to ch.Count( ) - 1
+            if ch[i].Kind( ) = FS_CHANGE_CREATED then
+                dim as ustring p = ch[i].Path( )
+                if PathFileName( p ) = leaf then return PathFileName( PathParent( p ) )
+            end if
+        next
+    next
+    return "none"
+end function
+
+sub Drain( byref w as FileWatcher )
+    dim as Array( of FsChange ) ch
+    for attempt as long = 1 to 3
+        dim as FsResultLong n = w.Poll( ch, 200 )
+        if n.IsOk( ) = false then exit for
+    next
+end sub
+
+dim as ustring root = "watch-renamed-dir-tmp"
+RemoveDirAll( root )
+CreateDirAll( PathJoin( root, "before" ) )
+
+scope
+    dim as FileWatcher w
+    if w.Start( root, true ).IsOk( ) = false then print "start failed"
+    name( "watch-renamed-dir-tmp/before", "watch-renamed-dir-tmp/after" )
+    Drain( w )
+    WriteAllText( PathJoin( PathJoin( root, "after" ), "note.txt" ), "x" )
+    print ParentOfCreated( w, "note.txt" )
+    w.Stop( )
+end scope
+
+RemoveDirAll( root )

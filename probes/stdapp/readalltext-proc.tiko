@@ -1,0 +1,12 @@
+'' A file whose size the system reports as 0 still has its text read (Linux: /proc).
+#import "std/fs"
+
+#ifdef __FB_LINUX__
+    dim as fs.FsResultUStr r = fs.ReadAllText( "/proc/self/status" )
+    dim as ustring t = r.ValueOr( "" )
+    print "ok "; r.IsOk( )
+    print "text "; cbool( len( t ) > 0 )
+#else
+    print "ok true"
+    print "text true"
+#endif

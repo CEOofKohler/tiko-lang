@@ -1,0 +1,58 @@
+'' An app that only waits for its next tick leaves the processor alone (Linux: on a pty).
+#import "std/tui"
+using tui
+
+#ifdef __FB_LINUX__
+extern "C"
+    declare function pt_openpt alias "posix_openpt" ( byval flags as long ) as long
+    declare function pt_grant alias "grantpt" ( byval fd as long ) as long
+    declare function pt_unlock alias "unlockpt" ( byval fd as long ) as long
+    declare function pt_name alias "ptsname" ( byval fd as long ) as zstring ptr
+    declare function pt_open alias "open" ( byval p as zstring ptr, byval flags as int32, ... ) as int32
+    declare function pt_dup alias "dup" ( byval fd as long ) as long
+    declare function pt_dup2 alias "dup2" ( byval a as long, byval b as long ) as long
+    declare function pt_clock alias "clock" ( ) as integer
+end extern
+
+type WaitApp extends TuiApp
+    declare function Init( ) as TuiCmd override
+    declare function Update( byref e as TuiEvent ) as TuiCmd override
+    declare sub View( byref f as TuiFrame ) override
+end type
+
+function WaitApp.Init( ) as TuiCmd
+    return TuiTick( 1500 )
+end function
+
+function WaitApp.Update( byref e as TuiEvent ) as TuiCmd
+    if e.kind = TUIEVENT_TICK then return TuiQuit( 0 )
+    return TuiNone( )
+end function
+
+sub WaitApp.View( byref f as TuiFrame )
+    f.DrawText( 0, 0, "waiting", TuiStyleDefault( ) )
+end sub
+
+dim as long m = pt_openpt( 2 or 256 )           '' O_RDWR or O_NOCTTY
+if m < 0 then print "no pty" : end 1
+pt_grant( m )
+pt_unlock( m )
+dim as long s = pt_open( pt_name( m ), 2 or 256 )
+if s < 0 then print "no pty" : end 1
+dim as long oldIn = pt_dup( 0 ), oldOut = pt_dup( 1 )
+pt_dup2( s, 0 )
+pt_dup2( s, 1 )
+
+dim as integer c0 = pt_clock( )
+dim as WaitApp app
+dim as TuiRunResult r = TuiRun( app, TuiTermOptionsDefault( ) )
+dim as integer used = pt_clock( ) - c0          '' microseconds of processor time
+
+pt_dup2( oldIn, 0 )
+pt_dup2( oldOut, 1 )
+print "ran "; r.IsOk( )
+if used < 500000 then print "idle" else print "busy"
+#else
+print "ran true"
+print "idle"
+#endif

@@ -1,0 +1,45 @@
+'' WITH evaluates its subject once, a function or a property named without parentheses too.
+type Thing
+    a as long
+    b as long
+end type
+type H
+    t as Thing
+    calls as long
+    declare property Inner( ) byref as Thing
+end type
+property H.Inner( ) byref as Thing
+    calls += 1
+    return t
+end property
+dim shared g( 0 to 7 ) as Thing
+dim shared n as long
+function nxt( ) byref as Thing
+    n += 1
+    return g( n )
+end function
+function mk( ) as Thing
+    n += 1
+    dim as Thing x
+    x.a = 5
+    return x
+end function
+
+with nxt( )
+    .a = 1 : .b = 2
+end with
+print n; g( 1 ).a; g( 1 ).b
+with nxt
+    .a = 3 : .b = 4
+end with
+print n; g( 2 ).a; g( 2 ).b
+n = 0
+with mk
+    .a = 6
+    print .a; n
+end with
+dim as H h1
+with h1.Inner
+    .a = 7 : .b = 8
+end with
+print h1.calls; h1.t.a; h1.t.b

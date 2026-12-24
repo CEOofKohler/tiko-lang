@@ -1,0 +1,16 @@
+'' A UTF-8 file with one stray Latin-1 byte: LINE INPUT # still returns whole lines.
+dim as string s = chr( &hEF, &hBB, &hBF ) + "citt" + chr( &hE0 ) + " e mare" + chr( 10 ) + "fine" + chr( 10 )
+open "utf8-bad-lead.tmp" for output as #1
+close #1
+open "utf8-bad-lead.tmp" for binary access write as #1
+put #1, , s
+close #1
+
+open "utf8-bad-lead.tmp" for input encoding "utf8" as #1
+dim as string l
+do until eof( 1 )
+    line input #1, l
+    print "["; l; "]"
+loop
+close #1
+kill "utf8-bad-lead.tmp"

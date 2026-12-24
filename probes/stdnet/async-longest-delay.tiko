@@ -1,0 +1,15 @@
+'' The longest Delay there is: HostDrain gives the milliseconds to it, not a negative number.
+#import "std/async"
+
+sub Wake( byval arg as any ptr )
+end sub
+
+async sub Forever( )
+    await async.Delay( 2147483647 )
+end sub
+
+dim as async.EventLoop ptr lp = async.HostOpen( @Wake, 0 )
+discard async.StartSub( Forever( ) )
+dim as int32 ms = async.HostDrain( lp )
+print "in the future: "; cbool( ms > 0 )
+async.HostClose( lp )

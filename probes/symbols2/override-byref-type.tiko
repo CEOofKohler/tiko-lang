@@ -1,0 +1,21 @@
+'' An override's BYREF result has to be the overridden one's type.
+type Shape extends object
+    as long n
+    declare virtual function Value( ) byref as long
+end type
+function Shape.Value( ) byref as long
+    return this.n
+end function
+
+type Circle extends Shape
+    as single r
+    declare function Value( ) byref as single override
+end type
+function Circle.Value( ) byref as single
+    return this.r
+end function
+
+dim as Circle c
+c.r = 1.5
+dim as Shape ptr p = @c
+print p->Value( )
