@@ -49,6 +49,8 @@ extern "c"   '' NON-FBCALL: libc.
 	declare function u_inotify_init1 alias "inotify_init1" ( byval flags as int32 ) as int32
 	declare function u_inotify_add_watch alias "inotify_add_watch" _
 		( byval fd as int32, byval p as zstring ptr, byval mask as uint32 ) as int32
+	declare function u_inotify_rm_watch alias "inotify_rm_watch" _
+		( byval fd as int32, byval wd as int32 ) as int32
 	declare function u_close alias "close" ( byval fd as int32 ) as int32
 	declare function u_read alias "read" ( byval fd as int32, byval buf as any ptr, byval n as uinteger ) as integer
 	declare function u_poll alias "poll" ( byval fds as struct_pollfd ptr, byval n as nfds_t, byval ms as int32 ) as int32
@@ -58,27 +60,54 @@ extern "c"   '' NON-FBCALL: libc.
 	declare function u_lstat alias "lstat" ( byval p as zstring ptr, byval st as struct_stat ptr ) as int32
 end extern
 
-private function hAddWatch( byval w as FB_FSWATCH ptr, byval path_ as zstring ptr ) as int32
-	dim as int32 wd = any
+'' The entry of a watch descriptor, or ndirs when there is none.
+private function hIndexOfWd( byval w as FB_FSWATCH ptr, byval wd as int32 ) as int32
+	dim as int32 i = 0
+	while( i < w->ndirs )
+		if( w->dirs(i).wd = wd ) then exit while
+		i += 1
+	wend
+	return i
+end function
 
-	if( w->ndirs >= FB_FSWATCH_MAXWATCH ) then return -1
+'' A WATCH IS ON THE DIRECTORY, NOT ON ITS PATH. Adding one that was renamed answers with
+'' the descriptor it already has, and that one's path has to follow: a second entry would
+'' never be found, and every change in the directory would keep its old name.
+private function hAddWatch( byval w as FB_FSWATCH ptr, byval path_ as zstring ptr ) as int32
+	dim as int32 wd = any, i = any
 
 	wd = u_inotify_add_watch( w->fd, path_, FB_FSWATCH_MASK )
 	if( wd < 0 ) then return -1
 
-	w->dirs(w->ndirs).wd = wd
-	hJoin( @w->dirs(w->ndirs).path_, FB_FSWATCH_PATHMAX, path_, nullptr )
-	w->ndirs += 1
+	i = hIndexOfWd( w, wd )
+	if( i >= FB_FSWATCH_MAXWATCH ) then
+		u_inotify_rm_watch( w->fd, wd )
+		return -1
+	end if
+
+	w->dirs(i).wd = wd
+	hJoin( @w->dirs(i).path_, FB_FSWATCH_PATHMAX, path_, nullptr )
+	if( i = w->ndirs ) then w->ndirs += 1
 
 	return wd
 end function
 
+'' The directory is gone and the kernel has dropped its watch: the last entry takes the place.
+private sub hDropWatch( byval w as FB_FSWATCH ptr, byval wd as int32 )
+	dim as int32 i = hIndexOfWd( w, wd )
+	if( i = w->ndirs ) then exit sub
+
+	w->ndirs -= 1
+	if( i < w->ndirs ) then
+		w->dirs(i).wd = w->dirs(w->ndirs).wd
+		hJoin( @w->dirs(i).path_, FB_FSWATCH_PATHMAX, @w->dirs(w->ndirs).path_, nullptr )
+	end if
+end sub
+
 private function hPathForWd( byval w as FB_FSWATCH ptr, byval wd as int32 ) as zstring ptr
-	dim as int32 i = any
-	for i = 0 to w->ndirs - 1
-		if( w->dirs(i).wd = wd ) then return @w->dirs(i).path_
-	next
-	return nullptr
+	dim as int32 i = hIndexOfWd( w, wd )
+	if( i = w->ndirs ) then return nullptr
+	return @w->dirs(i).path_
 end function
 
 '' Walk the tree at Start, one watch per directory. Symbolic links are NOT
@@ -138,7 +167,10 @@ private sub hHandleEvent( byval w as FB_FSWATCH ptr, byval e as uint8 ptr )
 	end if
 
 	'' the kernel dropped a dead watch
-	if( (mask and IN_IGNORED) <> 0 ) then exit sub
+	if( (mask and IN_IGNORED) <> 0 ) then
+		hDropWatch( w, wd )
+		exit sub
+	end if
 
 	dir_ = hPathForWd( w, wd )
 	if( dir_ = nullptr ) then exit sub
