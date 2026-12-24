@@ -344,10 +344,7 @@ private sub EqJump_( byref c as Ctx, byref la as MirValue, byref ra as MirValue,
             dim as Tko.Symbol ptr os = c.syms->SymbolAt( op )
             dim as MirType urt = MT_I64
             if os->type_ <> Tko.TYPE_NONE then urt = LowerType( os->type_, *c.types )
-            dim as containers.Array( of uint32 ) uargs
-            uargs.Push( cast( uint32, la.kind ) ) : uargs.Push( cast( uint32, la.id ) )
-            uargs.Push( cast( uint32, ra.kind ) ) : uargs.Push( cast( uint32, ra.id ) )
-            r = EmitDirectCall_( c, op, urt, uargs )
+            r = CallCmpOpAt_( c, op, urt, t, la, ra )
             rty = urt
         end if
     elseif c.types->Kind( t ) = Tko.TK_ARRAY then
@@ -503,10 +500,7 @@ private sub OrdDecide_( byref c as Ctx, byref la as MirValue, byref ra as MirVal
                     dim as Tko.Symbol ptr os = c.syms->SymbolAt( op )
                     dim as MirType urt = MT_I64
                     if os->type_ <> Tko.TYPE_NONE then urt = LowerType( os->type_, *c.types )
-                    dim as containers.Array( of uint32 ) uargs
-                    uargs.Push( cast( uint32, la.kind ) ) : uargs.Push( cast( uint32, la.id ) )
-                    uargs.Push( cast( uint32, ra.kind ) ) : uargs.Push( cast( uint32, ra.id ) )
-                    dim as MirValue u = EmitDirectCall_( c, op, urt, uargs )
+                    dim as MirValue u = CallCmpOpAt_( c, op, urt, t, la, ra )
                     res = ZextI32_( c, Op2_( c, M_ICMP_NE, MT_I8, u, ZeroOf( c, urt ) ) )
                 end if
                 Terminate( c, MTERM_RET, -1, -1, res )

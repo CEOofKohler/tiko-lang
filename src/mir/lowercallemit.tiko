@@ -81,6 +81,56 @@ function EmitDirectCall_ _
     return Emit( c, ins )
 end function
 
+'' A WRITTEN COMPARISON OPERATOR OVER TWO OBJECTS, for a caller that has their addresses and no nodes
+'' to lower: a field under 'derive', a tuple's element. A BYREF operand takes the address. A BYVAL
+'' one takes the object: loaded, or, for a type passed indirectly (ParamIsIndirectUdt_), the address
+'' of a copy destroyed after the call. Given the address for either, the module did not build.
+function CallCmpOpAt_ _
+    ( byref c as Ctx, byval op as Tko.SymbolId, byval rt as MirType, byval t as Tko.TypeId, _
+      byref la as MirValue, byref ra as MirValue ) as MirValue
+
+    t = c.types->Unqualify( t )
+    dim as int32 sz = SizeOfType( c, t )
+    dim as containers.Array( of uint32 ) args, copies
+    for i as int32 = 0 to 1
+        dim as MirValue a = la
+        if i = 1 then a = ra
+        if ParamIsIndirectUdt_( c, op, i ) then
+            dim as int32 slot = NewTempLocal( c, MT_AGG, sz )
+            if slot < 0 then return NoVal( )
+            dim as MirValue dst
+            dst.kind = cast( uint8, MV_LOCAL )
+            dst.ty = cast( uint8, MT_PTR )
+            dst.id = slot
+            '' The copy ByvalUdtCopyArg_ makes: the written constructor, the synthesised one, the bytes.
+            dim as Tko.SymbolId cc = CopyCtorOf_( c, t )
+            if cc <> Tko.SYMBOL_NONE then
+                dim as containers.Array( of uint32 ) cargs
+                cargs.Push( cast( uint32, a.kind ) ) : cargs.Push( cast( uint32, a.id ) )
+                EmitStructorCall( c, cc, -1, @dst, @cargs )
+            elseif NeedsLetBody_( c, t ) then
+                CallImplicitCopy_( c, t, dst, a )
+            else
+                StoreThrough( c, dst, LowerExprLoad( c, a, MT_AGG, sz ) )
+            end if
+            if TypeNeedsDtor_( c, t ) then copies.Push( cast( uint32, slot ) )
+            a = dst
+        elseif ParamIsByref( c, op, i ) = false then
+            a = LowerExprLoad( c, a, MT_AGG, sz )
+        end if
+        args.Push( cast( uint32, a.kind ) ) : args.Push( cast( uint32, a.id ) )
+    next
+    dim as MirValue r = EmitDirectCall_( c, op, rt, args )
+    for i as int32 = copies.Count - 1 to 0 step -1
+        dim as MirValue made
+        made.kind = cast( uint8, MV_LOCAL )
+        made.ty = cast( uint8, MT_PTR )
+        made.id = copies[i]
+        DestroyUdtAt_( c, t, made )
+    next
+    return r
+end function
+
 '' WHAT A MEMBER CALLEE ACTUALLY RETURNS, read off the callee rather than derived from
 '' its declared type. Returns MT_VOID when this module has not emitted the function yet,
 '' which is the caller's cue to fall back to the type.

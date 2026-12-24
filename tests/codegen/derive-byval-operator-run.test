@@ -1,0 +1,15 @@
+'' RUN: 'derive equal, order' over a field whose own operators take their operands BYVAL, and a tuple
+'' element of such a type. The addresses of the two objects were passed where the operator takes the
+'' objects, and the module did not build. A type that owns something is copied for the call, and each
+'' copy destroyed. A BYREF operator beside them is called as before.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/derive-byval-operator.tiko -o tests/codegen/derivebyvalop.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/derivebyvalop.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: equal 1 0
+'' EXPECT-RUN-OUT: order 1 0 1 0
+'' EXPECT-RUN-OUT: owner 1 0 live 4
+'' EXPECT-RUN-OUT: mixed 1 0
+'' EXPECT-RUN-OUT: tuple 1 0
