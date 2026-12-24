@@ -33,6 +33,7 @@
 #import "vendor/tkControls/tkLayout"
 #import "vendor/tkControls/tkScrollPanel"
 #import "vendor/tkControls/tkToolbar"
+#import "vendor/tkControls/tkTooltip"
 #import "vendor/tkControls/tkTheme"
 using containers
 using cmdids
@@ -69,6 +70,25 @@ private sub ClickRow( byval h as TK_HOST ptr, byval list as TK_WIDGET ptr, byval
     tkTest_Click( h, x, y, SDL_BUTTON_LEFT, clicks )
     tkTest_PumpFor( h, 40 )
 end sub
+
+' The mouse rests on a list's row past its tooltip's delay (250 ms): 1 a tooltip shows, 0 none, -1 the
+' pointer did not stay there (someone using the real mouse), after three tries.
+private function RowTip_( byval h as TK_HOST ptr, byval list as TK_WIDGET ptr, byval row as long ) as long
+    dim as TKRECT rc
+    tkWidget_AbsRect( list, rc )
+    dim as long rh = tkHost_Scale( list->pHost, tkListTree_GetRowHeight( list ) )
+    dim as long x = rc.left + list->cw \ 2, y = rc.top + rh * (row - tkListTree_GetTopIndex( list )) + rh \ 2
+    dim as tkTooltip.TK_TIP ptr tip = tkListTree_GetTooltipHandle( list )
+    for try_ as long = 1 to 3
+        tkTest_PushMotion( h, x - 3, y )
+        tkTest_PumpFor( h, 30 )
+        tkTest_PushMotion( h, x, y )
+        tkTest_PumpFor( h, 600 )
+        if tkTooltip.tkTooltip_IsVisible( tip ) then return 1
+        if (tkTooltip.tkTooltip_GetToolIndex( tip ) = row) andalso (h->lastX = x) andalso (h->lastY = y) then return 0
+    next
+    return -1
+end function
 
 private function RowIndex( byref p as panels.DesignPanels, byref key_ as const ustring ) as long
     for i as long = 0 to p.Rows.Count( ) - 1
@@ -139,6 +159,7 @@ public sub PanelsPass( byref t as Tally, byval sc as single )
     dim as long rowBtn = ListRow( ps->ToolList, "Button" )
     t.Check( rowBtn > 0, P( sc, "the toolbox lists Button" ) )
     t.Check( tkListTree_GetCurSel( ps->ToolList ) = 0, P( sc, "the pointer is the tool to begin with" ) )
+    t.Check( (RowTip_( h, ps->ToolList, 1 ) = 0) andalso (RowTip_( h, ps->Tree, 1 ) = 0), P( sc, "no tooltip in the toolbox or the object tree" ) )
     ClickRow( h, ps->ToolList, rowBtn )
     t.Check( c->Tool = "Button", P( sc, "a click picks the tool: " & c->Tool ) )
     t.Check( tkHost_GetFocus( h ) = c->Glass, P( sc, "and the keyboard goes back to the surface" ) )
