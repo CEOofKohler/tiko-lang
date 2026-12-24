@@ -84,6 +84,15 @@ private function IsBitfieldMember_( byref c as Ctx, byval id as Tko.NodeId ) as 
     return ((fs->flags and Tko.SYMF_BITFIELD) <> 0)
 end function
 
+'' A NUMBER GOING INTO A BOOLEAN FIELD IS TRUE WHEN IT IS NOT ZERO, as in any other boolean. The mask
+'' kept its lowest bit: 'f.ready = bits and 4' stored 0. This is CoerceTy's destination for such a
+'' field, none for any other. The node is no help: Check types it BYTE.
+private function BfDst_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.Symbol ptr fs = c.syms->SymbolAt( c.info->RefOf( BfBare_( c, id ) ) )
+    if fs = nullptr then return Tko.TYPE_NONE
+    return BoolDst_( c, c.types->Unqualify( fs->type_ ) )
+end function
+
 '' The unit is addressed at the field's byte offset and read at the field's DECLARED
 '' type -- which is what sizes the unit, not what sizes the field.
 function BitfieldParts _
@@ -266,33 +275,47 @@ function BitfieldCompound_ _
     end if
     if BitfieldParts( c, target, probe, bo, bw, ut, uu ) = false then return false
 
-    '' The READ is the ordinary one, and the arithmetic happens in it: a bitfield is
-    '' never wider than its declared type, so the unit's type is the working type.
+    '' THE ARITHMETIC RUNS IN WHAT 'x.a op value' WOULD BE, as LowerCompoundAssign's does. It ran in
+    '' an i64 whatever the value was, which rounded a float first: 'x.a *= 1.5' over 4 gave 8, and
+    '' '/=' and '^=' had no operator at all. Integers stay in the i64 the unit is read in.
+    dim as Tko.TypeId tt = c.info->TypeOf_( target )
+    dim as Tko.TypeId vt = c.types->Unqualify( NumSrcType_( c, value ) )
+    if c.types->Kind( vt ) = Tko.TK_REFERENCE then vt = c.types->Unqualify( c.types->Inner( vt ) )
+    dim as Tko.TypeId rt = Tko.Check.BinaryResult( bop, tt, vt, *c.types )
+    if rt = Tko.TYPE_NONE then rt = tt
+    dim as MirType wt = LowerType( rt, *c.types )
+    if (wt <> MT_F32) andalso (wt <> MT_F64) andalso (wt <> MT_I128) then wt = MT_I64
+    if bop = Tko.TK_CARET then wt = MT_F64
+
     '' THROUGH THE PROBE'S ADDRESS, read and write alike: 'f( ).a += 1' evaluated f( ) three times --
     '' the probe, the read and the store each lowered the base (expressions/selfbops.bas); fbc once.
     dim as MirValue cur
     if BitfieldReadParts_( c, target, probe, bo, bw, ut, uu, cur ) = false then return false
     if rhsFirst = false then rhs = LowerExprN_( c, value )
     if rhs.kind = cast( uint8, MV_NONE ) then return false
-    dim as boolean uns = IsUnsignedType( c, c.info->TypeOf_( target ) )
-    cur = Coerce( c, cur, MT_I64, uns )
-    rhs = CoerceTy( c, rhs, MT_I64, NumSrcType_( c, value ))
+    cur = CoerceTy( c, cur, wt, tt )
+    rhs = CoerceTy( c, rhs, wt, vt )
 
     dim as MirValue res
-    if (bop = Tko.KW_IMP) orelse (bop = Tko.KW_EQV) then
-        res = EmitImpEqv_( c, bop, MT_I64, cur, rhs )
+    if bop = Tko.TK_CARET then
+        dim as containers.Array( of uint32 ) pa
+        pa.Push( cast( uint32, cur.kind ) ) : pa.Push( cast( uint32, cur.id ) )
+        pa.Push( cast( uint32, rhs.kind ) ) : pa.Push( cast( uint32, rhs.id ) )
+        res = EmitRtl( c, RTL_POW, pa )
+    elseif (bop = Tko.KW_IMP) orelse (bop = Tko.KW_EQV) then
+        res = EmitImpEqv_( c, bop, wt, cur, rhs )
     else
-        dim as MirOp mop = BinOpFor( bop, MT_I64, uns )
+        dim as MirOp mop = BinOpFor( bop, wt, IsUnsignedType( c, rt ) )
         if mop = M_NONE then return false
         dim as MirInst bi
         bi.op = cast( uint16, mop )
-        bi.ty = cast( uint8, MT_I64 )
+        bi.ty = cast( uint8, wt )
         bi.a = cur
         bi.b = rhs
         res = Emit( c, bi )
     end if
     if res.kind = cast( uint8, MV_NONE ) then return false
-    return BitfieldStoreParts_( c, probe, bo, bw, ut, uu, res )
+    return BitfieldStoreParts_( c, probe, bo, bw, ut, uu, BitVal_( c, res, Tko.TYPE_NONE, BfDst_( c, target ) ) )
 end function
 
 function LowerBitfieldStore _
@@ -308,14 +331,14 @@ function LowerBitfieldStore _
     dim as boolean valFirst = ValueCalls_( c, id, value )
     if valFirst then
         PinAhead_( c, id )
-        val = LowerNumArg_( c, value, MT_I64 )
+        val = LowerNumArg_( c, value, MT_I64, BfDst_( c, id ) )
         if val.kind = cast( uint8, MV_NONE ) then return false
     end if
     if BitfieldParts( c, id, addr, bitOff, bitWidth, unitTy, unitUns ) = false then
         return false
     end if
 
-    if valFirst = false then val = LowerNumArg_( c, value, MT_I64 )
+    if valFirst = false then val = LowerNumArg_( c, value, MT_I64, BfDst_( c, id ) )
     if val.kind = cast( uint8, MV_NONE ) then return false
     return BitfieldStoreParts_( c, addr, bitOff, bitWidth, unitTy, unitUns, val )
 end function
@@ -425,7 +448,7 @@ function BitfieldMemberInit_ _
     dim as int32 fi = c.udts->FieldIndexIn( ui, f->name )
     if fi < 0 then return false
     dim as MirValue v = ConstInt( c, 0, MT_I64 )
-    if init <> Tko.NODE_NONE then v = LowerNumArg_( c, init, MT_I64 )
+    if init <> Tko.NODE_NONE then v = LowerNumArg_( c, init, MT_I64, BoolDst_( c, c.types->Unqualify( f->type_ ) ) )
     if v.kind = cast( uint8, MV_NONE ) then return false
     if BitfieldFieldStore_( c, thisPtr, fi, v ) = false then SkipHere( c )
     return true
@@ -456,13 +479,13 @@ function BitfieldSwapOnce_( byref c as Ctx, byval a as Tko.NodeId, byval b as Tk
         bv = LowerExpr( c, b ) : if bv.kind = cast( uint8, MV_NONE ) then return false
     end if
     if aBf then
-        if BitfieldStoreParts_( c, aAd, aBo, aBw, aUt, aUu, CoerceTy( c, bv, MT_I64, bT ) ) = false then return false
+        if BitfieldStoreParts_( c, aAd, aBo, aBw, aUt, aUu, CoerceTy( c, bv, MT_I64, bT, BfDst_( c, a ) ) ) = false then return false
     else
         dim as MirValue aa = LowerAddr( c, a ) : if aa.kind = cast( uint8, MV_NONE ) then return false
         StoreThrough( c, aa, CoerceTy( c, bv, cast( MirType, av.ty ), bT, aT ) )
     end if
     if bBf then
-        if BitfieldStoreParts_( c, bAd, bBo, bBw, bUt, bUu, CoerceTy( c, av, MT_I64, aT ) ) = false then return false
+        if BitfieldStoreParts_( c, bAd, bBo, bBw, bUt, bUu, CoerceTy( c, av, MT_I64, aT, BfDst_( c, b ) ) ) = false then return false
     else
         dim as MirValue ba = LowerAddr( c, b ) : if ba.kind = cast( uint8, MV_NONE ) then return false
         StoreThrough( c, ba, CoerceTy( c, av, cast( MirType, bv.ty ), aT, bT ) )
