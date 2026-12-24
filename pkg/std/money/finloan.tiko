@@ -370,6 +370,13 @@ sub AmortizationIterator.hAdvance( )
     '' amortization table.
     dim as Decimal interest = MoneyRound( opening * this.m_rate, this.m_terms.Rounding_ )
 
+    '' PAID AT THE START OF EACH PERIOD, the first payment is made the day the money is lent:
+    '' no interest has accrued, so all of it is principal.  Every later one carries the interest of
+    '' the period that has just ended, as an ordinary loan's does.
+    dim as boolean paidAtStart = ( this.m_terms.Timing_ = PAY_BEGIN_OF_PERIOD )
+    dim as boolean firstDay = ( paidAtStart andalso ( this.m_period = 1 ) )
+    if( firstDay ) then interest = DecimalZero( )
+
     '' --- STEP 1's payment is already rounded once, in LoanPayment.  It is
     '' NOT recomputed here.
     dim as Decimal payment = this.m_payment
@@ -385,6 +392,10 @@ sub AmortizationIterator.hAdvance( )
     '' clear the balance down to the target, or when the schedule runs out of
     '' periods.  A balloon (step 6) terminates at BalloonAmount_, not at zero.
     dim as Decimal target = this.m_terms.BalloonAmount_
+    if( paidAtStart ) then
+        '' The balloon is due a period AFTER the last payment, which leaves what grows into it.
+        target = MoneyRound( target / ( DecimalOne( ) + this.m_rate ), this.m_terms.Rounding_ )
+    end if
 
     '' THE SCHEDULED PRINCIPAL MUST BE POSITIVE FOR THIS TO BE THE LAST ROW,
     '' and that guard is load-bearing rather than defensive.  Without it an
@@ -399,13 +410,18 @@ sub AmortizationIterator.hAdvance( )
     dim as Decimal schedPrincipal = payment - interest
     dim as boolean reachesTarget = ( ( opening - schedPrincipal ) <= target )
     dim as boolean makesProgress = ( schedPrincipal > DecimalZero( ) )
+    if( paidAtStart ) then
+        '' Here an interest-only loan goes down to its target with the FIRST payment and then
+        '' stays there, give or take a cent of rounding a period.  Neither is completion.
+        makesProgress = ( makesProgress andalso ( firstDay = FALSE ) andalso ( opening > target ) )
+    end if
     dim as boolean lastPeriod = ( this.m_period = this.m_maxPeriods )
 
     if( ( reachesTarget andalso makesProgress ) orelse lastPeriod ) then
         isFinal = TRUE
         '' Principal is whatever is left above the balloon.
         principal = opening - target
-        if( principal < DecimalZero( ) ) then principal = DecimalZero( )
+        if( ( principal < DecimalZero( ) ) andalso ( paidAtStart = FALSE ) ) then principal = DecimalZero( )
         payment = interest + principal
         extra = DecimalZero( )        '' nothing left to prepay
         '' EXACTLY the target, BY ASSIGNMENT and not by subtraction.  This is
@@ -443,6 +459,7 @@ sub AmortizationIterator.hAdvance( )
         '' from period one and never leaves, reads as complete on the first
         '' row.  Same defect as the step-5 terminator above, same cause.
         dim as boolean moved = ( ( principal + extra ) > DecimalZero( ) )
+        if( paidAtStart ) then moved = ( makesProgress orelse ( extra > DecimalZero( ) ) )
         if( ( closing <= target ) andalso moved ) then
             isFinal = TRUE
             closing = target
@@ -723,11 +740,14 @@ public function LoanBalanceAt overload ( byref t as LoanTerms, byval period as l
     dim as FinResultDec pmt = LoanPayment( t )
     if( pmt.IsOk( ) = FALSE ) then return pmt
 
-    '' balance = P*(1+i)^k - PMT * s(i,k,timing)
-    dim as FinResultDec g = GrowthFactor( rate.Value( ), period )
+    '' balance = P*(1+i)^k - PMT * s(i,k), just after payment k, as in the schedule.  Paid at
+    '' the start of each period, payment k falls k - 1 periods after the money is lent.
+    dim as long grown = period
+    if( t.Timing_ = PAY_BEGIN_OF_PERIOD ) then grown = period - 1
+    dim as FinResultDec g = GrowthFactor( rate.Value( ), grown )
     if( g.IsOk( ) = FALSE ) then return g
 
-    dim as FinResultDec s = AnnuityFutureValueFactor( rate.Value( ), period, t.Timing_ )
+    dim as FinResultDec s = AnnuityFutureValueFactor( rate.Value( ), period, PAY_END_OF_PERIOD )
     if( s.IsOk( ) = FALSE ) then return s
 
     dim as Decimal bal = ( ( t.Principal_ * g.Value( ) ) - ( pmt.Value( ) * s.Value( ) ) )
