@@ -354,6 +354,15 @@ sub RunPass( byval fScale as single )
     end if
     tkDatePicker_SetShowTodayFooter( c, false )
 
+    ' ---- tooltips off on the picker: its calendar shows none either ------------------------------
+    tkWidget_SetShowTooltips( c, false )
+    tkDatePicker_DropDown( c )
+    tkTest_PumpFor( h, 150 )
+    tkTest_Check( "tooltips off reach the calendar", tkDatePicker_IsDroppedDown( c ) andalso (tkWidget_TooltipsAllowed( tkDatePicker_GetCalendarHandle( c ) ) = false) )
+    tkTest_PushKey( h, SDLK_ESCAPE )
+    tkTest_PumpFor( h, 30 )
+    tkWidget_SetShowTooltips( c, true )
+
     ' ---- M: an outside click closes AND reaches its target -------------------------------
     tkDatePicker_DropDown( c )
     tkTest_PumpFor( h, 150 )

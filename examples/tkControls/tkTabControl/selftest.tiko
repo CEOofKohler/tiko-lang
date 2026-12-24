@@ -117,6 +117,12 @@ sub RunPass( byval fScale as single )
     tkTabControl_SetClosable( T, false )
     tkTest_Check( "SetClosable false: none", (tkTabBar_GetClosable( bar, 0 ) = false) andalso (tkTabBar_GetClosable( bar, iNew ) = false) )
 
+    ' ShowTooltips is the tabs' alone: a page's controls keep theirs
+    tkTabControl_SetShowTooltips( T, false )
+    tkTest_Check( "tab tooltips off, the pages' controls keep theirs", (tkTabControl_GetShowTooltips( T ) = false) _
+        andalso (tkWidget_TooltipsAllowed( bar ) = false) andalso tkWidget_TooltipsAllowed( p2 ) )
+    tkTabControl_SetShowTooltips( T, true )
+
     ' Hiding a page: its tab leaves the strip; the page, its controls, caption and index stay.
     ' Pages now: 0 One (p0), 1 Three (p2, current), 2 Later.
     dim as TK_WIDGET ptr pLater = tkTabControl_GetPage( T, 2 )

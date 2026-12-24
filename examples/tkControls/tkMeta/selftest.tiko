@@ -169,6 +169,15 @@ sub RunPass( byval fScale as single )
     tkTest_Check( "find by name", tkMeta_Find( "Button" ) <> 0 )
     tkTest_Check( "find misses", tkMeta_Find( "NoSuchControl" ) = 0 )
     tkTest_Check( "find a property", tkMeta_FindProp( tkMeta_Find( "Button" ), "Text" ) <> 0 )
+    ' every control that can show a tooltip can have it turned off (its own tip, or one inside it)
+    dim as ustring tips
+    for i as long = 0 to tkMeta_Count( ) - 1
+        dim as TKMETA_PROP ptr st = tkMeta_FindProp( tkMeta_At( i ), "ShowTooltips" )
+        if (st <> 0) andalso (st->DefaultValue = "true") then tips &= tkMeta_At( i )->Name & " "
+    next
+    tkTest_Check( "ShowTooltips on the thirty-six controls with tooltips, on by default", tips = "Button CheckBox OptionButton Toggle NumericUpDown Slider ComboBox " _
+        & "DatePicker Calendar TimePicker DateTimePicker ProgressBar TabControl ListTree DataGrid SelectBar Navigator TabBar ColumnHeader Toolbar IconPanel " _
+        & "StatusBar Chart CheckedList CheckedComboBox TokenBox ReportViewer Rating Badge Avatar AvatarGroup Chip ChipGroup Barcode Gauge Sparkline ", tips )
     tkTest_Check( "find an event", tkMeta_FindEvent( tkMeta_Find( "Button" ), "Click" ) <> 0 )
     tkTest_Check( "a click handler takes nothing", len( tkMeta_FindEvent( tkMeta_Find( "Button" ), "Click" )->Params ) = 0 )
     ' Themes (THEMES.md, TH3): which controls have a colour struct, which properties a theme's shape

@@ -231,9 +231,29 @@ sub RunPass( byval fScale as single )
     tkTest_PumpFor( h, 250 )
     tkTest_Check( "the clock STOPS when nothing is engaged", t->nClockMs = 0, "" & t->nClockMs )
 
-    ' ShowForRect pins it under a rect of the control
     dim as TKRECT rcA
     tkRect_Set( rcA, 0, 0, a->cw, a->ch )
+
+    ' ---- turned off for a widget: tkWidget_SetShowTooltips --------------------------------------
+    tkTooltip_TickForTest( t, cx, cy, true, false, 70000 )
+    tkTooltip_TickForTest( t, cx, cy, true, false, 71000 )
+    tkTest_Check( "on by default", tkWidget_GetShowTooltips( a ) andalso tkTooltip_IsVisible( t ) )
+    tkWidget_SetShowTooltips( a, false )
+    tkTooltip_TickForTest( t, cx, cy, true, false, 71100 )
+    tkTest_Check( "off: a tip that is up goes", (tkWidget_GetShowTooltips( a ) = false) andalso (tkTooltip_IsVisible( t ) = false) )
+    tkTooltip_TickForTest( t, cx, cy, true, false, 72000 )
+    tkTooltip_TickForTest( t, cx, cy, true, false, 73000 )
+    tkTest_Check( "off: no hover shows one, nor ShowForRect", (tkTooltip_ShowForRect( t, rcA, TIP_ALIGN_BELOW ) = false) andalso (tkTooltip_IsVisible( t ) = false) )
+    tkWidget_SetShowTooltips( a, true )
+    tkWidget_SetShowTooltips( tkHost_Root( h ), false )
+    tkTest_Check( "off on an ancestor covers it", tkTooltip_ShowForRect( t, rcA, TIP_ALIGN_BELOW ) = false )
+    tkWidget_SetShowTooltips( tkHost_Root( h ), true )
+    tkTooltip_TickForTest( t, cx, cy, true, false, 74000 )
+    tkTooltip_TickForTest( t, cx, cy, true, false, 75000 )
+    tkTest_Check( "back on: the hover shows it again", tkTooltip_IsVisible( t ) )
+    tkTooltip_TickForTest( t, cx, cy, false, false, 75100 )
+
+    ' ShowForRect pins it under a rect of the control
     tkTest_Check( "ShowForRect", tkTooltip_ShowForRect( t, rcA, TIP_ALIGN_BELOW ) )
     tkTooltip_Hide( t )
     tkTest_PumpFor( h, 50 )

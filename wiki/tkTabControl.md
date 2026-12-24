@@ -10,7 +10,7 @@ The control itself is never a tab stop; its bar is. The bar takes a fixed height
 
 `tkTabControl_AddPage` appends a tab and its empty page. The first page added is selected; adding later ones leaves the selection where it is. `tkTabControl_SetCurSel` is silent: the selection callback runs only when the user changes the tab.
 
-Its tabs are pages, not documents, so they have no close X. `tkTabControl_SetClosable( tab, true )` gives every tab one, including tabs added later; the Close callback then says which tab's X was used, and the program decides what closing means (`tkTabControl_DeletePage`, or nothing). `tkTabControl_SetFont` sets the strip's font. `tkTabControl_SetPageGlyph( tab, index, glyph )` draws a glyph before a page's caption, in the font `tkTabControl_SetGlyphFont` gives (with none, no glyph is drawn and the close X is a multiplication sign). The glyph box grows to fit a glyph font taller than the default one. For the rest of the strip's styling (colours, glyphs, one tab's X) use the bar that `tkTabControl_GetTabBar` returns, with the [tkTabBar](tkTabBar) functions.
+Its tabs are pages, not documents, so they have no close X. `tkTabControl_SetClosable( tab, true )` gives every tab one, including tabs added later; the Close callback then says which tab's X was used, and the program decides what closing means (`tkTabControl_DeletePage`, or nothing). `tkTabControl_SetShowTooltips( tab, false )` turns off the tabs' tooltips (a tab's caption); the controls on the pages keep theirs. `tkTabControl_SetFont` sets the strip's font. `tkTabControl_SetPageGlyph( tab, index, glyph )` draws a glyph before a page's caption, in the font `tkTabControl_SetGlyphFont` gives (with none, no glyph is drawn and the close X is a multiplication sign). The glyph box grows to fit a glyph font taller than the default one. For the rest of the strip's styling (colours, glyphs, one tab's X) use the bar that `tkTabControl_GetTabBar` returns, with the [tkTabBar](tkTabBar) functions.
 
 `tkTabControl_SetPageVisible( tab, index, false )` hides a page: its tab leaves the strip, but the page, its controls and its caption stay, and `true` brings the tab back in its place among the others. So closing can mean hiding:
 
@@ -121,6 +121,8 @@ function tkTabControl_GetTabHeight( byval h as TK_WIDGET ptr ) as long
 sub tkTabControl_SetTabHeight( byval h as TK_WIDGET ptr, byval nHeight as long )
 function tkTabControl_GetClosable( byval h as TK_WIDGET ptr ) as boolean
 sub tkTabControl_SetClosable( byval h as TK_WIDGET ptr, byval bClosable as boolean )
+function tkTabControl_GetShowTooltips( byval h as TK_WIDGET ptr ) as boolean
+sub tkTabControl_SetShowTooltips( byval h as TK_WIDGET ptr, byval bShow as boolean )
 function tkTabControl_SetPageGlyph( byval h as TK_WIDGET ptr, byval idx as long, byref glyph as const ustring ) as boolean
 function tkTabControl_GetPageGlyph( byval h as TK_WIDGET ptr, byval idx as long ) as ustring
 sub tkTabControl_SetGlyphFont( byval h as TK_WIDGET ptr, byval f as TTF_Font ptr )

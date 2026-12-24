@@ -579,6 +579,10 @@ private function TIP_ShowCore( byval pTip as TK_TIP ptr, byref rcAnchor as TKREC
     if (pTip = 0) orelse (pTip->hAttached = 0) then return false
     dim as TK_HOST ptr h = pTip->hAttached->pHost
     if h = 0 then return false
+    if tkWidget_TooltipsAllowed( pTip->hAttached ) = false then
+        if pTip->bVisible then TIP_HideCore( pTip, false )
+        return false
+    end if
     pTip->wszTipBuf = TIP_ResolveText( pTip )
     if len( pTip->wszTipBuf ) = 0 then
         if pTip->bVisible then TIP_HideCore( pTip, false )
@@ -695,7 +699,8 @@ sub TIP_TickOne( byval pTip as TK_TIP ptr, byval cx as long, byval cy as long, _
     end if
     if pTip->hAttached = 0 then exit sub
 
-    if bOver = false then
+    ' tooltips turned off here (tkWidget_SetShowTooltips) reads as not being over it: a tip that is up goes
+    if (bOver = false) orelse (tkWidget_TooltipsAllowed( pTip->hAttached ) = false) then
         ' leaving the tool clears the click suppression (comctl32's rule)
         pTip->bSuppressed = false
         pTip->tRestSince = 0

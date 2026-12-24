@@ -358,6 +358,22 @@ public sub PanelsPass( byref t as Tally, byval sc as single )
     t.Check( FindSetting( Ctl2( c, "lblB" ).Props, "Enabled" ) < 0, P( sc, "ticking it back removes the line" ) )
     t.Check( (RowIndex( *ps, "TextColor" ) < 0) andalso (RowIndex( *ps, "Text" ) >= 0), P( sc, "a Label's colours stay out of the inspector (the Colors dialog has them)" ) )
 
+    ' ShowTooltips: a check box, on by default; unticked, the file says so and the real control shows none
+    ClickOn( h, c->WidgetOf( "btnGo" ) )
+    tkTest_PumpFor( h, 50 )
+    dim as TK_WIDGET ptr st = EditOf( *ps, "ShowTooltips" )
+    t.Check( (st <> 0) andalso tkCheckBox_GetChecked( st ) andalso tkWidget_GetShowTooltips( c->WidgetOf( "btnGo" ) ), P( sc, "a Button's ShowTooltips row, on" ) )
+    if st then
+        tkScrollPanel_SetPos( ps->Scroll, st->y - tkHost_Scale( h, 8 ) )
+        tkTest_PumpFor( h, 20 )
+        ClickOn( h, st )
+        t.Check( (SettingOr( Ctl2( c, "btnGo" ).Props, "ShowTooltips" ) = "false") andalso (tkWidget_GetShowTooltips( c->WidgetOf( "btnGo" ) ) = false), _
+                 P( sc, "unticked: stored, and off on the control" ) )
+        ClickOn( h, st )
+        t.Check( (FindSetting( Ctl2( c, "btnGo" ).Props, "ShowTooltips" ) < 0) andalso tkWidget_GetShowTooltips( c->WidgetOf( "btnGo" ) ), _
+                 P( sc, "ticked back: the line goes, and it is on" ) )
+    end if
+
     ' several selected: only what they share
     ClickOn( h, c->WidgetOf( "btnGo" ) )
     SDL_SetModState( SDL_KMOD_CTRL )

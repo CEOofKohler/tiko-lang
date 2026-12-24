@@ -391,6 +391,18 @@ public function tkTabControl_GetGlyphFont( byval h as TK_WIDGET ptr ) as TTF_Fon
 end function
 
 ' The tab strip's font (borrowed); 0 is the host's default.
+' The tabs' tooltips (a tab's text), on at create. Only the bar's: the controls on the pages keep theirs
+' (tkWidget_SetShowTooltips on the control itself would take those too).
+public sub tkTabControl_SetShowTooltips( byval h as TK_WIDGET ptr, byval bShow as boolean )
+    dim as TKTABCONTROL_STATE ptr p = GetTabControlPointer( h )
+    if p then tkWidget_SetShowTooltips( p->hBar, bShow )
+end sub
+
+public function tkTabControl_GetShowTooltips( byval h as TK_WIDGET ptr ) as boolean
+    dim as TKTABCONTROL_STATE ptr p = GetTabControlPointer( h )
+    return (p <> 0) andalso tkWidget_GetShowTooltips( p->hBar )
+end function
+
 public function tkTabControl_GetFont( byval h as TK_WIDGET ptr ) as TTF_Font ptr
     dim as TKTABCONTROL_STATE ptr p = GetTabControlPointer( h )
     return iif( p <> 0, tkTabBar_GetFont( p->hBar ), cast( TTF_Font ptr, 0 ) )

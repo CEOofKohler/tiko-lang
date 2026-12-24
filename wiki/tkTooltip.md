@@ -15,6 +15,11 @@ text with the control's own setter (`tkButton_SetTooltipText`, for example) and 
 anything else (title, glyph, style, colours) with the control's `..._GetTooltipHandle`. Create a
 tip yourself with `tkTooltip_Create` only for a widget of your own.
 
+`tkWidget_SetShowTooltips( w, false )` turns every tooltip off for a control and everything inside
+it (a ListTree's rows and its header, a CheckedList's list, a drop-down's popup); `true` turns them
+back on. In a designed form it is the control's **ShowTooltips** property. A TabControl uses
+`tkTabControl_SetShowTooltips`, which leaves the controls on its pages alone.
+
 The handle is a `TK_TIP ptr`, not a widget. The tip opens its own small transparent window each
 time it shows and closes it when it hides. It detaches itself when its widget is destroyed, and
 follows the theme until `tkTooltip_SetColors` pins its colours.

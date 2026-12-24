@@ -1609,10 +1609,11 @@ sub ListTreeSuite( )
     HasLine( g0, "tkListTree_SetPaintCallback( lst.Handle, @tkListTree_PaintRowDefault )", "listtree: unbound, the rows still get a painter" )
     Check( instr( g0, "tkColumnHeader" ) = 0, "listtree: no header event, no tkColumnHeader" )
     dim as FormDoc dp
-    ReadForm( head_ & LF & "[control.props]" & LF & "ShowHeader = true" & LF & "ShowTwisty = true" & LF & "LabelEdit = true" & LF & "PreventDoubleClick = true" & LF, dp )
+    ReadForm( head_ & LF & "[control.props]" & LF & "ShowHeader = true" & LF & "ShowTwisty = true" & LF & "LabelEdit = true" & LF & "PreventDoubleClick = true" & LF & "ShowTooltips = false" & LF, dp )
     dim as ustring gp = codegen.Generate( dp, "frmL", "frmL.tkform", "" )
     HasLine( gp, "lst.ShowHeader = true", "listtree: ShowHeader" )
     HasLine( gp, "lst.LabelEdit = true", "listtree: LabelEdit" )
+    HasLine( gp, "lst.ShowTooltips = false", "listtree: ShowTooltips off" )
     Check( (instr( gp, "lst.ShowTwisty = true" ) > 0) andalso (instr( gp, "lst.PreventDoubleClick = true" ) > 0), "listtree: ShowTwisty and PreventDoubleClick" )
     dim as ustring src = head_ & LF & "[control.events]" & LF & "Paint = ""lst_Paint""" & LF & "Tooltip = ""lst_Tip""" & LF _
         & "CanDrop = ""lst_CanDrop""" & LF & "BeginLabelEdit = ""lst_Begin""" & LF & "EndLabelEdit = ""lst_End""" & LF _
