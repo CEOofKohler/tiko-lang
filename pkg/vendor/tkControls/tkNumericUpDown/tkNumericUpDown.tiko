@@ -172,6 +172,7 @@ end function
 ' Snapped to the decimal grid, half away from zero (vendor SnapToPlaces).
 private function NudSnap( byval p as TKNUMERICUPDOWN_STATE ptr, byval v as double ) as double
     dim as double k = 10.0 ^ p->nDecimalPlaces
+    if abs( v * k ) >= 4503599627370496.0 then return v     ' 2^52: no fraction left to round
     if v < 0 then return -int( (-v * k) + 0.5 ) / k
     return int( (v * k) + 0.5 ) / k
 end function
@@ -186,8 +187,17 @@ end function
 private function NudFormat( byval v as double, byval places as long ) as string
     if places < 0 then places = 0
     dim as double a = abs( v ) * (10 ^ places)
-    dim as ulongint n = fix( a + 0.5 + a * 1e-12 )
-    dim as string digits = str( n )
+    if a > 1.7e308 then return str( v )
+    dim as long nZeros = 0
+    while a >= 9.2e18                       ' past 64 bits: the leading digits, then zeros
+        a /= 10
+        nZeros += 1
+    wend
+    ' From 2^52 up a double has no fraction to round. Below, the nudge lifts a half that came out a
+    ' hair short (1.005 * 100); it stays far under one unit of the last place.
+    if a < 4503599627370496.0 then a += 0.5 + iif( a < 1e14, a * 4e-16, 0.0 )
+    dim as ulongint n = fix( a )
+    dim as string digits = str( n ) & string( nZeros, "0" )
     if places > 0 then
         while len( digits ) <= places
             digits = "0" & digits
