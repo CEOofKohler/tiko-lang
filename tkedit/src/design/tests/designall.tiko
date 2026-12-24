@@ -621,6 +621,11 @@ sub ReconcileSuite( )
     reconcile.FindBody( src, "B_Click", a, b )
     Check( reconcile.IsEmptyBody( src, a, b ) = false, "code isn't" )
     Check( reconcile.FindBody( src, "C_Click", a, b ) = false, "an absent one isn't found" )
+    ' a quote written as """" opens no block string, and a comment may follow `end sub`
+    dim as ustring quoted = "sub Form.A_Click( )" & LF & "    if left( t, 1 ) = """""""" then print t" & LF & "end sub   ' A_Click" & LF & LF _
+        & "sub Form.B_Click( )" & LF & "end sub" & LF
+    Check( reconcile.FindBody( quoted, "A_Click", a, b ) andalso (a = 0) andalso (b = 2), "a comment after its end sub", a & "," & b )
+    Check( reconcile.FindBody( quoted, "B_Click", a, b ) andalso (a = 4) andalso (b = 5), "the handler after a quoted quote", a & "," & b )
 
     reconcile.FindBody( src, "A_Click", a, b )
     dim as ustring cut_ = reconcile.RemoveLines( src, a, b )
