@@ -49,9 +49,9 @@ function LowerTupleCompare _
 
     '' EACH SIDE'S ADDRESS ONCE, in a slot so it survives the blocks below.
     dim as int32 pbytes = c.types->target.pointerBits \ 8
-    dim as MirValue la = LowerAddr( c, bp->lhs )
+    dim as MirValue la = InitSourceAddr_( c, bp->lhs )
     if la.kind = cast( uint8, MV_NONE ) then return false
-    dim as MirValue ra = LowerAddr( c, bp->rhs )
+    dim as MirValue ra = InitSourceAddr_( c, bp->rhs )
     if ra.kind = cast( uint8, MV_NONE ) then return false
     dim as int32 lslot = NewTempLocal( c, MT_PTR, pbytes )
     dim as int32 rslot = NewTempLocal( c, MT_PTR, pbytes )
@@ -417,7 +417,7 @@ function LowerDestructure _
 
     '' THE RIGHT SIDE ONCE. An addressable value is read where it is; anything else --
     '' a call, a literal -- is built into a temporary first, which is what fbc does.
-    dim as MirValue src = LowerAddr( c, value )
+    dim as MirValue src = InitSourceAddr_( c, value )
     if src.kind = cast( uint8, MV_NONE ) then
         dim as int32 vsz = SizeOfType( c, vt )
         if vsz <= 0 then return false
