@@ -83,6 +83,16 @@ sub JwHex4_( byref b as JwBuf_, byval c as int32 )
     JwAscii_( b, "\u" & lcase( hex( c, 4 ) ) )
 end sub
 
+'' The surrogate at s[i] has its other half beside it.
+function JwPaired_( byref s as const ustring, byval i as int32 ) as boolean
+    if( s[i] <= &hDBFF ) then
+        if( i + 1 >= len( s ) ) then return FALSE
+        return ( s[i + 1] >= &hDC00 ) andalso ( s[i + 1] <= &hDFFF )
+    end if
+    if( i = 0 ) then return FALSE
+    return ( s[i - 1] >= &hD800 ) andalso ( s[i - 1] <= &hDBFF )
+end function
+
 '' The JSON string literal of s.
 sub JwQuote_( byref b as JwBuf_, byref s as const ustring, byref o as WriteOptions )
     dim as int32 n = len( s )
@@ -90,6 +100,10 @@ sub JwQuote_( byref b as JwBuf_, byref s as const ustring, byref o as WriteOptio
     JwUnit_( b, 34 )
     for i as int32 = 0 to n - 1
         dim as int32 c = s[i]
+        '' half a surrogate pair is no character: Parse refuses it, and UTF-8 cannot hold it
+        if( ( c >= &hD800 ) andalso ( c <= &hDFFF ) ) then
+            if( JwPaired_( s, i ) = FALSE ) then c = &hFFFD
+        end if
         select case c
         case 34  : JwUnit_( b, 92 ) : JwUnit_( b, 34 )
         case 92  : JwUnit_( b, 92 ) : JwUnit_( b, 92 )

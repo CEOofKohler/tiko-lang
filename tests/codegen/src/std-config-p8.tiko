@@ -102,7 +102,8 @@ scope
         & !"g = '''\nfirst\n  second'''\n" _
         & !"h = '''a'''''\n" _
         & !"i = \"\"\"q\"\"\"\"\"\n" _
-        & !"j = \"\"\n" )
+        & !"j = \"\"\n" _
+        & !"k = \"x\\u0000y\"\n" )
     Check( "escapes", PStr( v, "a" ) = !"tab\tq\"bs\\" )
     Check( "unicode", PStr( v, "b" ) = wchr( 233, &hD83D, &hDE00 ) )
     Check( "1.1 escapes", PStr( v, "c" ) = wchr( 27 ) & "A" )
@@ -113,6 +114,8 @@ scope
     Check( "ml literal quotes", PStr( v, "h" ) = "a''" )
     Check( "ml basic quotes", PStr( v, "i" ) = !"q\"\"" )
     Check( "empty", PStr( v, "j" ) = "" andalso PKind( v, "j" ) = config.TOML_STRING )
+    dim as ustring z = PStr( v, "k" )
+    Check( "NUL", len( z ) = 3 andalso z[0] = 120 andalso z[1] = 0 andalso z[2] = 121 )
     Check( "string round trip", RoundTrips( v ) )
 end scope
 
@@ -123,13 +126,15 @@ scope
         & !"imax = 9223372036854775807\nimin = -9223372036854775808\n" _
         & !"f1 = 3.1415\nf2 = -0.01\nf3 = 5e+22\nf4 = 1e06\nf5 = -2E-2\nf6 = 6.626e-34\n" _
         & !"f7 = 224_617.445_991_228\nf8 = inf\nf9 = -inf\nf10 = nan\nf11 = -0.0\n" _
-        & !"t = true\nf = false\n" )
+        & !"t = true\nf = false\n" _
+        & !"g1 = 1.5e-00010\ng2 = 123E-000001\ng3 = 1_0e-000001\n" )
     Check( "ints", PInt( v, "i1" ) = 99 andalso PInt( v, "i2" ) = 0 andalso PInt( v, "i3" ) = -17 andalso PInt( v, "i4" ) = 1000 )
     Check( "radix", PInt( v, "i5" ) = &hDEADBEEFll andalso PInt( v, "i6" ) = 493 andalso PInt( v, "i7" ) = 13 )
     Check( "limits", PInt( v, "imax" ) = 9223372036854775807ll andalso PInt( v, "imin" ) = -9223372036854775807ll - 1 )
     Check( "floats", PFlt( v, "f1" ) = 3.1415 andalso PFlt( v, "f2" ) = -0.01 andalso PFlt( v, "f3" ) = 5e22 )
     Check( "floats 2", PFlt( v, "f4" ) = 1e6 andalso PFlt( v, "f5" ) = -0.02 andalso PFlt( v, "f6" ) = 6.626e-34 )
     Check( "float underscores", PFlt( v, "f7" ) = 224617.445991228 )
+    Check( "minus in the fifth place", PFlt( v, "g1" ) = 1.5e-10 andalso PFlt( v, "g2" ) = 12.3 andalso PFlt( v, "g3" ) = 1.0 )
     dim as double pinf = PFlt( v, "f8" ), ninf = PFlt( v, "f9" ), nn = PFlt( v, "f10" )
     Check( "inf", pinf > 1e308 andalso ninf < -1e308 )
     Check( "nan", nn <> nn )
@@ -208,6 +213,8 @@ scope
     Check( "dup key", TomlErr( !"a = 1\na = 2" ) = DK & "@2:1" )
     Check( "dup table", TomlErr( !"[a]\n[a]" ) = DK & "@2:1" )
     Check( "dotted reopened", TomlErr( !"[fruit]\napple.color = 1\n[fruit.apple]" ) = DK & "@3:1" )
+    Check( "dotted reopened, made by a header", TomlErr( !"[a.b.c]\n[a]\nb.d = 1\nb.e = 2\n[a.b]" ) = DK & "@5:1" )
+    Check( "dotted, then a sub-table", TomlErr( !"[a.b.c]\n[a]\nb.d = 1\n[a.b.f]" ) = "ok" )
     Check( "dotted through explicit", TomlErr( !"[a.b]\n[a]\nb.c = 1" ) = DK & "@3:1" )
     Check( "inline reopened", TomlErr( !"a = {}\n[a]" ) = DK & "@2:1" )
     Check( "inline extended", TomlErr( !"a = { b = 1 }\na.c = 2" ) = TR & "@2:1" )
@@ -227,6 +234,7 @@ scope
     Check( "bare dot float", TomlErr( "a = .5" ) = SY & "@1:5" )
     Check( "trailing dot", TomlErr( "a = 1." ) = SY & "@1:5" )
     Check( "not leap", TomlErr( "a = 1979-02-29" ) = ID & "@1:5" )
+    Check( "no month", TomlErr( "a = 1979-xx-29" ) = ID & "@1:5" )
     Check( "hour 24", TomlErr( "a = 24:00:00" ) = ID & "@1:5" )
     Check( "bad offset", TomlErr( "a = 1979-05-27T07:32:00+25:00" ) = ID & "@1:5" )
     Check( "two on a line", TomlErr( !"a = \"x\" b = 1" ) = SY & "@1:9" )
