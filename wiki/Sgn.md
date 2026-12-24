@@ -19,6 +19,7 @@ Declare Function Sgn ( ByVal number As numtype ) As numtype
 
 The required `number` argument can be any valid numeric expression.  
  Unsigned numbers of size greater than or equal to `SizeOf(Any Ptr)` will be treated as if they were signed, i.e. if the highest bit is set the number will be treated as negative, and `-1` will be returned.
+ A `UInt128` is unsigned here: `Sgn` returns `1` for any that is not zero.
 
  **Note:**
 

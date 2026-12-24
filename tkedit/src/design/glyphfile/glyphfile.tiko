@@ -243,13 +243,22 @@ public function Render( byref doc as GlyphDoc ) as ustring
     return o
 end function
 
-' The project's list: path read, else the defaults (a project from before V3 has no file).
-public sub Load( byref path as const ustring, byref doc as GlyphDoc )
-    dim as ustring none, e
-    dim as ustring text
-    if (len( path ) > 0) andalso fs.IsFile( path ) then text = fs.ReadAllText( path ).ValueOr( none )
-    if (len( text ) = 0) orelse (Parse( text, doc, e ) = false) then Defaults( doc )
-end sub
+' The project's list: path read, else the defaults (a project from before V3 has no file). False when the
+' file is there but can't be read, errText saying why: doc is the defaults, which do to draw with but
+' must not be written over the file.
+public function Load( byref path as const ustring, byref doc as GlyphDoc, byref errText as ustring ) as boolean
+    Defaults( doc )
+    doc.Codes.Clear( )
+    if (len( path ) = 0) orelse (fs.IsFile( path ) = false) then return true
+    dim as fs.FsResultUStr r = fs.ReadAllText( path )
+    if r.IsOk( ) = false then
+        errText = r.Failure( ).Message( )
+        return false
+    end if
+    dim as ustring text = r.Value( )
+    if len( text ) = 0 then return true
+    return Parse( text, doc, errText )
+end function
 
 ' ---- numbering and the generated module (V4) ---------------------------------------------------
 

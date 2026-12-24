@@ -70,9 +70,10 @@ private function StoreRoot_( byref ctx as Tko.CompilerContext, byref mdir as str
     return r
 end function
 
-'' The newest version of id this tiko can use, not yanked, in the same class as req when
-'' req is given. "" when there is none.
-private function Newest_( byref vers as Tko.StrVec, byref req as string ) as string
+'' The newest version of id this tiko can use, not yanked: in the class of req, or of any with
+'' anyClass; req is "" for a package not required yet. A PRE-RELEASE only as the resolver takes one
+'' (semver.ti): for a req that names a pre-release of the same version. "" when there is none.
+private function Newest_( byref vers as Tko.StrVec, byref req as string, byval anyClass as boolean ) as string
     dim as Tko.Pkg.SemReq r
     dim as Tko.Pkg.SemVer me, best
     dim as string e, bestText = ""
@@ -91,7 +92,8 @@ private function Newest_( byref vers as Tko.StrVec, byref req as string ) as str
             if Tko.Pkg.SemreqParse( tk, tr, e ) = false then continue for
             if Tko.Pkg.SemverCompare( me, tr.min_ ) < 0 then continue for
         end if
-        if hasReq andalso (Tko.Pkg.SemverSameClass( v, r.min_ ) = false) then continue for
+        if hasReq andalso (anyClass = false) andalso (Tko.Pkg.SemverSameClass( v, r.min_ ) = false) then continue for
+        if (len( v.pre ) > 0) andalso (Tko.Pkg.SemreqMatches( r, v ) = false) then continue for
         if (len( bestText ) = 0) orelse (Tko.Pkg.SemverCompare( v, best ) > 0) then
             best = v
             bestText = Tko.Pkg.PkgField( rec, 0 )
@@ -100,9 +102,9 @@ private function Newest_( byref vers as Tko.StrVec, byref req as string ) as str
     return bestText
 end function
 
-'' A version as a requirement: "1.3" for 1.3.0, "1.3.2" otherwise.
+'' A version as a requirement: "1.3" for 1.3.0, "1.3.2" otherwise, and a pre-release as it is.
 private function AsReq_( byref v as string ) as string
-    if right( v, 2 ) = ".0" then return left( v, len( v ) - 2 )
+    if (instr( v, "-" ) = 0) andalso (right( v, 2 ) = ".0") then return left( v, len( v ) - 2 )
     return v
 end function
 
@@ -183,9 +185,10 @@ private function Add_ _
                 ctx.diags.ReportGlobal( Tko.TKO1371, w, Tko.Pkg.IndexBase( written ), "tiko add" )
                 return Tko.EXIT_USER_ERROR
             end if
-            dim as string v = Newest_( vers, "" )
+            dim as string v = Newest_( vers, "", true )
             if len( v ) = 0 then
-                ctx.diags.ReportGlobal( Tko.TKO1370, w, "any version", "none is both unyanked and built by tiko " & Tko.Pkg.CompilerVersionText( ) )
+                ctx.diags.ReportGlobal( Tko.TKO1370, w, "any version", "none is an unyanked release built by tiko " & Tko.Pkg.CompilerVersionText( ) & _
+                                        " (a pre-release is added by its version, " & w & "@<version>)" )
                 return Tko.EXIT_USER_ERROR
             end if
             req = AsReq_( v )
@@ -269,7 +272,7 @@ private function Update_ _
             ctx.diags.ReportGlobal( Tko.TKO1371, id, Tko.Pkg.IndexBase( written ), "required as '" & m.depNames[k] & "'" )
             return Tko.EXIT_USER_ERROR
         end if
-        dim as string v = Newest_( vers, iif( a.pkgMajor, "", req ) )
+        dim as string v = Newest_( vers, req, a.pkgMajor )
         if len( v ) = 0 then continue for
         dim as Tko.Pkg.SemReq r
         dim as Tko.Pkg.SemVer nv

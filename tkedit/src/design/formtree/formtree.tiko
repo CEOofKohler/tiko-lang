@@ -91,15 +91,19 @@ end function
 
 ' The glyph numbering of the project a form is in: its appGlyphs/appGlyphs.tkglyphs [codes], looked
 ' for from the form's folder up to the folder with the project's project.toml or tiko.toml. None: the glyphs are
-' written at their source fonts' codes, as before a project's first build.
-private function ProjectGlyphCodes_( byref formPath as const ustring ) as Array( of Setting )
-    dim as Array( of Setting ) codes
+' written at their source fonts' codes, as before a project's first build. False, with
+' problem saying why, when the file is there but can't be read.
+private function ProjectGlyphCodes_( byref formPath as const ustring, byref codes as Array( of Setting ), byref problem as ustring ) as boolean
     dim as ustring d = fs.PathParent( formPath )
     while len( d )
         dim as ustring g = fs.PathJoin( d, glyphfile.GLYPHS_MODULE, glyphfile.GLYPHS_MODULE & ".tkglyphs" )
         if fs.IsFile( g ) then
             dim as glyphfile.GlyphDoc gd
-            glyphfile.Load( g, gd )
+            dim as ustring errText
+            if glyphfile.Load( g, gd, errText ) = false then
+                problem = fs.PathFileName( g ) & ": " & errText
+                return false
+            end if
             codes = gd.Codes
             exit while
         end if
@@ -108,7 +112,7 @@ private function ProjectGlyphCodes_( byref formPath as const ustring ) as Array(
         if up = d then exit while
         d = up
     wend
-    return codes
+    return true
 end function
 
 ' The generated text for one form file, its glyphs at the project's numbering (as tkEdit writes it
@@ -138,8 +142,12 @@ public function GenerateFile( byref path as const ustring, byref outText as ustr
         next
         return false
     end if
-    dim as Array( of Setting ) noCodes
-    codegen.SetGlyphCodes( ProjectGlyphCodes_( path ) )
+    dim as Array( of Setting ) codes, noCodes
+    if ProjectGlyphCodes_( path, codes, errText ) = false then
+        problems.Push( path & ": " & errText )
+        return false
+    end if
+    codegen.SetGlyphCodes( codes )
     outText = codegen.Generate( doc, moduleName, fs.PathFileName( path ), text )
     codegen.SetGlyphCodes( noCodes )
     return true

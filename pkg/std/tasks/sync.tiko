@@ -34,6 +34,13 @@
 
 using FB
 
+'' The clock ParkTimed goes by: counts, and counts per second. Not timer( ), which on Linux and macOS
+'' is the time of day and may be set while a wait goes on.
+extern "C"
+    declare function tkg_Clock     alias "fb_DtMonoTimestamp" ( ) as longint
+    declare function tkg_ClockRate alias "fb_DtMonoFrequency" ( ) as longint
+end extern
+
 '' ------------------------------------------------------------- WaitGroup
 
 '' One parked waiter.  Lives in the waiting thread's frame, like a channel's
@@ -188,7 +195,18 @@ function WaitGroup.hWait( byval forever as boolean, byval ms as ulong ) as boole
             if( done_ ) then exit do
         loop
     else
-        ParkTimed( w.parker, ms )
+        '' The same loop against a deadline.
+        dim as double deadline = tkg_Clock( ) / tkg_ClockRate( ) + ms / 1000
+        dim as ulong leftms = ms
+        do while( ParkTimed( w.parker, leftms ) <> 0 )
+            MutexLock( this.lok )
+            dim as boolean done_ = ( this.n = 0 )
+            MutexUnlock( this.lok )
+            if( done_ ) then exit do
+            dim as double remaining = ( deadline - tkg_Clock( ) / tkg_ClockRate( ) ) * 1000
+            if( remaining < 1 ) then exit do
+            if( remaining < leftms ) then leftms = culng( remaining )
+        loop
     end if
 
     MutexLock( this.lok )
