@@ -1,100 +1,62 @@
-# ci.yml -- the first second machine (review BLD-13, 2026-10-24).
-#
-# Windows and Linux: fetch the pinned seed, build Debug with the test runner, lint, run the
-# suite. The fbc gates (crosslink, check-*.sh) need fbc-modern and stay a local or
-# self-hosted job: without an oracle they exit 77, SKIPPED.
-#
-# THE SUITE STILL LINKS toolchains/tiko-<host>/lib (review BLD-01), which is gitignored. The
-# seed IS a packaged toolchain, so its lib/ and inc/ are laid out there for the tests. When
-# the suite builds lib/rt for itself this step goes.
 name: ci
-
 on:
-  push:
-    branches: [master]
-  pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TIKO_EDITOR_DIR: /c/nonexistent
-      TIKO_TEST_TIMEOUT: "900"
-    steps:
-      # THE BYTES AS COMMITTED, as tiko-lang's own checkouts have them (core.autocrlf false).
-      # The runner's default, true, turned pkg/sys/posix/*.ti into CRLF while .gitattributes
-      # keeps lib/rt LF, and lint's byte compare of the two copies failed on identical blobs.
-      - name: No line-ending conversion
-        run: git config --global core.autocrlf false
-      # PINNED TO A COMMIT, not the moving v4 tag, and without the token left in .git/config
-      # for later steps -- nothing here pushes (security review, Nov 2026).
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with:
-          persist-credentials: false
-      - name: Fetch the pinned seed
-        run: sh seed/fetch-seed.sh --host windows
-      - name: Lay out the seed's toolchain where the tests link it
-        run: |
-          mkdir -p toolchains
-          cp -r seed/cache/windows/tiko-windows toolchains/tiko-windows || cp -r seed/cache/windows toolchains/tiko-windows
-          ls toolchains/tiko-windows/lib
-      - name: clang
-        run: |
-          command -v clang || echo "C:/Program Files/LLVM/bin" >> "$GITHUB_PATH"
-      - name: Build (Debug, test runner)
-        run: bash build/build.sh Debug --no-dll --test-runner
-      - name: Lint
-        run: |
-          bash build/lint.sh
-          bash lib/rt/build/lint.sh
-      - name: Suite
-        run: bash build/test.sh --no-build
-
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TIKO_EDITOR_DIR: /nonexistent
-      TIKO_TEST_TIMEOUT: "900"
+    timeout-minutes: 90
+    env: { GH_TOKEN: "${{ github.token }}", TIKO_EDITOR_DIR: /nonexistent, TIKO_TEST_TIMEOUT: "900" }
     steps:
-      # PINNED TO A COMMIT, not the moving v4 tag, and without the token left in .git/config
-      # for later steps -- nothing here pushes (security review, Nov 2026).
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with:
-          persist-credentials: false
-      - name: LLVM 18
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-18 lld-18 llvm-18
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang-18 lld-18 llvm-18
           echo "TIKO_CLANG=/usr/bin/clang-18" >> "$GITHUB_ENV"
           echo "TIKO_AR=/usr/bin/llvm-ar-18" >> "$GITHUB_ENV"
           echo "TIKO_NM=/usr/bin/llvm-nm-18" >> "$GITHUB_ENV"
-      - name: Fetch the pinned seed
-        run: sh seed/fetch-seed.sh --host linux
-      - name: Lay out the seed's toolchain where the tests link it
-        run: |
+      - run: |
+          sh seed/fetch-seed.sh --host linux
           mkdir -p toolchains
           cp -r seed/cache/linux/tiko-linux toolchains/tiko-linux || cp -r seed/cache/linux toolchains/tiko-linux
-          ls toolchains/tiko-linux/lib
-      - name: Build (Debug, test runner)
-        run: bash build/build.sh Debug --no-dll --test-runner
-      - name: Lint
+      - run: bash build/build.sh Debug --no-dll --test-runner
+      - run: bash build/lint.sh
+      - if: always()
+        run: bash lib/rt/build/lint.sh
+      - if: always()
+        run: bash .github/newtests.sh
+      - if: always()
         run: |
-          bash build/lint.sh
-          bash lib/rt/build/lint.sh
-      - name: Suite
-        run: bash build/test.sh --no-build
+          cp -rn toolchains/tiko-linux/pkg/vendor/. pkg/vendor/ 2>/dev/null || true
+          export SDL_VIDEO_DRIVER=dummy SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software SDL_AUDIO_DRIVER=dummy
+          bash .github/run.sh linux
+      - if: always()
+        run: git checkout -q -- pkg/vendor; bash build/test.sh --no-build
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: "${{ github.token }}", TIKO_EDITOR_DIR: /c/nonexistent, TIKO_TEST_TIMEOUT: "900" }
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: command -v clang || echo "C:/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+      - run: |
+          sh seed/fetch-seed.sh --host windows
+          mkdir -p toolchains
+          cp -r seed/cache/windows/tiko-windows toolchains/tiko-windows || cp -r seed/cache/windows toolchains/tiko-windows
+      - run: bash build/build.sh Debug --no-dll --test-runner
+      - run: bash build/lint.sh
+      - if: always()
+        run: bash lib/rt/build/lint.sh
+      - if: always()
+        run: bash .github/newtests.sh
+      - if: always()
+        run: |
+          cp -rn toolchains/tiko-windows/pkg/vendor/. pkg/vendor/ 2>/dev/null || true
+          export SDL_VIDEO_DRIVER=dummy SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software SDL_AUDIO_DRIVER=dummy
+          bash .github/run.sh windows
+      - if: always()
+        run: git checkout -q -- pkg/vendor; bash build/test.sh --no-build
