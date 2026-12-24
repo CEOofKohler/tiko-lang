@@ -49,7 +49,7 @@ private function ExprSpelling_ ( byref c as Ctx, byval n as NodeId, byval depth 
 end function
 
 '' ...or, when it has no spelling of its own, a phrase rather than an empty pair of quotes.
-private function TargetSpelling_ ( byref c as Ctx, byval n as NodeId ) as string
+function TargetSpelling_ ( byref c as Ctx, byval n as NodeId ) as string
     dim as string r = ExprSpelling_( c, n )
     if len( r ) = 0 then r = "this target"
     return r
@@ -67,6 +67,7 @@ end function
 ''     let( i ) = x    i a const                       error 119
 ''     *p = 0          p from 'var p = @( x.n )', n a const FIELD    error 119
 ''     (*strptr( s ))[0] = c    s a const string       error 119
+''     swap k.n, m     k.s[0] = 65     k a const object: its fields are const with it
 ''
 '' ALL OF THEM ASK ONE QUESTION -- is the type this expression designates CONST -- so the
 '' target's own type answers it, and a const POINTER answers 'no' because its POINTEE is
@@ -78,6 +79,7 @@ private function ConstDesignated_ ( byref c as Ctx, byval n as NodeId ) as boole
     if t = TYPE_NONE then return false
     if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Inner( t )
     if c.types->IsConst( t ) then return true
+    if Tko.MemberConst.PlaceOfConst( *c.ast, *c.syms, *c.types, *c.info, n ) then return true
     '' 's[ 0 ] = 1' OVER A CONST STRING is fbc's 119 too -- a var-len, fixed, or bare zstring
     '' or wstring, '(*strptr( s ))[ 0 ]' among them -- but the subscript's own type is a plain
     '' UBYTE, so the BASE is asked. A pointer base is not: its pointee answered above.
@@ -154,9 +156,9 @@ private sub CheckConstWriteTarget_ ( byref c as Ctx, byval id as NodeId )
                     if cn = "mid" then
                         if lp->count >= 1 then
                             dim as NodeId m0 = cast( NodeId, c.ast->ChildSlot( lp->first ) )
+                            if ThisPlaceRefused_( c, m0 ) then return
                             if ConstDesignated_( c, m0 ) then
-                                c.diags->Report( TKO0617, _
-                                    PointRange( c.ast->Loc( m0 ) ), SpellOf_( c, m0 ) )
+                                c.diags->Report( TKO0617, PointRange( c.ast->Loc( m0 ) ), TargetSpelling_( c, m0 ) )
                             end if
                         end if
                         return
@@ -542,10 +544,9 @@ private sub CheckSwapConst_ ( byref c as Ctx, byval id as NodeId )
         '' A LITERAL and a NAMED CONSTANT are TKO0642's, not this rule's -- reporting them
         '' here too put two diagnostics on one 'swap K, b'. What TKO0642 does not see is a
         '' variable whose TYPE is const, which is what rtl-swap.bas writes.
-        dim as boolean bad = ConstDesignated_( c, v )
-        if bad then
-            c.diags->Report( TKO0617, PointRange( c.ast->Loc( v ) ), _
-                             SpellOf_( c, v ) )
+        if ThisPlaceRefused_( c, v ) then return
+        if ConstDesignated_( c, v ) then
+            c.diags->Report( TKO0617, PointRange( c.ast->Loc( v ) ), TargetSpelling_( c, v ) )
             return
         end if
     next
