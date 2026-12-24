@@ -13,6 +13,7 @@ CSec( byref z as Complex ) as Complex
 ## Notes
 
 - `CReciprocal( CCos( z ) )`. It is infinite where the cosine is zero, and this returns a large finite number rather than an exact infinity because the cosine there is merely tiny, not zero.
+- Zero, not NaN, for an imaginary part beyond about ±745: from ±700 on it is written out as `2·e^-|imaginary part|` times the direction, because `CCos` itself overflows at 710.
 - One of the six reciprocal trigonometric functions AfxNova supplies and .NET does not.
 
 ## Examples

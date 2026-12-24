@@ -13,6 +13,7 @@ CSech( byref z as Complex ) as Complex
 ## Notes
 
 - `CReciprocal( CCosh( z ) )`.
+- Zero, not NaN, for a real part beyond about ±745: from ±700 on it is written out as `2·e^-|real part|` times the direction, because `CCosh` itself overflows at 710.
 - One of the six reciprocal hyperbolic functions AfxNova supplies and .NET does not.
 
 ## Examples
