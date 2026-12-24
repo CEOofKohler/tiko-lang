@@ -1,0 +1,16 @@
+'' 'tiko add' TAKES A WINDOWS PATH as it is typed, for --url and for --git: tiko.toml gets it with
+'' '/', which every system reads. It was written with its '\', an escape in a TOML string, so the
+'' file did not read and nothing was added.
+'' TEST: cli
+'' HOSTS: windows
+'' ENV: TIKO_PKGSTORE=build/.pkgt/addb/store
+'' CLEAN: build/.pkgt/addb
+'' COPY: tests/packages/src/fx => build/.pkgt/addb/fx
+'' WRITE: build/.pkgt/addb/app/tiko.toml :: [package]\nname = "app"\n
+'' STEP: add --git ..\fx\scratch.bundle --tag v0.1.0 --as scratch --manifest build/.pkgt/addb/app
+'' STEP-OUT: added scratch = { git = "../fx/scratch.bundle", tag = "v0.1.0" }
+'' ARGS: add --url file:..\fx\lexicon-1.0.0.tar.gz --as lex --manifest build/.pkgt/addb/app
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: added lex = { url = "file:../fx/lexicon-1.0.0.tar.gz", hash = "sha256-tree1:ba1f5acc
+'' EXPECT-FILE-HAS: build/.pkgt/addb/app/tiko.toml :: scratch = { git = "../fx/scratch.bundle", tag = "v0.1.0" }\nlex = { url = "file:../fx/lexicon-1.0.0.tar.gz", hash = "sha256-tree1:ba1f5acc
+'' EXPECT-FILE-HAS: build/.pkgt/addb/app/tiko.lock :: id = "url:ba1f5acc1ba6"

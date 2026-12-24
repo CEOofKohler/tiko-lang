@@ -79,6 +79,26 @@ function ReferencedFunctions _
     return refd
 end function
 
+'' INSIDE THE QUOTES A BACKSLASH IS LLVM'S HEX ESCAPE, so a name holding one is written
+'' with it escaped: 'alias "C\66"' is the symbol C\66 -- what fbc's gas64 emits -- and
+'' was Cf (0x66) unescaped (fbc issue #475). A quote is escaped for the same reason.
+'' EVERY PLACE THAT WRITES A SYMBOL COMES HERE: an initialiser that wrote the plain spelling
+'' named another symbol than the 'define' beside it.
+function QuotedSymbol( byref s as string ) as string
+    if (instr( s, chr( 92 ) ) = 0) andalso (instr( s, chr( 34 ) ) = 0) then
+        return "@""" & s & """"
+    end if
+    dim as string r = ""
+    for i as int32 = 0 to len( s ) - 1
+        select case s[i]
+        case 92 : r &= chr( 92 ) & "5C"
+        case 34 : r &= chr( 92 ) & "22"
+        case else : r &= chr( s[i] )
+        end select
+    next
+    return "@""" & r & """"
+end function
+
 function DeclareUnknownVtableSlots _
     ( byref m as Tko.Mir.MirModule, byref names as Tko.Interner, _
       byref outSoFar as IrSink ) as string
@@ -118,8 +138,7 @@ function DeclareUnknownVtableSlots _
                 pn = cast( Tko.InternId, m.ptrRefs[g->ptrFirst + i] )
             end if
             if m.FirstFunctionNamed( pn ) >= 0 then continue for
-            dim as string pns = names.Spelling( pn )
-            dim as string ln = "declare void @""" & pns & """()"
+            dim as string ln = "declare void " & QuotedSymbol( names.Spelling( pn ) ) & "()"
             '' ...NOR TWICE HERE: a base's method sits in its own vtable and in every derived
             '' one. A module's classes that an importer never used reached it only through
             '' those tables, and clang refused the second 'declare' (fbx/webview2).

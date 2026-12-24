@@ -1,0 +1,82 @@
+'' A numeric text box, an up-down and a slider show the value they hold, however large it is.
+#import "vendor/tkControls/tkTextBox"
+#import "vendor/tkControls/tkNumericUpDown"
+#import "vendor/tkControls/tkSlider"
+using tkTextBox
+using tkNumericUpDown
+using tkSlider
+using tkHost
+using tkPaint
+
+'' Set as a value, then visited: the focus leaving reformats the text.
+sub ShowValue( byval h as TK_HOST ptr, byval t as TK_WIDGET ptr, byval places as integer, byval v as double )
+    tkTextBox_SetDecimalPlaces( t, places )
+    tkTextBox_SetValue( t, v )
+    dim as ustring s = tkTextBox_GetText( t )
+    for k as integer = 1 to 3
+        tkHost_SetFocus( h, t )
+        tkHost_SetFocus( h, 0 )
+    next
+    print places & " places: " & s & " then " & tkTextBox_GetText( t ) & "."
+end sub
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+dim as TK_HOST ptr h = tkHost_Create( "numeric-large", 640, 480, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if h = 0 then print "no window" : end 1
+tkHost_Show( h )
+dim as TK_WIDGET ptr t = tkTextBox_Create( tkHost_Root( h ), 101 )
+tkWidget_SetPos( t, 10, 10, 200, 30 )
+tkTextBox_SetNumericMode( t, true )
+
+ShowValue( h, t, 2, 10000000000.0 )
+ShowValue( h, t, 8, 60000.0 )
+ShowValue( h, t, 4, 50000000.0 )
+ShowValue( h, t, 0, 2000000000000.0 )
+ShowValue( h, t, 0, -4503599627370497.0 )
+ShowValue( h, t, 0, 100000000000000000000.0 )
+'' long numbers with decimals: times 100 they have more digits than a double
+ShowValue( h, t, 2, 35286921084688.52 )
+ShowValue( h, t, 2, -5105105105105101.0 )
+ShowValue( h, t, 0, 123456789012345.5 )
+'' halves still round away from zero, also where the product falls a hair short of one
+ShowValue( h, t, 2, 1.005 )
+ShowValue( h, t, 2, -1234.565 )
+ShowValue( h, t, 0, 7.5 )
+ShowValue( h, t, 0, 0.4 )
+
+'' typed, with more digits than a double holds
+tkTextBox_SetDecimalPlaces( t, 0 )
+tkTextBox_SetText( t, "9007199254740993" )
+tkHost_SetFocus( h, t )
+tkHost_SetFocus( h, 0 )
+print "typed: " & tkTextBox_GetText( t ) & "."
+tkTextBox_SetDecimalPlaces( t, 2 )
+tkTextBox_SetText( t, "5105105105105101" )
+tkHost_SetFocus( h, t )
+tkHost_SetFocus( h, 0 )
+print "whole: " & tkTextBox_GetText( t ) & "."
+
+dim as TK_WIDGET ptr u = tkNumericUpDown_Create( tkHost_Root( h ), 102 )
+tkWidget_SetPos( u, 10, 50, 200, 30 )
+tkNumericUpDown_SetRange( u, 0, 9000000000000000.0 )
+tkNumericUpDown_SetValue( u, 2000000000000.0 )
+for k as integer = 1 to 5
+    tkNumericUpDown_StepUp( u )
+next
+print "stepped: " & cast( longint, tkNumericUpDown_GetValue( u ) ) & "."
+tkNumericUpDown_SetValue( u, 4503599627370497.0 )
+print "odd: " & cast( longint, tkNumericUpDown_GetValue( u ) ) & "."
+tkNumericUpDown_SetDecimalPlaces( u, 2 )
+tkNumericUpDown_SetValue( u, 35286921084688.52 )
+print "cents: " & tkTextBox_GetText( tkNumericUpDown_GetTextBoxHandle( u ) ) & "."
+
+dim as TK_WIDGET ptr s = tkSlider_Create( tkHost_Root( h ), 103 )
+tkWidget_SetPos( s, 10, 90, 200, 30 )
+tkSlider_SetDecimalPlaces( s, 2 )
+print "slider: " & tkSlider_FormatValue( s, 5000000000.0 ) & " " & tkSlider_FormatValue( s, 1.005 ) _
+    & " " & tkSlider_FormatValue( s, -0.004 ) & "."
+
+tkHost_Destroy( h )
+TTF_Quit( )
+SDL_Quit( )

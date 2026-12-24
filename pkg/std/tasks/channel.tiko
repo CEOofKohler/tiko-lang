@@ -50,6 +50,13 @@
 
 using FB
 
+'' The clock ParkTimed goes by: counts, and counts per second. Not timer( ), which on Linux and macOS
+'' is the time of day and may be set while a wait goes on.
+extern "C"
+    declare function tkh_Clock     alias "fb_DtMonoTimestamp" ( ) as longint
+    declare function tkh_ClockRate alias "fb_DtMonoFrequency" ( ) as longint
+end extern
+
 '' ------------------------------------------------------------------ waiter
 ''
 '' A waiter record is owned by the WAITING THREAD and
@@ -487,30 +494,47 @@ end function
 '' were claimed.  Returns TRUE if a counterparty claimed this record (the value
 '' has already been moved through 'slot'), FALSE on timeout.
 ''
-'' No stale-permit loop is needed, and that is a property of the protocol
-'' rather than luck: a waker CLAIMS under the lock before it unparks, and this
-'' function checks 'claimed' under the lock.  So an unpark without a claim
-'' cannot happen, and a park cannot miss one -- the permit is sticky.
+'' A WAKE IS NOT A CLAIM.  The parker is the thread's, not this wait's, and its
+'' permit is sticky: one left by something else the thread did -- a timed-out
+'' Context unparks its own timer, and the worker's next goroutine inherits the
+'' permit -- ends the first park at once.  So the wait goes on until the record
+'' is claimed or the deadline has passed.
 function Channel( of T ).hWait( byref w as ChanWaiter( of T ), byval issend as boolean, _
                                 byval timed as boolean, byval ms as ulong ) as boolean
     dim as ChanState( of T ) ptr s = cptr( ChanState( of T ) ptr, this.st )
 
-    if( timed ) then
-        ParkTimed( w.c.parker, ms )
-    else
-        Park( w.c.parker )
-    end if
+    dim as double deadline = 0
+    if( timed ) then deadline = tkh_Clock( ) / tkh_ClockRate( ) + ms / 1000
+    dim as ulong leftms = ms
 
-    MutexLock( s->core.lok )
-    dim as boolean got = w.c.claimed
-    if( got = FALSE ) then
-        '' timed out, or spuriously woken: nobody has touched this record, so
-        '' removing it here means no waker can ever reach it afterwards
-        hUnlink( @s->core, @w.c, issend )
-    end if
-    MutexUnlock( s->core.lok )
+    do
+        dim as boolean woken = TRUE
+        if( timed ) then
+            woken = ( ParkTimed( w.c.parker, leftms ) <> 0 )
+        else
+            Park( w.c.parker )
+        end if
 
-    return got
+        MutexLock( s->core.lok )
+        if( w.c.claimed ) then
+            MutexUnlock( s->core.lok )
+            return TRUE
+        end if
+
+        if( timed ) then
+            dim as double remaining = ( deadline - tkh_Clock( ) / tkh_ClockRate( ) ) * 1000
+            if( remaining < 1 ) then woken = FALSE
+            if( remaining < leftms ) then leftms = iif( woken, culng( remaining ), 0 )
+        end if
+        if( woken = FALSE ) then
+            '' timed out: nobody has touched this record, so removing it here means
+            '' no waker can ever reach it afterwards
+            hUnlink( @s->core, @w.c, issend )
+            MutexUnlock( s->core.lok )
+            return FALSE
+        end if
+        MutexUnlock( s->core.lok )
+    loop
 end function
 
 '' --------------------------------------------------------------------- send
@@ -568,9 +592,7 @@ function Channel( of T ).Send( byval v as T ) as boolean
     hPushSend( @s->core, @w2.c )
     MutexUnlock( s->core.lok )
 
-    if( this.hWait( w2, TRUE, FALSE, 0 ) = FALSE ) then
-        return FALSE            '' untimed: only reachable on a spurious wake
-    end if
+    this.hWait( w2, TRUE, FALSE, 0 )        '' untimed: returns only once claimed
 
     if( w2.c.closedwake ) then
         error( FB.FB_RTERROR_ILLEGALFUNCTIONCALL )
@@ -732,9 +754,7 @@ function Channel( of T ).Receive( byref out as T ) as boolean
     hPushRecv( @s->core, @w3.c )
     MutexUnlock( s->core.lok )
 
-    if( this.hWait( w3, FALSE, FALSE, 0 ) = FALSE ) then
-        return FALSE
-    end if
+    this.hWait( w3, FALSE, FALSE, 0 )       '' untimed: returns only once claimed
 
     return ( w3.c.closedwake = FALSE )
 end function

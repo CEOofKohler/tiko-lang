@@ -102,23 +102,9 @@ end sub
 '' is uniform, does not change the symbol the linker sees, and removes a whole class of
 '' "works until a name has a dollar in it" bug.
 ''
-'' INSIDE THE QUOTES A BACKSLASH IS LLVM'S HEX ESCAPE, so a name holding one is written
-'' with it escaped: 'alias "C\66"' is the symbol C\66 -- what fbc's gas64 emits -- and
-'' was Cf (0x66) unescaped (fbc issue #475). A quote is escaped for the same reason.
+'' A backslash or a quote in the name is escaped -- QuotedSymbol, llvmrefs.tiko.
 private function GlobalName( byref e as EmitCtx, byval nm as Tko.InternId ) as string
-    dim as string s = e.names->Spelling( nm )
-    if (instr( s, chr( 92 ) ) = 0) andalso (instr( s, chr( 34 ) ) = 0) then
-        return "@""" & s & """"
-    end if
-    dim as string r = ""
-    for i as int32 = 0 to len( s ) - 1
-        select case s[i]
-        case 92 : r &= chr( 92 ) & "5C"
-        case 34 : r &= chr( 92 ) & "22"
-        case else : r &= chr( s[i] )
-        end select
-    next
-    return "@""" & r & """"
+    return QuotedSymbol( e.names->Spelling( nm ) )
 end function
 
 '' A FRAME RECORD ON EVERY ARM64 TARGET. Apple's arm64 ABI has x29 point at a valid frame record,

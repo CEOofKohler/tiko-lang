@@ -1,0 +1,98 @@
+'' std/http: the user and password written in a URL, over a redirect. They go along to the same
+'' scheme, host and port, whether the Location is a path or a whole URL; a Location's own user goes
+'' first; another port gets nothing, and neither does the way back from it. -mt.
+
+#import "std/async"
+#import "std/http"
+
+dim shared as int32 passed_, failed_
+dim shared as ustring here_, there_          '' the two servers, "127.0.0.1:port"
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+async function Handle( byval req as http.ServerRequest ) as http.Response
+    dim as http.Response r
+    dim as ustring place
+    select case req.Path( )
+    case "/path"
+        place = "/end"
+    case "/url"
+        place = "http://" & here_ & "/end"
+    case "/own"
+        place = "http://other:x@" & here_ & "/end"
+    case "/away"
+        place = "http://" & there_ & "/end"
+    case "/round"
+        place = "http://" & there_ & "/back"
+    case "/back"
+        place = "http://" & here_ & "/end"
+    end select
+    if len( place ) > 0 then
+        r.StatusCode = 302
+        r.Header.Add( "Location", place )
+    else
+        r.StatusCode = 200
+        r.SetBody( req.Header.Get( "Authorization" ).ValueOr( "none" ) )
+    end if
+    return r
+end function
+
+function Told( byref r as http.HttpResultResponse ) as ustring
+    if r.IsOk( ) = false then return "error " & r.Failure( ).Message( )
+    return r.Value( ).Text( )
+end function
+
+'' The blocking Client, on a pool thread.
+function BlockingGet( byval url as ustring ) as ustring
+    dim as http.Client c
+    dim as http.HttpResultResponse r = c.Fetch( url )
+    return Told( r )
+end function
+
+async sub Main( )
+    dim as http.Server a, b
+    a.Handler = @Handle
+    b.Handler = @Handle
+    Check( a.Listen( "127.0.0.1:0" ).IsOk( ) andalso b.Listen( "127.0.0.1:0" ).IsOk( ), "Listen" )
+    here_ = "127.0.0.1:" & a.Port( )
+    there_ = "127.0.0.1:" & b.Port( )
+    dim as async.Task ta = async.StartSub( a.Serve( ) )
+    dim as async.Task tb = async.StartSub( b.Serve( ) )
+    dim as ustring base_ = "http://user:pw@" & here_
+
+    dim as http.AsyncClient c
+    dim as http.HttpResultResponse r = await c.Fetch( base_ & "/end" )
+    Check( Told( r ) = "Basic dXNlcjpwdw==", "no redirect: " & Told( r ) )
+    r = await c.Fetch( base_ & "/path" )
+    Check( Told( r ) = "Basic dXNlcjpwdw==", "to a path: " & Told( r ) )
+    r = await c.Fetch( base_ & "/url" )
+    Check( Told( r ) = "Basic dXNlcjpwdw==", "to a whole URL, same origin: " & Told( r ) )
+    r = await c.Fetch( base_ & "/own" )
+    Check( Told( r ) = "Basic b3RoZXI6eA==", "to a URL with a user of its own: " & Told( r ) )
+    r = await c.Fetch( base_ & "/away" )
+    Check( Told( r ) = "none", "to another port: " & Told( r ) )
+    r = await c.Fetch( base_ & "/round" )
+    Check( Told( r ) = "none", "to another port and back: " & Told( r ) )
+    r = await c.Fetch( "http://" & here_ & "/url" )
+    Check( Told( r ) = "none", "no user at all: " & Told( r ) )
+
+    dim as ustring t = await async.Offload( of ustring, ustring )( @BlockingGet, base_ & "/url" )
+    Check( t = "Basic dXNlcjpwdw==", "the blocking Client: " & t )
+
+    c.CloseIdle( )
+    a.Close( )
+    b.Close( )
+    await ta
+    await tb
+end sub
+
+async.RunSub( Main( ) )
+print "http-redirect-login: "; passed_; " passed,"; failed_; " failed"
+end iif( failed_ = 0, 0, 1 )

@@ -1129,8 +1129,10 @@ end function
 '' A NUMERIC INTRINSIC ARGUMENT -- a count, a position, a fill character -- coerced to MT. A UDT goes
 '' through its numeric 'operator cast' first (NumericCastPick, by the integer it meets): measured,
 '' fbc runs 'space( a )', 'string( a, "x" )' and 'left( s, a )' over a type casting to long, and
-'' tiko lowered the UDT itself, coerced nothing and dropped the statement.
-function LowerNumArg_( byref c as Ctx, byval e as Tko.NodeId, byval mt as MirType ) as MirValue
+'' tiko lowered the UDT itself, coerced nothing and dropped the statement. DST is the type the value
+'' ends in, for a caller whose MT does not say it: a boolean bitfield's value is stored from an i64.
+function LowerNumArg_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byval mt as MirType, byval dst as Tko.TypeId = Tko.TYPE_NONE ) as MirValue
     dim as MirValue v
     dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( e ) )
     if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
@@ -1139,11 +1141,11 @@ function LowerNumArg_( byref c as Ctx, byval e as Tko.NodeId, byval mt as MirTyp
         dim as Tko.SymbolId nc = Tko.Check.NumericCastPick( *c.syms, *c.types, *c.names, t, want )
         if nc = Tko.SYMBOL_NONE then return v
         if UserCastToNum_( c, e, v, want ) = false then return v
-        return CoerceTy( c, v, mt, c.syms->SymbolAt( nc )->type_ )
+        return CoerceTy( c, v, mt, c.syms->SymbolAt( nc )->type_, dst )
     end if
     v = LowerExpr( c, e )
     if v.kind = cast( uint8, MV_NONE ) then return v
-    return CoerceTy( c, v, mt, c.info->TypeOf_( e ) )
+    return CoerceTy( c, v, mt, c.info->TypeOf_( e ), dst )
 end function
 
 function UdtMemberNamed_ _
