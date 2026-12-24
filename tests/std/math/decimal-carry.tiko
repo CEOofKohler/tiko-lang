@@ -1,0 +1,34 @@
+'' money: a Decimal result with more digits than fit is the nearest one that does, also when the
+'' rounding itself carries the mantissa to 2^96, one more than it holds.
+#import "std/money"
+using money
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+function Parsed( byref s as string ) as Decimal
+    return DecimalParse( s ).Value( )
+end function
+
+'' the exact sum is 79228162514264337593543950.3355
+Check( ( Parsed( "79228162514264337593543950.335" ) + Parsed( "0.0005" ) ).ToString( ), _
+       "79228162514264337593543950.34", "a sum" )
+Check( ( Parsed( "-79228162514264337593543950.335" ) - Parsed( "0.0005" ) ).ToString( ), _
+       "-79228162514264337593543950.34", "below zero" )
+'' exactly 79228162514264337593543950.33505
+Check( ( Parsed( "79228162514264337593543950.33" ) + Parsed( "0.00505" ) ).ToString( ), _
+       "79228162514264337593543950.335", "no carry" )
+Check( ( Parsed( "79228162514264337593543950.334" ) + Parsed( "0.0005" ) ).ToString( ), _
+       "79228162514264337593543950.334", "a tie to even, no carry" )
+'' at scale 0 there is no digit left to give up
+Check( ( DecimalMaxValue( ) + Parsed( "0.5" ) ).ToString( ), "Invalid", "past the largest" )
+
+print "decimal-carry: "; nPass; " passed,"; nFail; " failed"
