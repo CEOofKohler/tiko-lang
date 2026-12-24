@@ -158,15 +158,22 @@ end constructor
 
 '' ------------------------------------------------------------------ safe paths
 
+'' An extension does not matter to Windows, nor do spaces before it: "nul .txt" is NUL. Its port
+'' digits are 1 to 9 and the superscripts of 1, 2 and 3 (C2 B9, C2 B2, C2 B3 in UTF-8).
 private function DeviceName_( byref comp as string ) as boolean
-    dim as string b = lcase( comp )
+    '' as a ustring: on Windows lcase of a string folds its bytes by the code page, C2 to E2
+    dim as ustring u = comp
+    dim as string b = lcase( u )
     dim as int32 dt = instr( b, "." )
     if dt > 0 then b = left( b, dt - 1 )
+    b = rtrim( b )
     select case b
-    case "con", "prn", "aux", "nul" : return true
+    case "con", "prn", "aux", "nul", "conin$", "conout$" : return true
     end select
-    if (len( b ) = 4) andalso ((left( b, 3 ) = "com") orelse (left( b, 3 ) = "lpt")) then
-        return (b[3] >= asc( "1" )) andalso (b[3] <= asc( "9" ))
+    if (left( b, 3 ) <> "com") andalso (left( b, 3 ) <> "lpt") then return false
+    if len( b ) = 4 then return (b[3] >= asc( "1" )) andalso (b[3] <= asc( "9" ))
+    if (len( b ) = 5) andalso (b[3] = &hC2) then
+        return (b[4] = &hB9) orelse (b[4] = &hB2) orelse (b[4] = &hB3)
     end if
     return false
 end function
