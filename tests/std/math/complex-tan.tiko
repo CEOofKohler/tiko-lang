@@ -1,0 +1,31 @@
+'' numeric.CTan: a small imaginary part is kept, and beside a pole the answer is the large number it
+'' is. The double-angle formula lost the one and divided by 0 at the other. CTanh is made from CTan,
+'' and CCot and CCoth from the two. The expected values were worked out with 45 digits.
+#import "std/numeric"
+using numeric
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as Complex, byval re as double, byval im as double, byref what as const ustring )
+    if abs( got.re / re - 1.0 ) < 1e-13 and abs( got.im / im - 1.0 ) < 1e-13 then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; CToString( got ); "] want ["; re; im; "]"
+    end if
+end sub
+
+Check( CTan( CSet( 1e-9, 1e-9 ) ), 1e-9, 1e-9, "CTan 1e-9" )
+Check( CTan( CSet( -1e-17, 3e-17 ) ), -1e-17, 3e-17, "CTan 1e-17" )
+Check( CTanh( CSet( 1e-17, -1e-17 ) ), 1e-17, -1e-17, "CTanh 1e-17" )
+Check( CCot( CSet( 1e-17, 1e-17 ) ), 5e16, -5e16, "CCot 1e-17" )
+Check( CTan( CSet( 1.5707963267948966, 1e-9 ) ), 61.232339957367422, 999999999.99999619, "CTan beside a pole" )
+'' ordinary, and on either side of the change of formula at 4
+Check( CTan( CSet( 0.5, 0.25 ) ), 0.50450070269856395, 0.3124206925025888, "CTan 0.5+0.25i" )
+Check( CTanh( CSet( 0.5, 0.25 ) ), 0.48548728102413535, 0.19805544995134952, "CTanh 0.5+0.25i" )
+Check( CTan( CSet( 1, 2 ) ), 0.033812826079896691, 1.0147936161466335, "CTan 1+2i" )
+Check( CTan( CSet( 1, -4 ) ), 0.00061024092137625975, -1.0002790562344657, "CTan 1-4i" )
+Check( CTan( CSet( 1, 4.001 ) ), 0.00060902131963911157, 1.0002784989733764, "CTan 1+4.001i" )
+Check( CTan( CSet( 3, -40 ) ), -1.008606899419699e-35, -1.0, "CTan 3-40i" )
+
+print "complex-tan: "; nPass; " passed,"; nFail; " failed"
