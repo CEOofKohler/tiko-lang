@@ -30,22 +30,30 @@ public type TKFMT
     hasNum   as boolean                 ' a number pattern was found
 end type
 
-' x with 'dec' decimals, thousands grouped with ',' when asked; rounded half away from zero.
+' Digits with ',' between the thousands.
+private function GroupF( byref ip as const string ) as string
+    dim as string g
+    dim as int32 c = 0
+    for i as int32 = len( ip ) to 1 step -1
+        g = mid( ip, i, 1 ) & g
+        c += 1
+        if (c mod 3 = 0) andalso (i > 1) then g = "," & g
+    next
+    return g
+end function
+
+' x with 'dec' decimals, thousands grouped with ',' when asked; rounded half away from zero. A value
+' whose digits do not fit 64 bits is str( x ).
 public function tkFormat_Fixed( byval x as float64, byval dec as int32, byval grouped as boolean ) as string
     dim as float64 p10 = 10 ^ dec
-    dim as int64 n = clngint( int( abs( x ) * p10 + 0.5 ) )
+    dim as float64 a = abs( x ) * p10
+    if a >= 9.2e18 then return str( x )
+    ' from 2^52 up a float64 has no fraction: nothing to round, and the half would make odd numbers even
+    if a < 4503599627370496.0 then a = int( a + 0.5 )
+    dim as int64 n = clngint( a )
     dim as string ip = str( n \ clngint( p10 ) ), fp
     if dec > 0 then fp = "." & right( string( dec, "0" ) & str( n mod clngint( p10 ) ), dec )
-    if grouped then
-        dim as string g
-        dim as int32 c = 0
-        for i as int32 = len( ip ) to 1 step -1
-            g = mid( ip, i, 1 ) & g
-            c += 1
-            if (c mod 3 = 0) andalso (i > 1) then g = "," & g
-        next
-        ip = g
-    end if
+    if grouped then ip = GroupF( ip )
     if (x < 0) andalso (n <> 0) then return "-" & ip & fp
     return ip & fp
 end function
@@ -94,6 +102,17 @@ public function tkFormat_Number( byval x as float64, byref f as TKFMT ) as strin
     if f.hasNum = false then return f.mask & str( x )
     if f.percent then x *= 100
     return f.pre & tkFormat_Fixed( x, f.dec, f.grouped ) & f.post
+end function
+
+' A whole number by a parsed mask, with all its digits: a float64 holds 15 to 16.
+public function tkFormat_Whole( byval x as int64, byref f as TKFMT ) as string
+    if f.hasNum = false then return f.mask & str( x )
+    if f.percent then return tkFormat_Number( x, f )
+    dim as string ip = str( x ), fp
+    if x < 0 then ip = mid( ip, 2 )
+    if f.grouped then ip = GroupF( ip )
+    if f.dec > 0 then fp = "." & string( f.dec, "0" )
+    return f.pre & iif( x < 0, "-", "" ) & ip & fp & f.post
 end function
 
 ' True / false by "Yes|No" (mask first, else boolText); a mask without a bar is the true text.
