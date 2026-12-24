@@ -184,7 +184,14 @@ sub DgSumEnsure( byval p as TKDATAGRID_STATE ptr )
     ' 3. the text, and the host's word on it
     for k as integer = 0 to p->colCount - 1
         if p->cols(k).c.summary = TKDG_SUM_NONE then continue for
-        p->sumTexts(k) = DgDisplayText( p, k, p->sumVals(k) )
+        ' a count, like a sum of a combo column's item numbers, is a number and not a value of the
+        ' column: no item, no mask
+        dim as long sk = p->cols(k).c.summary
+        if (sk = TKDG_SUM_COUNT) orelse ((sk = TKDG_SUM_SUM) andalso (p->cols(k).c.kind = TKDG_COL_COMBO)) then
+            p->sumTexts(k) = DgDefaultText( p->sumVals(k) )
+        else
+            p->sumTexts(k) = DgDisplayText( p, k, p->sumVals(k) )
+        end if
         if p->SummaryFormattingCallback then p->SummaryFormattingCallback( p->hWin, k, p->cols(k).c.summary, p->sumVals(k), p->sumTexts(k) )
     next
 end sub
