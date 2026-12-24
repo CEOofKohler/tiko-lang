@@ -908,10 +908,10 @@ end function
 ' name and waits for the done file. The tty's name, or "" (and lastError) when none came.
 private function OpenTerminal_( ) as string
     dim as ustring dir_ = gDbgE.scriptDir
-    fs.CreateDirAll( dir_ )
+    discard fs.CreateDirAll( dir_ )
     dim as ustring ttyFile = fs.PathJoin( dir_, "tkEdit-debug.tty" )
     dim as ustring doneFile = fs.PathJoin( dir_, "tkEdit-debug.done" )
-    fs.RemoveFile( ttyFile ) : fs.RemoveFile( ttyFile & ".tmp" ) : fs.RemoveFile( doneFile )
+    discard fs.RemoveFile( ttyFile ) : discard fs.RemoveFile( ttyFile & ".tmp" ) : discard fs.RemoveFile( doneFile )
     dim as ustring nl = chr( 10 )
     dim as ustring body = "#!/bin/sh" & nl & _
         "tty > " & ShQ_( ttyFile & ".tmp" ) & " && mv " & ShQ_( ttyFile & ".tmp" ) & " " & ShQ_( ttyFile ) & nl & _
@@ -921,12 +921,12 @@ private function OpenTerminal_( ) as string
     dim as Array( of ustring ) argv
     if platform.CurrentOs( ) = platform.Os.MacOS then
         dim as ustring script = fs.PathJoin( dir_, "tkEdit-debug.command" )
-        fs.WriteAllText( script, body )
+        if fs.WriteAllText( script, body ).IsOk( ) = false then gDbgE.lastError = "could not write " & script : return ""
         argv.Push( "/bin/sh" ) : argv.Push( "-c" )
         argv.Push( "chmod +x " & ShQ_( script ) & " && exec /usr/bin/open -a Terminal " & ShQ_( script ) )
     else
         dim as ustring script = fs.PathJoin( dir_, "tkEdit-debug.sh" )
-        fs.WriteAllText( script, body )
+        if fs.WriteAllText( script, body ).IsOk( ) = false then gDbgE.lastError = "could not write " & script : return ""
         dim as ustring term = platform.LinuxTerminal( )
         if len( term ) = 0 then gDbgE.lastError = "no terminal program was found to run it in: set $TERMINAL" : return ""
         argv.Push( term )
