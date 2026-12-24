@@ -287,6 +287,18 @@ async function Main( ) as int32
     r = await cl.Fetch( base_ & "/len" )
     Same( "retry after drop", Body( r ), "hello" )
 
+    '' TWO DROPPED CONNECTIONS in the pool: the retry dials, it does not take the other one.
+    dim as http.AsyncClient two
+    dim as async.Task( of http.HttpResultResponse ) td1 = async.Start( two.Fetch( base_ & "/drop" ) )
+    dim as async.Task( of http.HttpResultResponse ) td2 = async.Start( two.Fetch( base_ & "/drop" ) )
+    dim as http.HttpResultResponse rd1 = await td1
+    dim as http.HttpResultResponse rd2 = await td2
+    Check( "two drops", Body( rd1 ) = "dropping" andalso Body( rd2 ) = "dropping" andalso two.IdleCount( ) = 2 )
+    await async.Delay( 100 )
+    r = await two.Fetch( base_ & "/len" )
+    Same( "retry past two", Body( r ), "hello" )
+    two.CloseIdle( )
+
     '' TWO AT ONCE on one client: each takes its own connection.
     dim as async.Task( of http.HttpResultResponse ) ta = async.Start( cl.Fetch( base_ & "/len" ) )
     dim as async.Task( of http.HttpResultResponse ) tb = async.Start( cl.Fetch( base_ & "/chunk" ) )

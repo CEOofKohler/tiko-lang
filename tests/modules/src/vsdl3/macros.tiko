@@ -1,0 +1,36 @@
+'' SDL3's version, time, pixel and byte-order macros, against the values SDL's C headers give.
+#include once "../../../../pkg/vendor/SDL3/SDL.ti"
+
+print "version: " & SDL_VERSIONNUM_MAJOR( 3004004 ) & "." & SDL_VERSIONNUM_MINOR( 3004004 ) & "." & SDL_VERSIONNUM_MICRO( 3004004 )
+print "minor: " & SDL_VERSIONNUM_MINOR( 3004900 )
+print "major is 3: " & iif( SDL_VERSIONNUM_MAJOR( 3004004 ) = 3, "yes", "no" )
+
+dim as Uint64 ns = 5999999999ull
+print "seconds: " & SDL_NS_TO_SECONDS( ns )
+print "ms: " & SDL_NS_TO_MS( ns )
+print "us: " & SDL_NS_TO_US( ns )
+print "there and back: " & SDL_NS_TO_MS( SDL_MS_TO_NS( 1234 ) )
+
+dim as SDL_AudioSpec spec = ( SDL_AUDIO_F32, 2, 48000 )
+print "frames: " & ( 100 \ SDL_AUDIO_FRAMESIZE( spec ) )
+
+dim as SDL_PixelFormat f = SDL_PIXELFORMAT_XRGB8888
+print "XRGB8888: " & SDL_BYTESPERPIXEL( f )
+f = SDL_PIXELFORMAT_RGB24
+print "RGB24: " & SDL_BYTESPERPIXEL( f )
+f = SDL_PIXELFORMAT_YUY2
+print "YUY2: " & SDL_BYTESPERPIXEL( f )
+f = SDL_PIXELFORMAT_P010
+print "P010: " & SDL_BYTESPERPIXEL( f )
+f = SDL_PIXELFORMAT_YV12
+print "YV12: " & SDL_BYTESPERPIXEL( f )
+
+print "swap 16: " & hex( SDL_Swap16( &h1234 ), 4 )
+print "swap 32: " & hex( SDL_Swap32( &h123456F8 ), 8 )
+print "swap 64: " & hex( SDL_Swap64( &h123456789ABCDEF0 ), 16 )
+dim as single one = SDL_SwapFloat( 1.0f )
+print "swap float: " & hex( *cast( ulong ptr, @one ), 8 )
+one = SDL_SwapFloat( one )
+print "and back: " & one
+print "to big endian: " & hex( SDL_Swap32BE( &h12345678 ), 8 )
+print "to little endian: " & hex( SDL_Swap32LE( &h12345678 ), 8 )

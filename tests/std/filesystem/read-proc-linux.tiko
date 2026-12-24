@@ -1,0 +1,33 @@
+'' fs.ReadAllText and ReadAllBytes read to the end of the file, whatever size the system reports.
+#import "std/containers"
+#import "std/fs"
+
+'' /proc reports a size of 0 for each of these.
+dim as fs.FsResultUStr r = fs.ReadAllText( "/proc/self/status" )
+dim as ustring t = r.ValueOr( "" )
+print "status: "; r.IsOk( ); " "; left( t, 5 ); " "; cbool( right( t, 1 ) = chr( 10 ) )
+
+'' longer than the first buffer
+t = fs.ReadAllText( "/proc/self/smaps" ).ValueOr( "" )
+print "smaps: "; cbool( len( t ) > 4096 ); " "; cbool( right( t, 1 ) = chr( 10 ) )
+
+'' a file that answers one read only
+t = fs.ReadAllText( "/proc/sys/kernel/pid_max" ).ValueOr( "" )
+print "pid_max: "; cbool( vallng( t ) > 300 )
+
+dim as containers.Array( of ubyte ) b
+dim as longint got = fs.ReadAllBytes( "/proc/self/cmdline", b ).ValueOr( -1 )
+print "cmdline: "; cbool( ( got > 0 ) andalso ( b.Count( ) = got ) )
+
+'' ordinary files, around the size of the first buffer
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no temp dir" : end 1
+dim as ustring p = fs.PathJoin( tmp, "f" )
+dim as long sizes( 0 to 5 ) = { 0, 1, 4095, 4096, 4097, 100000 }
+for i as long = 0 to 5
+    dim as ustring want = string( sizes( i ), "x" )
+    fs.WriteAllText( p, want )
+    dim as fs.FsResultUStr f = fs.ReadAllText( p )
+    print "size"; sizes( i ); ": "; f.IsOk( ); " "; cbool( f.ValueOr( "?" ) = want )
+next
+fs.RemoveDirAll( tmp )

@@ -1,0 +1,23 @@
+'' RUN: std/archive's names: Windows devices with spaces before the extension, CONIN$ and CONOUT$
+'' and the superscript port digits are refused; so are two members that are one file on Windows and
+'' macOS because they differ in the case of a letter such as A with a diaeresis.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/std-archive-names.tiko -o tests/codegen/stdarchivenames.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/stdarchivenames.exe
+'' RUN: tests/codegen/stdarchivenames.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: nul .txt refused
+'' EXPECT-RUN-OUT: a/CON  .x.y refused
+'' EXPECT-RUN-OUT: CONIN$ refused
+'' EXPECT-RUN-OUT: conout$.log refused
+'' EXPECT-RUN-OUT: com superscript 1 refused
+'' EXPECT-RUN-OUT: LPT superscript 3 .txt refused
+'' EXPECT-RUN-OUT: null.txt ok
+'' EXPECT-RUN-OUT: conin.txt ok
+'' EXPECT-RUN-OUT: nul x.txt ok
+'' EXPECT-RUN-OUT: com superscript 4 ok
+'' EXPECT-RUN-OUT: two letters: extracted 2
+'' EXPECT-RUN-OUT: one letter, two cases: refused
+'' EXPECT-RUN-OUT: a file and a folder: refused
