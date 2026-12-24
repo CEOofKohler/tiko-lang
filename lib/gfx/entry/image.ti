@@ -44,8 +44,8 @@ private function ScreenBpp( ) as long
     return 4
 end function
 
-'' PUT's source rectangle sentinel: all four default to -65536, meaning "the
-'' whole image". No 1.10.1 syntax was found that sets them.
+'' PUT's source rectangle sentinel: all four are -65536 when no source area was
+'' written, meaning "the whole image".
 const PUT_SRCRECT_ALL = -65536
 
 '' PUT modes, measured. Note ALPHA and ALPHA-WITH-A-VALUE are DIFFERENT MODES.
@@ -56,12 +56,20 @@ const PUTMODE_AND    = 3
 const PUTMODE_OR     = 4
 const PUTMODE_XOR    = 5
 const PUTMODE_ALPHA  = 6
+const PUTMODE_ADD    = 7
 const PUTMODE_CUSTOM = 8
 const PUTMODE_BLEND  = 9
 
 end namespace
 
 extern "c"
+
+'' PUT's ADD blender. entry/misc.ti defines it, and that file comes after this one.
+declare sub TkoPutAdd alias "fb_hPutAdd" ( _
+        byval src as any ptr, byval dst as any ptr, _
+        byval w as long, byval h as long, _
+        byval src_pitch as long, byval dst_pitch as long, _
+        byval alpha as long, byval blender as any ptr, byval param as any ptr )
 
 '' IMAGECREATE( w, h [, colour [, depth ]] )
 ''
@@ -280,6 +288,11 @@ function TkoGfxPut alias "fb_GfxPut" ( _
 
     '' The source rectangle, defaulting to the whole image.
     dim as long rx1 = sx1, ry1 = sy1, rx2 = sx2, ry2 = sy2
+    '' '(2,2)-step(3,3)': the second corner is relative to the first, in bit 0.
+    if ((flags and TkoGfx.COORD_A_P2_REL) <> 0) andalso (rx1 <> TkoGfx.PUT_SRCRECT_ALL) then
+        rx2 += rx1
+        ry2 += ry1
+    end if
     if rx1 = TkoGfx.PUT_SRCRECT_ALL then rx1 = 0
     if ry1 = TkoGfx.PUT_SRCRECT_ALL then ry1 = 0
     if rx2 = TkoGfx.PUT_SRCRECT_ALL then rx2 = sw - 1
@@ -314,25 +327,23 @@ function TkoGfxPut alias "fb_GfxPut" ( _
     '' for it as a parameter. See entry/putblend.ti.
     TkoGfx.PutBlendBpp = c->surf.bpp
 
-    '' The bitwise modes are bytewise, so a narrow destination is blitted as
-    '' (w * bpp) \ 4 dwords. Measured in tools/abtest-putbpp.bas.
-    dim as long dwords = (w * c->surf.bpp) \ 4
-
     select case mode
     case TkoGfx.PUTMODE_TRANS
         TkoPutTrans( sp, dp, w, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
     case TkoGfx.PUTMODE_PSET
         TkoPutPSet( sp, dp, w, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
     case TkoGfx.PUTMODE_PRESET
-        TkoPutPReset( sp, dp, dwords, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
+        TkoPutPReset( sp, dp, w, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
     case TkoGfx.PUTMODE_AND
-        TkoPutAnd( sp, dp, dwords, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
+        TkoPutAnd( sp, dp, w, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
     case TkoGfx.PUTMODE_OR
-        TkoPutOr( sp, dp, dwords, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
+        TkoPutOr( sp, dp, w, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
     case TkoGfx.PUTMODE_XOR
-        TkoPutXor( sp, dp, dwords, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
+        TkoPutXor( sp, dp, w, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
     case TkoGfx.PUTMODE_ALPHA
         TkoPutAlpha( sp, dp, w, h, spitch, c->surf.pitch, 0, nullptr, nullptr )
+    case TkoGfx.PUTMODE_ADD
+        TkoPutAdd( sp, dp, w, h, spitch, c->surf.pitch, alpha, nullptr, nullptr )
     case TkoGfx.PUTMODE_BLEND
         TkoPutBlend( sp, dp, w, h, spitch, c->surf.pitch, alpha, nullptr, nullptr )
     case TkoGfx.PUTMODE_CUSTOM
