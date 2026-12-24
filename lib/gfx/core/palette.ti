@@ -178,4 +178,17 @@ private function PaletteLoadDefaults( _
     return 1
 end function
 
+'' SCREEN 1's four colours, by the number its COLOR takes: 0 is green, red and brown, 1 is
+'' cyan, magenta and white, and 2 and 3 are those two in their bright colours. The whole
+'' table is reloaded, so attribute 0 is black again.
+private sub PaletteSetCga( byref p as GfxPalette, byval which as long )
+    if PaletteLoadDefaults( p, 1 ) = 0 then exit sub
+    dim as long reg = 2 + (which and 1)
+    if (which and 2) <> 0 then reg += 8
+    for i as integer = 1 to 3
+        PaletteSetPacked( p, i, cast( ulong, reg ) )
+        reg += 2
+    next
+end sub
+
 end namespace
