@@ -130,6 +130,11 @@ function LowerSelectSwitch _
                     if ub < 0 then ub += (1ll shl w)
                 end if
                 if ua > ub then return false
+                '' THE DISTANCE IS TAKEN UNSIGNED: 'case 0 to 9223372036854775807' holds 2^63 values
+                '' and the whole longint range 2^64, more than an int64 counts to. It is compared
+                '' before it is added, so entries never passes the limit.
+                dim as uint64 dist = cast( uint64, ub ) - cast( uint64, ua )
+                if dist >= cast( uint64, maxEntries - entries ) then return false
                 entries += ub - ua + 1
             else
                 if SwitchVal_( c, pn, w, isUns, a ) = false then return false
