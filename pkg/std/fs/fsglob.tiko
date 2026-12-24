@@ -83,10 +83,15 @@ public function GlobRoot( byref pattern as const ustring, byval gram as long ) a
         dim as ustring c = mid( pattern, i + 1, 1 )
         if( ( c = "\" andalso gram = FB_PATH_WIN32 ) orelse ( c = "/" ) ) then
             if( i = 0 ) then return sep
+            '' a root keeps its separator: "C:" is not "C:\"
+            if( i < PathRootLen( pattern, gram ) ) then return left( pattern, i + 1 )
             return left( pattern, i )
         end if
     next
 
+    '' "C:*.txt" names a drive and no folder: that drive's current folder
+    dim as integer rl = PathRootLen( pattern, gram )
+    if( ( rl > 0 ) andalso ( rl <= w ) ) then return left( pattern, rl )
     return "."
 end function
 
