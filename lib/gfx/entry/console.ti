@@ -768,8 +768,13 @@ function TkoConColor cdecl ( byval fc as ulong, byval bc as ulong, _
     '' raster/color.ti owns the legacy rules and their depth dependence, and
     '' tools/abtest-color.bas compares them against gfxlib2. This only mirrors
     '' the result into the text attributes so the next PRINT uses it.
+    dim as long md = TkoGfx.TheScreen.mode
     dim as ulong prev = TkoGfx.Color32( TkoGfx.ScreenCtx.draw, _
-                            TkoGfx.ScreenCtx.surf.bpp * 8, fc, bc, flags )
+                            TkoGfx.ScreenCtx.surf.bpp * 8, fc, bc, flags, _
+                            md, TkoGfx.PaletteCurrent( ) )
+    '' In these COLOR writes the palette, and that is not shown until the LUT has it --
+    '' see entry/palette.ti.
+    if (md = 1) orelse ((md >= 7) andalso (md <= 9)) then TkoGfx.PaletteLutRebuild( )
     TkoGfx.TheCon.fg = TkoGfx.ScreenCtx.draw.fg_color
     TkoGfx.TheCon.bg = TkoGfx.ScreenCtx.draw.bg_color
     return prev

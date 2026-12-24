@@ -765,8 +765,10 @@ full-scale stays full-scale. Removing the replication makes white return
 So a COLOR/COLOR round trip at 16bpp is **not the identity**, and is not meant
 to be. Anything assuming otherwise drifts.
 
-**Only the default branch is implemented.** Legacy `SCREEN 1, 7, 8, 9` route
-COLOR through the palette rather than the context, which needs the mode table.
+Legacy `SCREEN 1, 7, 8, 9` route COLOR through the palette rather than the
+context: in 1 the second argument picks one of the four CGA palettes and the
+first the background, in the others the second one is palette entry 0. The A/B
+test has the default branch only; `codegen/gfx-color-modes-run` has these.
 
 ### A harness note
 
