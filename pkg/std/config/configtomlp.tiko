@@ -557,7 +557,8 @@ function TpAtom_( byref p as TomlParser_, byref v as TomlValue ) as boolean
         v.hBool = FALSE
         return TRUE
     end if
-    dim as boolean isDate = ( len( t ) >= 10 ) andalso ( t[4] = 45 ) andalso TpIsDigit_( t[0] )
+    '' "1.5e-00010" has its '-' in the same place: a date has a digit before it
+    dim as boolean isDate = ( len( t ) >= 10 ) andalso ( t[4] = 45 ) andalso TpIsDigit_( t[0] ) andalso TpIsDigit_( t[3] )
     dim as boolean isTime = ( len( t ) >= 5 ) andalso ( t[2] = 58 ) andalso TpIsDigit_( t[0] )
     if( isDate orelse isTime ) then return TpDateTime_( p, t, at, v )
     return TpNumber_( p, t, at, v )
