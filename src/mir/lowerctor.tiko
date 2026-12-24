@@ -747,6 +747,7 @@ function LowerCtorInit _
 
     dim as Tko.SymbolId ctors = StructorOf( c, t, "__ctor" )
     if ctors = Tko.SYMBOL_NONE then return ImplicitCtorInit_( c, slot, t, init_, selfv )
+    if c.info->FilledCtorOf( init_ ) <> Tko.SYMBOL_NONE then return CtorInitVariadic_( c, c.info->FilledCtorOf( init_ ), slot, selfv, cp )   '' 'W( 1, , 9 )'
 
     '' A BYREF UDT PARAMETER WHOSE ARGUMENT NEEDS CONVERTING is EmitTypeCtorInto_'s, and it
     '' is decided BEFORE anything is lowered. This path lowers every argument as a plain
@@ -776,8 +777,7 @@ function LowerCtorInit _
         end if
     end scope
 
-    '' Argument VALUES first, then the pick: the types are needed to choose, and the
-    '' values must be evaluated in source order regardless of which overload wins.
+    '' Argument VALUES first, then the pick, which needs their types.
     dim as containers.Array( of uint32 ) argT
     dim as containers.Array( of uint32 ) argKind
     dim as containers.Array( of uint32 ) argId
@@ -796,8 +796,7 @@ function LowerCtorInit _
     '' picked: 'garr( )' is an empty call over a name whose type is an ARRAY, and
     '' nothing else is.
     dim as containers.Array( of uint32 ) argDesc, argMt
-    '' ...AND THE NODES THEY CAME FROM, because a byval STRING parameter needs the
-    '' argument again once the overload is known: see the temporary below.
+    '' ...AND THE NODES THEY CAME FROM: a byval STRING parameter needs the argument again.
     dim as containers.Array( of uint32 ) argNode
     '' WITH A CALL AMONG THEM THEY GO RIGHT TO LEFT, as a call's do (ArgsCall_): the loop below
     '' lowers every one then, and this one only its type.
@@ -1152,7 +1151,7 @@ function EmitTypeCtorInto_ _
                 end if
                 ctArgT.Push( cast( uint32, at3 ) )
             next
-            if ctTyped then
+            if ctTyped orelse (c.info->FilledCtorOf( callId ) <> Tko.SYMBOL_NONE) then
                 '' CHECK'S CHOICE, recorded on the call (checkdecide.tiko DecideCtorCall_) by the
                 '' shared resolver -- PickStructor, which PickCtor also is (overload re-pick
                 '' refactor, Phase 2). NONE is a tie or no viable constructor: a DECLINE, where
@@ -1472,7 +1471,8 @@ function LowerBaseCtorCall_ _
     for i as int32 = 0 to cp->count - 1
         argT.Push( cast( uint32, CtorArgTypeOf_( c, c.ast->ChildAt( cp->first, i ) ) ) )
     next
-    dim as Tko.SymbolId pick = PickCtor( c, ctors, argT )
+    dim as Tko.SymbolId pick = c.info->FilledCtorOf( id )
+    if pick = Tko.SYMBOL_NONE then pick = PickCtor( c, ctors, argT )
     if pick = Tko.SYMBOL_NONE then return false
     dim as containers.Array( of uint32 ) cargs
     dim as int32 sbMark = c.strTemps.Count

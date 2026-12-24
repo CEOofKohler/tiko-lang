@@ -3,6 +3,7 @@
 #import "std/containers"
 #include once "lowerctx.ti"
 #include once "lowerexpr.ti"
+#include once "lowercall.ti"
 
 namespace Tko.Mir
 
@@ -50,6 +51,30 @@ function CoerceArg_ _
     if e <> Tko.NODE_NONE then st = c.types->Unqualify( c.info->TypeOf_( e ) )
     if (st <> Tko.TYPE_NONE) andalso (c.types->Kind( st ) = Tko.TK_REFERENCE) then st = c.types->Unqualify( c.types->Inner( st ) )
     return CoerceTy( c, v, mt, iif( st = Tko.TYPE_NONE, pt, st ), pt )
+end function
+
+'' A BOOLEAN FOR A 'byref as byte' OR 'ubyte', AND EITHER OF THOSE FOR A 'byref as boolean', is a
+'' converted temporary: the callee reads -1, 255 or true, and what it writes does not come back.
+'' fbc 1.10.1 and 1.20, 2026-12-23, for a call, a method, a procedure pointer, a constructor, 'let',
+'' a property and an operator; every other width is its 58. The variable's own address went out, or
+'' the call was refused (TKO0698). True when the argument is such a pair.
+function BoolByteTemp_ _
+    ( byref c as Ctx, byval argNode as Tko.NodeId, byval pt as Tko.TypeId, byref outa as MirValue ) as boolean
+    if (argNode = Tko.NODE_NONE) orelse (pt = Tko.TYPE_NONE) then return false
+    dim as Tko.TypeId at = c.types->Unqualify( c.info->TypeOf_( argNode ) )
+    pt = c.types->Unqualify( pt )
+    if (at <> Tko.TYPE_NONE) andalso (c.types->Kind( at ) = Tko.TK_REFERENCE) then at = c.types->Unqualify( c.types->Inner( at ) )
+    if c.types->Kind( pt ) = Tko.TK_REFERENCE then pt = c.types->Unqualify( c.types->Inner( pt ) )
+    if (at = Tko.TYPE_NONE) orelse (c.types->Kind( at ) <> Tko.TK_BUILTIN) orelse (c.types->Kind( pt ) <> Tko.TK_BUILTIN) then return false
+    dim as Tko.BuiltinType other = c.types->BuiltinOf( pt )
+    if other = Tko.TY_BOOLEAN then
+        other = c.types->BuiltinOf( at )
+    elseif c.types->BuiltinOf( at ) <> Tko.TY_BOOLEAN then
+        return false
+    end if
+    if (other <> Tko.TY_BYTE) andalso (other <> Tko.TY_UBYTE) then return false
+    outa = ByrefTemp_( c, argNode, pt )
+    return true
 end function
 
 '' The MIR type of an argument's value: its own, for a number -- 'f( ) <> ""' is an INTEGER to Check

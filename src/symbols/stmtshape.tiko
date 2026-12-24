@@ -1,0 +1,201 @@
+'' stmtshape.tiko -- A STATEMENT WHOSE SHAPE NOTHING TAKES: CheckStmtShape_, asked of every N_AMBIGUOUS.
+'' Its own unit (build/sources.txt).
+''
+'' Measured on fbc 1.10.1 and 1.20, 2026-12-23, which agree:
+''
+''     gx( "a" ) = "z"    gx 1    gx( 5 ) = 5       58   'gx' takes one string: each is a call, and the
+''     x.m 1    environ( "a" ) = "b"                     number, or the comparison, is its argument
+''     left( s, 1 ), 5    g( 1, 2 ), 5    g( ), 5   3    a list in parentheses is the whole list, unless
+''                                                       it is one value: 'f( 1 ), 5' is 'f( (1), 5 )'
+''     len( s ), 5    cint( i ), 5    chr( 65 ), 5  3, 10, 24 or 119: a built-in of one argument
+''     (s), 5    (f( 1 )), 5                        10 and 3
+''     f += 1 in f's own body, by value             3    '=' alone sets the result; over a BYREF result
+''                                                       'f += 1' is a call, and writes what it answers
+''
+'' The first group and the last three of the others stopped on TKO0994; 'left( s, 1 ), 5' and 'g( 1, 2 ),
+'' 5' dropped what followed, and 'f += 1' was taken.
+
+#import "std/containers"
+#include once "symbols/sem.ti"
+#include once "diag/diagids.ti"
+#include once "symbols/check.ti"
+#include once "types/udtlayout.ti"
+
+namespace Tko.Sem
+
+#include once "symbols/visctx.ti"
+#include once "symbols/semcalls.ti"
+
+private function StmtErrorAt_( byref c as Ctx, byval d as DiagId, byval n as NodeId ) as boolean
+    for i as int32 = 0 to c.diags->pending.Count - 1
+        if (c.diags->pending[i].id = d) andalso (c.diags->pending[i].range.first = c.ast->Loc( n )) then return true
+    next
+    return false
+end function
+
+'' THE TEXT 'str( s )' AND 'wstr( w )' ARE as an argument, or 'n' itself: mir/lowerbyref.tiko TextPlace_ passes
+'' that one, so a const one for a 'byref as string' is fbc's 181 (1.10.1 and 1.20, 2026-12-23). A 'cast(
+'' string, s )' sheds the const.
+function TextArg_( byref c as Ctx, byval n as NodeId ) as NodeId
+    dim as NodeId was = n
+    for guard as int32 = 0 to 15
+        n = Unparen3_( c, n )
+        if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_CALL) then return iif( n = NODE_NONE, was, n )
+        dim as ListPayload ptr lp = c.ast->ListOf( n )
+        if (lp->count <> 1) orelse (lp->target = NODE_NONE) orelse (c.ast->Kind( lp->target ) <> N_IDENT) then return was
+        if (c.info->RefOf( n ) <> SYMBOL_NONE) orelse (c.info->RefOf( lp->target ) <> SYMBOL_NONE) then return was
+        dim as string nm = lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
+        if (nm <> "str") andalso (nm <> "wstr") then return was
+        dim as NodeId op = cast( NodeId, c.ast->ChildSlot( lp->first ) )
+        dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( op ) )
+        if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+        if c.types->Kind( t ) = TK_ARRAY then t = c.types->Unqualify( c.types->Inner( t ) )
+        if c.types->Kind( t ) <> TK_BUILTIN then return was
+        select case c.types->BuiltinOf( t )
+        case TY_STRING, TY_ZSTRING, TY_FIXSTR, TY_USTRING, TY_FIXUSTR
+            if nm = "wstr" then return was
+        case TY_WSTRING
+            if nm = "str" then return was
+        case else
+            return was
+        end select
+        was = op : n = op
+    next
+    return was
+end function
+
+'' Is 'arg' a number? The comparison an '=' was folded into is one, whatever its operands are.
+private function IsNumberArg_( byref c as Ctx, byval arg as NodeId ) as boolean
+    dim as TypeId t = c.info->TypeOf_( arg )
+    if t = TYPE_NONE then return (c.ast->Kind( arg ) = N_BINARY) andalso ((c.ast->Flags( arg ) and NF_FOLDED_EQ) <> 0)
+    t = c.types->Unqualify( t )
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    if c.types->Kind( t ) = TK_ENUM then return true
+    if c.types->Kind( t ) <> TK_BUILTIN then return false
+    select case c.types->BuiltinOf( t )
+    case TY_BYTE, TY_UBYTE, TY_SHORT, TY_USHORT, TY_LONG, TY_ULONG, TY_INTEGER, TY_UINTEGER, _
+         TY_LONGINT, TY_ULONGINT, TY_SINGLE, TY_DOUBLE, TY_BOOLEAN, TY_INT128, TY_UINT128
+        return true
+    end select
+    return false
+end function
+
+'' A NUMBER FOR A STRING PARAMETER of a call written as a statement: fbc's 58, as CheckArgConversions_
+'' (assigncheck.tiko) says of one in parentheses. An overload set is Check's.
+private sub CheckStmtTextArgs_( byref c as Ctx, byval id as NodeId )
+    dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+    if (sp->a = NODE_NONE) orelse (sp->b <> NODE_NONE) then return
+    dim as NodeId callee = sp->a
+    dim as uint32 first = sp->first
+    dim as int32 count = sp->count
+    if c.ast->Kind( callee ) = N_CALL then
+        dim as ListPayload ptr lp = c.ast->ListOf( callee )
+        if (count > 0) orelse (lp->target = NODE_NONE) orelse (lp->count < 1) then return
+        first = lp->first : count = lp->count
+        callee = lp->target
+    end if
+    if (c.ast->Kind( callee ) <> N_IDENT) andalso (c.ast->Kind( callee ) <> N_MEMBER) then return
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
+    if s = nullptr then s = c.syms->SymbolAt( c.info->RefOf( callee ) )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) orelse (s->nextOverload <> SYMBOL_NONE) then return
+    dim as NodeId decl = cast( NodeId, s->payload )
+    if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return
+    dim as StmtPayload ptr pp = c.ast->StmtOf( decl )
+    if (pp->extra and PF_GENERIC_PROC) <> 0 then return
+    dim as int32 ai = 0
+    for i as int32 = 0 to pp->count - 1
+        dim as NodeId prm = c.ast->ChildAt( pp->first, i )
+        if c.ast->Kind( prm ) <> N_PARAM then continue for
+        if ai >= count then exit for
+        dim as NodeId arg = c.ast->ChildAt( first, ai )
+        ai += 1
+        if (c.ast->Flags( prm ) and (NF_ARRAY or NF_VARIADIC)) <> 0 then continue for
+        dim as NodeId te = c.ast->StmtOf( prm )->a
+        if te = NODE_NONE then continue for
+        dim as TypeId pt = c.types->Unqualify( c.info->TypeOf_( te ) )
+        if c.types->Kind( pt ) = TK_REFERENCE then pt = c.types->Unqualify( c.types->Inner( pt ) )
+        if c.types->Kind( pt ) <> TK_BUILTIN then continue for
+        select case c.types->BuiltinOf( pt )
+        case TY_STRING, TY_ZSTRING, TY_WSTRING, TY_USTRING
+        case else : continue for
+        end select
+        if IsNumberArg_( c, arg ) = false then continue for
+        if StmtErrorAt_( c, TKO0698, arg ) = false then c.diags->Report( TKO0698, PointRange( c.ast->Loc( arg ) ) )
+        return
+    next
+end sub
+
+'' The built-in functions of one argument that fbc parses itself, so that 'len( s ), 5' ends at the ')'.
+'' 'hex', 'seek', 'sleep' and the like are library procedures, and take what follows.
+private function OneArgBuiltin_( byref nm as string ) as boolean
+    select case nm
+    case "len", "sizeof", "abs", "sqr", "sgn", "int", "fix", "sin", "cos", "tan", "atn", "asin", "acos", _
+         "exp", "log", "frac", "str", "wstr", "asc", "ucase", "lcase", "trim", "ltrim", "rtrim", "chr", "wchr", _
+         "space", "wspace", "val", "valint", "vallng", "valuint", "valulng", "cbool", "cbyte", "cubyte", _
+         "cshort", "cushort", "clng", "culng", "cint", "cuint", "clngint", "culngint", "csng", "cdbl", _
+         "csign", "cunsg", "lbound", "ubound", "varptr", "strptr", "sadd", "procptr", "peek", _
+         "mkd", "mki", "mkl", "mks", "mkshort", "mklongint", "cvd", "cvi", "cvl", "cvs", "cvshort", "cvlongint"
+        return true
+    end select
+    return false
+end function
+
+'' Something after a call's ')' or a value's. True when it was said.
+private function CheckAfterList_( byref c as Ctx, byval id as NodeId ) as boolean
+    dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+    if (sp->a = NODE_NONE) orelse (sp->b <> NODE_NONE) then return false
+    if (sp->count < 1) andalso (c.ast->Kind( sp->a ) <> N_CALL) then return false
+    select case c.ast->Kind( sp->a )
+    case N_CALL
+        '' '( 1, 2 ), 5': the empty place before the ',' is where the statement ended.
+        if sp->count < 1 then
+            '' 'space( 2 ), 5', which the parser has as one list.
+            dim as ListPayload ptr lp = c.ast->ListOf( sp->a )
+            if (lp->target = NODE_NONE) orelse (lp->count < 2) orelse (c.ast->Kind( lp->target ) <> N_IDENT) then return false
+            if c.info->RefOf( lp->target ) <> SYMBOL_NONE then return false
+            dim as string sn = lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
+            if (sn <> "space") andalso (sn <> "wspace") then return false
+            c.diags->Report( TKO0801, PointRange( c.ast->Loc( sp->a ) ), sn )
+            return true
+        end if
+        dim as NodeId first = cast( NodeId, c.ast->ChildSlot( sp->first ) )
+        if c.ast->Kind( first ) <> N_ELIDED then return false
+        dim as NodeId tgt = c.ast->ListOf( sp->a )->target
+        if tgt = NODE_NONE then return false
+        dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( tgt ) )
+        if (s <> nullptr) andalso (s->kind <> cast( uint8, SYM_PROC )) then return false   '' TKO0772, 0774, 0874
+        c.diags->Report( TKO0420, PointRange( c.ast->Loc( first ) ) )
+        return true
+    case N_PAREN
+        c.diags->Report( TKO0420, PointRange( c.ast->Loc( cast( NodeId, c.ast->ChildSlot( sp->first ) ) ) ) )
+        return true
+    case N_IDENT
+        if (sp->count < 2) orelse (c.info->RefOf( sp->a ) <> SYMBOL_NONE) then return false
+        dim as string nm = lcase( c.names->Spelling( c.ast->IdentOf( sp->a )->name ) )
+        if OneArgBuiltin_( nm ) = false then return false
+        c.diags->Report( TKO0801, PointRange( c.ast->Loc( sp->a ) ), nm )
+        return true
+    end select
+    return false
+end function
+
+sub CheckStmtShape_( byref c as Ctx, byval id as NodeId )
+    dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+    select case c.info->AmbiguousOf( id )
+    case AMB_CALL, AMB_UNRESOLVED
+        if CheckAfterList_( c, id ) = false then CheckStmtTextArgs_( c, id )
+    case AMB_RESULT, AMB_ASSIGN              '' the second: another overload of the function's name
+        if (sp->op = cast( uint16, TK_EQ )) orelse (sp->a = NODE_NONE) then return
+        '' 'f += 1' IN f'S OWN BODY. Over a byref result fbc calls f and adds to what it answers.
+        dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
+        if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return
+        dim as NodeId pn = cast( NodeId, s->payload )
+        if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return
+        if (c.ast->Flags( pn ) and NF_BYREF) <> 0 then return
+        if (c.info->AmbiguousOf( id ) = AMB_ASSIGN) andalso _
+           ((c.ast->Kind( sp->a ) <> N_IDENT) orelse (c.ast->StmtOf( pn )->op <> cast( uint16, KW_FUNCTION ))) then return
+        c.diags->Report( TKO1430, PointRange( c.ast->Loc( sp->a ) ), c.names->Spelling( s->name ) )
+    end select
+end sub
+
+end namespace

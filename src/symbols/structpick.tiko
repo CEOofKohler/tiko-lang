@@ -595,6 +595,13 @@ function PickStructor _
                     if prm = tvp then exit for   '' packed below
                     '' The defaulted tail costs nothing: there is no argument to convert.
                     if ai >= argT.Count then exit for
+                    '' ...nor does one left out, 'W( 1, , 9 )', over a parameter with a default.
+                    if argT[ai] = ELIDED_ARG then
+                        ai += 1
+                        if SpStmt_( ast, prm )->b <> Tko.NODE_NONE then continue for
+                        viable = false
+                        exit for
+                    end if
                     dim as Tko.TypeId at2 = cast( Tko.TypeId, argT[ai] )
                     dim as Tko.TypeId pt2 = info.TypeOf_( SpStmt_( ast, prm )->a )
                     dim as int32 cost = 0
@@ -623,6 +630,7 @@ function PickStructor _
                     dim as Tko.TypeId vpt = info.TypeOf_( SpStmt_( ast, tvp )->a )
                     dim as boolean spread = (argT.Count = ai + 1)
                     for k as int32 = ai to argT.Count - 1
+                        if argT[k] = ELIDED_ARG then viable = false : exit for
                         dim as Tko.TypeId vat = cast( Tko.TypeId, argT[k] )
                         if vat <> Tko.TYPE_NONE then
                             if types.Kind( vat ) = Tko.TK_ARRAY then vat = types.Inner( vat ) else spread = false
@@ -726,11 +734,67 @@ function LoneScalarStructor _
     return first_
 end function
 
+'' Does UDT p have a constructor that takes a's cast, UDT 'a' being neither p nor of its family?
+private function SpChained_ _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byref info as Tko.SemanticInfo, byval a as Tko.TypeId, byval p as Tko.TypeId ) as boolean
+    if (types.BaseDistance( a, p ) >= 0) orelse (types.BaseDistance( p, a ) >= 0) then return false
+    dim as Tko.SymbolId uc = StructorNamed( syms, types, names, p, "__ctor" )
+    for guard as int32 = 0 to 4095
+        if uc = Tko.SYMBOL_NONE then return false
+        if (SkipGenericProcs( ast, syms, uc ) = uc) andalso StructorTakesOne( ast, syms, uc ) then
+            if StructorCastCost( ast, syms, types, names, a, SpParamType_( ast, syms, info, uc, 0 ) ) < CONV_NONE then return true
+        end if
+        uc = syms.SymbolAt( uc )->nextOverload
+    next
+    return false
+end function
+
+'' ...AMONG SEVERAL ARGUMENTS, 'T3( n1, 3 )': the others convert as they are.
+function LoneChainStructor _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byref info as Tko.SemanticInfo, _
+      byval first_ as Tko.SymbolId, byref argT as containers.Array( of uint32 ) ) as Tko.SymbolId
+
+    dim as Tko.Symbol ptr s = syms.SymbolAt( first_ )
+    if s = nullptr then return Tko.SYMBOL_NONE
+    if (s->nextOverload <> Tko.SYMBOL_NONE) orelse ((s->flags and Tko.SYMF_OVERLOAD) <> 0) then return Tko.SYMBOL_NONE
+    dim as Tko.NodeId pn = SpProcNode_( ast, syms, first_ )
+    if (pn = Tko.NODE_NONE) orelse (SkipGenericProcs( ast, syms, first_ ) <> first_) then return Tko.SYMBOL_NONE
+    dim as Tko.StmtPayload ptr pp = SpStmt_( ast, pn )
+    dim as int32 ai = 0
+    for i as int32 = 0 to pp->count - 1
+        dim as Tko.NodeId prm = ast.ChildAt( pp->first, i )
+        if ast.Kind( prm ) <> Tko.N_PARAM then continue for
+        if (SpStmt_( ast, prm )->op = cast( uint16, Tko.TK_ELLIPSIS )) orelse ((ast.Flags( prm ) and (Tko.NF_VARIADIC or Tko.NF_ARRAY)) <> 0) then return Tko.SYMBOL_NONE
+        if ai >= argT.Count then
+            if SpStmt_( ast, prm )->b = Tko.NODE_NONE then return Tko.SYMBOL_NONE
+        else
+            dim as Tko.TypeId pt = info.TypeOf_( SpStmt_( ast, prm )->a ), at = cast( Tko.TypeId, argT[ai] )
+            if ConversionCost( at, pt, types ) >= CONV_NONE then
+                dim as Tko.TypeId a = types.Unqualify( at ), p = types.Unqualify( pt )
+                if types.Kind( a ) = Tko.TK_REFERENCE then a = types.Unqualify( types.Inner( a ) )
+                if types.Kind( p ) = Tko.TK_REFERENCE then p = types.Unqualify( types.Inner( p ) )
+                if (types.Kind( a ) <> Tko.TK_UDT) orelse (types.Kind( p ) <> Tko.TK_UDT) then return Tko.SYMBOL_NONE
+                if SpChained_( ast, syms, types, names, info, a, p ) = false then return Tko.SYMBOL_NONE
+            end if
+        end if
+        ai += 1
+    next
+    if ai < argT.Count then return Tko.SYMBOL_NONE
+    return first_
+end function
+
 '' ...AND OVER ONE UDT ARGUMENT, AN 'operator cast' OF ITS OWN THAT REACHES THE PARAMETER. A set
 '' refuses a cast to the parameter's very type (StructorCastCost); a lone constructor is an
 '' ordinary call and takes it: 'new N( n1 )', 'N( n1 )' and 'type<N>( n1 )' over 'constructor( byval
 '' v as long )' and 'cast( ) as long' run [cast][ctor] (fbc 1.10.1 and 1.20, 2026-12-23). For a
 '' type with no copy constructor, its own or the implicit one: that one is a second candidate.
+''
+'' ...AND A PARAMETER THAT IS A UDT BUILT FROM A NUMBER takes x through two conversions, x's cast and
+'' that type's constructor: 'new T( n1 )', 'T( n1 )', 'type<T>( n1 )' over 'constructor( byref x as
+'' const U )', 'constructor U( byval n as long )' and 'cast( ) as double' print 4 on both, over every
+'' pair of numeric types but the identical one (58) -- what a plain argument 'f( n1 )' takes.
 function LoneCastStructor _
     ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
       byref names as Tko.Interner, byref info as Tko.SemanticInfo, _
@@ -750,6 +814,7 @@ function LoneCastStructor _
     if types.Kind( p ) = Tko.TK_POINTER then
         return iif( PtrCastFit( ast, syms, types, names, a, p ) = 0, first_, Tko.SYMBOL_NONE )
     end if
+    if types.Kind( p ) = Tko.TK_UDT then return iif( SpChained_( ast, syms, types, names, info, a, p ), first_, Tko.SYMBOL_NONE )
     if NumericCastRank( types, p ) = 0 then return Tko.SYMBOL_NONE
     if NumericCastPick( syms, types, names, a, p ) = Tko.SYMBOL_NONE then return Tko.SYMBOL_NONE
     return first_

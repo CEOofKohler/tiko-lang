@@ -634,7 +634,11 @@ private function ProcTypeOfSymbol_ _
                 dim as Tko.Symbol ptr ow = c.syms->SymbolAt( osc->owner )
                 if ow <> nullptr then
                     if ow->type_ <> Tko.TYPE_NONE then
-                        ps.Push( cast( uint32, c.types->Reference( ow->type_ ) ) )
+                        '' ...a const one's receiver is const: 'dim q as sub( byref as const T ) = @T.m'
+                        '' is the exact type, and was warned about (fbc does not, 2026-12-23).
+                        dim as Tko.TypeId rcv = ow->type_
+                        if (pp->extra and Tko.PF_CONST) <> 0 then rcv = c.types->Qualify( rcv, Tko.TF_CONST )
+                        ps.Push( cast( uint32, c.types->Reference( rcv ) ) )
                     end if
                 end if
             end if

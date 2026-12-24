@@ -264,17 +264,18 @@ private function BareNeedsArguments_ ( byref nm as string ) as boolean
     return false
 end function
 
+'' Is the bare name 'nm' TKO0872 wherever it is read? 'for len = 1 to 2' asks too (declshape.tiko).
+function BareBuiltinRefused_ ( byref nm as string ) as boolean
+    dim as int32 lo, hi
+    return BuiltinArity_( nm, lo, hi ) orelse NeedsArguments_( nm ) orelse BareNeedsArguments_( nm )
+end function
+
 '' ...and the bare name, 'print len': a name no call owns (NF_CALL_TARGET marks one that is).
 private sub CheckBareBuiltin_ ( byref c as Ctx, byval id as NodeId )
     if (c.ast->Flags( id ) and NF_CALL_TARGET) <> 0 then return
     if c.info->RefOf( id ) <> SYMBOL_NONE then return
     dim as string nm = lcase( c.names->Spelling( c.ast->IdentOf( id )->name ) )
-    dim as int32 lo, hi
-    if BuiltinArity_( nm, lo, hi ) = false then
-        if NeedsArguments_( nm ) = false then
-            if BareNeedsArguments_( nm ) = false then return
-        end if
-    end if
+    if BareBuiltinRefused_( nm ) = false then return
     if IsOffsetofField_( c, id ) then return
     c.diags->Report( TKO0872, PointRange( c.ast->Loc( id ) ), nm )
 end sub

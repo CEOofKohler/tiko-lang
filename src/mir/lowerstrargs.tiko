@@ -284,6 +284,8 @@ function StrArgOwnDescriptor_ _
         '' fbc prints 'qX' where tiko printed 'q'. Measured, fbc passes the element's own
         '' descriptor, 'MODR( (FBSTRING*)A$0 + 1 )', and the same for a 'byref as string'
         '' function's result, which is somebody else's descriptor too.
+        dim as Tko.NodeId nco = NoConvOperand_( c, e )             '' 'str( s )' is s
+        if nco <> Tko.NODE_NONE then return StrArgOwnDescriptor_( c, Unparen_( c, nco ), pt )
         return IsArrayIndex( c, e ) orelse CallReturnsByref_( c, e )
     case Tko.N_IDENT
         '' AN IDENTIFIER THAT NAMES STORAGE owns its descriptor; one that merely LOOKS
@@ -1255,6 +1257,7 @@ function PtrStrArg_ _
       byref outv as MirValue, byref temps as containers.Array( of uint32 ), byref tempTypes as containers.Array( of uint32 ), _
       byref backN as containers.Array( of uint32 ), byref backS as containers.Array( of uint32 ) ) as int32
 
+    if ppt <> Tko.TYPE_NONE then e = TextPlace_( c, e )       '' 'zp str( s )' is s's own characters
     dim as boolean wantsZPtr = false
     dim as boolean wantsWPtr = false
     dim as Tko.TypeId at = c.info->TypeOf_( e )
@@ -1354,6 +1357,7 @@ function UStrRefArg_ _
     dim as Tko.TypeId pu = c.types->Unqualify( pt )
     if c.types->Kind( pu ) = Tko.TK_REFERENCE then pu = c.types->Unqualify( c.types->Inner( pu ) )
     if IsUStringType( c, pu ) = false then return false
+    e = TextPlace_( c, e )
     dim as Tko.TypeId ut = c.types->Builtin( Tko.TY_USTRING )
     dim as int32 slot = -1
     dim as boolean back = true
@@ -1409,6 +1413,7 @@ function NarrowRefStrArg_ _
       byref temps as containers.Array( of uint32 ), byref tempTypes as containers.Array( of uint32 ), _
       byref backN as containers.Array( of uint32 ), byref backS as containers.Array( of uint32 ) ) as boolean
 
+    e = TextPlace_( c, e )
     if NarrowStrCtorParamConverts_( c, e, pt ) = false then return false
     dim as Tko.TypeId snt = c.types->Builtin( Tko.TY_STRING )
     dim as int32 slot = -1

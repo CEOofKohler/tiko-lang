@@ -20,7 +20,7 @@
 '' the last two rows is assigncheck.tiko's (TKO0699); this is the paren-less half.
 
 '' A CONSTANT, or an array of them.
-private function ConstOut_ ( byref c as Ctx, byval n as NodeId ) as boolean
+function ConstOut_ ( byref c as Ctx, byval n as NodeId ) as boolean
     if n = NODE_NONE then return false
     dim as TypeId t = c.info->TypeOf_( n )
     if t = TYPE_NONE then return false
@@ -208,6 +208,7 @@ sub CheckConstOutput_ ( byref c as Ctx, byval id as NodeId )
         dim as NodeId arg = c.ast->ChildAt( sp->first, ai )
         ai += 1
         if (c.ast->Flags( prm ) and NF_BYREF) = 0 then continue for
+        arg = TextArg_( c, arg )                         '' 'str( s )' is s
         if c.ast->Kind( arg ) <> N_IDENT then continue for
         dim as StmtPayload ptr prp = c.ast->StmtOf( prm )
         if prp->a <> NODE_NONE then
