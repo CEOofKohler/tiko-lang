@@ -1,0 +1,21 @@
+'' The address of a procedure whose alias holds a backslash, in each kind of initialiser: one
+'' pointer, an array of them, a record with a number beside it, and an integer.
+type LongFn as function cdecl( byval x as long ) as long
+type Entry
+    as long tag
+    as LongFn f
+end type
+function Twice cdecl alias "tw\66"( byval x as long ) as long
+    return x * 2
+end function
+function Thrice cdecl alias "th\72"( byval x as long ) as long
+    return x * 3
+end function
+dim shared one as LongFn = @Twice
+dim shared both( 0 to 1 ) as LongFn = { @Twice, @Thrice }
+dim shared ent as Entry = ( 5, @Thrice )
+dim shared num as uinteger = cuint( @Twice )
+print one( 21 )
+print both( 0 )( 1 ); both( 1 )( 1 )
+print ent.tag; ent.f( 7 )
+print iif( num = cuint( one ), "same", "different" )
