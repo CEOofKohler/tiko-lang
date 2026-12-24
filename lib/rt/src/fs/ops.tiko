@@ -957,6 +957,14 @@ function tkort_UStrFsCopyFile alias "fb_UStrFsCopyFile" _
 		mode_ = st.st_mode
 	end if
 
+	'' open( ) succeeds on a folder and only the read fails, too late: O_TRUNC would
+	'' have emptied the destination, and O_CREAT left an empty file.
+	if( (mode_ and S_IFMT) = S_IFDIR ) then
+		u_close( sfd )
+		free( sp ) : free( dp )
+		return FB_FS_IS_A_DIRECTORY
+	end if
+
 	'' O_EXCL is what makes "do not overwrite" the default and atomic.
 	flags = O_WRONLY or O_CREAT or iif( overwrite <> 0, O_TRUNC, O_EXCL )
 

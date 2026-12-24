@@ -1,0 +1,13 @@
+'' fs.CopyFile with a folder as its source fails and leaves the destination as it was.
+#import "std/fs"
+
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no temp dir" : end 1
+dim as ustring dir_ = fs.PathJoin( tmp, "folder" ), dst = fs.PathJoin( tmp, "keep.txt" ), fresh = fs.PathJoin( tmp, "new.txt" )
+fs.CreateDirAll( dir_ )
+fs.WriteAllText( dst, "precious" )
+
+print "over a file: "; fs.CopyFile( dir_, dst, true ).IsOk( ); " "; fs.ReadAllText( dst ).ValueOr( "?" )
+print "to a new name: "; fs.CopyFile( dir_, fresh ).IsOk( ); " "; fs.Exists( fresh )
+print "from a file: "; fs.CopyFile( dst, fresh ).IsOk( ); " "; fs.ReadAllText( fresh ).ValueOr( "?" )
+fs.RemoveDirAll( tmp )
