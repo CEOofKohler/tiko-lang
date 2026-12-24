@@ -84,6 +84,15 @@ private function IsBitfieldMember_( byref c as Ctx, byval id as Tko.NodeId ) as 
     return ((fs->flags and Tko.SYMF_BITFIELD) <> 0)
 end function
 
+'' A NUMBER GOING INTO A BOOLEAN FIELD IS TRUE WHEN IT IS NOT ZERO, as in any other boolean. The mask
+'' kept its lowest bit: 'f.ready = bits and 4' stored 0. This is CoerceTy's destination for such a
+'' field, none for any other. The node is no help: Check types it BYTE.
+private function BfDst_( byref c as Ctx, byval id as Tko.NodeId ) as Tko.TypeId
+    dim as Tko.Symbol ptr fs = c.syms->SymbolAt( c.info->RefOf( BfBare_( c, id ) ) )
+    if fs = nullptr then return Tko.TYPE_NONE
+    return BoolDst_( c, c.types->Unqualify( fs->type_ ) )
+end function
+
 '' The unit is addressed at the field's byte offset and read at the field's DECLARED
 '' type -- which is what sizes the unit, not what sizes the field.
 function BitfieldParts _
@@ -292,7 +301,7 @@ function BitfieldCompound_ _
         res = Emit( c, bi )
     end if
     if res.kind = cast( uint8, MV_NONE ) then return false
-    return BitfieldStoreParts_( c, probe, bo, bw, ut, uu, res )
+    return BitfieldStoreParts_( c, probe, bo, bw, ut, uu, CoerceTy( c, res, MT_I64, Tko.TYPE_NONE, BfDst_( c, target ) ) )
 end function
 
 function LowerBitfieldStore _
@@ -308,14 +317,14 @@ function LowerBitfieldStore _
     dim as boolean valFirst = ValueCalls_( c, id, value )
     if valFirst then
         PinAhead_( c, id )
-        val = LowerNumArg_( c, value, MT_I64 )
+        val = LowerNumArg_( c, value, MT_I64, BfDst_( c, id ) )
         if val.kind = cast( uint8, MV_NONE ) then return false
     end if
     if BitfieldParts( c, id, addr, bitOff, bitWidth, unitTy, unitUns ) = false then
         return false
     end if
 
-    if valFirst = false then val = LowerNumArg_( c, value, MT_I64 )
+    if valFirst = false then val = LowerNumArg_( c, value, MT_I64, BfDst_( c, id ) )
     if val.kind = cast( uint8, MV_NONE ) then return false
     return BitfieldStoreParts_( c, addr, bitOff, bitWidth, unitTy, unitUns, val )
 end function
@@ -425,7 +434,7 @@ function BitfieldMemberInit_ _
     dim as int32 fi = c.udts->FieldIndexIn( ui, f->name )
     if fi < 0 then return false
     dim as MirValue v = ConstInt( c, 0, MT_I64 )
-    if init <> Tko.NODE_NONE then v = LowerNumArg_( c, init, MT_I64 )
+    if init <> Tko.NODE_NONE then v = LowerNumArg_( c, init, MT_I64, BoolDst_( c, c.types->Unqualify( f->type_ ) ) )
     if v.kind = cast( uint8, MV_NONE ) then return false
     if BitfieldFieldStore_( c, thisPtr, fi, v ) = false then SkipHere( c )
     return true
@@ -456,13 +465,13 @@ function BitfieldSwapOnce_( byref c as Ctx, byval a as Tko.NodeId, byval b as Tk
         bv = LowerExpr( c, b ) : if bv.kind = cast( uint8, MV_NONE ) then return false
     end if
     if aBf then
-        if BitfieldStoreParts_( c, aAd, aBo, aBw, aUt, aUu, CoerceTy( c, bv, MT_I64, bT ) ) = false then return false
+        if BitfieldStoreParts_( c, aAd, aBo, aBw, aUt, aUu, CoerceTy( c, bv, MT_I64, bT, BfDst_( c, a ) ) ) = false then return false
     else
         dim as MirValue aa = LowerAddr( c, a ) : if aa.kind = cast( uint8, MV_NONE ) then return false
         StoreThrough( c, aa, CoerceTy( c, bv, cast( MirType, av.ty ), bT, aT ) )
     end if
     if bBf then
-        if BitfieldStoreParts_( c, bAd, bBo, bBw, bUt, bUu, CoerceTy( c, av, MT_I64, aT ) ) = false then return false
+        if BitfieldStoreParts_( c, bAd, bBo, bBw, bUt, bUu, CoerceTy( c, av, MT_I64, aT, BfDst_( c, b ) ) ) = false then return false
     else
         dim as MirValue ba = LowerAddr( c, b ) : if ba.kind = cast( uint8, MV_NONE ) then return false
         StoreThrough( c, ba, CoerceTy( c, av, cast( MirType, bv.ty ), aT, bT ) )
