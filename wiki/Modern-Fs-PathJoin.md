@@ -13,6 +13,7 @@ PathJoin( a, b )
 ## Notes
 
 - also 3- and 4-argument forms
+- a drive alone takes no separator: `PathJoin( "C:", "dev" )` is `C:dev`, relative to the current folder of drive C
 
 ## Examples
 
