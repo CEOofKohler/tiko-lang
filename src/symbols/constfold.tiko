@@ -97,6 +97,12 @@ function ConstTo64( byref v as ConstVal ) as int64
     return v.value
 end function
 
+'' IS IT TRUE? Any bit set, an int128's high half too: 'const as boolean B = 18446744073709551616'
+'' has a low half of 0 and was false.
+function ConstIsTrue( byref v as ConstVal ) as boolean
+    return (v.value <> 0) orelse ((v.bits = 128) andalso (v.hi <> 0))
+end function
+
 '' A FOLDED VALUE NARROWED TO THE TYPE A 'cast' NAMED. Measured against fbc, which
 '' narrows AT THE CAST rather than at the use: 'cast( long, &h80004005 )' IS
 '' -2147467259 and stays that through any further constant arithmetic. ...AND THE SIGN IS THE
@@ -111,7 +117,7 @@ private function NarrowConstTo_ _
     case Tko.TY_USHORT   : return CV_( cast( int64, cast( uint16, v.value ) ) )
     case Tko.TY_LONG     : return CVW_( cast( int64, cast( int32,  v.value ) ), 32 )
     case Tko.TY_ULONG    : return CVW_( cast( int64, cast( uint32, v.value ) ), 64 )
-    case Tko.TY_BOOLEAN  : return CV_( iif( v.value <> 0, -1, 0 ) )
+    case Tko.TY_BOOLEAN  : return CV_( iif( ConstIsTrue( v ), -1, 0 ) )
     '' An int128 keeps its low half, at 64 bits (Mark128_).
     case Tko.TY_LONGINT  : return CV_( ConstTo64( v ) )
     case Tko.TY_INTEGER  : return CVW_( ConstTo64( v ), intBits )
@@ -499,7 +505,7 @@ function ConstFloatOf _
             dim as ConstVal cc = ConstOf128( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), *sized->src, *names, _
                                              sized->types->target.pointerBits, syms, scope_, depth, sized->types, sized->info )
             if cc.known = false then return false
-            return ConstFloatOf( ast, ast.ChildAt( cp->first, iif( cc.value <> 0, 1, 2 ) ), outd, depth + 1, syms, scope_, names, sized )
+            return ConstFloatOf( ast, ast.ChildAt( cp->first, iif( ConstIsTrue( cc ), 1, 2 ) ), outd, depth + 1, syms, scope_, names, sized )
         case else
             return false
         end select
@@ -849,7 +855,7 @@ private function ConstCall_ _
                                      src, names, intBits, syms, scope_, depth, _
                                      types, info )
         if c.known = false then return CVNone_( )
-        dim as int32 pick = iif( (c.value <> 0) orelse ((c.bits = 128) andalso (c.hi <> 0)), 1, 2 )
+        dim as int32 pick = iif( ConstIsTrue( c ), 1, 2 )
         return ConstOf128( ast, ast.ChildAt( cp->first, pick ), _
                         src, names, intBits, syms, scope_, depth, types, info)
     end if
@@ -1087,7 +1093,7 @@ private function ConstCall_ _
         if iv.known then return CVWU_( ConstTo64( iv ), 64, true )
     case "cbool"
         '' A FreeBASIC truth value is -1, never 1.
-        if iv.known then return CV_( iif( iv.value <> 0, -1, 0 ) )
+        if iv.known then return CV_( iif( ConstIsTrue( iv ), -1, 0 ) )
     end select
     return CVNone_( )
 end function
@@ -1111,7 +1117,7 @@ function ClampConstToTypeRef _
     '' one: 'bits' stayed 0, so the mask was 0, the value was ANDed away, and the sign
     '' test shifted by -1. A boolean constant is -1 or 0 -- fbc's truth is all bits
     '' set -- so it returns here rather than being clamped to a width it does not have.
-    case Tko.TY_BOOLEAN  : return CV_( iif( v.value <> 0, -1, 0 ) )
+    case Tko.TY_BOOLEAN  : return CV_( iif( ConstIsTrue( v ), -1, 0 ) )
     case Tko.TY_BYTE     : bits = 8
     case Tko.TY_UBYTE    : bits = 8  : uns = true
     case Tko.TY_SHORT    : bits = 16
