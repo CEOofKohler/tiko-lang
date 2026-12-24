@@ -213,16 +213,14 @@ public function TuiRun overload( byref app as TuiApp, _
         '' next pending tick
         dim as double now_ = TuiClockMs( )
         dim as double budget = nextFrame - now_
+        '' NOTHING DIRTY, NOTHING DRAWN: there is no next frame to wake for, and
+        '' its time may be long past. An idle TUI uses no CPU.
+        if( dirty = FALSE ) then budget = 250.0
         if( budget < 0.0 ) then budget = 0.0
         if( tickAt >= 0.0 ) then
             dim as double untilTick = tickAt - now_
             if( untilTick < 0.0 ) then untilTick = 0.0
             if( untilTick < budget ) then budget = untilTick
-        end if
-        if( dirty = FALSE ) then
-            '' NOTHING DIRTY, NOTHING DRAWN: block for the whole budget rather
-            '' than spinning. An idle TUI uses no CPU.
-            if( tickAt < 0.0 ) then budget = 250.0
         end if
 
         dim as TuiEventOpt ev = PollEvent( term, keys, clng( budget ) )
