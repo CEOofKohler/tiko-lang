@@ -609,6 +609,21 @@ private function hUnixToTicks( byval sec as int64, byval nsec as int64 ) as int6
 	return FB_FS_TICKS_TO_UNIX_EPOCH + (sec * 10000000ll) + (nsec \ 100ll)
 end function
 
+'' The way back. 0 or less is "leave this time alone".
+''
+'' THE FRACTION IS TAKEN FROM THE TICKS AS THEY ARE, and the epoch, which is whole seconds,
+'' from the seconds. Taken after the epoch, the fraction of a time before 1970 is negative,
+'' and utimensat refuses that.
+private sub hTicksToUnix( byval ticks as int64, byval ts as struct_timespec ptr )
+	if( ticks > 0 ) then
+		ts->tv_sec  = (ticks \ 10000000ll) - (FB_FS_TICKS_TO_UNIX_EPOCH \ 10000000ll)
+		ts->tv_nsec = (ticks mod 10000000ll) * 100ll
+	else
+		ts->tv_sec  = 0
+		ts->tv_nsec = UTIME_OMIT
+	end if
+end sub
+
 private function hKindFromMode( byval m as uint32 ) as int32
 	'' Plain comparisons rather than SELECT CASE AS CONST: the S_IF* values are
 	'' 0o120000 apart, which is a jump table with 40,000 empty slots and is
@@ -764,28 +779,12 @@ function tkort_UStrFsSetTimes alias "fb_UStrFsSetTimes" _
 	dim as zstring ptr path_ = hFsNarrow( p )
 	dim as struct_timespec ts( 0 to 1 ) = any
 	dim as int32 r = FB_FS_OK
-	dim as int64 v = any
 
 	if( path_ = nullptr ) then return FB_FS_UNKNOWN
 
 	'' ts(0) is access, ts(1) is modification
-	if( atime > 0 ) then
-		v = atime - FB_FS_TICKS_TO_UNIX_EPOCH
-		ts(0).tv_sec  = v \ 10000000ll
-		ts(0).tv_nsec = (v mod 10000000ll) * 100ll
-	else
-		ts(0).tv_sec  = 0
-		ts(0).tv_nsec = UTIME_OMIT
-	end if
-
-	if( mtime > 0 ) then
-		v = mtime - FB_FS_TICKS_TO_UNIX_EPOCH
-		ts(1).tv_sec  = v \ 10000000ll
-		ts(1).tv_nsec = (v mod 10000000ll) * 100ll
-	else
-		ts(1).tv_sec  = 0
-		ts(1).tv_nsec = UTIME_OMIT
-	end if
+	hTicksToUnix( atime, @ts(0) )
+	hTicksToUnix( mtime, @ts(1) )
 
 	if( u_utimensat( AT_FDCWD, path_, @ts(0), 0 ) <> 0 ) then r = tkrt_FsMapOsError( )
 
