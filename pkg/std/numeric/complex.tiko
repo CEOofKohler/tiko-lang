@@ -529,30 +529,31 @@ end function
 
 '' THE STABILISED FORM, from .NET.  sin(z)/cos(z) is inf/inf -- that is, NaN --
 '' for an imaginary part above about 710, because cosh overflows there while
-'' the tangent itself is heading calmly for +-i.  This uses the double-angle
-'' identity, and above |im| = 4 divides through by cosh so that neither operand
-'' can overflow.
+'' the tangent itself is heading calmly for +-i.  Above |im| = 4 this uses the
+'' double-angle identity, divided through by cosh so that neither operand can
+'' overflow.  Below, that identity takes sinh from two nearly equal exponentials
+'' and adds a cosine near -1 to a cosh near 1, so there it is sin * conj( cos )
+'' over |cos|^2, a sum of two squares, which cancels nowhere.
 public function CTan( byref z as Complex ) as Complex
-    '' BOTH AXES DIRECTLY.  The double-angle form below is correct there but
-    '' arrives with a rounding error and a positive zero where an exact answer
-    '' and a signed one belong: tan( 1 - 0i ) is tan(1) - 0i, and the general
-    '' path gives the last digit of tan(1) wrong and the zero the wrong sign.
+    '' BOTH AXES DIRECTLY.  The forms below are correct there but arrive with a
+    '' rounding error where an exact answer belongs: tan( 1 - 0i ) is tan(1) - 0i,
+    '' and the general path can give the last digit of tan(1) wrong.
     if( z.im = 0.0 ) then return CSet( tan( z.re ), z.im )
     if( z.re = 0.0 ) then return CSet( z.re, Tanh( z.im ) )
+
+    if( abs( z.im ) <= 4.0 ) then
+        dim as double c = cos( z.re ), sh = Sinh( z.im )
+        dim as double d = c * c + sh * sh
+        return CSet( sin( z.re ) * c / d, sh * Cosh( z.im ) / d )
+    end if
 
     dim as double x2 = 2.0 * z.re
     dim as double y2 = 2.0 * z.im
     dim as double p = exp( y2 )
     dim as double q = 1.0 / p
     dim as double ch = ( p + q ) * 0.5
-    if( abs( z.im ) <= 4.0 ) then
-        dim as double sh = ( p - q ) * 0.5
-        dim as double d = cos( x2 ) + ch
-        function = CSet( sin( x2 ) / d, sh / d )
-    else
-        dim as double d = 1.0 + cos( x2 ) / ch
-        function = CSet( sin( x2 ) / ch / d, Tanh( y2 ) / d )
-    end if
+    dim as double d = 1.0 + cos( x2 ) / ch
+    function = CSet( sin( x2 ) / ch / d, Tanh( y2 ) / d )
 end function
 
 '' CSec, CCsc, CSech AND CCsch ARE THE RECIPROCALS UNTIL Cosh OVERFLOWS, which
