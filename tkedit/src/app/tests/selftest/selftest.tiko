@@ -2372,7 +2372,7 @@ public sub BuildPass( byref t as Tally, byval sc as single )
         if platform.CurrentOs( ) = platform.Os.Windows then
             t.Check( strings.EndsWith( gLaunched[0], "tkEdit-run.cmd" ), P( sc, "through a .cmd: " & gLaunched[0] ) )
             dim as ustring body = fs.ReadAllText( gLaunched[0] ).ValueOr( "" )
-            t.Check( instr( body, """one"" ""two words""" ) > 0, P( sc, "with the command line's arguments" ) )
+            t.Check( instr( body, "^""one^"" ^""two words^""" ) > 0, P( sc, "with the command line's arguments, each quote escaped for cmd" ) )
         elseif platform.CurrentOs( ) = platform.Os.MacOS then
             t.Check( (left( gLaunched[0], 11 ) = "/bin/sh|-c|") andalso (instr( gLaunched[0], "&& exec /usr/bin/open -a Terminal '" ) > 0) _
                      andalso strings.EndsWith( gLaunched[0], "tkEdit-run.command'" ), P( sc, "in Terminal.app: " & gLaunched[0] ) )
