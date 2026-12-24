@@ -849,7 +849,14 @@ end function
 
 private function FinishSurface( byval h as TK_HOST ptr ) as boolean
     h->winId = SDL_GetWindowID( h->win )
-    h->renderer = SDL_CreateRenderer( h->win, 0 )
+    ' WINDOWS SHOWS NOTHING of a transparent window that Direct3D 11, SDL's default there, presents:
+    ' it is up, on top and opaque to every query, its back buffer reads right, and the screen has only
+    ' what is behind it (read off the screen, SDL 3.4.4, Windows 11, 2026-12-24 -- no tooltip was ever
+    ' seen). SDL's software renderer shows it, soft corners and fade included.
+    #ifdef TIKO_OS_WINDOWS
+        if (SDL_GetWindowFlags( h->win ) and SDL_WINDOW_TRANSPARENT) <> 0 then h->renderer = SDL_CreateRenderer( h->win, "software" )
+    #endif
+    if h->renderer = 0 then h->renderer = SDL_CreateRenderer( h->win, 0 )
     if h->renderer = 0 then return false
     SDL_SetRenderDrawBlendMode( h->renderer, SDL_BLENDMODE_BLEND )
     h->engine = TTF_CreateRendererTextEngine( h->renderer )

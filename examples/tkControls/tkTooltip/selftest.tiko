@@ -142,6 +142,11 @@ sub RunPass( byval fScale as single )
     tkTooltip_TickForTest( t, cx, cy, true, false, 10500 )
     tkTest_Check( "shows at the initial delay", tkTooltip_IsVisible( t ) )
     dim as TK_HOST ptr ts = tkTooltip_Surface( t )
+    #ifdef TIKO_OS_WINDOWS
+        ' a pixel read from the back buffer cannot tell: Direct3D 11's reads right and the screen shows nothing
+        tkTest_Check( "Windows: the transparent tip is drawn in software, which reaches the screen", _
+                      (ts <> 0) andalso (*SDL_GetRendererName( ts->renderer ) = "software") )
+    #endif
     tkTest_Check( "shown as its own tooltip surface", (ts <> 0) andalso (ts->kind = TK_SURF_TOOLTIP) )
     if ts then
         dim as long sw, sh
