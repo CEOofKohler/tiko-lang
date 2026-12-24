@@ -12,7 +12,7 @@ TuiInput.NextEvent( byval escExpired as boolean = FALSE ) as TuiEventOpt
 
 ## Description
 
-The next complete event, or nothing. ESC IS AMBIGUOUS and always will be: a lone Esc and the start of a CSI sequence are the same byte, so the parser holds it until more bytes arrive or you pass escExpired to say the timeout elapsed.
+The next complete event, or nothing. ESC IS AMBIGUOUS and always will be: a lone Esc and the start of a CSI sequence are the same byte, so the parser holds it until more bytes arrive or you pass escExpired to say the timeout elapsed. The same goes for ESC with `[` or `O` after it, which is Alt+[ or Alt+O when nothing follows.
 
 ## Example
 
