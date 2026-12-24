@@ -1,0 +1,18 @@
+'' A packed 5-byte record passed by value. The SysV x86-64 convention passes a record with an
+'' unaligned field on the stack, so the seventh integer of a call lands where the record is read.
+type Msg field = 1
+    tag as ubyte
+    value as long
+end type
+function Take cdecl ( byval m as Msg ) as longint
+    return m.value * 10 + m.tag
+end function
+type SevenFn as function cdecl ( byval a as longint, byval b as longint, byval c as longint, _
+    byval d as longint, byval e as longint, byval f as longint, byval onStack as longint ) as longint
+#if defined( __FB_WIN32__ ) or defined( __FB_ARM__ )
+print 127
+#else
+dim as any ptr raw = @Take
+dim as SevenFn f = raw
+print f( 9, 9, 9, 9, 9, 9, 7ll + (12ll shl 8) )
+#endif

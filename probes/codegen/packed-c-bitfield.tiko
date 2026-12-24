@@ -1,0 +1,22 @@
+'' Packed 'extern "c"' records whose size is not a power of two, read back after a write.
+type Rgb24 field = 1 extern "c"
+    v : 24 as ulong
+end type
+type Wide field = 1 extern "c"
+    a : 4 as ulongint
+    b : 62 as ulongint
+end type
+function Round24( byval n as ulong ) as ulong
+    dim as Rgb24 x
+    x.v = n
+    return x.v
+end function
+function RoundWide( byval n as ulongint ) as ulongint
+    dim as Wide w
+    w.a = 5
+    w.b = n
+    if w.a <> 5 then return 0
+    return w.b
+end function
+print hex( Round24( culng( val( "1193046" ) ) ) )
+print hex( RoundWide( &h3FFFFFFFFFFFFFFFull ) )
