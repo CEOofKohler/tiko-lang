@@ -169,14 +169,19 @@ private function EachConvBind_ _
     return true
 end function
 
-'' WHAT THE LOOP WALKS MAY POINT INTO A CALL'S STRING COPY, so the copy lives as long as the loop
-'' and dies on every way out of it: a scope around the whole of it, closed by lower.tiko.
-private sub EachTextScope_( byref c as Ctx, byval id as uint32 )
+'' WHAT THE LOOP WALKS IS OFTEN A TEMPORARY -- the collection 'f( )' returned, its iterator, a
+'' string copy one of them points into -- so it lives as long as the loop and dies on every way out
+'' of it: a scope around the whole of it, closed by lower.tiko. On the statement's own list the
+'' objects died only where the loop ends, and a RETURN, an EXIT SUB or an 'exit do' of the loop
+'' around it left without them.
+private sub EachTempScope_( byref c as Ctx, byval id as uint32 )
     dim as TempMarks m
     m.udt = c.stmtUdtMark : m.str_ = c.stmtStrMark : m.wstr_ = c.stmtWstrMark
-    if (c.curBlock < 0) orelse (TextTempsSince( c, m ) = false) then return
+    if c.curBlock < 0 then return
+    if (c.udtTemps.Count <= m.udt) andalso (TextTempsSince( c, m ) = false) then return
     PushScope( c, id or SCOPE_KEY_OPT )
     ScopeTextTemps( c, m )
+    ScopeUdtTemps( c, m.udt )
 end sub
 
 function LowerForEachIter _
@@ -256,7 +261,7 @@ function LowerForEachIter _
         Emit( c, st0 )
     end if
 
-    EachTextScope_( c, cast( uint32, id ) )
+    EachTempScope_( c, cast( uint32, id ) )
     dim as int32 bodyB = NewBlock( c, "each.body" )
     dim as int32 contB = NewBlock( c, "each.cont" )
     dim as int32 testB = NewBlock( c, "each.test" )
@@ -527,7 +532,7 @@ function LowerForEachIter _
             if IsBooleanType( c, lvt ) <> IsBooleanType( c, elT ) then
                 if (lmt <> MT_VOID) andalso (lmt <> MT_AGG) then ev = CoerceTy( c, ev, lmt, elT, lvt )
             elseif (lmt <> MT_VOID) andalso (lmt <> MT_AGG) andalso (lmt <> emt) then
-                ev = Coerce( c, ev, lmt, IsUnsignedType( c, elT ) )
+                ev = Coerce( c, ev, lmt, IsUnsignedType( c, elT ), IsUnsignedType( c, lvt ) )
                 if ev.kind = cast( uint8, MV_NONE ) then return false
             end if
         end if
@@ -678,7 +683,7 @@ private function EachEmit_ _
     st0.b = sq.startV
     Emit( c, st0 )
 
-    EachTextScope_( c, c.stmt.curStmtNode )
+    EachTempScope_( c, c.stmt.curStmtNode )
     dim as int32 headB = NewBlock( c, "each.head" )
     dim as int32 bodyB = NewBlock( c, "each.body" )
     dim as int32 stepB = NewBlock( c, "each.step" )
@@ -840,7 +845,9 @@ private function EachEmit_ _
             '' sum as a negative number.
             dim as boolean uns = true
             if sq.elT <> Tko.TYPE_NONE then uns = IsUnsignedType( c, sq.elT )
-            ev = Coerce( c, ev, vmt, uns )
+            '' ...AND THE VARIABLE'S OWN SIGN DECIDES A FLOAT ELEMENT'S CONVERSION, as in an
+            '' assignment (CoerceTy): 3000000000.0 into an 'as ulong' variable gave 2147483648.
+            ev = Coerce( c, ev, vmt, uns, IsUnsignedType( c, c.info->TypeOf_( sp->a ) ) )
             if ev.kind = cast( uint8, MV_NONE ) then return false
         end if
         dim as MirInst stv

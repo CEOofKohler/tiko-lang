@@ -1,0 +1,55 @@
+'' A slice's bounds are worked out before its source is read, where one of them calls something.
+dim shared as string s, trace
+dim shared as string t( 0 to 1 )
+dim shared a( any ) as integer
+
+function Text( byval v as const slice ) as string
+    dim as string r = ""
+    for i as integer = 0 to len( v ) - 1
+        r &= chr( v[i] )
+    next
+    return r
+end function
+function Grow( byval at as integer ) as integer
+    s = "abcdef"
+    return at
+end function
+function GrowArray( ) as integer
+    redim preserve a( 0 to 5 )
+    a( 5 ) = 50
+    return 5
+end function
+function Say( byref what as string, byval v as integer ) as integer
+    trace &= what
+    return v
+end function
+function Fresh( ) as string
+    trace &= "s"
+    return "hello"
+end function
+sub ShowArray( byval v as span( of integer ) )
+    print "array " & len( v ) & " " & v(len( v ) - 1)
+end sub
+
+s = "ab"
+print "high " & Text( s[0 to Grow( 5 )] )
+s = "ab"
+print "low " & Text( s[Grow( 3 ) to 5] )
+
+'' Each call once, from left to right.
+dim as string r
+t( 1 ) = "wxyz"
+r = Text( t( Say( "i", 1 ) )[Say( "l", 1 ) to Say( "h", 2 )] )
+print "element " & r & " " & trace
+trace = ""
+r = Text( (Fresh( ))[Say( "l", 1 ) to Say( "h", 3 )] )
+print "result " & r & " " & trace
+trace = ""
+s = "abcdef"
+dim as slice v = s[0 to 4]
+r = Text( v[Say( "l", 1 ) to Say( "h", 3 )] )
+print "again " & r & " " & trace
+
+redim a( 0 to 1 )
+ShowArray( a(0 to GrowArray( )) )
+print "plain " & Text( s[1 to 2] )

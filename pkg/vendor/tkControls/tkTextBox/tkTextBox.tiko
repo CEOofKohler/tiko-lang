@@ -343,19 +343,47 @@ private function TbClean( byval t as TKTEXTBOX_STATE ptr, byref s as string ) as
     return o
 end function
 
+' The digits of a value's whole part. Past 64 bits: the leading ones, then zeros.
+private function TbDigits( byval a as double ) as string
+    dim as long nZeros = 0
+    while a >= 9.2e18
+        a /= 10
+        nZeros += 1
+    wend
+    dim as ulongint n = fix( a )
+    return str( n ) & string( nZeros, "0" )
+end function
+
 ' Vendor's FormatNumeric without the thousands separators: tiko has no format().
 private function TbFormatFixed( byval v as double, byval places as long ) as string
     if places < 0 then places = 0
-    dim as double a = abs( v ) * (10 ^ places)
-    dim as ulongint n = fix( a + 0.5 + a * 1e-12 )
-    dim as string digits = str( n )
+    dim as double a = abs( v ), k = 10 ^ places
+    if a > 1.7e308 then return str( v )
+    dim as string digits
+    if a * k < 1e14 then
+        ' The nudge lifts a half that came out a hair short (1.005 * 100); it stays far under one unit
+        ' of the last place.
+        digits = TbDigits( a * k + 0.5 + a * k * 4e-16 )
+    else
+        ' A double holds 15 to 16 digits: a longer a * k loses its last ones, so only the fraction is
+        ' scaled.
+        dim as double w = int( a )
+        dim as double f = int( (a - w) * k + 0.5 )
+        if f >= k then w += 1 : f = 0
+        digits = TbDigits( w )
+        if places > 0 then
+            dim as string sf = TbDigits( f )
+            digits &= string( places - len( sf ), "0" ) & sf
+        end if
+    end if
+    dim as boolean bZero = (digits = "0")
     if places > 0 then
         while len( digits ) <= places
             digits = "0" & digits
         wend
         digits = left( digits, len( digits ) - places ) & "." & right( digits, places )
     end if
-    if (v < 0) andalso (n <> 0) then digits = "-" & digits
+    if (v < 0) andalso (bZero = false) then digits = "-" & digits
     return digits
 end function
 
@@ -1004,11 +1032,15 @@ private sub TbRestartBlink( byval t as TKTEXTBOX_STATE ptr )
 end sub
 
 ' On focus loss a non-empty value takes exactly nDecimals ("5." -> "5.00"); empty stays empty
-' unless ZeroWhenEmpty. Silent.
+' unless ZeroWhenEmpty. A number with more digits than a double holds stays as typed: from 2^52 on
+' with decimals, from 2^53 on without. Silent.
 private sub TbNumericReformat( byval t as TKTEXTBOX_STATE ptr )
     if t->bNumeric = false then exit sub
     if (len( t->sText ) = 0) andalso (t->bZeroWhenEmpty = false) then exit sub
-    dim as string fmt = TbFormatFixed( val( t->sText ), t->nDecimals )
+    dim as double v = val( t->sText )
+    if abs( v ) >= 9007199254740992.0 then exit sub
+    if (abs( v ) * (10 ^ t->nDecimals) >= 4503599627370496.0) andalso (instr( t->sText, "." ) > 0) then exit sub
+    dim as string fmt = TbFormatFixed( v, t->nDecimals )
     if fmt <> t->sText then TbSetTextCore( t, fmt )
 end sub
 

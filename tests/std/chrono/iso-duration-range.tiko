@@ -1,0 +1,26 @@
+'' chrono: TimeSpan.TryParseIso refuses a duration a TimeSpan cannot hold.
+#import "std/chrono"
+using chrono
+
+function Ticks( byref s as const ustring ) as ustring
+    dim as TimeSpan r
+    dim as ustring t = s
+    if TimeSpan.TryParseIso( t, r ) = false then return "refused"
+    return str( r.Ticks )
+end function
+
+'' the longest, exactly, and a tick more
+print "longest: "; Ticks( "P10675199DT2H48M5.4775807S" )
+print "negative: "; Ticks( "-P10675199DT2H48M5.4775807S" )
+print "one more: "; Ticks( "P10675199DT2H48M5.4775808S" )
+
+'' each unit on its own
+print "days: "; Ticks( "P10675199D" ); " "; Ticks( "P10675200D" )
+print "weeks: "; Ticks( "P1525028W" ); " "; Ticks( "P1525029W" )
+print "hours: "; Ticks( "PT256204778H" ); " "; Ticks( "PT256204779H" )
+print "minutes: "; Ticks( "PT15372286728M" ); " "; Ticks( "PT15372286729M" )
+print "seconds: "; Ticks( "PT922337203685S" ); " "; Ticks( "PT922337203686S" )
+
+'' and units that only pass the limit together
+print "together: "; Ticks( "P10675199DT3H" )
+print "ordinary: "; Ticks( "P1DT2H3M4.5S" )

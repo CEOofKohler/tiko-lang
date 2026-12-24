@@ -460,10 +460,21 @@ namespace Tko.Check
     '' N_TYPEREF. A constant folds from its INITIALISER, and the initialiser knows
     '' nothing about the type it is being stored in: 'const v as ubyte = not u' is
     '' 255 to fbc and was -1 here. Pointers and proc types are returned unchanged.
+    '' 'types' and 'info' tell what a TYPEDEF is; without them only the keywords and the
+    '' prelude's sized names are known.
     declare function ClampConstToTypeRef _
         ( byref ast as Tko.AstArena, byval tref as Tko.NodeId, _
           byref v as ConstVal, byval intBits as int32, _
-          byval names as Tko.Interner ptr = nullptr ) as ConstVal
+          byval names as Tko.Interner ptr = nullptr, _
+          byval types as Tko.TypeContext ptr = nullptr, _
+          byval info as Tko.SemanticInfo ptr = nullptr ) as ConstVal
+
+    '' A folded value as the 64-bit number it is: ConstOf128 keeps an unsigned 32-bit one
+    '' sign-extended beside 'uns', and whoever reads 'value' at 64 bits has to widen it.
+    declare function ConstTo64( byref v as ConstVal ) as int64
+
+    '' Whether a folded value is true, at any width.
+    declare function ConstIsTrue( byref v as ConstVal ) as boolean
 
     '' A float constant converted to an integer the way fbc folds it: half to EVEN.
     declare function RoundHalfEven( byval d as float64 ) as int64
@@ -482,6 +493,13 @@ namespace Tko.Check
           byval depth as int32 = 0, byval syms as Tko.SymbolTable ptr = nullptr, _
           byval scope_ as Tko.ScopeId = 0, byval names as Tko.Interner ptr = nullptr, _
           byval sized as FloatSizes ptr = nullptr ) as boolean
+
+    '' ...with the type tables, so that an integer in it has its own type's value: 'M / 2' over
+    '' 'const as ulong M = -1' is 2147483647.5. 'types' and 'info' may be null, as for ConstOf.
+    declare function ConstFloatTyped _
+        ( byref ast as Tko.AstArena, byval id as Tko.NodeId, byref outd as float64, byref src as Tko.SourceManager, _
+          byref names as Tko.Interner, byval syms as Tko.SymbolTable ptr, byval scope_ as Tko.ScopeId, _
+          byval types as Tko.TypeContext ptr, byval info as Tko.SemanticInfo ptr ) as boolean
 
     '' Fold an expression to an integer constant, matching fbc bit for bit. The
     '' source manager is needed for LEN and ASC, whose argument is a string literal

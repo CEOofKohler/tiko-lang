@@ -229,7 +229,8 @@ a <op> n            n as LONGINT, on either side, for + - * /
 IsValid( ) IsZero( ) IsNegative( ) Sign( ) Scale( )
 Lo( ) Mid( ) Hi( )                     ' the three mantissa limbs
 ToString( )                            ' exact, EXACTLY 'scale' decimals
-ToStringFixed( digits )                ' Rescale then ToString
+ToStringFixed( digits )                ' EXACTLY 'digits' decimals, however large
+                                       ' the value; half-to-even
 ToDouble( )                            ' BOUNDED, named
 ToLongInt( ) -> Optional( of int64 )   ' truncates; None if it will not fit
 ToCurrency( )                          ' half-to-even to four places

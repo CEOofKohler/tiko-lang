@@ -1,0 +1,14 @@
+'' RUN: a byte that is not UTF-8 in an ENCODING "utf8" file reads as '?'. The number it decodes to
+'' could be negative, which was taken for the end of the file: LINE INPUT # cut the line there and
+'' gave the rest as another line, and INPUT$ came back short. The output is fbc's.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/encod-utf8-bad-byte.bas -o tests/codegen/encodutf8badbyte.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/encodutf8badbyte.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: line [citt? mare]
+'' EXPECT-RUN-OUT: line [fine]
+'' EXPECT-RUN-OUT: input$ [citt? mar]
+'' EXPECT-RUN-OUT: wide [citt? mare] 10
+'' EXPECT-RUN-OUT: good 8 232 [ 5?]

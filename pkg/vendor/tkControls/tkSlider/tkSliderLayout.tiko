@@ -36,7 +36,8 @@ private function Fmt( byval v as double, byval n as long ) as ustring
     if n < 0 then n = 0
     dim as double k = 10.0 ^ n
     dim as double a = abs( v ) * k
-    dim as ulongint q = fix( a + 0.5 + a * 1e-12 )
+    ' the nudge lifts a half that came out a hair short (1.005 * 100); above 14 digits there is no room
+    dim as ulongint q = fix( a + 0.5 + iif( a < 1e14, a * 4e-16, 0.0 ) )
     dim as string d = str( q )
     if n > 0 then
         while len( d ) <= n

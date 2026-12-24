@@ -1,0 +1,56 @@
+'' tkEdit's Run: the script platform.TerminalArgv writes gives the program its arguments, its folder
+'' and its environment as they are. The program it runs here is this one, copied into a folder whose
+'' name has a quote and a percent sign; started with --show, it prints what it was given.
+#import "tkp/platform"
+#import "std/containers"
+#import "std/fs"
+#import "std/os"
+#import "std/process"
+using containers
+
+dim as Array( of ustring ) given = os.Args( )
+if ( given.Count( ) >= 2 ) andalso ( given[1] = "--show" ) then
+    for i as long = 2 to given.Count( ) - 1
+        print "<"; given[i]; ">"
+    next
+    print "env <"; environ( "TKRUN_VALUE" ); ">"
+    print "folder "; iif( fs.IsFile( "here.txt" ), "ok", "wrong" )
+    end 0
+end if
+
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no temp dir" : end 1
+dim as ustring work = fs.PathJoin( tmp, "it's 100% (here) & now" )
+fs.CreateDirAll( work )
+fs.WriteAllText( fs.PathJoin( work, "here.txt" ), "x" )
+dim as ustring exe = fs.PathJoin( work, "a program.exe" )
+fs.CopyFile( fs.ExecutablePath( ).ValueOr( "" ), exe )
+
+dim as ustring q = chr( 34 ), bs = chr( 92 )
+dim as Array( of ustring ) args, env
+args.Push( "--show" )
+args.Push( "plain" )
+args.Push( "two words" )
+args.Push( "it's" )
+args.Push( "100%" )
+args.Push( "%PATH%" )
+args.Push( "say " & q & "hi & bye" & q )
+args.Push( "a" & bs & q & "b" )
+args.Push( "dir" & bs )
+args.Push( "a|b<c>d^e(f)" )
+args.Push( "$HOME `id`" )
+args.Push( "" )
+env.Push( "TKRUN_VALUE=it's set" )
+
+dim as ustring scripts = fs.PathJoin( tmp, "scripts" )
+dim as Array( of ustring ) argv = platform.TerminalArgv( exe, args, work, scripts, "", env )
+'' the script itself, without a terminal around it
+#ifdef __FB_WIN32__
+dim as process.Command cmd = process.Command( argv[0] )
+#else
+dim as process.Command cmd = process.Command( "/bin/sh" )
+cmd.Arg( fs.PathJoin( scripts, "tkEdit-run.sh" ) )
+#endif
+var r = process.Capture( cmd )
+if r.IsOk( ) then print r.Value( ).StdoutText( ) else print r.Failure( ).Message( )
+fs.RemoveDirAll( tmp )

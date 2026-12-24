@@ -15,39 +15,30 @@ func i32 main(i32 $0, ptr $1) {
     %6 = load @n
     %7 = alloca ptr $tmp2
     store @$tmp2, %6
-    %8 = const i64 1
-    %9 = load @$tmp2
-    %10 = icmp.eq %9, %8
-    condbr %10, sel.body2, sel.next3
+    %8 = load @$tmp2
+    switch %8, sel.join1, 1: sel.body2, 2: sel.body3
   sel.join1:
-    %18 = const i64 1
-    call.rtl void fb_PrintLongint(0, %18, 0)
-    %19 = const i64 2
-    call.rtl void fb_PrintLongint(0, %19, 1)
-    %20 = const i64 5
-    call.rtl void fb_PrintLongint(0, %20, 1)
-    %21 = const i32 0
-    call.rtl void fb_End(%21)
-    %22 = load @$tmp0
-    ret %22
+    %13 = const i64 1
+    call.rtl void fb_PrintLongint(0, %13, 0)
+    %14 = const i64 2
+    call.rtl void fb_PrintLongint(0, %14, 1)
+    %15 = const i64 5
+    call.rtl void fb_PrintLongint(0, %15, 1)
+    %16 = const i32 0
+    call.rtl void fb_End(%16)
+    %17 = load @$tmp0
+    ret %17
   sel.body2:
+    %9 = call.rtl ptr fb_StrAllocTempDescZEx(@@$str0, 3)
+    call.rtl void fb_PrintString(0, %9, 0)
+    %10 = const i64 1
+    call.rtl void fb_PrintLongint(0, %10, 1)
+    br sel.join1
+  sel.body3:
     %11 = call.rtl ptr fb_StrAllocTempDescZEx(@@$str0, 3)
     call.rtl void fb_PrintString(0, %11, 0)
-    %12 = const i64 1
+    %12 = const i64 2
     call.rtl void fb_PrintLongint(0, %12, 1)
-    br sel.join1
-  sel.next3:
-    %13 = const i64 2
-    %14 = load @$tmp2
-    %15 = icmp.eq %14, %13
-    condbr %15, sel.body4, sel.next5
-  sel.body4:
-    %16 = call.rtl ptr fb_StrAllocTempDescZEx(@@$str0, 3)
-    call.rtl void fb_PrintString(0, %16, 0)
-    %17 = const i64 2
-    call.rtl void fb_PrintLongint(0, %17, 1)
-    br sel.join1
-  sel.next5:
     br sel.join1
 }
 declare void fb_Init(i32 $0, ptr $1, i32 $2)
@@ -56,4 +47,4 @@ declare void fb_PrintString(i32 $0, ptr $1, i32 $2)
 declare void fb_PrintLongint(i32 $0, i64 $1, i32 $2)
 declare void fb_End(i32 $0)
 verify: ok
-lowered: 1 functions, 6 blocks, 34 insts, 0 statements not lowered, 0 scope imbalance
+lowered: 1 functions, 4 blocks, 29 insts, 0 statements not lowered, 0 scope imbalance

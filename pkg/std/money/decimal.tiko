@@ -695,7 +695,15 @@ function Decimal.Rescale( byval digits as long ) as Decimal
 end function
 
 function Decimal.ToStringFixed( byval digits as long ) as string
-    function = this.Rescale( digits ).ToString( )
+    dim as Decimal d = this.Rescale( digits )
+    dim as long s = clng( this.scale_ )
+    if( d.IsValid( ) orelse ( this.IsValid( ) = false ) orelse ( digits <= s ) orelse ( digits > DECIMAL_MAX_SCALE ) ) then
+        return d.ToString( )
+    end if
+    '' A VALUE TOO LARGE TO HOLD that many decimals still has them: they are zeros.
+    dim as string r = this.ToString( )
+    if( s = 0 ) then r += "."
+    function = r + string( digits - s, "0" )
 end function
 
 '' Strip trailing zeros: 1.2300 becomes 1.23, and both compare equal.

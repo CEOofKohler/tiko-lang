@@ -3,6 +3,7 @@
 #import "std/containers"
 #import "std/fs"
 #include once "support/discard.ti"
+#include once "support/diskcache.ti"
 #include once "source/manager.ti"
 
 namespace Tko
@@ -410,6 +411,7 @@ function SourceManager.LoadFile _
         next
     end if
 
+    dim as string stamp_ = Tko.DiskCache.Stamp( Tko.Text.UStringToUtf8( absPath ) )
     dim as ByteBuf raw
     if ReadWhole_( absPath, raw ) = false then
         dim as fs.FsResultI64 r = fs.ReadAllBytes( absPath, raw )
@@ -419,7 +421,10 @@ function SourceManager.LoadFile _
         end if
     end if
 
-    return this.Adopt( absPath, path, raw, false )
+    dim as FileId id = this.Adopt( absPath, path, raw, false )
+    dim as SourceFile ptr f = this.FileAt( id )
+    if f <> nullptr then f->stamp = stamp_
+    return id
 end function
 
 '' A string's bytes, copied whole: a byte at a time was the cost of every interface read.

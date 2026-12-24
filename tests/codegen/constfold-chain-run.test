@@ -1,0 +1,17 @@
+'' RUN: a constant made from a constant made from a constant, forty deep, still has its value where
+'' the compiler needs one -- an enum member, an array bound, 'string * N', AS CONST. Sixteen was the
+'' limit: the member was 0 and the array dynamic. The second half names each constant six times in
+'' the next: folded again at every use, those fourteen lines were 6^14 folds and did not finish.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/constfold-chain.bas -o tests/codegen/constfoldchain.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/constfoldchain.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: chain 140 140 141 141
+'' EXPECT-RUN-OUT: text 120
+'' EXPECT-RUN-OUT: case C40
+'' EXPECT-RUN-OUT: half  17.5
+'' EXPECT-RUN-OUT: deep  5.5 5.5
+'' EXPECT-RUN-OUT: total  78364164096 78364164096
+'' EXPECT-RUN-OUT: float  117546246144

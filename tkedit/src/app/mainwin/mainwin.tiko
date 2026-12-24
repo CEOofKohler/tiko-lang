@@ -254,6 +254,8 @@ public type AskProc as function( byval f as TK_FORM ptr, byref text as const ust
 ' A self-test's Glyph Picker: given the dialog's fonts, says which one (fi) and which character.
 public type GlyphPickProc as sub( byval w as any ptr, byref dlg as glyphdlg.GlyphDialog, byref fi as long, byref picked as ustring )
 public type PickProc as function( byval f as TK_FORM ptr, byval kind as long, byref suggest as const ustring ) as ustring
+' A designer module's InstallIntoMain: 1 = outText has it, 0 = text already does, -1 = no place for it.
+public type InstallProc as function( byref text as const ustring, byref outText as ustring ) as long
 public const PICK_OPEN_MANY = 100        ' a Pick kind: open several files; the paths one per line
 public const PICK_RESOURCES = 101        ' a Pick kind: images and fonts for the Resource Center, one per line
 public const PICK_COMPILER = 102        ' a Pick kind: the tiko compiler (tiko.exe on Windows)
@@ -764,6 +766,7 @@ public type Window
     declare function OpenQuietly( byref path as const ustring ) as DocRef
     declare function CodeDocOf( byval formDoc as DocRef ) as DocRef
     declare sub PutCodeText( byval d as DocRef, byref newText as const ustring )
+    declare function InstallInMain( byval install as InstallProc ) as long
     declare sub WireHandler( byval c as canvas.FormCanvas ptr, byref name_ as const ustring, byref event_ as const ustring, byval jump as boolean )
     declare function HandlerGone( byval c as canvas.FormCanvas ptr, byref handler as const ustring ) as boolean
     declare function HandlerRenamed( byval c as canvas.FormCanvas ptr, byref oldName as const ustring, byref newName as const ustring ) as boolean
