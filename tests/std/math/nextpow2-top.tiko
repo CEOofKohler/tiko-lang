@@ -1,0 +1,49 @@
+'' numeric.NextPow2: a value above the type's top power of two gives the type's largest value. It
+'' wrapped to 0 in an unsigned type and to a negative number in a signed one.
+#import "std/numeric"
+using numeric
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+dim as ubyte ub = 200
+Check( str( NextPow2( ub ) ), "255", "ubyte 200" )
+ub = 129
+Check( str( NextPow2( ub ) ), "255", "ubyte 129" )
+ub = 128
+Check( str( NextPow2( ub ) ), "128", "ubyte 128" )
+ub = 65
+Check( str( NextPow2( ub ) ), "128", "ubyte 65" )
+dim as ushort us = 40000
+Check( str( NextPow2( us ) ), "65535", "ushort 40000" )
+dim as ulong ul = 3000000000
+Check( str( NextPow2( ul ) ), "4294967295", "ulong 3000000000" )
+ul = 2147483648
+Check( str( NextPow2( ul ) ), "2147483648", "ulong 2147483648" )
+dim as ulongint ull_ = 9223372036854775809ull
+Check( str( NextPow2( ull_ ) ), "18446744073709551615", "ulongint 2^63 + 1" )
+ull_ = 9223372036854775808ull
+Check( str( NextPow2( ull_ ) ), "9223372036854775808", "ulongint 2^63" )
+
+dim as byte sb = 100
+Check( str( NextPow2( sb ) ), "127", "byte 100" )
+sb = 64
+Check( str( NextPow2( sb ) ), "64", "byte 64" )
+dim as long sl = 1500000000
+Check( str( NextPow2( sl ) ), "2147483647", "long 1500000000" )
+sl = 1000000000
+Check( str( NextPow2( sl ) ), "1073741824", "long 1000000000" )
+dim as longint sll = 5000000000000000000
+Check( str( NextPow2( sll ) ), "9223372036854775807", "longint 5e18" )
+sll = 0
+Check( str( NextPow2( sll ) ), "1", "zero" )
+
+print "nextpow2-top: "; nPass; " passed,"; nFail; " failed"
