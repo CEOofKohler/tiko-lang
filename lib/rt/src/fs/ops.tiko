@@ -741,8 +741,8 @@ function tkort_UStrFsReadWhole alias "fb_UStrFsReadWhole" _
 
 	dim as zstring ptr path_ = any
 	dim as struct_stat st = any
-	dim as uint8 ptr buf = any
-	dim as int64 sz = any, got = 0
+	dim as uint8 ptr buf = any, more = any
+	dim as int64 sz = any, room = any, got = 0
 	dim as int32 fd = any, e = any
 	dim as integer n = any
 
@@ -780,23 +780,42 @@ function tkort_UStrFsReadWhole alias "fb_UStrFsReadWhole" _
 
 	sz = st.st_size
 
-	if( cast( uint64, sz ) > cast( uint64, cast( uinteger, -1 ) ) - 1 ) then
+	if( cast( uint64, sz ) > cast( uint64, cast( uinteger, -1 ) ) - 2 ) then
 		u_close( fd )
 		return FB_FS_NO_SPACE
 	end if
 
-	buf = malloc( cast( uinteger, sz ) + 1 )
+	'' THE SIZE IS ONLY A HINT: it is 0 for every file under /proc and for a pipe,
+	'' and a file can grow meanwhile. So the read goes on until the system says the
+	'' file has ended. One byte over the size lets an ordinary file say so without a
+	'' second buffer. A size of 0 starts at 4 KiB, not at one byte: some files under
+	'' /proc/sys answer one read and no more.
+	room = 4096
+	if( sz > 0 ) then room = sz + 1
+
+	buf = malloc( cast( uinteger, room ) + 1 )
 	if( buf = nullptr ) then
 		u_close( fd )
 		return FB_FS_NO_SPACE
 	end if
 
-	while( got < sz )
-		n = u_read( fd, buf + got, cast( uinteger, sz - got ) )
+	do
+		if( got = room ) then
+			room *= 2
+			more = realloc( buf, cast( uinteger, room ) + 1 )
+			if( more = nullptr ) then
+				free( buf )
+				u_close( fd )
+				return FB_FS_NO_SPACE
+			end if
+			buf = more
+		end if
+
+		n = u_read( fd, buf + got, cast( uinteger, room - got ) )
 
 		if( n < 0 ) then
 			'' the promised retry
-			if( errno = EINTR ) then continue while
+			if( errno = EINTR ) then continue do
 
 			e = tkrt_FsMapOsError( )
 			free( buf )
@@ -804,11 +823,10 @@ function tkort_UStrFsReadWhole alias "fb_UStrFsReadWhole" _
 			return e
 		end if
 
-		'' the file shrank under us
-		if( n = 0 ) then exit while
+		if( n = 0 ) then exit do
 
 		got += n
-	wend
+	loop
 
 	u_close( fd )
 
@@ -955,6 +973,14 @@ function tkort_UStrFsCopyFile alias "fb_UStrFsCopyFile" _
 		mode_ = DEFFILEMODE
 	else
 		mode_ = st.st_mode
+	end if
+
+	'' open( ) succeeds on a folder and only the read fails, too late: O_TRUNC would
+	'' have emptied the destination, and O_CREAT left an empty file.
+	if( (mode_ and S_IFMT) = S_IFDIR ) then
+		u_close( sfd )
+		free( sp ) : free( dp )
+		return FB_FS_IS_A_DIRECTORY
 	end if
 
 	'' O_EXCL is what makes "do not overwrite" the default and atomic.
