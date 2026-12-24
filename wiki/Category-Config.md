@@ -172,6 +172,7 @@ The dialect:
 - `key = value` or `key: value`, split at the first `=` or `:`;
 - a line starting with `;` or `#` is a comment, but a `;` later in a line is part of the value;
 - whitespace around names and values is dropped; a value in double quotes keeps the spaces inside them (the quotes are removed and nothing inside is unescaped);
+- a key that could not stand there bare, such as `a=b`, `C:/data`, `#1` or `[x]`, goes in double quotes, with `""` for a quote inside it (`"C:/data" = 1`); `SetValue` takes the key without them. Quotes around any other key are part of its name;
 - no line continuations, no `${…}` substitution.
 
 | `IniFile` call | Does |

@@ -323,6 +323,26 @@ scope
     dim r6 as config.ConfigResultIni = config.ParseIni( !"[a]\njust words\n" )
     Check( "ini no separator", r6.IsOk( ) = false andalso r6.Failure( ).Message( ) = "line 2, column 1: syntax error: expected '=' or ':'" )
     Check( "ini empty key", config.ParseIni( "= 1" ).IsOk( ) = false )
+
+    '' a key SetValue takes is there again after ToText and ParseIni
+    dim as ustring keys_(0 to 16) = { "name", "a b", "C:/data/a.txt", "a=b", "=", "#1", ";x", "[x]", " lead", !"trail\t", "", _
+        !"say \"hi\"", !"\"name\"", !"\"a=b\"", !"\"a=b\" c", !"\"\"", !"\"open" }
+    dim as config.IniFile odd
+    for i as long = 0 to 16
+        odd.SetValue( "files", keys_(i), !"x\" = " & i )
+    next
+    dim r7 as config.ConfigResultIni = config.ParseIni( odd.ToText( ) )
+    Check( "ini odd keys", r7.IsOk( ) )
+    dim as config.IniFile again = r7.ValueOr( config.IniFile( ) )
+    Check( "ini odd keys count", again.Keys( "files" ).Count( ) = 17 )
+    for i as long = 0 to 16
+        Check( "ini odd key " & i, again.Get( "files", keys_(i) ).ValueOr( "?" ) = !"x\" = " & i )
+    next
+    '' quotes that are not needed stay part of the key, and a plain key stays bare
+    dim r8 as config.ConfigResultIni = config.ParseIni( !"\"k\" = 1\nk = 2\n\"a:b\" : 3\n\"a=b\" c = 4\n" )
+    Check( "ini quoted keys", r8.Value( ).Get( "", !"\"k\"" ).ValueOr( "?" ) = "1" andalso r8.Value( ).Get( "", "k" ).ValueOr( "?" ) = "2" _
+        andalso r8.Value( ).Get( "", "a:b" ).ValueOr( "?" ) = "3" andalso r8.Value( ).Get( "", !"\"a" ).ValueOr( "?" ) = !"b\" c = 4" )
+    Check( "ini quoted keys text", r8.Value( ).ToText( ) = !"\"k\" = 1\nk = 2\n\"a:b\" = 3\n\"\"\"a\" = b\" c = 4\n" )
 end scope
 
 '' ------------------------------------------------------------ CSV writer
