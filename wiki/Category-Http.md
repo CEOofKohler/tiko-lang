@@ -205,6 +205,8 @@ What it refuses, closing the connection after the reply:
 - a body that is too large: 413;
 - a transfer coding other than chunked: 501.
 
+After such a reply it reads and drops what the client is still sending, for up to 5 seconds, so that the client gets to see the reply and not a reset connection. `Client` and `AsyncClient` look for a reply themselves when a server closes the connection in the middle of an upload.
+
 A reply it cannot send is replaced by 500: no status, or a header containing a line break.
 
 It does no routing, chunked replies, compression or HTTP/2.
