@@ -1,0 +1,68 @@
+'' 'b.Flag andalso= v' is 'b.Flag = b.Flag andalso v': the getter, v if it is needed, the setter.
+dim shared as string trace
+dim shared as long calls
+type Box
+    private:
+    v as boolean
+    n as long
+    a( 0 to 2 ) as long
+    public:
+    declare property Flag( ) as boolean
+    declare property Flag( byval x as boolean )
+    declare property Num( ) as long
+    declare property Num( byval x as long )
+    declare property Item( byval i as long ) as long
+    declare property Item( byval i as long, byval x as long )
+    declare sub Clear( )
+end type
+property Box.Flag( ) as boolean
+    trace &= "get "
+    return v
+end property
+property Box.Flag( byval x as boolean )
+    trace &= "set "
+    v = x
+end property
+property Box.Num( ) as long
+    return n
+end property
+property Box.Num( byval x as long )
+    n = x
+end property
+property Box.Item( byval i as long ) as long
+    return a( i )
+end property
+property Box.Item( byval i as long, byval x as long )
+    a( i ) = x
+end property
+sub Box.Clear( )
+    Num andalso= 0
+end sub
+function Side( byval r as boolean ) as boolean
+    trace &= "side "
+    return r
+end function
+function Idx( ) as long
+    calls += 1
+    return 1
+end function
+dim shared as Box b
+sub Show( )
+    dim as string was = trace
+    print was & "= " & cint( b.Flag )
+    trace = ""
+end sub
+
+b.Flag = true : trace = ""
+b.Flag andalso= Side( false ) : Show( )
+b.Flag andalso= Side( true ) : Show( )
+b.Flag orelse= Side( true ) : Show( )
+b.Flag orelse= Side( false ) : Show( )
+b.Num = 6
+b.Num andalso= 3
+print "number " & b.Num
+b.Item( 0 ) = 9 : b.Item( 1 ) = 4 : b.Item( 2 ) = 9
+b.Item( Idx( ) ) andalso= 1
+print "item " & b.Item( 0 ) & "," & b.Item( 1 ) & "," & b.Item( 2 ) & " calls " & calls
+b.Clear( )
+print "inside " & b.Num
