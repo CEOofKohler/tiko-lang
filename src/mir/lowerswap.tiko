@@ -422,7 +422,7 @@ function LowerUdtIndexOp_ _
     dim as Tko.SymbolId ixs = c.info->RefOf( id )
     if ixs = Tko.SYMBOL_NONE then return false
 
-    dim as MirValue self_ = LowerAddr( c, sp->target )
+    dim as MirValue self_ = InitSourceAddr_( c, sp->target )
     if self_.kind = cast( uint8, MV_NONE ) then return false
     dim as Tko.NodeId ie = cast( Tko.NodeId, c.ast->ChildSlot( sp->first ) )
 
@@ -896,19 +896,9 @@ function PropertyAt_ _
     dim as Tko.BinaryPayload ptr mp = _
         c.ast->BinaryOf( member )
     dim as Tko.TypeId bt = c.info->TypeOf_( mp->lhs )
-    '' A PAREN-LESS PROCEDURE AS THE BASE IS A CALL: 'TS.Big.Ticks' over 'static
-    '' function Big( ) as TS' reads the getter off Big's RESULT -- fbc prints 77, and
-    '' LowerAddr handed the getter Big's machine code.
-    dim as boolean procBase = false
-    if (c.ast->Kind( mp->lhs ) = Tko.N_IDENT) orelse (c.ast->Kind( mp->lhs ) = Tko.N_MEMBER) then
-        dim as Tko.Symbol ptr ls = c.syms->SymbolAt( c.info->RefOf( mp->lhs ) )
-        if ls <> nullptr then procBase = (ls->kind = cast( uint8, Tko.SYM_PROC ))
-    end if
     if (bt <> Tko.TYPE_NONE) andalso (c.types->Kind( bt ) = Tko.TK_POINTER) then
         self_ = CheckedSelf_( c, mp->lhs, LowerExpr( c, mp->lhs ) )
-    elseif procBase andalso (bt <> Tko.TYPE_NONE) then
-        self_ = ByrefTemp_( c, mp->lhs, bt )
-    else
+    elseif BareCallReceiver_( c, mp->lhs, bt, self_ ) = false then
         self_ = LowerAddr( c, mp->lhs )
     end if
     if self_.kind = cast( uint8, MV_NONE ) then return Tko.SYMBOL_NONE
@@ -1011,7 +1001,7 @@ function LowerUserBinaryOp_ _
     dim as int32 cbMark = c.strTemps.Count
     if ptypes.Count = 1 then
         '' The RECEIVER is the left operand, by address.
-        dim as MirValue self_ = LowerAddr( c, bp->lhs )
+        dim as MirValue self_ = InitSourceAddr_( c, bp->lhs )
         if self_.kind = cast( uint8, MV_NONE ) then return false
         args.Push( cast( uint32, self_.kind ) ) : args.Push( cast( uint32, self_.id ) )
     else
@@ -1112,7 +1102,7 @@ function LowerCompoundUserOp_ _
         end if
     end if
 
-    dim as MirValue da = LowerAddr( c, target )
+    dim as MirValue da = InitSourceAddr_( c, target )
     if da.kind = cast( uint8, MV_NONE ) then return false
 
     dim as MirType rmt = LowerType( ot, *c.types )
@@ -1234,7 +1224,7 @@ function LowerUserUnaryOpSym_ _
     if (c.ast->Flags( pn ) and Tko.NF_BYREF) <> 0 then rmt = MT_PTR
 
     if np = 0 then
-        dim as MirValue self_ = LowerAddr( c, operand )
+        dim as MirValue self_ = InitSourceAddr_( c, operand )
         if self_.kind = cast( uint8, MV_NONE ) then return false
         outv = EmitMemberCall( c, op, self_, rmt )
         return (outv.kind <> cast( uint8, MV_NONE ))
@@ -1461,7 +1451,7 @@ function LowerPropertyGet_ _
         if c.stmt.propAddrWanted then
             outv = gp
         else
-            outv = LowerExprLoad( c, gp, gmt )
+            outv = LowerExprLoad( c, gp, gmt, iif( gmt = MT_AGG, SizeOfType( c, gs->type_ ), 0 ) )
         end if
         return (outv.kind <> cast( uint8, MV_NONE ))
     end if
