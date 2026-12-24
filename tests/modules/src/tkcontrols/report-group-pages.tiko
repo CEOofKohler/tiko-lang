@@ -1,0 +1,75 @@
+'' A group header repeated on a new page belongs to the group the page continues.
+#import "vendor/tkControls/tkReport"
+using tkReport
+using tkBind
+using tkPrint
+using tkHost
+using tkPaint
+
+'' Rows 1 to 4 are region A, the rest B.
+sub GetRow( byval rpt as TK_REPORT ptr, byval row as integer, byval f as long, byref v as TK_VALUE )
+    if f = 0 then v.SetText( iif( row < 4, "A", "B" ) ) else v.SetInt( row + 1 )
+end sub
+
+function RF( byval l as single, byval t as single, byval r as single, byval b as single ) as TKRECTF
+    dim as TKRECTF rc
+    tkRectF_Set( rc, l, t, r, b )
+    return rc
+end function
+
+'' Pages of five 20-point bands above a page footer: header A and its four rows fill the first.
+sub PrintReport( byref what as const ustring, byval nRows as integer, byval bGroupFooter as boolean )
+    dim as TK_REPORT ptr rpt = tkReport_Create( "groups" )
+    dim as TKPAGESETUP ps
+    ps.paper = TK_PAPER_CUSTOM
+    ps.widthPt = 300 : ps.heightPt = 120
+    ps.marginL = 0 : ps.marginT = 0 : ps.marginR = 0 : ps.marginB = 0
+    tkReport_SetPageSetup( rpt, ps )
+    dim as ustring names(0 to 1) = { "Region", "N" }
+    dim as long kinds(0 to 1) = { TKV_TEXT, TKV_INT }
+    tkReport_SetFields( rpt, names( ), kinds( ) )
+    tkReport_SetRowCount( rpt, nRows )
+    tkReport_SetGetValueCallback( rpt, @GetRow )
+    tkReport_AddGroup( rpt, 0 )
+    dim as TK_RBAND ptr b = tkReport_GetBand( rpt, TKRB_GROUP_HEADER, 0 )
+    tkRBand_SetHeight( b, 20 )
+    b->repeatOnEveryPage = true
+    tkRBand_AddText( b, RF( 0, 0, 200, 20 ), "Head {[Region]} {Sum([N])}" )
+    b = tkReport_GetBand( rpt, TKRB_DETAIL )
+    tkRBand_SetHeight( b, 20 )
+    tkRBand_AddField( b, RF( 0, 0, 120, 20 ), 1 )
+    if bGroupFooter then
+        b = tkReport_GetBand( rpt, TKRB_GROUP_FOOTER, 0 )
+        tkRBand_SetHeight( b, 20 )
+        tkRBand_AddText( b, RF( 0, 0, 200, 20 ), "Foot {[Region]} {Sum([N])}" )
+    end if
+    b = tkReport_GetBand( rpt, TKRB_PAGE_FOOTER )
+    tkRBand_SetHeight( b, 20 )
+    tkRBand_AddText( b, RF( 0, 0, 200, 20 ), "to {[N]}, {Sum([N])} here" )
+
+    dim as TK_PRINTDOC ptr doc = tkReport_Run( rpt )
+    dim as long np = tkPrintDoc_GetPageCount( doc )
+    for p as long = 0 to np - 1
+        dim as string s = what & " " & (p + 1) & ": "
+        for i as long = 0 to tkPrintDoc_GetOpCount( doc, p ) - 1
+            dim as TKPRINT_OPINFO oi
+            tkPrintDoc_GetOp( doc, p, i, oi )
+            if oi.op = TKREC_TEXT then s &= oi.text & "|"
+            if oi.op = TKPRINT_OP_LATE then s &= PrLateText( oi.text, p, np, doc ) & "|"
+        next
+        print s
+    next
+    tkPrintDoc_Destroy( doc )
+    tkReport_Destroy( rpt )
+end sub
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+'' A's footer opens the second page
+PrintReport( "footers", 5, true )
+'' B's header opens it: nothing of A is left to repeat a header for
+PrintReport( "no footers", 6, false )
+'' A goes on over the page
+PrintReport( "one group", 4, true )
+TTF_Quit( )
+SDL_Quit( )
