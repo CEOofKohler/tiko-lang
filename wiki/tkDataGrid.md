@@ -159,8 +159,9 @@ tab-separated text (Ctrl+C), the cells as shown.
 content), `TKDG_EDIT_ONKEYSTROKEORF2` (the default), `TKDG_EDIT_PROGRAMMATIC` (`BeginEdit` only).
 
 - Text and number cells edit in a [tkTextBox](tkTextBox), combo cells in a [tkComboBox](tkComboBox)
-  (`SetColumnItems`), date cells in a [tkDatePicker](tkDatePicker). A check cell toggles in place
-  (Space or a click); button and link cells fire ButtonClick.
+  (`SetColumnItems`), date cells in a [tkDatePicker](tkDatePicker): pick the day, or type it as
+  yyyy-mm-dd. A check cell toggles in place (Space or a click); button and link cells fire
+  ButtonClick.
 - **The lifecycle**: `CellBeginEdit` may veto. On commit the text is parsed by the column's value
   kind; `CellParse` may change the value or refuse it, and a refusal keeps the editor open, framed in
   the error colour, with the reason in `GetEditError`. A changed value is written and fires
