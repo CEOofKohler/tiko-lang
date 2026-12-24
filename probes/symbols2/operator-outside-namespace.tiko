@@ -1,0 +1,27 @@
+'' An operator declared at module level over a namespace's type is found, although the
+'' namespace has an operator of the same spelling for another type.
+namespace Geo
+    type V
+        as integer n
+        declare operator cast( ) as integer
+    end type
+    operator V.cast( ) as integer
+        return this.n
+    end operator
+
+    type W
+        as integer n
+    end type
+    operator +( byref a as W, byref b as W ) as integer
+        return 1000
+    end operator
+end namespace
+
+operator +( byref a as Geo.V, byref b as Geo.V ) as integer
+    return a.n * 100 + b.n
+end operator
+
+dim as Geo.V x, y
+x.n = 2
+y.n = 3
+print x + y

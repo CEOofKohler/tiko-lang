@@ -1,0 +1,35 @@
+'' A property set on what a byref function answers, the function named without parentheses.
+type Thing
+    v as long
+    declare property P( ) as long
+    declare property P( byval n as long )
+end type
+property Thing.P( ) as long
+    return v
+end property
+property Thing.P( byval n as long )
+    v = n
+end property
+type H
+    t as Thing
+    declare function Ref( ) byref as Thing
+end type
+function H.Ref( ) byref as Thing
+    return t
+end function
+dim shared g as Thing
+function f( ) byref as Thing
+    return g
+end function
+
+f( ).P = 4
+print g.v; f.P
+f.P = 5
+print g.v
+f.P += 2
+print g.v
+dim as H h1
+h1.Ref( ).P = 6
+print h1.t.v; h1.Ref.P
+h1.Ref.P = 7
+print h1.t.v
