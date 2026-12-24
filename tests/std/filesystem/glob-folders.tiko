@@ -1,0 +1,56 @@
+'' fs.Glob: a pattern with no folder in front of it, and a wildcard in a folder's place.
+#import "std/containers"
+#import "std/fs"
+
+'' How many paths the pattern finds, and their names in order.
+function Found( byref pattern as const ustring ) as ustring
+    dim as containers.Array( of ustring ) hits
+    dim as long n = fs.Glob( pattern, hits ).ValueOr( -1 )
+    if n <> hits.Count( ) then return "wrong count"
+    dim as ustring names( 0 to 9 )
+    for i as long = 0 to n - 1
+        dim as ustring nm = fs.PathFileName( fs.PathParent( hits[ i ] ) ) & ":" & fs.PathFileName( hits[ i ] )
+        dim as long at = i
+        while at > 0
+            if names( at - 1 ) <= nm then exit while
+            names( at ) = names( at - 1 )
+            at -= 1
+        wend
+        names( at ) = nm
+    next
+    dim as ustring r = str( n )
+    for i as long = 0 to n - 1
+        r &= " " & names( i )
+    next
+    return r
+end function
+
+dim as ustring home = fs.CurrentDir( ).ValueOr( "" )
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if ( len( home ) = 0 ) orelse ( len( tmp ) = 0 ) then print "no temp dir" : end 1
+
+fs.CreateDirAll( fs.PathJoin( tmp, "one" ) )
+fs.CreateDirAll( fs.PathJoin( tmp, "two", "deep" ) )
+fs.WriteAllText( fs.PathJoin( tmp, "a.txt" ), "a" )
+fs.WriteAllText( fs.PathJoin( tmp, "b.txt" ), "b" )
+fs.WriteAllText( fs.PathJoin( tmp, ".b.log" ), "b" )
+fs.WriteAllText( fs.PathJoin( tmp, "one", "x.txt" ), "1" )
+fs.WriteAllText( fs.PathJoin( tmp, "two", "x.txt" ), "2" )
+fs.WriteAllText( fs.PathJoin( tmp, "two", "deep", "x.txt" ), "3" )
+fs.SetCurrentDir( tmp )
+
+print "[*.txt] "; Found( "*.txt" )
+print "[a.txt] "; Found( "a.txt" )
+print "[a*] "; Found( "a*" )
+print "[.b*] "; Found( ".b*" )
+print "[./a*] "; Found( "./a*" )
+print "[nothing*] "; Found( "nothing*" )
+print "[**/x.txt] "; Found( "**/x.txt" )
+print "[*/x.txt] "; Found( "*/x.txt" )
+print "[t*/*/x.txt] "; Found( "t*/*/x.txt" )
+print "[one/*.txt] "; Found( "one/*.txt" )
+
+fs.SetCurrentDir( home )
+print "[tmp/*/x.txt] "; Found( fs.PathJoin( tmp, "*", "x.txt" ) )
+print "[tmp/**/x.txt] "; Found( fs.PathJoin( tmp, "**", "x.txt" ) )
+fs.RemoveDirAll( tmp )
