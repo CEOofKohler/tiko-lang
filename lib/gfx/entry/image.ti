@@ -44,8 +44,8 @@ private function ScreenBpp( ) as long
     return 4
 end function
 
-'' PUT's source rectangle sentinel: all four default to -65536, meaning "the
-'' whole image". No 1.10.1 syntax was found that sets them.
+'' PUT's source rectangle sentinel: all four are -65536 when no source area was
+'' written, meaning "the whole image".
 const PUT_SRCRECT_ALL = -65536
 
 '' PUT modes, measured. Note ALPHA and ALPHA-WITH-A-VALUE are DIFFERENT MODES.
@@ -288,6 +288,11 @@ function TkoGfxPut alias "fb_GfxPut" ( _
 
     '' The source rectangle, defaulting to the whole image.
     dim as long rx1 = sx1, ry1 = sy1, rx2 = sx2, ry2 = sy2
+    '' '(2,2)-step(3,3)': the second corner is relative to the first, in bit 0.
+    if ((flags and TkoGfx.COORD_A_P2_REL) <> 0) andalso (rx1 <> TkoGfx.PUT_SRCRECT_ALL) then
+        rx2 += rx1
+        ry2 += ry1
+    end if
     if rx1 = TkoGfx.PUT_SRCRECT_ALL then rx1 = 0
     if ry1 = TkoGfx.PUT_SRCRECT_ALL then ry1 = 0
     if rx2 = TkoGfx.PUT_SRCRECT_ALL then rx2 = sw - 1
