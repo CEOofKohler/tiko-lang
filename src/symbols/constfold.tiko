@@ -99,9 +99,10 @@ end function
 
 '' A FOLDED VALUE NARROWED TO THE TYPE A 'cast' NAMED. Measured against fbc, which
 '' narrows AT THE CAST rather than at the use: 'cast( long, &h80004005 )' IS
-'' -2147467259 and stays that through any further constant arithmetic.
+'' -2147467259 and stays that through any further constant arithmetic. ...AND THE SIGN IS THE
+'' TYPE'S, at 64 bits too: 'cast( uinteger, -1 ) \ 2' divided a signed -1 and was 0.
 private function NarrowConstTo_ _
-    ( byref v as ConstVal, byval bt as Tko.BuiltinType ) as ConstVal
+    ( byref v as ConstVal, byval bt as Tko.BuiltinType, byval intBits as int32 ) as ConstVal
 
     select case bt
     case Tko.TY_BYTE     : return CV_( cast( int64, cast( int8,   v.value ) ) )
@@ -111,15 +112,14 @@ private function NarrowConstTo_ _
     case Tko.TY_LONG     : return CVW_( cast( int64, cast( int32,  v.value ) ), 32 )
     case Tko.TY_ULONG    : return CVW_( cast( int64, cast( uint32, v.value ) ), 64 )
     case Tko.TY_BOOLEAN  : return CV_( iif( v.value <> 0, -1, 0 ) )
+    '' An int128 keeps its low half, at 64 bits (Mark128_).
+    case Tko.TY_LONGINT  : return CV_( ConstTo64( v ) )
+    case Tko.TY_INTEGER  : return CVW_( ConstTo64( v ), intBits )
+    case Tko.TY_ULONGINT, Tko.TY_UINTEGER
+        dim as ConstVal u = CVW_( ConstTo64( v ), iif( bt = Tko.TY_UINTEGER, intBits, 64 ) )
+        u.uns = true
+        return u
     end select
-    '' AN int128 NARROWED TO A 64-BIT TYPE keeps its low half, at 64 bits (Mark128_).
-    if v.bits = 128 then
-        dim as ConstVal n64 = CVW_( v.value, 64 )
-        select case bt
-        case Tko.TY_LONGINT, Tko.TY_INTEGER   : return n64
-        case Tko.TY_ULONGINT, Tko.TY_UINTEGER : n64.uns = true : return n64
-        end select
-    end if
     return v
 end function
 
@@ -549,6 +549,16 @@ function RoundHalfEven( byval d as float64 ) as int64
     return RoundHalfEven_( d )
 end function
 
+'' A FLOAT CONSTANT CONVERTED TO AN INTEGER TYPE, 'clng( d )' and 'cast( long, d )' alike. Past a
+'' LONG it is the x86 "indefinite" value and does not wrap, and an unsigned 64-bit type takes its
+'' whole range: 'cast( ulongint, 1e19 )' went through a signed rounding and was 2^63.
+private function FloatToInt_( byval d as float64, byval bt as Tko.BuiltinType ) as ConstVal
+    if (bt = Tko.TY_ULONGINT) orelse (bt = Tko.TY_UINTEGER) then return CVWU_( cast( int64, culngint( d ) ), 64, true )
+    dim as int64 r = RoundHalfEven_( d )
+    if (bt = Tko.TY_LONG) andalso ((r > 2147483647ll) orelse (r < -2147483648ll)) then r = -2147483648ll
+    return CV_( r )
+end function
+
 '' The intrinsics fbc folds at compile time. Anything not listed simply does not fold,
 '' which is an absence rather than an error.
 '' THE SYMBOL TABLE COMES WITH IT. Every argument here was folded WITHOUT it, so a
@@ -870,7 +880,7 @@ private function ConstCall_ _
                 if (Tko.BuiltinClass( types->BuiltinOf( fct ) ) = Tko.TC_INT) orelse (Tko.BuiltinClass( types->BuiltinOf( fct ) ) = Tko.TC_INTPTR) then
                     dim as float64 fcd
                     if ConstFloatOf( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first + 1 ) ), fcd, 0, syms, scope_, @names ) then
-                        cvv = CV_( RoundHalfEven_( fcd ) )
+                        cvv = FloatToInt_( fcd, types->BuiltinOf( fct ) )
                     end if
                 end if
             end if
@@ -886,7 +896,7 @@ private function ConstCall_ _
             if ctt <> Tko.TYPE_NONE then
                 dim as Tko.TypeId ctu = types->Unqualify( ctt )
                 if types->Kind( ctu ) = Tko.TK_BUILTIN then
-                    return NarrowConstTo_( cvv, types->BuiltinOf( ctu ) )
+                    return NarrowConstTo_( cvv, types->BuiltinOf( ctu ), intBits )
                 end if
             end if
         end if
@@ -1048,13 +1058,7 @@ private function ConstCall_ _
         '' -1294967296, measured -- the indefinite value is a FLOAT conversion's, and an
         '' integer literal took the float path because it is a literal.
         if iv.known then return CV_( cast( int64, cast( int32, iv.value ) ) )
-        if isNum then
-            dim as int64 r = RoundHalfEven_( d )
-            if (r > 2147483647ll) orelse (r < -2147483648ll) then
-                return CV_( -2147483648ll )
-            end if
-            return CV_( r )
-        end if
+        if isNum then return FloatToInt_( d, Tko.TY_LONG )
     case "int"
         if isNum then return CV_( cast( int64, int( d ) ) )
         if iv.known then return CV_( ConstTo64( iv ) )
@@ -1080,7 +1084,7 @@ private function ConstCall_ _
         '' 'culngint( 2^63 )' to 9223372036854775808ull and 'culngint( 2^64 - 2^11 )'
         '' to 18446744073709549568ull, both of which are negative read as signed.
         if iv.known andalso LitIsInt_( ast, a0 ) then return CVWU_( ConstTo64( iv ), 64, true )
-        if isNum then return CVWU_( cast( int64, culngint( d ) ), 64, true )
+        if isNum then return FloatToInt_( d, Tko.TY_ULONGINT )
         if iv.known then return CVWU_( ConstTo64( iv ), 64, true )
     case "cbool"
         '' A FreeBASIC truth value is -1, never 1.
