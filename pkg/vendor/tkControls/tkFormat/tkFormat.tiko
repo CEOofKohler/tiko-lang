@@ -50,21 +50,29 @@ public function tkFormat_Fixed( byval x as float64, byval dec as int32, byval gr
     return ip & fp
 end function
 
-' A number mask parsed: the first run of # 0 , . is the pattern, the text around it pre / post.
+' A number mask parsed: the first run of # 0 , . with a # or a 0 in it is the pattern, the text around
+' it pre / post. The point in "kr. #,##0.00" is text.
 public function tkFormat_Parse( byref mask as const ustring ) as TKFMT
     dim as TKFMT f
     f.mask = mask
     dim as string m = mask
     dim as int32 a = 0, b = 0
+    dim as boolean place = false                ' a # or 0 seen in the run
     for i as int32 = 1 to len( m )
-        if instr( "#0,.", mid( m, i, 1 ) ) then
+        dim as string c = mid( m, i, 1 )
+        if instr( "#0,.", c ) then
             if a = 0 then a = i
             b = i
-        elseif a then
+            if instr( "#0", c ) then place = true
+        elseif place then
             exit for
+        else
+            a = 0                               ' text so far: the pattern is further on
         end if
     next
-    if a = 0 then return f
+    if place = false then return f
+    ' "Rs.#,##0.00": with a second point in the run, one in front of it is text too
+    if (mid( m, a, 1 ) = ".") andalso (instr( mid( m, a + 1, b - a ), "." ) > 0) then a += 1
     f.hasNum = true
     dim as string pat = mid( m, a, b - a + 1 )
     dim as int32 dot = instr( pat, "." )
