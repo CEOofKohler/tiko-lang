@@ -1,0 +1,19 @@
+'' 'tiko update' EDITS THE version KEY, whatever the package is called: acme/versions goes from
+'' 1.0 to 1.1 and the rest of its line stays. It was refused, as the new requirement went in after the
+'' package's name. The same for a [dependencies.x] block with the key in quotes, where the key itself
+'' was replaced.
+'' TEST: cli
+'' ENV: TIKO_PKGSTORE=build/.pkgt/updn/store
+'' ENV: TIKO_INDEX=file:build/.pkgt/updn/index
+'' CLEAN: build/.pkgt/updn
+'' COPY: tests/packages/src/index => build/.pkgt/updn/index
+'' WRITE: build/.pkgt/updn/index/packages/acme/versions.toml :: [package]\nname = "acme/versions"\n\n[[version]]\nv = "1.0.0"\nsource = "archives/paulsquires-textutil-1.0.0.tar.gz"\ntree = "sha256-tree1:8210fa804a80485c3606c500069ec179912ef09f9b9c3b07ed4112d43b6969a5"\n\n[[version]]\nv = "1.1.0"\nsource = "archives/paulsquires-textutil-1.1.0.tar.gz"\ntree = "sha256-tree1:7021ea26b57be3f4b7273303660470a3000575ab18898486f634b9a43bb17a4f"\n
+'' WRITE: build/.pkgt/updn/app/tiko.toml :: [package]\nname = "app"\n\n[dependencies]\nver = { pkg = "acme/versions", version = "1.0" }   # ours\n
+'' WRITE: build/.pkgt/updn/block/tiko.toml :: [package]\nname = "block"\n\n[dependencies.ver]\npkg = "acme/versions"\n"version" = "1.0"\n
+'' STEP: update --manifest build/.pkgt/updn/block
+'' STEP-OUT: ver: 1.0 -> 1.1
+'' ARGS: update --manifest build/.pkgt/updn/app
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: ver: 1.0 -> 1.1
+'' EXPECT-FILE-HAS: build/.pkgt/updn/app/tiko.toml :: ver = { pkg = "acme/versions", version = "1.1" }   # ours\n
+'' EXPECT-FILE-HAS: build/.pkgt/updn/block/tiko.toml :: pkg = "acme/versions"\n"version" = "1.1"\n
