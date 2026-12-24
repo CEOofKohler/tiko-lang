@@ -261,6 +261,7 @@ private sub NamedValueAddr_ ( byref c as Ctx, byval n as NodeId )
     dim as NodeId pn = cast( NodeId, s->payload )
     if (pn = NODE_NONE) orelse (c.ast->Kind( pn ) <> N_PROC) then return
     if NonStaticTypeCallee_( c, NODE_NONE, n ) <> SYMBOL_NONE then
+        if IsPropertyProc_( c, sid ) then return     '' CheckTypeField_ has said it (staticcall.tiko)
         c.diags->Report( TKO0999, PointRange( c.ast->Loc( at_ ) ), c.names->Spelling( s->name ) )
         return
     end if

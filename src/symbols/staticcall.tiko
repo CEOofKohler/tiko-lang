@@ -41,6 +41,11 @@ function NonStaticTypeCallee_ ( byref c as Ctx, byval callN as NodeId, byval tgt
     return sid
 end function
 
+function IsPropertyProc_ ( byref c as Ctx, byval sid as SymbolId ) as boolean
+    dim as NodeId pn = cast( NodeId, c.syms->SymbolAt( sid )->payload )
+    return c.ast->StmtOf( pn )->op = cast( uint16, KW_PROPERTY )
+end function
+
 '' 'T.m( ... )' (N_CALL) and the statement 'T.m ...' (N_AMBIGUOUS with no operator).
 sub CheckStaticCall_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
     dim as NodeId callN = NODE_NONE, tgt = NODE_NONE
@@ -57,6 +62,69 @@ sub CheckStaticCall_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
     end if
     dim as SymbolId sid = NonStaticTypeCallee_( c, callN, tgt )
     if sid = SYMBOL_NONE then return
+    if IsPropertyProc_( c, sid ) then return     '' CheckTypeField_'s, at the member itself
     c.diags->Report( TKO0999, PointRange( c.ast->Loc( tgt ) ), _
                      c.names->Spelling( c.syms->SymbolAt( sid )->name ) )
+end sub
+
+'' 'len( T.f )', 'sizeof( N.T.f.g )', 'procptr( T.p )', '__FB_QUERY_SYMBOL__( 0, T.f )': a built-in whose
+'' operand is a path of names and nothing else, and is not evaluated. With parentheses or an operator
+'' in it fbc refuses 'len' (209, 7). What 'procptr' takes has its own rules, TKO0785's.
+function IsNameOperandCall_ ( byref c as Ctx, byval id as NodeId ) as boolean
+    dim as ListPayload ptr lp = c.ast->ListOf( id )
+    if (lp->count < 1) orelse (lp->target = NODE_NONE) then return false
+    if c.ast->Kind( lp->target ) <> N_IDENT then return false
+    if c.info->RefOf( lp->target ) <> SYMBOL_NONE then return false
+    dim as string nm = lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
+    dim as int32 at_ = 0
+    select case nm
+    case "len", "sizeof", "procptr"
+    case "__fb_query_symbol__" : at_ = lp->count - 1
+    case else : return false
+    end select
+    dim as NodeId n = c.ast->ChildAt( lp->first, at_ )
+    if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_MEMBER) then return false
+    while c.ast->Kind( n ) = N_MEMBER
+        n = c.ast->BinaryOf( n )->lhs
+        if n = NODE_NONE then return false
+    wend
+    return c.ast->Kind( n ) = N_IDENT
+end function
+
+'' '@T.p' and '@T.p( )' are the property procedure's address, which fbc gives; '@( T.p )' reads it.
+sub NoteAddrMember_ ( byref c as Ctx, byval n as NodeId )
+    if (n <> NODE_NONE) andalso (c.ast->Kind( n ) = N_CALL) then n = c.ast->ListOf( n )->target
+    c.addrMember = n
+end sub
+
+'' ...AND A FIELD NAMED THROUGH ITS TYPE, 'T.f': fbc's error 209, "Illegal non-static member
+'' access", here TKO1432; a PROPERTY is 214, TKO0999, read or written. Measured on fbc 1.10.1,
+'' 2026-12-23: refused read, written, addressed, indexed, passed, as the base of a longer path
+'' ('T.a.f', 'T.a.m( )'), through a namespace or an alias, and inside a method of T or of a type
+'' extending it. 'len', 'sizeof', 'typeof' and 'offsetof' take one, and '( T ).f' and 'T( ).f'
+'' construct an object first.
+''
+'' tiko read T there as the default-constructed temporary a bare type name is as a value, so
+'' 'Form.Label1.Text = "x"' compiled and wrote to an object that died at the end of the line.
+sub CheckTypeField_ ( byref c as Ctx, byval id as NodeId )
+    dim as BinaryPayload ptr bp = c.ast->BinaryOf( id )
+    if (bp->lhs = NODE_NONE) orelse c.inNameOperand then return
+    '' '.f' in 'with T' is a field of the object the WITH constructed.
+    if (c.ast->Flags( id ) and NF_WITH_DOT) <> 0 then return
+    dim as SymbolId psid = NonStaticTypeCallee_( c, NODE_NONE, id )
+    if psid <> SYMBOL_NONE then
+        if IsPropertyProc_( c, psid ) andalso (id <> c.addrMember) then
+            c.diags->Report( TKO0999, PointRange( c.ast->Loc( bp->rhs ) ), c.names->Spelling( c.syms->SymbolAt( psid )->name ) )
+        end if
+        return
+    end if
+    if (c.ast->Kind( bp->lhs ) <> N_IDENT) andalso (c.ast->Kind( bp->lhs ) <> N_MEMBER) then return
+    dim as Symbol ptr bs = c.syms->SymbolAt( c.info->RefOf( bp->lhs ) )
+    if bs = nullptr then return
+    if (bs->kind <> cast( uint8, SYM_UDT )) andalso (bs->kind <> cast( uint8, SYM_TYPEDEF )) then return
+    dim as SymbolId sid = c.info->RefOf( id )
+    if sid = SYMBOL_NONE then sid = c.info->RefOf( bp->rhs )
+    dim as Symbol ptr fs = c.syms->SymbolAt( sid )
+    if (fs = nullptr) orelse (fs->kind <> cast( uint8, SYM_FIELD )) then return
+    c.diags->Report( TKO1432, PointRange( c.ast->Loc( bp->rhs ) ), c.names->Spelling( fs->name ), c.names->Spelling( bs->name ) )
 end sub
