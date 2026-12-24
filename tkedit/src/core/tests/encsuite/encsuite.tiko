@@ -48,6 +48,23 @@ private function U8( byref t as const ustring ) as string
     return AsString( docencoding.EncodeForDisk( t, docencoding.FileEncoding.Utf8 ).Bytes )
 end function
 
+private function BytesOf( byref p as const ustring ) as string
+    dim as Array( of ubyte ) b
+    fs.ReadAllBytes( p, b ).IsOk( )
+    return AsString( b )
+end function
+
+' The bytes of the file p, holding was, once text replaced what it says. "refused" when it didn't.
+private function Rewritten( byref p as const ustring, byref was as const string, byref text as const ustring ) as string
+    docencoding.WriteFile( p, Raw( was ) ).IsOk( )
+    dim as Result( of docencoding.LoadedText, fs.FsError ) r = docencoding.LoadFile( p )
+    if r.IsOk( ) = false then return "not read"
+    dim as boolean done = docencoding.RewriteFile( p, r.Value( ), text ).IsOk( )
+    if done then return BytesOf( p )
+    if BytesOf( p ) <> was then return "refused, but written"
+    return "refused"
+end function
+
 public sub Run( byref c as tally.Checker )
     c.Begin( "encoding" )
     ' ---- corpora from explicit code points (source-file encoding independent)
@@ -183,6 +200,15 @@ public sub Run( byref c as tally.Checker )
             fs.ReadAllBytes( p, onDisk ).IsOk( )
             c.Same( AsString( onDisk ), "x", "a shorter save leaves nothing of the longer file" )
             c.Check( docencoding.LoadFile( fs.PathJoin( td.Value( ), "nope.txt" ) ).IsOk( ) = false, "a missing file is a failure, not empty text" )
+
+            ' ---- RewriteFile: another text, in the encoding and with the line break the file has
+            dim as string bom_ = chr( &hEF, &hBB, &hBF ), crlf = chr( 13, 10 ), lf = chr( 10 ), cafe = "caf" & chr( &hE9 )
+            c.Check( Rewritten( p, cafe & crlf & "a" & crlf, "caf" & wchr( &hE9 ) & lf & "b" & lf & "a" & lf ) = _
+                     cafe & crlf & "b" & crlf & "a" & crlf, "RewriteFile: ANSI and CRLF stay" )
+            c.Check( Rewritten( p, bom_ & "a" & lf, "a" & lf & "b" & lf ) = bom_ & "a" & lf & "b" & lf, "RewriteFile: a BOM and LF stay" )
+            c.Check( Rewritten( p, "a" & chr( 13 ) & "b", "a" & lf & "c" ) = "a" & chr( 13 ) & "c", "RewriteFile: CR stays" )
+            c.Check( Rewritten( p, "a", "b" & lf & "c" ) = "b" & lf & "c", "RewriteFile: a file of one line gets LF" )
+            c.Check( Rewritten( p, cafe & lf, wCJK & lf ) = "refused", "RewriteFile: a text ANSI can't hold is refused, the file untouched" )
 
             ' ---- LooksLikeText: by name when it can, else no NUL near the start
             dim as ustring d_ = td.Value( )
