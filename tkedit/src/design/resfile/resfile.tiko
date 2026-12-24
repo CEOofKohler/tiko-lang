@@ -178,6 +178,19 @@ public function Parse( byref text as const ustring, byref doc as ResourceDoc, by
     return true
 end function
 
+' A .tkres read; an empty one has no resources. False when it can't be read, errText saying why: it must
+' not be written over then.
+public function Load( byref path as const ustring, byref doc as ResourceDoc, byref errText as ustring ) as boolean
+    dim as fs.FsResultUStr r = fs.ReadAllText( path )
+    if r.IsOk( ) = false then
+        errText = r.Failure( ).Message( )
+        return false
+    end if
+    dim as ustring text = r.Value( )
+    if len( text ) = 0 then return true
+    return Parse( text, doc, errText )
+end function
+
 ' The canonical text: the resources in their order, embed written only when it is off.
 public function ToText( byref doc as ResourceDoc ) as ustring
     dim as ustring o = "format = " & RES_FORMAT & NL
