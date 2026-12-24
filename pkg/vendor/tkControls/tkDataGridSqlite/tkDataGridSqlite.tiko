@@ -188,7 +188,7 @@ private function Count_( byval q as TKDGSQL ptr ) as integer
     end if
     BindAll_( q, st )
     dim as integer n = 0
-    if sqlite3_step( st ) = SQLITE_ROW then n = sqlite3_column_int64( st, 0 )
+    if sqlite3_step( st ) = SQLITE_ROW then n = sqlite3_column_int64( st, 0 ) else Error_( q )
     sqlite3_finalize( st )
     return n
 end function
@@ -253,12 +253,17 @@ private function Block_( byval q as TKDGSQL ptr, byval row as integer ) as integ
         sqlite3_bind_int64( q->stmt, q->nParams + q->nWhere + 2, cast( longint, b ) * q->blockRows )
         q->fetches += 1
         dim as integer n = 0, base_ = s_ * q->blockRows * q->nCols
-        while (n < q->blockRows) andalso (sqlite3_step( q->stmt ) = SQLITE_ROW)
+        dim as long rc = SQLITE_ROW
+        while n < q->blockRows
+            rc = sqlite3_step( q->stmt )
+            if rc <> SQLITE_ROW then exit while
             for k as long = 0 to q->nCols - 1
                 ColumnValue_( q, q->stmt, k, q->vals(base_ + n * q->nCols + k) )
             next
             n += 1
         wend
+        ' an error is not the end of the rows: the rest of the block is empty until the next Refresh
+        if (rc <> SQLITE_ROW) andalso (rc <> SQLITE_DONE) then Error_( q )
         q->blkIdx(s_) = b
         q->blkN(s_) = n
     end if
