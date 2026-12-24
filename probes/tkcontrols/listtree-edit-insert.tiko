@@ -1,0 +1,29 @@
+'' A row added above while a label is being edited: the new text goes to the row that was edited.
+#import "vendor/tkControls/tkListTree"
+#import "vendor/tkControls/tkTextBox"
+using tkListTree
+using tkTextBox
+using tkHost
+using tkPaint
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+dim as TK_HOST ptr h = tkHost_Create( "probe", 640, 480, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if h = 0 then print "no window" : end 1
+tkHost_Show( h )
+dim as TK_WIDGET ptr l = tkListTree_Create( tkHost_Root( h ), 200 )
+tkWidget_SetPos( l, 10, 10, 300, 300 )
+tkListTree_AddString( l, "A" )
+tkListTree_AddString( l, "B" )
+tkListTree_AddString( l, "C" )
+tkListTree_EnableLabelEdit( l, true )
+print tkListTree_BeginEdit( l, 1, 0 )
+tkTextBox_SetText( tkListTree_GetEditor( l ), "B2" )
+tkListTree_InsertString( l, 0, "New" )
+tkListTree_EndEdit( l, true )
+for r as integer = 0 to tkListTree_GetCount( l ) - 1
+    print tkListTree_GetText( l, r )
+next
+tkHost_Destroy( h )
+TTF_Quit( )
+SDL_Quit( )
