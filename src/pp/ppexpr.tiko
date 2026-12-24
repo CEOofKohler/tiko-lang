@@ -1284,10 +1284,12 @@ private function PxLog( byref x as PpExprState ) as PpValue
         if (k <> KW_XOR) andalso (k <> KW_EQV) andalso (k <> KW_IMP) then exit do
         PxNext( x )
         dim as PpValue r = PxOr( x )
+        '' SIGNEDNESS KEPT, as AND and OR keep it: '(18446744073709551615ull xor 0ull) > 0' is true.
+        dim as boolean uns = l.isUns orelse r.isUns
         select case k
-        case KW_XOR : l = PxNum( PxI( l ) xor PxI( r ) )
-        case KW_EQV : l = PxNum( not (PxI( l ) xor PxI( r )) )
-        case else   : l = PxNum( (not PxI( l )) or PxI( r ) )
+        case KW_XOR : l = PxNumU( PxI( l ) xor PxI( r ), uns )
+        case KW_EQV : l = PxNumU( not (PxI( l ) xor PxI( r )), uns )
+        case else   : l = PxNumU( (not PxI( l )) or PxI( r ), uns )
         end select
     loop
     return l
