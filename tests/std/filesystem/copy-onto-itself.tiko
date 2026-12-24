@@ -1,0 +1,24 @@
+'' fs.CopyFile with overwrite: a file onto itself is refused and keeps its contents.
+#import "std/fs"
+
+function Outcome( byref r as fs.FsResultBool ) as string
+    if r.IsOk( ) then return "copied"
+    return iif( r.Failure( ).Code( ) = fs.FS_IN_USE, "in use", "another error" )
+end function
+
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no temp dir" : end 1
+dim as ustring a = fs.PathJoin( tmp, "a.txt" ), hard = fs.PathJoin( tmp, "hard.txt" ), b = fs.PathJoin( tmp, "b.txt" )
+fs.WriteAllText( a, "contents" )
+fs.CreateHardLink( a, hard )
+
+print "same name: "; Outcome( fs.CopyFile( a, a, true ) )
+print "another spelling: "; Outcome( fs.CopyFile( a, fs.PathJoin( tmp, ".", "a.txt" ), true ) )
+print "hard link: "; Outcome( fs.CopyFile( a, hard, true ) )
+print "still: "; fs.ReadAllText( a ).ValueOr( "?" )
+
+fs.WriteAllText( b, "something longer than that" )
+print "another file: "; Outcome( fs.CopyFile( a, b, true ) )
+print "now: "; fs.ReadAllText( b ).ValueOr( "?" )
+
+fs.RemoveDirAll( tmp )
