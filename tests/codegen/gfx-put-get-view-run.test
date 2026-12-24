@@ -1,0 +1,19 @@
+'' RUN: a graphics PUT is clipped to the VIEW, as every other drawing statement is, and a GET with
+'' a corner outside the view (or outside the screen or the image) is an illegal function call that
+'' leaves the buffer alone. PUT drew over the whole screen, and GET stored a smaller image than it
+'' was asked for and reported nothing.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/gfx-put-get-view.bas -o tests/codegen/gfxputgetview.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_INCLUDE=toolchains/tiko-windows/inc
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/gfxputgetview.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: right FF000000 FF030300 FF636363 FF636363
+'' EXPECT-RUN-OUT: left FF0C0C00 FF0F0F00 FF636363 FF636363
+'' EXPECT-RUN-OUT: screen FF000E00 FF030F00 FF636363 FF636363
+'' EXPECT-RUN-OUT: get inside done
+'' EXPECT-RUN-OUT: get past the view refused 1
+'' EXPECT-RUN-OUT: get past the screen refused 1
+'' EXPECT-RUN-OUT: get past an image refused 1
+'' EXPECT-RUN-OUT: get an image's corner done
