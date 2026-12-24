@@ -56,19 +56,48 @@ private function Printf_( byref conv as const string, byval prec as long, byval 
     return left( buf, n )
 end function
 
+private function ReadsBack_( byref s as string, byval v as double, byval isSingle as boolean ) as boolean
+    dim as double back = fmt_strtod_( strptr( s ), nullptr )
+    if isSingle then return (cast( single, back ) = cast( single, v ))
+    return (back = v)
+end function
+
+'' The %e text with one more in its last digit; the text itself when every digit is a 9.
+private function OneUp_( byref s as string ) as string
+    dim as string r = s
+    dim as long i = instr( r, "e" ) - 2           '' the last digit, from 0
+    while i >= 0
+        if r[i] = 57 then                         '' a 9: carry
+            r[i] = 48
+        elseif r[i] >= 48 then
+            r[i] = r[i] + 1
+            return r
+        end if
+        i -= 1
+    wend
+    return s
+end function
+
 '' THE SHORTEST DIGITS that read back as v -- as a double, or as a single when 'isSingle' -- in
 '' 'digits' (no point, no trailing zeros) and the decimal exponent of the first one, 'e10':
 '' v = d.ddd x 10^e10.
+''
+'' A POWER OF TWO HAS A SECOND CANDIDATE of each length. Its neighbour below is half as far away
+'' as the one above, so the nearest p digits can read back as the neighbour while the next number
+'' of p digits up reads back as v: 2^-24 is 5.960464477539063e-08, not 5.9604644775390625e-08.
 private sub ShortestDigits_( byval v as double, byval isSingle as boolean, byref digits as string, byref e10 as long )
     dim as long maxp = iif( isSingle, 9, 17 )
+    dim as boolean pow2 = ((*cast( ulongint ptr, @v ) and &hFFFFFFFFFFFFFull) = 0)
     dim as string s
     for p as long = 1 to maxp
         s = Printf_( "%.*e", p - 1, v )
-        dim as double back = fmt_strtod_( strptr( s ), nullptr )
-        if isSingle then
-            if cast( single, back ) = cast( single, v ) then exit for
-        else
-            if back = v then exit for
+        if ReadsBack_( s, v, isSingle ) then exit for
+        if pow2 then
+            dim as string up = OneUp_( s )
+            if ReadsBack_( up, v, isSingle ) then
+                s = up
+                exit for
+            end if
         end if
     next
     '' "d.ddde+XX" -- or "de+XX", with no point, for one digit: mid( ) with a length of -1

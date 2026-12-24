@@ -352,7 +352,30 @@ end function
 '' pairs where Ryu costs one pass.  It is a few dozen lines rather than a few
 '' thousand, and it cannot be subtly wrong in a way the round-trip test would
 '' not catch, because the round trip IS the algorithm.
+''
+'' A POWER OF TWO NEEDS A SECOND CANDIDATE.  Its neighbour below is half as far away as the one
+'' above, so the nearest text of some length can read back as the neighbour while the next text
+'' up, further off, reads back as the value.  2^-24 is 5.960464477539063e-08 and not
+'' 5.9604644775390625e-08.
 '' ===========================================================================
+
+'' The number in 's' with one more in its last digit; 's' itself when every digit is a 9.
+function hOneUp( byref s as string ) as string
+    dim as string r = s
+    dim as long i = instr( r, "e" )
+    if( i = 0 ) then i = len( r ) + 1
+    i -= 2                                        '' the last digit, from 0
+    while( i >= 0 )
+        if( r[i] = asc( "9" ) ) then
+            r[i] = asc( "0" )
+        elseif( r[i] >= asc( "0" ) ) then
+            r[i] = r[i] + 1
+            return r
+        end if
+        i -= 1
+    wend
+    function = s
+end function
 
 public function ToString overload ( byval v as double ) as string
     if( v <> v ) then return "nan"
@@ -370,10 +393,20 @@ public function ToString overload ( byval v as double ) as string
     dim as zstring * 64 buf
     dim as zstring * 16 fmt
     dim as zstring ptr endp
+    dim as boolean pow2 = ( ( *cptr( ulongint ptr, @v ) and &hFFFFFFFFFFFFFull ) = 0 )
 
     for prec as long = 1 to 17
         fmt = "%." + str( prec ) + "g"
         c_snprintf( @buf, 64, @fmt, v )
+        if( pow2 andalso ( c_strtod( @buf, @endp ) <> v ) ) then
+            '' '#' keeps the trailing zeros, so the last digit is the prec'th
+            dim as zstring * 64 upbuf
+            fmt = "%#." + str( prec ) + "g"
+            c_snprintf( @upbuf, 64, @fmt, v )
+            dim as string near_ = *cast( zstring ptr, @upbuf )
+            upbuf = hOneUp( near_ )
+            if( c_strtod( @upbuf, @endp ) = v ) then buf = upbuf
+        end if
         if( c_strtod( @buf, @endp ) = v ) then
             dim as string g = *cast( zstring ptr, @buf )
             '' If %g chose scientific notation, see whether the plain one is no
@@ -409,10 +442,19 @@ public function ToString overload ( byval v as single ) as string
     dim as zstring * 16 fmt
     dim as zstring ptr endp
     dim as double wide = v
+    dim as boolean pow2 = ( ( *cptr( ulong ptr, @v ) and &h7FFFFFul ) = 0 )
 
     for prec as long = 1 to 9
         fmt = "%." + str( prec ) + "g"
         c_snprintf( @buf, 64, @fmt, wide )
+        if( pow2 andalso ( csng( c_strtod( @buf, @endp ) ) <> v ) ) then
+            dim as zstring * 64 upbuf
+            fmt = "%#." + str( prec ) + "g"
+            c_snprintf( @upbuf, 64, @fmt, wide )
+            dim as string near_ = *cast( zstring ptr, @upbuf )
+            upbuf = hOneUp( near_ )
+            if( csng( c_strtod( @upbuf, @endp ) ) = v ) then buf = upbuf
+        end if
         if( csng( c_strtod( @buf, @endp ) ) = v ) then
             dim as string g = *cast( zstring ptr, @buf )
             if( instr( g, "e" ) > 0 ) then
@@ -522,7 +564,22 @@ public function ToString overload ( byval v as double, byref f as NumFormat ) as
         body = *cast( zstring ptr, @buf )
     case else
         body = ToString( x )
+        '' "1e+05" is the shorter text, but the caller asked for "100,000".  Below 1e15 a
+        '' double holds every digit of such a whole number, so it can be written out.
+        if( f.grouping andalso ( x < 1.0e15 ) andalso ( instr( body, "e+" ) > 0 ) ) then
+            fmt = "%.0f"
+            c_snprintf( @buf, 512, @fmt, x )
+            body = *cast( zstring ptr, @buf )
+        end if
     end select
+
+    '' the exponent is kept out of the way: it is never grouped
+    dim as string expo = ""
+    dim as long expAt = instr( body, "e" )
+    if( expAt > 0 ) then
+        expo = mid( body, expAt )
+        body = left( body, expAt - 1 )
+    end if
 
     '' split, group, and re-join with the caller's separators
     dim as long dotAt = instr( body, "." )
@@ -535,6 +592,7 @@ public function ToString overload ( byval v as double, byref f as NumFormat ) as
 
     dim as string r = ipart
     if( len( fpart ) > 0 ) then r += f.decimalSep + fpart
+    r += expo
 
     dim as string sgn_ = ""
     if( neg ) then
