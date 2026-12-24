@@ -775,6 +775,13 @@ private sub Bounds( byval w as TK_WIDGET ptr, byref o as const FindOptions, byre
     end if
 end sub
 
+' Where the search goes on after the match [a, z): behind it, or behind the next character when it is
+' empty, as a pattern like x* or $ would find it there again.
+private function AfterMatch( byval w as TK_WIDGET ptr, byval a as integer, byval z as integer ) as integer
+    if z > a then return z
+    return tkCodeEdit_Send( w, SCI_POSITIONAFTER, z )
+end function
+
 ' The next (previous) match from the selection, wrapping once inside the bounds; selected and
 ' shown.
 function CodeView.Find( byref phrase as const ustring, byref o as const FindOptions, byval forward as boolean ) as boolean
@@ -808,9 +815,8 @@ function CodeView.CountMatches( byref phrase as const ustring, byref o as const 
     while from < n
         if SearchRange( w, phrase, o, from, n ) < 0 then exit while
         count += 1
-        dim as integer z = tkCodeEdit_Send( w, SCI_GETTARGETEND )
-        if z <= from then z = from + 1                      ' an empty regex match
-        from = z
+        dim as integer a = tkCodeEdit_Send( w, SCI_GETTARGETSTART ), z = tkCodeEdit_Send( w, SCI_GETTARGETEND )
+        from = AfterMatch( w, a, z )
     wend
     return count
 end function
@@ -828,8 +834,7 @@ function CodeView.MatchIndex( byref phrase as const ustring, byref o as const Fi
         dim as integer a = tkCodeEdit_Send( w, SCI_GETTARGETSTART ), z = tkCodeEdit_Send( w, SCI_GETTARGETEND )
         if (a = sa) andalso (z = sz) then return i
         if a > sa then exit while
-        if z <= from then z = from + 1
-        from = z
+        from = AfterMatch( w, a, z )
     wend
     return 0
 end function
@@ -847,8 +852,7 @@ sub CodeView.MarkMatches( byref phrase as const ustring, byref o as const FindOp
         dim as integer a = tkCodeEdit_Send( w, SCI_GETTARGETSTART ), z = tkCodeEdit_Send( w, SCI_GETTARGETEND )
         tkCodeEdit_Send( w, SCI_SETINDICATORCURRENT, INDIC_FIND )
         if z > a then tkCodeEdit_Send( w, SCI_INDICATORFILLRANGE, a, z - a )
-        if z <= from then z = from + 1
-        from = z
+        from = AfterMatch( w, a, z )
     wend
 end sub
 
@@ -900,9 +904,9 @@ function CodeView.ReplaceAll( byref phrase as const ustring, byref replacement a
     Bounds( w, o, from, n )
     tkCodeEdit_Send( w, SCI_BEGINUNDOACTION )
     do
-        if from > n then exit do
+        if from >= n then exit do
         if SearchRange( w, phrase, o, from, n ) < 0 then exit do
-        dim as integer a = tkCodeEdit_Send( w, SCI_GETTARGETSTART )
+        dim as integer a = tkCodeEdit_Send( w, SCI_GETTARGETSTART ), z = tkCodeEdit_Send( w, SCI_GETTARGETEND )
         dim as integer len0 = tkCodeEdit_Send( w, SCI_GETLENGTH )
         if o.Regex then
             tkCodeEdit_SendText( w, SCI_REPLACETARGETRE, len( r8 ), r8 )
@@ -912,7 +916,7 @@ function CodeView.ReplaceAll( byref phrase as const ustring, byref replacement a
         count += 1
         n += tkCodeEdit_Send( w, SCI_GETLENGTH ) - len0
         from = tkCodeEdit_Send( w, SCI_GETTARGETEND )
-        if from <= a then from = a + 1                       ' an empty match
+        if z = a then from = AfterMatch( w, from, from )
     loop
     tkCodeEdit_Send( w, SCI_ENDUNDOACTION )
     return count
