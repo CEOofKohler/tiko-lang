@@ -244,7 +244,8 @@ private sub EmitEnum_( byref x as CImp, byval c as CXCursor )
     end if
     dim as EnumBody_ eb
     eb.x = @x
-    select case Unwrap( x, it ).kind
+    '' THE CANONICAL TYPE decides the sign: 'enum Level : u8_t' is over a typedef.
+    select case x.api->getCanonicalType( it ).kind
     case 4, 5, 8, 9, 10, 11     '' Char_U UChar UShort UInt ULong ULongLong
         eb.unsigned_ = true
     end select
@@ -263,6 +264,25 @@ private sub EmitEnum_( byref x as CImp, byval c as CXCursor )
     end if
     if len( txt ) then x.decls.Push( txt )
     UsrSet( x, id, US_EMITTED )
+end sub
+
+private function InnerEnum_ cdecl _
+    ( byval c as CXCursor, byval parent as CXCursor, byval client as any ptr ) as int32
+    dim as CImp ptr xp = client
+    select case xp->api->getCursorKind( c )
+    case CXCursor_EnumDecl
+        EmitEnum_( *xp, c )
+    case CXCursor_StructDecl, CXCursor_UnionDecl
+        return CXChildVisit_Recurse
+    end select
+    return CXChildVisit_Continue
+end function
+
+'' THE ENUMS DECLARED INSIDE A RECORD, at any depth, are file scope in C: their constants are
+'' written before the record -- also when it has no name, or is refused -- and so is the name of
+'' one a field uses. One already written is not written again.
+sub InnerEnums( byref x as CImp, byval rc as CXCursor )
+    x.api->visitChildren( rc, @InnerEnum_, @x )
 end sub
 
 '' A typedef. Deferred -- not skipped -- when it names a record by VALUE that is defined
@@ -489,6 +509,7 @@ private sub EmitRecordAt_( byref x as CImp, byval c as CXCursor )
     if x.api->isCursorDefinition( c ) = 0 then return
     dim as int32 id = UsrId( x, CursorUsr( x, c ) )
     if (UsrState( x, id ) and (US_EMITTED or US_REFUSED)) <> 0 then return
+    InnerEnums( x, c )
     dim as string nm = UsrFbName( x, id )
     '' An anonymous record with no typedef to name it is either an anonymous member or the
     '' type of a field; the record that contains it deals with it.

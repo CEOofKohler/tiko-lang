@@ -124,7 +124,7 @@ A **TODO** is API that is missing until someone translates it by hand. A **NOTE*
 
 | TODO reason | |
 | --- | --- |
-| `macro` | An object-like macro whose value tiko cannot spell: a record value (a compound literal), infinity or NaN, or a name tiko does not declare. Also an `#undef` of a tiko keyword (`#undef double`), which would take the keyword away |
+| `macro` | An object-like macro whose value tiko cannot spell: a list (`3,10,349,0`), a record value (a compound literal), infinity or NaN, or a name tiko does not declare. Also an `#undef` of a tiko keyword (`#undef double`), which would take the keyword away |
 | `function-like-macro` | A function-like macro tiko cannot write as one expression: variadic, `#` or `##`, a statement, a cast to a type it does not know |
 | `static-inline` | A `static` or `static inline` function. There is no symbol to link; the body is quoted for porting |
 | `conditional` | An `#if` group tiko cannot state, or a branch tiko would choose differently from Clang. A branch inside such a group that no target takes stays C too: written out, it would hold unconditionally |
