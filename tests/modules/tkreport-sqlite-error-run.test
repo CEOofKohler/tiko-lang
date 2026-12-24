@@ -1,0 +1,22 @@
+'' vendor/tkControls/tkReportSqlite, tkDataGridSqlite: an SQLite error halfway through a query is
+'' reported. It was taken for the end of the rows: a short report with a normal footer, an empty grid.
+'' TEST: cli
+'' HOSTS: windows
+'' NEEDS: pkg/vendor/SDL3/lib/SDL3_ttf.dll
+'' NEEDS: pkg/vendor/tkControls/fonts/Inter-Regular.ttf
+'' NEEDS: pkg/vendor/sqlite3/lib/sqlite3.dll
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=pkg
+'' ENV: TIKO_MODCACHE=build/.tkcontrols/mc
+'' ENV: SDL_VIDEO_DRIVER=dummy
+'' ENV: SDL_RENDER_DRIVER=software
+'' ARGS: -target windows-x86_64 tests/modules/src/tkcontrols/sqlite-read-error.tiko -o build/.tkcontrols/sqlite-read-error.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.tkcontrols/sqlite-read-error.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: failed: 1|2| the report's data could not be read to its end: integer overflow.
+'' EXPECT-RUN-OUT: again: 1|2| the report's data could not be read to its end: integer overflow.
+'' EXPECT-RUN-OUT: whole: 1|2|4|.
+'' EXPECT-RUN-OUT: good query: 3 rows, 4, []
+'' EXPECT-RUN-OUT: failed block: 2, , [integer overflow]
+'' EXPECT-RUN-OUT: failed count: 0 rows, [integer overflow]
