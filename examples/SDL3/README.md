@@ -32,6 +32,8 @@ example's import to
 #import "vendor/SDL3" link static
 ```
 
+The same line links in SDL3_ttf and SDL3_image when the program uses them.
+
 On Windows that link also needs Visual Studio's C runtime libraries (`libvcruntime.lib`,
 `oldnames.lib`) on the machine that builds.
 

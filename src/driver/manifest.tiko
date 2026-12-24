@@ -19,6 +19,8 @@
 ''     [dependencies.x.defines]   the root's say over dependency x's defines
 ''     [vendor.<module>]          links = ["static", "dynamic"]: the link modes the module
 ''                                ships, for '#import ... link' (tiko-vendor RFC-0002 V7, V10);
+''                                links_with = "<module>": linked static when that module of
+''                                this package is, its library being built on that one's;
 ''                                runtime = ["..."]: files copied beside a program that
 ''                                imports the module, relative to its directory
 
@@ -523,6 +525,13 @@ function LoadManifest _
                     if left( table_, 7 ) = "vendor." then
                         if k = "runtime" then
                             why = RuntimeKey_( m, table_, v, kind )
+                        elseif k = "links_with" then
+                            if (kind <> "s") orelse (len( v ) = 0) then
+                                why = "'links_with' in [" & table_ & "] is a string, a module of this package"
+                            else
+                                m.vendorWithMods.Push( mid( table_, 8 ) )
+                                m.vendorWith.Push( v )
+                            end if
                         elseif k <> "links" then
                             why = "unknown key '" & k & "' in [" & table_ & "]"
                         elseif kind <> "a" then
@@ -604,6 +613,18 @@ function LoadManifest _
         else
             m.depNames.Push( dNames[q] ) : m.depPaths.Push( dp ) : m.depKinds.Push( dk ) : m.depSpecs.Push( ds )
             m.depDev.Push( dDev[q] )
+        end if
+    next
+    '' links_with NAMES A MODULE THAT LISTS ITS LINKS: a misspelt one would follow nothing, in silence.
+    for q as int32 = 0 to m.vendorWith.Count - 1
+        dim as boolean known = false
+        for r as int32 = 0 to m.vendorMods.Count - 1
+            if Tko.Text.LowerAscii( m.vendorMods[r] ) = Tko.Text.LowerAscii( m.vendorWith[q] ) then known = true
+        next
+        if known = false then
+            ctx.diags.ReportGlobal( Tko.TKO0144, file_ & ": 'links_with' in [vendor." & m.vendorWithMods[q] & _
+                "] names '" & m.vendorWith[q] & "', which has no 'links' here" )
+            ok = false
         end if
     next
     if ok andalso (len( m.name ) = 0) then

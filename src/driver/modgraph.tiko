@@ -73,6 +73,35 @@ private sub NoteLink_ _
     end if
 end sub
 
+'' A MODULE LINKED STATIC TAKES THE MODULES BUILT ON IT ALONG ([vendor.<module>] links_with):
+'' '#import "vendor/SDL3" link static' alone links SDL3_ttf and SDL3_image in too. A program
+'' may never have named those -- vendor/tkControls imports them -- and SDL3_ttf.dll beside a
+'' linked-in SDL3 needs an SDL3.dll nothing copied, or brings a second SDL. So a follower that
+'' was told 'link dynamic', or that ships no static library, is TKO0158. The other way round
+'' is sound and stays: a follower linked static finds a dynamic base's symbols in its library.
+'' Once the graph is complete: a later file's import may be the one that chose.
+private sub FollowLinks_( byref ctx as Tko.CompilerContext, byref g as ModGraph )
+    for m as int32 = 0 to g.chains.Count - 1
+        if g.linkMode[m] = Tko.PP_LINK_STATIC then continue for
+        dim as string base_ = LinksWithOf( ctx, g.pkgNames[m], g.chains[m] )
+        if len( base_ ) = 0 then continue for
+        for b as int32 = 0 to g.chains.Count - 1
+            if g.linkMode[b] <> Tko.PP_LINK_STATIC then continue for
+            if Tko.Text.LowerAscii( g.chains[b] ) <> base_ then continue for
+            dim as boolean ships = instr( LinkModesOf( ctx, g.pkgNames[m], g.chains[m] ), "|static|" ) > 0
+            if ships andalso (g.linkMode[m] = 0) then
+                g.linkMode[m] = Tko.PP_LINK_STATIC
+                g.linkLoc[m] = g.linkLoc[b]
+            else
+                dim as uint32 at = iif( g.linkMode[m] = 0, g.firstLoc[m], g.linkLoc[m] )
+                ctx.diags.Report( Tko.TKO0158, Tko.PointRange( cast( Tko.SourceLoc, at ) ), g.chains[m], g.chains[b] )
+                ctx.diags.AddNote( Tko.TKO0906, Tko.PointRange( cast( Tko.SourceLoc, g.linkLoc[b] ) ) )
+            end if
+            exit for
+        next
+    next
+end sub
+
 private sub ScanOnce_ _
     ( byref ctx as Tko.CompilerContext, byval id as Tko.FileId, byval isRoot as boolean, _
       byref pr as Tko.PpResult, byval quiet as boolean, byval prefix as int32, _
@@ -403,6 +432,7 @@ private function BuildGraph_ _
         ExpandNode_( ctx, g, i, quiet )
         i += 1
     wend
+    FollowLinks_( ctx, g )
     Adjacency_( g )
 
     for k as int32 = 0 to g.chains.Count - 1

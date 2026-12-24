@@ -16,7 +16,8 @@ using tkButton
 ```
 
 Every module imports `vendor/tkControls/tkHost` (the widget core) and, through it,
-`vendor/SDL3/ttf` and `vendor/SDL3/image`.
+`vendor/SDL3/ttf` and `vendor/SDL3/image`. `#import "vendor/SDL3" link static` in the program
+links all three in.
 
 **Fonts come with the package**: Inter (text), Cascadia Mono (code) and Fluent UI System Icons
 (glyphs), copied beside every program that imports tkHost. `tkHost_FontDir() & TK_FONT_UI` is

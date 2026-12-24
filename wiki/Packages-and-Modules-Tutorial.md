@@ -514,11 +514,11 @@ Not every package ships both forms, and `std` ships no C library at all. Asking 
 there is an error, at the import:
 
 ```freebasic
-#import "vendor/SDL3" link static
+#import "vendor/mariadb" link static
 ```
 
 ```
-sdlstatic.tiko(1,1): error TKO0156: 'link static': package 'vendor' ships no static link of module 'vendor.sdl3'
+mariastatic.tiko(1,1): error TKO0156: 'link static': package 'vendor' ships no static link of module 'vendor.mariadb'
 ```
 
 ```freebasic
@@ -876,6 +876,7 @@ private function Secret_( … ) as …         '' private: this module's own obj
 | `TKO0155` package links nothing | `link` on a package with no C library (`std`, your own) | Remove the `link` clause |
 | `TKO0156` ships no static link | The package does not offer that link mode | Use the other mode; see [Vendor Packages](Vendor-Packages) |
 | `TKO0157` imported with 'link dynamic' here and 'link static' elsewhere | Two imports ask for different modes | Write `link` in one place only |
+| `TKO0158` links dynamic, and the module it needs is 'link static' | A library built on another cannot stay outside when the other is inside | Link both the same way |
 | `TKO0362` `#import` must come before any code | An import below a statement | Move imports to the top |
 | `TKO0364` is a keyword | A part of the path is a keyword (`std/string`) | Use the real name (`std/strings`) |
 | `TKO0423` | `spawn` or `select channel` without `std/tasks` | `#import "std/tasks"` and build with `-mt` |

@@ -308,7 +308,10 @@ reports. It ships with the toolchain: `#import "vendor/tkControls/tkButton"` and
 - **Windows, Linux and macOS** build from one source, with no changes. Every control draws itself.
 - **Android:** the same source as an app, with touch, the screen keyboard and BACK
   ([Android Setup Tutorial](https://github.com/PaulSquires/tiko-lang/wiki/Android-Setup-Tutorial)).
-- **Themeable:** light, dark, or your own palette. The fonts are bundled.
+- **Runs on SDL3:** shipped beside your program, or built into it with one line,
+  `#import "vendor/SDL3" link static`, so there is nothing for your users to install.
+- **Themeable:** light, dark, or your own palette, switched while the program runs. The fonts
+  are bundled.
 - **Data-binding aware:** in the Form Designer a form's `LoadFrom` fills its controls from a
   record, and `SaveTo` validates them and writes them back. Grids and lists fill from an
   `Array( of T )`, and [tkDataGrid](https://github.com/PaulSquires/tiko-lang/wiki/tkDataGrid) also from an SQLite query.

@@ -165,6 +165,10 @@ SDL still loads the display and sound libraries itself when it starts (X11 or Wa
 
 One program links a module one way: two imports of `vendor/SDL3` asking for different modes are `TKO0157`.
 
+**The one line covers SDL3_ttf and SDL3_image too.** When the program uses them, itself or through [tkControls](Category-tkControls), they are linked in with SDL. `vendor/SDL3/mixer` is dynamic only and cannot be used beside a static SDL: that is `TKO0158`.
+
+> Up to tiko 0.2.3 each module needs its own `link static`. With it on `vendor/SDL3` alone the build succeeds, but the program does not start: `SDL3_ttf.dll` is still a separate file, and it needs an `SDL3.dll`.
+
 ## 4. More of SDL
 
 SDL's satellite libraries are vendor packages too. Each imports `vendor/SDL3` publicly, so one line brings SDL's own names as well:
@@ -175,13 +179,14 @@ SDL's satellite libraries are vendor packages too. Each imports `vendor/SDL3` pu
 | `#import "vendor/SDL3/ttf"` | SDL3_ttf: TrueType text, with FreeType and HarfBuzz | `static`, `dynamic` (the default) |
 | `#import "vendor/SDL3/mixer"` | SDL3_mixer: sound and music | `dynamic` |
 
-Each module's link mode is its own: a program that wants all of it inside writes `link static` on each import. On Linux install `libsdl3-image-dev`, `libsdl3-ttf-dev` and `libsdl3-mixer-dev` as well; on macOS `brew install sdl3_image sdl3_ttf sdl3_mixer`.
+`link static` on `vendor/SDL3` links `image` and `ttf` in as well (step 3). To link them dynamically, on Linux install `libsdl3-image-dev`, `libsdl3-ttf-dev` and `libsdl3-mixer-dev` as well; on macOS `brew install sdl3_image sdl3_ttf sdl3_mixer`.
 
 ## 5. Shipping the program
 
-- **Windows, dynamic:** ship `SDL3.dll` with the program; the build already put it beside the `.exe`. [`tiko build`](Category-Tiko-Build)'s `copy_to` copies it along with the program.
+- **Windows, dynamic:** ship `SDL3.dll`, and `SDL3_ttf.dll`, `SDL3_image.dll` or `SDL3_mixer.dll` when the program uses them; the build already put them beside the `.exe`. [`tiko build`](Category-Tiko-Build)'s `copy_to` copies it along with the program.
 - **Windows, static:** the `.exe` alone.
-- **Linux and macOS:** the program needs SDL3 installed on the machine that runs it (`libsdl3-0` or the distribution's equivalent; Homebrew's `sdl3`), or link it statically.
+- **Linux and macOS, dynamic:** the program needs SDL3 installed on the machine that runs it (`libsdl3-0` or the distribution's equivalent; Homebrew's `sdl3`).
+- **Linux and macOS, static:** the program alone; it uses the display libraries the system already has.
 
 ## 6. Your own SDL build
 
@@ -246,6 +251,7 @@ For a static link, build `SDL3-static.lib` from the source with the Visual Studi
 | `TKO0743: 'sdl_enterappmaincallbacks' is not declared` | your tiko predates `vendor/SDL3`'s `SDL_main.h` routines; update tiko |
 | `TKO0600: 'sdl_enterappmaincallbacks' is already declared in this scope` | the program declares it itself; delete that declaration, the import has it |
 | `TKO0157: module 'vendor.sdl3' is imported with 'link dynamic' here and 'link static' elsewhere` | two imports of the same module ask for different link modes; make them agree |
+| `TKO0158: module 'vendor.sdl3.mixer' links dynamic, and 'vendor.sdl3', which its shared library needs, is 'link static'` | the mixer has no static library: remove `link static` from `vendor/SDL3`. For `ttf` or `image`, remove their `link dynamic` |
 | `Couldn't initialize SDL: No available video device` on Linux | no display SDL can use: check `DISPLAY`/`WAYLAND_DISPLAY`, or use `SDL_VIDEO_DRIVER=dummy` |
 | `warning TKO0833` at `SDL_EnterAppMainCallbacks` | a callback's parameters differ from SDL's type; make them match |
 | `TKO0336: unable to import C header` with `'SDL3/SDL_stdinc.h' file not found` (your own build) | add `-cinclude` for SDL's `include` folder |

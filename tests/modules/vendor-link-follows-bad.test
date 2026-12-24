@@ -1,0 +1,11 @@
+'' links_with NAMES A MODULE WITH links: a misspelt one is TKO0144, not a rule that never runs.
+'' TEST: cli
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=build/.vlfb/pkg
+'' ENV: TIKO_MODCACHE=build/.vlfb/mc
+'' CLEAN: build/.vlfb
+'' COPY: tests/modules/src/vlink/pkg => build/.vlfb/pkg
+'' WRITE: build/.vlfb/pkg/vendor/tiko.toml :: [package]\nname = "vendor"\n[vendor.alpha]\nlinks = ["static"]\n[vendor.gamma]\nlinks_with = "alhpa"\n
+'' ARGS: -target windows-x86_64 tests/modules/src/vlink/app/follow.tiko -o build/.vlfb/f.exe
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: 'links_with' in [vendor.gamma] names 'alhpa', which has no 'links' here
