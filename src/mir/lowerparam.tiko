@@ -146,6 +146,15 @@ function ParamIsArray _
 end function
 
 
+'' THE SUBJECT OF AN OPEN 'with', whose address LowerAddr hands back: evaluated when the WITH opened,
+'' and not again for a '.member'.
+function IsWithSubject_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    for wi as int32 = 0 to c.withNode.Count - 1
+        if cast( Tko.NodeId, c.withNode[wi] ) = n then return true
+    next
+    return false
+end function
+
 '' A BARE TYPE NAME AS AN ARGUMENT -- 'byref param as foo = foo', the default written as the type --
 '' is a DEFAULT-CONSTRUCTED TEMPORARY of that type, destroyed with the statement's others. Lowered as
 '' an expression the name became a fresh variable called 'foo', never constructed, and the callee read
@@ -155,9 +164,7 @@ function BareTypeNameTemp_( byref c as Ctx, byval e as Tko.NodeId, byref outa as
     e = Unparen_( c, e )
     if (e = Tko.NODE_NONE) orelse (c.ast->Kind( e ) <> Tko.N_IDENT) then return false
     '' The subject of an open 'with T' was constructed when it opened, and '.f' is that object's.
-    for wi as int32 = 0 to c.withNode.Count - 1
-        if cast( Tko.NodeId, c.withNode[wi] ) = e then return false
-    next
+    if IsWithSubject_( c, e ) then return false
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( e ) )
     if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_UDT )) then return false
     dim as Tko.TypeId t = c.types->Unqualify( s->type_ )
@@ -259,8 +266,9 @@ end function
 '' address it returns, so a store lands in the object itself; a by-value one's is its temporary. Not a
 '' property or a byref method, 'o.R', which LowerAddr calls. False, emitting nothing, for anything else.
 function BareCallObject_( byref c as Ctx, byval e as Tko.NodeId, byref outa as MirValue ) as boolean
+    if IsWithSubject_( c, e ) then return false     '' called when the WITH opened
     e = Unparen_( c, e )
-    if e = Tko.NODE_NONE then return false
+    if (e = Tko.NODE_NONE) orelse IsWithSubject_( c, e ) then return false
     if (c.ast->Kind( e ) <> Tko.N_IDENT) andalso (c.ast->Kind( e ) <> Tko.N_MEMBER) then return false
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( e ) )
     if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) then return false

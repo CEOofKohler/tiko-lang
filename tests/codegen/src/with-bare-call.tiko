@@ -1,0 +1,130 @@
+type Thing
+    a as long
+    b as long
+    declare property Sum( ) as long
+    declare function Twice( ) as long
+end type
+property Thing.Sum( ) as long
+    return a + b
+end property
+function Thing.Twice( ) as long
+    return a * 2
+end function
+type H
+    t as Thing
+    calls as long
+    declare property Inner( ) byref as Thing
+    declare function Copy( ) as Thing
+end type
+property H.Inner( ) byref as Thing
+    calls += 1
+    return t
+end property
+function H.Copy( ) as Thing
+    calls += 1
+    return t
+end function
+'' Plain records of 8, 12 and 16 bytes: a function hands one back in registers or in memory, by
+'' its size and the system.
+type Pair
+    a as long
+    b as long
+end type
+type Triple
+    a as long
+    b as long
+    c as long
+end type
+type Quad
+    a as integer
+    b as integer
+end type
+dim shared g( 0 to 7 ) as Thing
+dim shared g2( 0 to 7 ) as Pair
+dim shared g3( 0 to 7 ) as Triple
+dim shared g4( 0 to 7 ) as Quad
+dim shared n as long
+function nxt( ) byref as Thing
+    n += 1
+    return g( n )
+end function
+function nextPair( ) byref as Pair
+    n += 1
+    return g2( n )
+end function
+function nextTriple( ) byref as Triple
+    n += 1
+    return g3( n )
+end function
+function nextQuad( ) byref as Quad
+    n += 1
+    return g4( n )
+end function
+function mkTriple( ) as Triple
+    n += 1
+    dim as Triple x
+    x.a = 1 : x.b = 2 : x.c = 3
+    return x
+end function
+function mkQuad( ) as Quad
+    n += 1
+    dim as Quad x
+    x.a = 4 : x.b = 5
+    return x
+end function
+function mk( ) as Thing
+    n += 1
+    dim as Thing x
+    x.a = 5
+    return x
+end function
+
+with nxt( )
+    .a = 1 : .b = 2
+end with
+print "call"; n; g( 1 ).a; g( 1 ).b
+with nxt
+    .a = 3 : .b = 4
+    print "members"; .Sum; .Twice( ); .Twice
+end with
+print "bare"; n; g( 2 ).a; g( 2 ).b
+with (nxt)
+    .a = 5 : .b = 6
+end with
+print "parentheses"; n; g( 3 ).a; g( 3 ).b
+n = 0
+with mk
+    .a = 6
+    print "value"; .a; n
+end with
+dim as H h1
+with h1.Inner
+    .a = 7 : .b = 8
+    print "property members"; .Sum; .Twice
+end with
+print "property"; h1.calls; h1.t.a; h1.t.b
+with h1.Copy
+    .a = 9
+    print "method"; .a; .b; h1.calls; h1.t.a
+end with
+n = 0
+with nextPair
+    .a = 3 : .b = 4
+end with
+print "pair"; n; g2( 1 ).a; g2( 1 ).b
+with nextTriple
+    .a = 5 : .b = 6 : .c = 7
+end with
+print "triple"; n; g3( 2 ).a; g3( 2 ).b; g3( 2 ).c
+with nextQuad
+    .a = 8 : .b = 9
+end with
+print "quad"; n; g4( 3 ).a; g4( 3 ).b
+with mkTriple
+    .b = 20
+    print "triple value"; .a; .b; .c; n
+end with
+with mkQuad
+    .b = 50
+    print "quad value"; .a; .b; n
+end with
