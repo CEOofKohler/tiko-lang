@@ -248,7 +248,11 @@ type DocState_
     as containers.Map( of string, int32 ) seen      '' a path written: 1 a value, 2 a table
     as containers.Map( of string, int32 ) arrays    '' an array of tables: its element count
     as string lineNo
+    as int32 depth                                  '' the inline tables open around this one
 end type
+
+'' An inline table in an inline table, so many times and no more: Pairs_ and Flatten_ call each other.
+const TOML_MAX_NEST_ as int32 = 256
 
 private sub Add_( byref st as DocState_, byref p as string, byref kind as string, byref v as string )
     st.d->path.Push( p )
@@ -302,11 +306,18 @@ function Flatten_( byref st as DocState_, byref p as string, byref kind as strin
         err_ = "'" & p & "' is defined twice"
         return false
     end if
+    if ((kind = "t") orelse (kind = "T")) andalso (st.depth >= TOML_MAX_NEST_) then
+        err_ = "inline tables are nested more than " & TOML_MAX_NEST_ & " deep"
+        return false
+    end if
     select case kind
     case "t"
         st.seen.Put( p, 2 )
         Add_( st, p, "t", "" )
-        return Pairs_( st, p, v, err_ )
+        st.depth += 1
+        dim as boolean ok = Pairs_( st, p, v, err_ )
+        st.depth -= 1
+        return ok
     case "T"
         st.seen.Put( p, 1 )
         dim as int32 i = 0
@@ -317,7 +328,10 @@ function Flatten_( byref st as DocState_, byref p as string, byref kind as strin
             dim as string ep = p & "[" & i & "]"
             st.seen.Put( ep, 2 )
             Add_( st, ep, "t", "" )
-            if Pairs_( st, ep, one_, err_ ) = false then return false
+            st.depth += 1
+            dim as boolean ok = Pairs_( st, ep, one_, err_ )
+            st.depth -= 1
+            if ok = false then return false
             i += 1
             if nl = 0 then exit do
             at = nl + 1
