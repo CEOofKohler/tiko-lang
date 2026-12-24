@@ -476,6 +476,7 @@ private function Record_( byref e as C2tEmit, byval rc as Tko.CImport.CXCursor, 
     dim as Tko.CImport.CImp ptr x = e.x
     dim as int32 n0 = x->decls.Count
     dim as int32 r0 = x->c2tRen.Count
+    Tko.CImport.InnerEnums( *x, rc )
     if Tko.CImport.RecordEmit( *x, rc, recName, why ) = false then
         x->curRecordUsr = ""
         while x->c2tRen.Count > r0
@@ -501,7 +502,8 @@ private function Record_( byref e as C2tEmit, byval rc as Tko.CImport.CXCursor, 
 
     dim as string ind = BaseIndent_( e, l1 )
     dim as Tko.StrVec outL
-    '' WHAT HAD TO COME FIRST: nested named records, records for unnamed field types.
+    '' WHAT HAD TO COME FIRST: enums declared inside, nested named records, records for unnamed
+    '' field types.
     for i as int32 = n0 to x->decls.Count - 2
         dim as Tko.StrVec pl
         PushSplit_( pl, x->decls[i] )
@@ -585,7 +587,7 @@ private function Enum_( byref e as C2tEmit, byval ec as Tko.CImport.CXCursor, by
         return false
     end if
     dim as boolean uns = false
-    select case Tko.CImport.Unwrap( *e.x, it ).kind
+    select case api->getCanonicalType( it ).kind      '' 'it' may be a typedef
     case TK_CHAR_U, TK_UCHAR, TK_USHORT, TK_UINT, TK_ULONG, TK_ULONGLONG
         uns = true
     end select
