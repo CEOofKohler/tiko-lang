@@ -168,7 +168,7 @@ A profile is a named set of compiler options, and part of every cache key.
 | `cleanup` | boolean | whether [`-fcleanup-on-error`](Compiler-Option-Fcleanup-On-Error) is given |
 | `options` | array | further flags, after the above |
 
-An unknown profile is `TKO0163`. Each profile writes to its own `out/<profile>/`, so a debug and a release build of one project sit side by side.
+An unknown profile is `TKO0163`. The case of a name does not matter: `--profile Fast` is `[profile.fast]`, and writes to `out/fast/`. Each profile writes to its own `out/<profile>/`, so a debug and a release build of one project sit side by side.
 
 ### `[run]`
 
