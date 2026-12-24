@@ -93,7 +93,7 @@ if os.Interrupted( ) then print "stopping cleanly after "; n; " steps"
 |---|---|
 | `CatchInterrupt( forceOnSecond = TRUE )` | starts catching; calling it again only changes `forceOnSecond` |
 | `Interrupted( )` | whether one has arrived; never blocks |
-| `WaitInterrupt( timeoutMs = -1 )` | blocks until one arrives (`TRUE`) or the time is up (`FALSE`); -1 waits for ever |
+| `WaitInterrupt( timeoutMs = -1 )` | blocks until one arrives (`TRUE`) or the time is up (`FALSE`); -1 waits for ever. Before `CatchInterrupt` and after `ReleaseInterrupt` it is `FALSE` at once |
 | `LastInterrupt( )` | `INT_CTRL_C`, `INT_BREAK`, `INT_TERMINATE`, `INT_HANGUP`, or `INT_NONE` |
 | `InterruptCount( )` | how many since the last reset |
 | `ResetInterrupt( )` | clears the flag and the count |
