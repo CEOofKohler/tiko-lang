@@ -237,18 +237,25 @@ end function
 
 '' ------------------------------------------------------------ the runner
 
+'' A QUEUED WAITER IS NOT YET A PARTNER.  It may be another SELECT's record that
+'' a different channel has claimed and that select has not taken out of this
+'' queue yet, so it is claimed here, under the lock, and kept in c->held for the
+'' commit.  Answering "ready" for a waiter that then could not be claimed ran the
+'' case's body with nothing sent or received.
 function hReady( byval c as ChanCore ptr, byval kind as long ) as boolean
     if( c = nullptr ) then return FALSE            '' nil channel: never ready
 
     if( kind = SELKIND_RECV ) then
         '' an item, a waiting sender, or closed (which yields end-of-stream)
         if( c->num > 0 ) then return TRUE
-        if( c->sfirst ) then return TRUE
+        c->held = hPopSend( c )
+        if( c->held ) then return TRUE
         if( c->isclosed ) then return TRUE
         return FALSE
     else
         if( c->isclosed ) then return TRUE   '' will raise at commit
-        if( c->rfirst ) then return TRUE
+        c->held = hPopRecv( c )
+        if( c->held ) then return TRUE
         if( c->num < c->cap ) then return TRUE
         return FALSE
     end if
@@ -362,7 +369,9 @@ function SelPoll_( byref sc as SelectCtx, order( ) as ChanCore ptr, byval cnt as
             dim as long i = ( start + k ) mod sc.n
             if( hReady( sc.cases( i ).core, sc.cases( i ).kind ) ) then
                 '' Claim the select itself, so a counterparty that is racing to
-                '' wake us cannot also fire.
+                '' wake us cannot also fire.  During a poll none of its records is
+                '' in a queue, so nobody can have, and the waiter hReady claimed is
+                '' always committed.
                 ClaimLock( )
                 dim as boolean won = ( sc.done = FALSE )
                 if( won ) then sc.done = TRUE

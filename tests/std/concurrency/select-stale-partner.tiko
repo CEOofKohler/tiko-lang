@@ -1,0 +1,71 @@
+'' std/tasks: a select's send case fires only when somebody took the value.
+''
+'' Each round, one goroutine waits in a select over two channels and is given a value on the
+'' first. Until it runs again its record is still queued on the second, where nobody will ever
+'' receive: a select that tries to send there must take its 'case else'.
+#import "std/tasks"
+using tasks
+
+const ROUNDS = 3000
+
+dim shared as Channel( of long ) first_, second_
+dim shared as WaitGroup wg
+dim shared as long gotFirst, gotSecond
+
+sub Waiter( )
+    dim as long v
+    select channel
+        case receive v from first_  : gotFirst += 1
+        case receive v from second_ : gotSecond += 1
+    end select
+    wg.Done( )
+end sub
+
+first_ = Channel( of long )( 0 )
+second_ = Channel( of long )( 0 )
+
+dim as long sentSecond, elses
+for i as long = 1 to ROUNDS
+    wg.Add( 1 )
+    spawn Waiter( )
+    '' an unbuffered TrySend succeeds only once the waiter is queued
+    do until first_.TrySend( i )
+        sleep 0, 1
+    loop
+    select channel
+        case send i to second_ : sentSecond += 1
+        case else              : elses += 1
+    end select
+    wg.Wait( )
+next
+
+print "received:"; gotFirst; gotSecond
+print "sent on the second:"; sentSecond; " else:"; elses
+
+'' and a live partner is still found, on either side
+sub Giver( )
+    second_.Send( 41 )
+    wg.Done( )
+end sub
+sub Taker( )
+    dim as long v
+    second_.Receive( v )
+    print "taker got"; v
+    wg.Done( )
+end sub
+dim as long v
+wg.Add( 1 )
+spawn Giver( )
+select channel
+    case receive v from second_ : print "select got"; v
+    case timeout 10000          : print "timeout"
+end select
+wg.Wait( )
+wg.Add( 1 )
+spawn Taker( )
+select channel
+    case send 42 to second_ : print "select sent"
+    case timeout 10000      : print "timeout"
+end select
+wg.Wait( )
+print "end"

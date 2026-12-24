@@ -368,7 +368,10 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
         dim as fs.Stream ptr st = hStream( c )
         dim as fs.FsResultBool w = st->WriteAll( cptr( const ubyte ptr, strptr( head ) ), len( head ) )
         if( w.IsOk( ) andalso ( req.Body.Count( ) > 0 ) ) then w = st->WriteAll( @req.Body.Data( )[ 0 ], req.Body.Count( ) )
-        if( w.IsOk( ) = FALSE ) then
+        '' A FAILED WRITE: the server closed while the request was being sent. It may have answered first -- 413,
+        '' for a body it will not take -- so the reply is looked for, and only without one is it
+        '' the write that failed.
+        if( ( w.IsOk( ) = FALSE ) andalso ( reused orelse ( w.Failure( ).Code( ) = fs.FS_TIMED_OUT ) ) ) then
             hConnFree( c )
             if( reused ) then continue for
             return hIoFail( of boolean )( w.Failure( ), op, url )
@@ -377,6 +380,10 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
         do
             dim as HttpResultBool fail_
             dim as long r = hReadHead( c, rs, op, url, fail_ )
+            if( ( w.IsOk( ) = FALSE ) andalso ( r <= 0 ) ) then
+                hConnFree( c )
+                return hIoFail( of boolean )( w.Failure( ), op, url )
+            end if
             if( r = 0 ) then
                 hConnFree( c )
                 if( reused ) then continue for
@@ -402,7 +409,7 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
             hConnFree( c )
             return fail_
         end if
-        if( WireHasToken( req.Header, "Connection", "close" ) orelse ( cl.KeepAlive = FALSE ) ) then rs.hReuse = FALSE
+        if( ( w.IsOk( ) = FALSE ) orelse WireHasToken( req.Header, "Connection", "close" ) orelse ( cl.KeepAlive = FALSE ) ) then rs.hReuse = FALSE
         rs.hConn = c
         rs.hClient = @cl
         rs.Url = url

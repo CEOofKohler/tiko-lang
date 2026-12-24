@@ -1,0 +1,12 @@
+'' RUN: a procedure alias with a backslash, '@Twice' in a shared variable's initialiser. The name
+'' went out unescaped there: LLVM read "tw\66" as twf and refused the undefined symbol.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/alias-escape-init.tiko -o tests/codegen/aliasescapeinit.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/aliasescapeinit.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  42
+'' EXPECT-RUN-OUT:  2 3
+'' EXPECT-RUN-OUT:  5 21
+'' EXPECT-RUN-OUT: same

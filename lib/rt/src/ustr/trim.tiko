@@ -64,9 +64,11 @@ private function hInSet _
 	return 0
 end function
 
-'' The one implementation behind six of the nine entry points.
-''   st = NULL  -> strip spaces and NULs
-''   st <> NULL -> strip any unit in the set
+'' The one implementation behind six of the nine entry points. mode is
+''   1 left, 2 right
+''   4 strip any unit in the set; without it, strip spaces and NULs
+'' THE SET BEING NULL SAYS NOTHING: that is what an empty ustring's data is, and an empty
+'' set strips nothing.
 private function hTrim _
 	( byval src as any ptr, byval src_size as integer, _
 	  byval st as FB_UCHAR ptr, byval setlen as integer, byval mode as int32 ) as FBUSTRING ptr
@@ -80,7 +82,7 @@ private function hTrim _
 	if( (mode and 1) <> 0 ) then
 		while( first_ < last_ )
 			dim as FB_UCHAR c = src_ptr[first_]
-			if( st <> nullptr ) then
+			if( (mode and 4) <> 0 ) then
 				if( hInSet( c, st, setlen ) = 0 ) then exit while
 			else
 				if( (c <> 32) andalso (c <> 0) ) then exit while
@@ -92,7 +94,7 @@ private function hTrim _
 	if( (mode and 2) <> 0 ) then
 		while( last_ > first_ )
 			dim as FB_UCHAR c = src_ptr[last_ - 1]
-			if( st <> nullptr ) then
+			if( (mode and 4) <> 0 ) then
 				if( hInSet( c, st, setlen ) = 0 ) then exit while
 			else
 				if( (c <> 32) andalso (c <> 0) ) then exit while
@@ -228,7 +230,7 @@ function tkort_UStrTrimAny alias "fb_UStrTrimAny" _
 	dim as FB_UCHAR ptr set_ptr = any
 	dim as integer set_len = any
 	FB_USTRSETUP( st, set_size, set_ptr, set_len )
-	dim as FBUSTRING ptr dst = hTrim( src, src_size, set_ptr, set_len, 3 )
+	dim as FBUSTRING ptr dst = hTrim( src, src_size, set_ptr, set_len, 4 + 3 )
 	hRelTemp( src, src_size )
 	hRelTemp( st, set_size )
 	STRRELEASE()
@@ -242,7 +244,7 @@ function tkort_UStrLTrimAny alias "fb_UStrLTrimAny" _
 	dim as FB_UCHAR ptr set_ptr = any
 	dim as integer set_len = any
 	FB_USTRSETUP( st, set_size, set_ptr, set_len )
-	dim as FBUSTRING ptr dst = hTrim( src, src_size, set_ptr, set_len, 1 )
+	dim as FBUSTRING ptr dst = hTrim( src, src_size, set_ptr, set_len, 4 + 1 )
 	hRelTemp( src, src_size )
 	hRelTemp( st, set_size )
 	STRRELEASE()
@@ -256,7 +258,7 @@ function tkort_UStrRTrimAny alias "fb_UStrRTrimAny" _
 	dim as FB_UCHAR ptr set_ptr = any
 	dim as integer set_len = any
 	FB_USTRSETUP( st, set_size, set_ptr, set_len )
-	dim as FBUSTRING ptr dst = hTrim( src, src_size, set_ptr, set_len, 2 )
+	dim as FBUSTRING ptr dst = hTrim( src, src_size, set_ptr, set_len, 4 + 2 )
 	hRelTemp( src, src_size )
 	hRelTemp( st, set_size )
 	STRRELEASE()

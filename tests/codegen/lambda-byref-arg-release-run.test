@@ -1,0 +1,13 @@
+'' RUN: a capturing lambda written as a byref argument is destroyed at the end of its statement, and
+'' what it captured by value with it. The object was never destroyed, so each call leaked a copy.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/lambda-byref-arg-release.bas -o tests/codegen/lambdaargrel.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/lambdaargrel.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: inside 7 live 2
+'' EXPECT-RUN-OUT: after live 1
+'' EXPECT-RUN-OUT: result 8 live 1
+'' EXPECT-RUN-OUT: loop 6 live 1
+'' EXPECT-RUN-OUT: byref 9 live 1

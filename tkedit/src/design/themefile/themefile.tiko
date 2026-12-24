@@ -302,6 +302,20 @@ public function Parse( byref text as const ustring, byref doc as ThemeDoc, byref
     return true
 end function
 
+' A .tktheme read; none, or an empty one, leaves doc as it is. False when the file is there but can't be
+' read, errText saying why: it must not be written over then.
+public function Load( byref path as const ustring, byref doc as ThemeDoc, byref errText as ustring ) as boolean
+    if fs.IsFile( path ) = false then return true
+    dim as fs.FsResultUStr r = fs.ReadAllText( path )
+    if r.IsOk( ) = false then
+        errText = r.Failure( ).Message( )
+        return false
+    end if
+    dim as ustring text = r.Value( )
+    if len( text ) = 0 then return true
+    return Parse( text, doc, errText )
+end function
+
 ' ---- checking ------------------------------------------------------------------------------------
 
 private sub CheckBlock_( byref b as ThemeTypeBlock, byref where as const ustring, byref out_ as Array( of ustring ) )
