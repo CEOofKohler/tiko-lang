@@ -14,6 +14,7 @@ type PpExprState
     as PpEngine ptr e
     as TokenVec ptr toks
     as int32     pos
+    as int32     depth      '' the operands being read, one inside another: PxPrimary, PxNot
     as boolean  bad
     as boolean  decided     '' this operand cannot change the condition: PxOrElse
 end type
@@ -96,6 +97,19 @@ end function
 declare function PxOrElse( byref x as PpExprState ) as PpValue
 declare function PxPow_( byref x as PpExprState ) as PpValue
 declare function PxNot( byref x as PpExprState ) as PpValue
+declare function PxPrimary( byref x as PpExprState ) as PpValue
+
+'' One operand deeper. Past PP_MAX_NEST the condition is bad and nothing is left of it to read, so
+'' every level above returns at once.
+private function PxDeeper_( byref x as PpExprState ) as boolean
+    if x.depth >= PP_MAX_NEST then
+        x.bad = true
+        x.pos = x.toks->Count
+        return false
+    end if
+    x.depth += 1
+    return true
+end function
 
 '' The size of a BUILTIN type is target data, which the preprocessor legitimately
 '' knows -- '#if sizeof( integer ) = 8' needs no symbol table. A user type does, and
@@ -503,7 +517,7 @@ private function PxSizeQuery_( byref x as PpExprState, byval isLen as boolean ) 
 end function
 
 '' primary := number | string | identifier | defined(id) | '(' expr ')'
-private function PxPrimary( byref x as PpExprState ) as PpValue
+private function PxPrimaryAt_( byref x as PpExprState ) as PpValue
     dim as TokenKind k = PxPeek( x )
     dim as Token t = PxTok( x )
 
@@ -1022,6 +1036,13 @@ private function PxPrimary( byref x as PpExprState ) as PpValue
     end select
 end function
 
+function PxPrimary( byref x as PpExprState ) as PpValue
+    if PxDeeper_( x ) = false then return PxNum( 0 )
+    dim as PpValue v = PxPrimaryAt_( x )
+    x.depth -= 1
+    return v
+end function
+
 '' Two string values, concatenated.
 private function PxJoin_( byref l as PpValue, byref r as PpValue ) as PpValue
     dim as PpValue c
@@ -1244,7 +1265,9 @@ end function
 function PxNot( byref x as PpExprState ) as PpValue
     if PxPeek( x ) = KW_NOT then
         PxNext( x )
+        if PxDeeper_( x ) = false then return PxNum( 0 )
         dim as PpValue v = PxNot( x )
+        x.depth -= 1
         return PxNumU( not PxI( v ), v.isUns )   '' 'not 1u' is UINTEGER 18446744073709551614
     end if
     return PxRel( x )
