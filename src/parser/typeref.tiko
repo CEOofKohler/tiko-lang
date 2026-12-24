@@ -135,7 +135,7 @@ private function ParenOperandIsExpr_( byref p as Tko.ParserState ) as boolean
     return false
 end function
 
-function TypeRef( byref p as Tko.ParserState ) as Tko.NodeId
+private function TypeRefAt_( byref p as Tko.ParserState ) as Tko.NodeId
     dim as Tko.Token t = Cur( p )
     dim as Tko.StmtPayload sp
     dim as uint16 flags = 0
@@ -795,6 +795,23 @@ function TypeRef( byref p as Tko.ParserState ) as Tko.NodeId
     loop
     if pendingConst then p.ast->OrFlags( n, Tko.NF_CONST )
 
+    return n
+end function
+
+'' A TYPE NESTS IN A TYPE -- a tuple's element, a type argument, a parameter -- and counts with the
+'' expressions around it: past PARSE_MAX_DEPTH it is refused, as one of those is.
+function TypeRef( byref p as Tko.ParserState ) as Tko.NodeId
+    if p.depth >= Tko.PARSE_MAX_DEPTH then
+        dim as Tko.NodeId bad = ErrorNode( p, Tko.TKO0403, str( Tko.PARSE_MAX_DEPTH ) )
+        '' the rest of the line goes with it: a DIM read what was left of the type as its variable
+        while (Peek( p ) <> Tko.TK_EOL) andalso (Peek( p ) <> Tko.TK_EOF)
+            Advance( p )
+        wend
+        return bad
+    end if
+    p.depth += 1
+    dim as Tko.NodeId n = TypeRefAt_( p )
+    p.depth -= 1
     return n
 end function
 
