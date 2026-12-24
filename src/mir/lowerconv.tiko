@@ -464,6 +464,8 @@ function LowerConvIntrinsic _
             '' model is fbc's own 'val( u )': 'fb_VALINT( fb_UStrToStr( &U, -1 ) )'.
             elseif UStrToStrTemp_( c, arg, sd ) = false then
                 if StrDescriptorOf_( c, arg, sd ) = false then return v
+                '' ...a full 'string * N' too, but not for VAL, which reads no further than the length.
+                if (nm <> "csng") andalso (nm <> "cdbl") then FixStrEndNul_( c, arg, sd )
             end if
             if sd.kind = cast( uint8, MV_NONE ) then return v
             dim as containers.Array( of uint32 ) vargs
