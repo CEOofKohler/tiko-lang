@@ -230,6 +230,12 @@ private function PropIndexTypesMatch_ _
     return true
 end function
 
+'' Below, with PropertySwap_: a value written into a property through its setter.
+declare function SwapSideSet_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byval isProp as boolean, byval s as Tko.SymbolId, _
+      byref self_ as MirValue, byref idx as containers.Array( of uint32 ), _
+      byref addr as MirValue, byref v as MirValue, byval vt as Tko.TypeId ) as boolean
+
 '' 'b.Size += 2' OVER A PROPERTY: the getter, the operator, the setter. LowerCompoundAssign
 '' took LowerAddr of the property, which is the GETTER'S CODE ADDRESS, and wrote the sum over
 '' it -- a segfault (B-objects-2). fbc-modern 1.20 refuses the statement (error 9, 'Expected
@@ -305,6 +311,15 @@ function PropertyCompound_ _
         cur = EmitMemberCallArgs_( c, g, self_, gmt, @gargs, PropertyVSlot_( c, target, g ) )
     end if
     if cur.kind = cast( uint8, MV_NONE ) then return 0
+
+    '' 'andalso=' AND 'orelse=': what the getter gave is the left side, and the setter runs whether or
+    '' not the right one did, as in 'b.Flag = b.Flag andalso v'.
+    if (bop = Tko.KW_ANDALSO) orelse (bop = Tko.KW_ORELSE) then
+        dim as MirValue sc = LowerShortCircuitParts_( c, target, value, (bop = Tko.KW_ANDALSO), gmt, @cur )
+        if sc.kind = cast( uint8, MV_NONE ) then return 0
+        dim as MirValue noAddr
+        return iif( SwapSideSet_( c, target, true, sset, self_, gargs, noAddr, sc, pty ), 1, 0 )
+    end if
 
     '' THE OPERATOR, in what 'b.Size op value' would be -- LowerCompoundAssign's rule.
     dim as Tko.TypeId rt = Tko.Check.BinaryResult( bop, pty, c.info->TypeOf_( value ), *c.types )
