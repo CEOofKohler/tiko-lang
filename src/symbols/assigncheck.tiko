@@ -192,7 +192,7 @@ private sub ConstFitWarn_ ( byref c as Ctx, byval lt as TypeId, byval v as NodeI
         '' A FLOAT CONSTANT warns the same way: '9.223372036854775e+18' or '3.402823e+38' into a
         '' byte (fbc's warnings/const-overflow.bas, every line).
         dim as float64 fd
-        if Check.ConstFloatOf( *c.ast, v, fd, 0, c.syms, c.info->ScopeOf( v ), c.names ) = false then return
+        if Check.ConstFloatTyped( *c.ast, v, fd, *c.srcMgr, *c.names, c.syms, c.info->ScopeOf( v ), c.types, c.info ) = false then return
         dim as float64 flo = -( 2.0 ^ ( w - 1 ) ), fhi = ( 2.0 ^ w ) - 1
         if (fd >= flo) andalso (fd <= fhi) then return
         c.diags->Report( TKO0984, PointRange( c.ast->Loc( v ) ), str( fd ), c.types->Name( tu ) )
