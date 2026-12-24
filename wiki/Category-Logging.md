@@ -244,7 +244,7 @@ app.flushevery = TRUE             ' default TRUE
 - `app.log` is always the live file. Rotation renames it to `app.1.log` (shifting `app.1` to `app.2`, and so on) and deletes past `maxbackups`.
 - Size rotation checks **before** each record, so a file may pass `maxbytes` by one record, and a record is never split. Daily rotation uses the record's local day; a clock stepped back does not rotate.
 - **The directory must exist.** The sink never creates one; if it cannot open, every record is a counted drop and the error handler is told.
-- A rotation that fails -- a backup held open elsewhere -- is counted in `RotateFailures( )`; the sink keeps writing to the live file and tries again after another `maxbytes` or day.
+- A rotation that fails -- a backup held open elsewhere -- is counted in `RotateFailures( )`; the backups stay as they were, and the sink keeps writing to the live file and tries again after another `maxbytes` or day.
 - Also: `Path`, `BackupPath( n )`, `IsOpen`, `Flush( )` (to the disk) and `Close( )`.
 
 `FileSink( path, @renderer )` takes a renderer of your own, such as a JsonRenderer.
