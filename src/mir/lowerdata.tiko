@@ -292,7 +292,7 @@ private function DataItemText_ _
     dim as Tko.TypeId ty = c.types->Unqualify( c.info->TypeOf_( e ) )
     dim as float64 fd = 0
     if IsFloatTy( LowerType( ty, *c.types ) ) then
-        if Tko.Check.ConstFloatOf( *c.ast, e, fd, 0, c.syms, sc, c.names ) then
+        if Tko.Check.ConstFloatTyped( *c.ast, e, fd, *c.srcMgr, *c.names, c.syms, sc, c.types, c.info ) then
             outp = FloatText_( c, e, fd )
             return true
         end if
@@ -329,7 +329,7 @@ private function DataItemText_ _
     '' Measured: fbc renders '(1.0*1.0/24.0)' as the decimal string
     '' "0.04166666666666666" with length 19, and '-(1.0/(24.0*60.0))' with its sign --
     '' the same digits STR() gives, which is what StrOfDouble reproduces.
-    if Tko.Check.ConstFloatOf( *c.ast, e, fd, 0, c.syms, sc ) then
+    if Tko.Check.ConstFloatTyped( *c.ast, e, fd, *c.srcMgr, *c.names, c.syms, sc, c.types, c.info ) then
         outp = Tko.Text.StrOfDouble( fd )
         return true
     end if
