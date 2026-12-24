@@ -347,8 +347,17 @@ end function
 private function TbFormatFixed( byval v as double, byval places as long ) as string
     if places < 0 then places = 0
     dim as double a = abs( v ) * (10 ^ places)
-    dim as ulongint n = fix( a + 0.5 + a * 1e-12 )
-    dim as string digits = str( n )
+    if a > 1.7e308 then return str( v )
+    dim as long nZeros = 0
+    while a >= 9.2e18                       ' past 64 bits: the leading digits, then zeros
+        a /= 10
+        nZeros += 1
+    wend
+    ' From 2^52 up a double has no fraction to round. Below, the nudge lifts a half that came out a
+    ' hair short (1.005 * 100); it stays far under one unit of the last place.
+    if a < 4503599627370496.0 then a += 0.5 + iif( a < 1e14, a * 4e-16, 0.0 )
+    dim as ulongint n = fix( a )
+    dim as string digits = str( n ) & string( nZeros, "0" )
     if places > 0 then
         while len( digits ) <= places
             digits = "0" & digits
@@ -1004,11 +1013,13 @@ private sub TbRestartBlink( byval t as TKTEXTBOX_STATE ptr )
 end sub
 
 ' On focus loss a non-empty value takes exactly nDecimals ("5." -> "5.00"); empty stays empty
-' unless ZeroWhenEmpty. Silent.
+' unless ZeroWhenEmpty. A number with more digits than a double holds stays as typed. Silent.
 private sub TbNumericReformat( byval t as TKTEXTBOX_STATE ptr )
     if t->bNumeric = false then exit sub
     if (len( t->sText ) = 0) andalso (t->bZeroWhenEmpty = false) then exit sub
-    dim as string fmt = TbFormatFixed( val( t->sText ), t->nDecimals )
+    dim as double v = val( t->sText )
+    if abs( v ) * (10 ^ t->nDecimals) >= 9007199254740992.0 then exit sub
+    dim as string fmt = TbFormatFixed( v, t->nDecimals )
     if fmt <> t->sText then TbSetTextCore( t, fmt )
 end sub
 
