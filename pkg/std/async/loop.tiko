@@ -23,11 +23,23 @@
 
 using containers
 
+'' std/chrono's C kernel, which is the runtime's and not chrono's API.
+extern "C"
+    declare function tka_MonoTimestamp alias "fb_DtMonoTimestamp" ( ) as int64
+    declare function tka_MonoFrequency alias "fb_DtMonoFrequency" ( ) as int64
+end extern
+
 const AO_RELAXED = 0
 const AO_ACQUIRE = 1
 const AO_RELEASE = 2
 
 '' ------------------------------------------------------------------ timers
+
+'' Seconds on the MONOTONIC clock, which every 'due' is in. Not timer( ): on Linux and macOS that is
+'' the time of day, and setting it moved every pending timer.
+function MonoNow_( ) as float64
+    return cdbl( tka_MonoTimestamp( ) ) / cdbl( tka_MonoFrequency( ) )
+end function
 
 sub TimerPush_( byval lp as EventLoop ptr, byval due as float64, byval h as TaskHeader ptr )
     dim as TimerEntry te
@@ -66,7 +78,7 @@ end sub
 '' (DelayAwaiter.Suspend) let go.
 sub FireTimers_( byval lp as EventLoop ptr )
     if lp->timers.Count = 0 then return
-    dim as float64 now_ = timer( )
+    dim as float64 now_ = MonoNow_( )
     while lp->timers.Count > 0
         if lp->timers[0].due > now_ then exit while
         dim as TimerEntry te = lp->timers[0]
@@ -83,10 +95,10 @@ end sub
 '' A TIMER OF A LIBRARY'S OWN: 'cb( arg, true )' on the loop's thread once 'ms' have passed, or
 '' 'cb( arg, false )' if the loop ends first -- exactly one call either way, so 'arg' can be
 '' freed there. There is no cancel: a callback whose wait is over checks for itself.
-public sub TimerAdd( byval lp as EventLoop ptr, byval ms as int32, _
+public sub TimerAdd( byval lp as EventLoop ptr, byval ms as int64, _
         byval cb as sub( byval arg as any ptr, byval fire as boolean ), byval arg as any ptr )
     dim as TimerEntry te
-    te.due = timer( ) + ms / 1000.0
+    te.due = MonoNow_( ) + ms / 1000.0
     te.cb = cb
     te.arg = arg
     lp->timers.Push( te )
@@ -102,12 +114,15 @@ public sub TimerAdd( byval lp as EventLoop ptr, byval ms as int32, _
 end sub
 
 '' Milliseconds until the next timer, rounded up so the wait never ends just short of it; 0 when
-'' one is due, -1 when there is none.
+'' one is due, -1 when there is none. One further off than an int32 holds gives the most it does:
+'' the loop finds nothing due then, and asks again.
 function NextTimeout_( byval lp as EventLoop ptr ) as int32
     if lp->timers.Count = 0 then return -1
-    dim as float64 wait_ = lp->timers[0].due - timer( )
+    dim as float64 wait_ = lp->timers[0].due - MonoNow_( )
     if wait_ <= 0 then return 0
-    return cint( wait_ * 1000 + 0.999 )
+    dim as float64 ms = wait_ * 1000 + 0.999
+    if ms >= 2147483647.0 then return 2147483647
+    return cint( ms )
 end function
 
 '' ------------------------------------------------------------------ holds and the remote stack
