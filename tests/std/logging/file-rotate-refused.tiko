@@ -1,0 +1,59 @@
+'' logs.FileSink: a rotation that cannot move the live file leaves the backups alone, and one that
+'' can keeps the newest maxbackups of them.
+#import "std/fs"
+#import "std/logs"
+
+'' Which of the records "r1" to "r9" a file holds.
+function Holds( byref p as const ustring ) as ustring
+    if fs.Exists( p ) = false then return "-"
+    dim as ustring text = fs.ReadAllText( p ).ValueOr( "" ), r = ""
+    for i as long = 1 to 9
+        if instr( text, "r" & str( i ) & "." ) > 0 then r &= str( i )
+    next
+    return r
+end function
+
+sub Show( byref label as const string, byref app as logs.FileSink )
+    print label; " ";
+    for i as long = 1 to 5
+        print Holds( app.BackupPath( i ) ); " ";
+    next
+    print "refused:"; app.RotateFailures( )
+end sub
+
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no temp dir" : end 1
+dim as ustring p = fs.PathJoin( tmp, "app.log" )
+
+logs.SetLogErrorHandler( 0 )           '' the refusals are counted, not shown
+scope
+    dim as logs.FileSink app = logs.FileSink( p )
+    app.policy = logs.RP_SIZE
+    app.maxbytes = 1                    '' every record starts a new file
+    app.maxbackups = 3
+    '' left over from a run that kept more
+    fs.WriteAllText( app.BackupPath( 4 ), "old" )
+    fs.WriteAllText( app.BackupPath( 5 ), "old" )
+    dim as logs.Logger lg
+    lg.AddSink( @app )
+
+    lg.Warn( "r1." )
+    lg.Warn( "r2." )
+    lg.Warn( "r3." )
+    lg.Warn( "r4." )
+    Show( "full", app )
+
+    '' nothing to move at the next three rotations
+    fs.RemoveFile( p )
+    lg.Warn( "r5." )
+    fs.RemoveFile( p )
+    lg.Warn( "r6." )
+    fs.RemoveFile( p )
+    lg.Warn( "r7." )
+    Show( "after three refusals", app )
+
+    lg.Warn( "r8." )
+    Show( "working again", app )
+    app.Close( )
+end scope
+fs.RemoveDirAll( tmp )
