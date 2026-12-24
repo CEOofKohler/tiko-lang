@@ -53,6 +53,61 @@ private function ConstObject_ ( byref c as Ctx, byval m as NodeId ) as boolean
     return c.types->IsConst( t )
 end function
 
+'' IS THE PROCEDURE 'id' A CONST METHOD? The 'const' is on the declaration, not on the body:
+'' 'declare const sub proc3( )' inside the type, then 'sub T.proc3( )' outside it -- the definition
+'' does not repeat the word, so reading the body's own node found nothing and every const method
+'' looked ordinary. Resolve bound the definition to its declaration; that symbol's declaration
+'' node is the one that carries the modifier.
+function ConstMethodBody_ ( byref c as Ctx, byval id as NodeId ) as boolean
+    if id = NODE_NONE then return false
+    if (c.ast->StmtOf( id )->extra and PF_CONST) <> 0 then return true
+    dim as Symbol ptr ds = c.syms->SymbolAt( c.info->RefOf( id ) )
+    if ds = nullptr then return false
+    dim as NodeId dd = cast( NodeId, ds->payload )
+    if (dd = NODE_NONE) orelse (c.ast->Kind( dd ) <> N_PROC) then return false
+    return ((c.ast->StmtOf( dd )->extra and PF_CONST) <> 0)
+end function
+
+'' THE FIELD OF THIS OBJECT THAT A WRITE TO 'n' CHANGES, or nullptr: 'n', 'this.n', '.n' under 'with
+'' this', and a part of one, 'this.p.n' and 'list( 0 )'. Behind a pointer is another object.
+function ThisFieldOf_ _
+    ( byref c as Ctx, byval n as NodeId, byval here as TypeId, byval withThis as boolean ) as Symbol ptr
+
+    dim as Symbol ptr written = nullptr
+    for guard as int32 = 0 to 31
+        if n = NODE_NONE then return nullptr
+        dim as NodeKind k = c.ast->Kind( n )
+        if (k = N_IDENT) orelse (k = N_MEMBER) then
+            dim as Symbol ptr fs = c.syms->SymbolAt( c.info->RefOf( n ) )
+            if (fs = nullptr) orelse (fs->kind <> cast( uint8, SYM_FIELD )) then return nullptr
+            if (fs->flags and SYMF_STATIC) <> 0 then return nullptr
+            if written = nullptr then written = fs
+            dim as boolean mine = (k = N_IDENT)
+            if k = N_MEMBER then
+                dim as NodeId lhs = c.ast->BinaryOf( n )->lhs
+                mine = withThis
+                if lhs <> NODE_NONE then mine = IsThisBase_( c, lhs )
+            end if
+            if mine then
+                if DerivesFrom_( c, here, EnclosingTypeOf_( c, fs->parent ) ) then return written
+                return nullptr
+            end if
+        end if
+        n = Tko.MemberConst.PartOf( *c.ast, *c.syms, *c.types, *c.info, n )
+    next
+    return nullptr
+end function
+
+'' 'swap n, x', 'input n', 'lset s, x' AND 'mid( s, 1, 1 ) = "x"' IN A CONST METHOD write this object as
+'' 'n = x' does.
+function ThisPlaceRefused_ ( byref c as Ctx, byval n as NodeId ) as boolean
+    if ConstMethodBody_( c, c.curProc ) = false then return false
+    dim as Symbol ptr fs = ThisFieldOf_( c, n, ProcOwner_( c, c.curProc ), false )
+    if fs = nullptr then return false
+    c.diags->Report( TKO0664, PointRange( c.ast->Loc( n ) ), c.names->Spelling( fs->name ) )
+    return true
+end function
+
 sub CheckConstObjectCalls_ ( byref c as Ctx )
     dim as int32 total = c.ast->Count( )
     for n as int32 = 1 to total - 1
