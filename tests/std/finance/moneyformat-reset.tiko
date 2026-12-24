@@ -1,0 +1,47 @@
+'' money: MoneyFormat.UseLocale gives every setting back, the negative style included.
+#import "std/money"
+using money
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+'' what the machine's own locale makes of the amount, whichever that is
+dim as MoneyFormat fresh = DecimalParse( "-1234.5" ).Value( )
+dim as ustring plain = fresh.ToString( )
+
+dim as MoneyFormat m = DecimalParse( "-1234.5" ).Value( )
+m.Negative = MONEY_NEG_NONE
+Check( str( clng( m.Negative ) ), str( clng( MONEY_NEG_NONE ) ), "set" )
+m.UseLocale( MONEY_F_NEGATIVE )
+Check( str( m.Overrides( ) ), "0", "no override left" )
+Check( str( clng( m.Negative ) ), str( clng( MONEY_NEG_LOCALE ) ), "given back" )
+Check( m.ToString( ), plain, "printed as a fresh one" )
+
+'' with every other setting, by default
+m.Negative = MONEY_NEG_NONE
+m.Symbol = "CHF"
+m.FracDigits = 0
+m.UseLocale( )
+Check( m.ToString( ), plain, "everything given back" )
+
+'' and another setting given back leaves the style alone
+m.Negative = MONEY_NEG_PARENS
+m.Symbol = ""
+m.UseLocale( MONEY_F_SYMBOL )
+Check( str( clng( m.Negative ) ), str( clng( MONEY_NEG_PARENS ) ), "not asked for" )
+m.Symbol = ""
+m.DecimalPoint = "."
+m.ThousandsSep = ","
+m.Grouping = "3;0"
+m.FracDigits = 2
+Check( m.ToString( ), "(1,234.50)", "still in parentheses" )
+
+print "moneyformat-reset: "; nPass; " passed,"; nFail; " failed"
