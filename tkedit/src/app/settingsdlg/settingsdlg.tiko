@@ -133,6 +133,7 @@ public type SettingsDialog
     UiFontSize as TK_WIDGET ptr
     UiLanguage as TK_WIDGET ptr
     UiShowMenu as TK_WIDGET ptr
+    UiToolbar as TK_WIDGET ptr
     UiTabStrip as TK_WIDGET ptr
     UiSingle as TK_WIDGET ptr
     UiExplorer as TK_WIDGET ptr
@@ -312,10 +313,11 @@ sub SettingsDialog.Open( byval owner as TK_FORM ptr, byref s as const settings.E
     ' the [ui] switches down the left, the status bar's panels ([statusbar]) beside the first three
     UiShowMenu = Pages.AddCheck( i18n.Tr( "prefs.show_menu", "Menu bar" ) )
     SbProject = Pages.AddCheck( i18n.Tr( "prefs.panel_project", "Project panel" ) )
-    UiTabStrip = Pages.AddCheck( i18n.Tr( "prefs.tab_strip", "Tab strip" ) )
+    UiToolbar = Pages.AddCheck( i18n.Tr( "prefs.toolbar", "Toolbar" ) )
     SbSettings = Pages.AddCheck( i18n.Tr( "prefs.panel_settings", "Settings panel" ) )
-    UiExplorer = Pages.AddCheck( i18n.Tr( "prefs.explorer", "Explorer" ) )
+    UiTabStrip = Pages.AddCheck( i18n.Tr( "prefs.tab_strip", "Tab strip" ) )
     SbKeys = Pages.AddCheck( i18n.Tr( "prefs.panel_keys", "Keys panel" ) )
+    UiExplorer = Pages.AddCheck( i18n.Tr( "prefs.explorer", "Explorer" ) )
     UiSingle = Pages.AddCheck( i18n.Tr( "prefs.single_instance", "One tkEdit at a time" ), false )
     UiHideGenerated = Pages.AddCheck( i18n.Tr( "prefs.hide_generated", "Hide generated files" ), false )
 
@@ -415,6 +417,7 @@ sub SettingsDialog.LoadViews( )
     tkComboBox_SetCurSel( UiLanguage, li )
     tkComboBox_SetCurSel( UiExplorerSide, iif( s->ExplorerRight, 1, 0 ) )
     tkCheckBox_SetChecked( UiShowMenu, s->ShowMenu )
+    tkCheckBox_SetChecked( UiToolbar, s->ShowToolbar )
     tkCheckBox_SetChecked( UiTabStrip, s->TabStrip )
     tkCheckBox_SetChecked( UiSingle, s->SingleInstance )
     tkCheckBox_SetChecked( UiExplorer, s->ShowExplorer )
@@ -536,6 +539,7 @@ function SettingsDialog.Collect( byref why as ustring ) as boolean
     if len( dlgparts.ComboText( UiLanguage ) ) then s->Language = lcase( dlgparts.ComboText( UiLanguage ) )
     s->ExplorerRight = (tkComboBox_GetCurSel( UiExplorerSide ) = 1)
     s->ShowMenu = tkCheckBox_GetChecked( UiShowMenu )
+    s->ShowToolbar = tkCheckBox_GetChecked( UiToolbar )
     s->TabStrip = tkCheckBox_GetChecked( UiTabStrip )
     s->SingleInstance = tkCheckBox_GetChecked( UiSingle )
     s->ShowExplorer = tkCheckBox_GetChecked( UiExplorer )

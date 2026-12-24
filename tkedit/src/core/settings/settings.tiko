@@ -13,7 +13,7 @@
 '     version = 1
 '     [editor]   font, font_size, extra_line_spacing, tab_size, use_tabs, line_numbers, whitespace, wrap, caret_line,
 '                indent_guides, fold_margin, auto_indent, auto_end, codetips, double_comment, margin_click
-'     [ui]       theme, theme_mode, font_size, language (en | es | fr | de | zh; docs/tkEdit/I18N.md), show_menu, tab_strip,
+'     [ui]       theme, theme_mode, font_size, language (en | es | fr | de | zh; docs/tkEdit/I18N.md), show_menu, toolbar, tab_strip,
 '                single_instance, explorer, explorer_side (left | right), explorer_hide_generated
 '     [statusbar] show_project, show_settings, show_keys
 '     [files]    new_eol (native | crlf | lf), new_encoding (utf8 | utf8bom | utf16 | ansi),
@@ -86,6 +86,7 @@ public type EditorSettings
     UiFontSize   as long = 10
     Language     as ustring = "en"      ' lang/<code>.toml; "en" = built in
     ShowMenu     as boolean = true        ' the menu bar along the top (author 2026-11-05)
+    ShowToolbar  as boolean = true        ' the toolbar under the menu bar (author 2026-12-24)
     TabStrip     as boolean = true        ' a tab per open buffer above the editor; on in a new file (author 2026-10-27)
     SingleInstance as boolean = true      ' a second launch hands its files to the open window (author 2026-10-28)
     ShowExplorer as boolean = true        ' a side panel: the open buffers, or a project's files (author 2026-11-10); on in a new file (author 2026-11-16)
@@ -211,6 +212,7 @@ public function FromToml( byref root as config.TomlValue ) as EditorSettings
     s.Language = lcase( trim( tomlget.GetStr( u, "language", s.Language ) ) )
     if len( s.Language ) = 0 then s.Language = "en"
     s.ShowMenu = tomlget.GetBool( u, "show_menu", s.ShowMenu )
+    s.ShowToolbar = tomlget.GetBool( u, "toolbar", s.ShowToolbar )
     s.TabStrip = tomlget.GetBool( u, "tab_strip", s.TabStrip )
     s.SingleInstance = tomlget.GetBool( u, "single_instance", s.SingleInstance )
     s.ShowExplorer = tomlget.GetBool( u, "explorer", s.ShowExplorer )
@@ -358,6 +360,7 @@ public function ToToml( byref s as const EditorSettings ) as ustring
         KeyLine( "font_size", str( s.UiFontSize ) ) & _
         KeyLine( "language", tomlget.Quoted( s.Language ), "en | es | fr | de | zh: lang/<code>.toml beside the program, or in this folder" ) & _
         KeyLine( "show_menu", BoolText( s.ShowMenu ), "the menu bar along the top" ) & _
+        KeyLine( "toolbar", BoolText( s.ShowToolbar ), "the toolbar under the menu bar" ) & _
         KeyLine( "tab_strip", BoolText( s.TabStrip ), "a tab per open buffer above the editor" ) & _
         KeyLine( "single_instance", BoolText( s.SingleInstance ), "a second launch hands its files to the open window" ) & _
         KeyLine( "explorer", BoolText( s.ShowExplorer ), "a side panel: the open buffers, or the project's files" ) & _

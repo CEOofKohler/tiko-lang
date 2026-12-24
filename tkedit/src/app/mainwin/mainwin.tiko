@@ -7,7 +7,8 @@
 '
 ' mainwin -- the main window and the App state it owns (PLAN.md, Window). One editor pane fills
 ' the window, or two after a split; the status line sits at the bottom; the menu bar ([ui]
-' show_menu, Ctrl+Shift+M) along the top. Every command goes through Execute( Cmd ).
+' show_menu, Ctrl+Shift+M) along the top, the toolbar ([ui] toolbar, toolbarwire) under it. Every
+' command goes through Execute( Cmd ).
 '
 ' BUFFERS (D3): every open file is a documents.Document with its own Scintilla view; there is no
 ' tab bar. Pane 1 shows one buffer, pane 2 (after a split) another -- never the same one -- and
@@ -190,6 +191,7 @@ const ID_SIDE = 117                       ' the explorer ([ui] explorer)
 const ID_SIDEBAR = 118                    ' the bar between it and everything else
 const SIDE_MIN_PANES_CX = 200             ' what the explorer leaves the editors, unscaled
 const SEARCH_LIMIT = 5000              ' Find in Project stops counting there
+const ID_TOOLBAR = 119                    ' the toolbar ([ui] toolbar)
 const ID_VIEW = 200                      ' views are ID_VIEW + n
 const DISK_CHECK_MS = 1000
 const INBOX_POLL_MS = 200               ' a second launch's files (tkc/instance)
@@ -590,6 +592,7 @@ public type Window
     status as TK_WIDGET ptr             ' pane 1's status line (the only one, unsplit)
     status2 as TK_WIDGET ptr            ' pane 2's, while split
     menuBar as TK_WIDGET ptr            ' [ui] show_menu: one menu per command group, along the top
+    toolBar as TK_WIDGET ptr            ' [ui] toolbar: under the menu bar (toolbarwire)
     tabs as TK_WIDGET ptr               ' [ui] tab_strip: a tab per buffer in open order, above the panes
     tabNav as TK_WIDGET ptr             ' its < > buttons, at its right end while the tabs overflow
     lastTitle as ustring
@@ -641,6 +644,12 @@ public type Window
     declare function StatusTip( byval p as StatusPanel, byval second as boolean = false ) as ustring   ' "" = none
     declare function StatusHeight( ) as long
     declare function MenuHeight( ) as long                     ' 0 when [ui] show_menu is off
+    declare function ToolbarHeight( ) as long                  ' 0 when [ui] toolbar is off
+    declare function TopHeight( ) as long                      ' the menu bar's and the toolbar's
+    declare sub CreateToolbar( byval root as TK_WIDGET ptr )
+    declare sub AddTool( byval glyph as ulong, byval id as Cmd )
+    declare sub LabelToolbar( )
+    declare sub SyncToolbar( )
     declare function TabsHeight( ) as long                     ' 0 when [ui] tab_strip is off, or the start panel shows
     declare function SideWidth( ) as long                      ' 0 when [ui] explorer is off
     declare function PanesX( ) as long                         ' where all but the explorer and the menu bar start
@@ -1147,6 +1156,8 @@ function Window.Create( byval forcedScale as single ) as boolean
     end sub )
     tkWidget_Show( menuBar, false )
 
+    this.CreateToolbar( root )
+
     ' the tab strip ([ui] tab_strip, author 2026-10-27): a click shows that buffer in the focused
     ' pane, as Ctrl+E does; the X (or a middle click) closes it, asking first if it is modified;
     ' a drag reorders the buffers, which Ctrl+Tab then follows
@@ -1584,7 +1595,7 @@ function Window.OutputHeight( ) as long
     dim as long oh = tkForm_Scale( form, OutCY )
     ' never more than leaves the editor a little room
     dim as TK_WIDGET ptr root = tkForm_Widget( form )
-    dim as long room = root->ch - this.BottomHeight( ) - this.MenuHeight( ) - this.TabsHeight( ) - tkForm_Scale( form, 60 )
+    dim as long room = root->ch - this.BottomHeight( ) - this.TopHeight( ) - this.TabsHeight( ) - tkForm_Scale( form, 60 )
     if oh > room then oh = room
     dim as long lo = tkForm_Scale( form, OUTPUT_MIN_CY )
     if oh < lo then oh = lo
@@ -1597,7 +1608,7 @@ end function
 sub Window.Layout( )
     if form = 0 then exit sub
     dim as TK_WIDGET ptr root = tkForm_Widget( form )
-    ' the explorer takes one side, from under the menu bar to the status row; the rest shares what is
+    ' the explorer takes one side, from under the toolbar to the status row; the rest shares what is
     ' left, but the status row, which is as wide as the window
     this.LayoutSide( )
     dim as long x0 = this.PanesX( ), cx = this.PanesWidth( ), cy = root->ch, winCx = root->cw
@@ -1615,16 +1626,18 @@ sub Window.Layout( )
         ' its top edge is a splitter laid over the tab strip's top pixels: drag to resize
         dim as long ob = tkForm_Scale( form, 4 )
         tkWidget_SetPos( outBar, x0, bottom - fh - oh, cx, ob )
-        tkSplitter_SetRange( outBar, this.MenuHeight( ) + this.TabsHeight( ) + tkForm_Scale( form, 60 ), _
+        tkSplitter_SetRange( outBar, this.TopHeight( ) + this.TabsHeight( ) + tkForm_Scale( form, 60 ), _
                              bottom - fh - tkForm_Scale( form, OUTPUT_MIN_CY ) )
         tkSplitter_SetPos( outBar, bottom - fh - oh )
     end if
     ' floating, its own window shows it (ShowOutput): the frame is that window's
     tkWidget_Show( Out.frame, OutputShown )
     tkWidget_Show( outBar, OutputShown andalso (OutPlace.On_ = false) )
-    dim as long top = this.MenuHeight( ) + this.TabsHeight( )   ' the menu bar and the tab strip, above the panes
+    dim as long top = this.TopHeight( ) + this.TabsHeight( )   ' the menu bar, the toolbar and the tab strip, above the panes
     tkWidget_Show( menuBar, this.MenuHeight( ) > 0 )
     if this.MenuHeight( ) > 0 then tkWidget_SetPos( menuBar, 0, 0, root->cw, this.MenuHeight( ) )
+    tkWidget_Show( toolBar, this.ToolbarHeight( ) > 0 )
+    if this.ToolbarHeight( ) > 0 then tkWidget_SetPos( toolBar, 0, this.MenuHeight( ), root->cw, this.ToolbarHeight( ) )
     this.LayoutTabs( )
     dim as long ah = bottom - fh - oh - top      ' the panes' area, from y = top
     dim as boolean split_ = this.IsSplit( )
@@ -1707,6 +1720,7 @@ sub Window.ShowStatus( )
     this.ShowTitle( )                            ' the caption names the focused pane's buffer
     this.SyncTabs( )
     this.SyncSide( )
+    this.SyncToolbar( )
 end sub
 
 ' The explorer's width: what was asked for, leaving the editors a little room.
@@ -1735,14 +1749,14 @@ function Window.PanesWidth( ) as long
     return cx
 end function
 
-' The explorer and its bar down the left or right edge, from under the menu bar to the status row.
+' The explorer and its bar down the left or right edge, from under the toolbar to the status row.
 sub Window.LayoutSide( )
     dim as long sw = this.SideWidth( )
     tkWidget_Show( Side.frame, sw > 0 )
     tkWidget_Show( sideBar, sw > 0 )
     if sw = 0 then exit sub
     dim as long winCx = tkForm_Widget( form )->cw, winCy = tkForm_Widget( form )->ch
-    dim as long top = this.MenuHeight( ), bar = tkForm_Scale( form, SPLIT_BAR ), ch = winCy - this.StatusHeight( ) - top
+    dim as long top = this.TopHeight( ), bar = tkForm_Scale( form, SPLIT_BAR ), ch = winCy - this.StatusHeight( ) - top
     dim as long lo = tkForm_Scale( form, explorer.MIN_CX ), hi = winCx - bar - tkForm_Scale( form, SIDE_MIN_PANES_CX )
     if Prefs.ExplorerRight then
         tkWidget_SetPos( Side.frame, winCx - sw, top, sw, ch )
@@ -1823,11 +1837,11 @@ sub Window.SyncTabs( )
     if changed then this.LayoutTabs( )           ' the < > buttons may come, go or change state
 end sub
 
-' The strip across the top (under the menu bar) and, while its tabs do not all fit, the < > buttons at its right end,
+' The strip across the top (under the toolbar) and, while its tabs do not all fit, the < > buttons at its right end,
 ' each greyed when there is nothing more that way.
 sub Window.LayoutTabs( )
     if tabs = 0 then exit sub
-    dim as long top = this.TabsHeight( ), y = this.MenuHeight( )
+    dim as long top = this.TabsHeight( ), y = this.TopHeight( )
     tkWidget_Show( tabs, top > 0 )
     if top = 0 then
         tkWidget_Show( tabNav, false )
@@ -2529,6 +2543,7 @@ sub Window.BuildMenus( )
     next
     DesignLabels = -1                           ' the rows were labelled from the table: say them again
     this.SyncDesignLabels( )
+    this.LabelToolbar( )
 end sub
 
 ' Ctrl+Shift+M: the menu bar comes or goes now, and settings.toml's [ui] show_menu says so from now
@@ -2655,7 +2670,7 @@ sub Window.ReloadSettings( )
         Side.HideGenerated = Prefs.ExplorerHideGenerated
         Side.Rescan( )                          ' the project's *.design.tiko rows come or go
     end if
-    this.Layout( )                            ' [ui] show_menu, tab_strip may have come or gone
+    this.Layout( )                            ' [ui] show_menu, toolbar, tab_strip may have come or gone
     this.ShowStatus( )
 end sub
 
@@ -4075,7 +4090,7 @@ sub Window.ToggleSplit( byval mode as session.SplitMode )
             else
                 ' pane 1's status line sits between pane 1 and the bar
                 dim as long sh = mw->StatusHeight( )
-                dim as long top = mw->MenuHeight( ) + mw->TabsHeight( )
+                dim as long top = mw->TopHeight( ) + mw->TabsHeight( )
                 dim as long ah = root->ch - mw->BottomHeight( ) - mw->OutputHeight( ) - top
                 if ah > sh + bar then mw->SplitRatio = (newPos - top - sh) / (ah - sh - bar)
             end if
@@ -4635,7 +4650,7 @@ sub Window.OpenChooser( byval kind as PickKind, byval atTop as boolean )
     dim as long ph = n * tkForm_Scale( form, popuplist.ROW_CY ) + tkForm_Scale( form, 4 )
     if Chooser.Filter then ph += tkForm_Scale( form, 26 )
     if (kind = PickKind.Symbols) orelse (kind = PickKind.Functions) orelse atTop then
-        Chooser.Open( h, rows, (cx - w) \ 2, this.MenuHeight( ) + tkForm_Scale( form, 32 ), w, sel )
+        Chooser.Open( h, rows, (cx - w) \ 2, this.TopHeight( ) + tkForm_Scale( form, 32 ), w, sel )
     else
         dim as StatusPanel anchor = StatusPanel.Buffer
         select case kind

@@ -257,7 +257,7 @@ public sub Pass( byref t as Tally, byval sc as single )
 
     ' ---- the layout: the view fills all but one status row (no menu, no panel; the tab strip, on by default, across the top)
     dim as TK_WIDGET ptr v = mw.View( ).Widget( )
-    dim as long sh = tkForm_Scale( mw.form, mainwin.STATUS_CY ), top = mw.MenuHeight( ) + mw.TabsHeight( )
+    dim as long sh = tkForm_Scale( mw.form, mainwin.STATUS_CY ), top = mw.TopHeight( ) + mw.TabsHeight( )
     t.Check( mw.StatusHeight( ) = sh, P( sc, strings.Format( "status row {} px", mw.StatusHeight( ) ) ) )
     t.Check( (v->x = 0) andalso (v->y = top) andalso (PaneCW( mw, v ) = cx) andalso (PaneCH( mw, v ) = cy - sh - top), _
              P( sc, strings.Format( "pane at {},{} {}x{}, want 0,{} {}x{}", v->x, v->y, PaneCW( mw, v ), PaneCH( mw, v ), top, cx, cy - sh - top ) ) )
@@ -931,7 +931,7 @@ public sub BufferPass( byref t as Tally, byval sc as single )
     dim as long popW = 0, popH = 0
     SDL_GetWindowSize( mw.Chooser.Pop->win, @popW, @popH )
     dim as single dd = h->fDensity
-    t.Check( (abs( popX * dd - (h->root->cw - popW * dd) / 2 ) <= 2) andalso (abs( popY * dd - (mw.MenuHeight( ) + tkForm_Scale( mw.form, 32 )) ) <= 2), _
+    t.Check( (abs( popX * dd - (h->root->cw - popW * dd) / 2 ) <= 2) andalso (abs( popY * dd - (mw.TopHeight( ) + tkForm_Scale( mw.form, 32 )) ) <= 2), _
              P( sc, strings.Format( "Ctrl+E: centred at the top, like Search Symbol: {},{} {}x{}", popX, popY, popW, popH ) ) )
     if mw.Chooser.Pop then
         tkTest_PushText( mw.Chooser.Pop, "b.t" )
@@ -1018,7 +1018,7 @@ public sub BufferPass( byref t as Tally, byval sc as single )
         dim as long qx = 0, qy = 0, qw = 0, qh = 0
         SDL_GetWindowPosition( mw.Chooser.Pop->win, @qx, @qy )
         SDL_GetWindowSize( mw.Chooser.Pop->win, @qw, @qh )
-        t.Check( (abs( qx * h->fDensity - (h->root->cw - qw * h->fDensity) / 2 ) <= 2) andalso (abs( qy * h->fDensity - (mw.MenuHeight( ) + tkForm_Scale( mw.form, 32 )) ) <= 2), _
+        t.Check( (abs( qx * h->fDensity - (h->root->cw - qw * h->fDensity) / 2 ) <= 2) andalso (abs( qy * h->fDensity - (mw.TopHeight( ) + tkForm_Scale( mw.form, 32 )) ) <= 2), _
                  P( sc, strings.Format( "and opens centred at the top, like Ctrl+E: {},{} {}x{}", qx, qy, qw, qh ) ) )
     end scope
     t.Check( mw.StatusText( mainwin.StatusPanel.Buffer ) = "a.tiko (+2 more)", P( sc, "the panel counts the other buffers: " & mw.StatusText( mainwin.StatusPanel.Buffer ) ) )
@@ -1028,7 +1028,7 @@ public sub BufferPass( byref t as Tally, byval sc as single )
     ' ---- split: another buffer in pane 2 (never the same one), a status line under each pane, the
     ' caption naming the focused pane's buffer
     dim as long cx = h->root->cw, cy = h->root->ch
-    dim as long top = mw.MenuHeight( ) + mw.TabsHeight( ), sh = mw.StatusHeight( ), bar = tkForm_Scale( mw.form, mainwin.SPLIT_BAR )
+    dim as long top = mw.TopHeight( ) + mw.TabsHeight( ), sh = mw.StatusHeight( ), bar = tkForm_Scale( mw.form, mainwin.SPLIT_BAR )
     dim as DocRef splitA = mw.FindOpen( pathA ), splitB = mw.FindOpen( pathB )
     t.Check( mw.Pane1 = splitA, P( sc, "a.tiko before the split: " & mw.ActivePath( ) ) )
     Chord( h, SDLK_BACKSLASH, SDL_SCANCODE_BACKSLASH, KMOD_PRIMARY )
@@ -1137,7 +1137,7 @@ public sub BufferPass( byref t as Tally, byval sc as single )
         dim as long rx = 0, ry = 0, rw = 0, rh = 0
         SDL_GetWindowPosition( mw.Chooser.Pop->win, @rx, @ry )
         SDL_GetWindowSize( mw.Chooser.Pop->win, @rw, @rh )
-        t.Check( (abs( rx * h->fDensity - (h->root->cw - rw * h->fDensity) / 2 ) <= 2) andalso (abs( ry * h->fDensity - (mw.MenuHeight( ) + tkForm_Scale( mw.form, 32 )) ) <= 2), _
+        t.Check( (abs( rx * h->fDensity - (h->root->cw - rw * h->fDensity) / 2 ) <= 2) andalso (abs( ry * h->fDensity - (mw.TopHeight( ) + tkForm_Scale( mw.form, 32 )) ) <= 2), _
                  P( sc, strings.Format( "centred at the top, like Search Symbol: {},{} {}x{}", rx, ry, rw, rh ) ) )
     end scope
     PopKey( mw, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE )
@@ -1222,11 +1222,11 @@ public sub TabsPass( byref t as Tally, byval sc as single )
     ' to the status line; three tabs fit, so no < > buttons
     t.Check( instr( fs.ReadAllText( mw.SettingsFile( ) ).ValueOr( "" ), chr( 10 ) & "tab_strip = true" ) > 0, _
              P( sc, "a new settings.toml says tab_strip = true" ) )
-    dim as long th = tkForm_Scale( mw.form, 28 ), mh = mw.MenuHeight( )
+    dim as long th = tkForm_Scale( mw.form, 28 ), mh = mw.TopHeight( )
     dim as TK_WIDGET ptr vv = mw.View( ).Widget( )
     t.Check( tkWidget_IsVisible( mw.tabNav ) = false, P( sc, "three tabs fit: no < > buttons" ) )
     t.Check( tkWidget_IsVisible( mw.tabs ) andalso (mw.tabs->x = 0) andalso (mw.tabs->y = mh) andalso (mw.tabs->cw = cx) andalso (mw.tabs->ch = th), _
-             P( sc, strings.Format( "tab_strip on: the strip at 0,{} {}x{} (under the menu bar)", mw.tabs->y, mw.tabs->cw, mw.tabs->ch ) ) )
+             P( sc, strings.Format( "tab_strip on: the strip at 0,{} {}x{} (under the toolbar)", mw.tabs->y, mw.tabs->cw, mw.tabs->ch ) ) )
     th += mh                                     ' from here: the strip's bottom edge
     t.Check( (vv->y = th) andalso (PaneCH( mw, vv ) = cy - sh - th) andalso (mw.status->y = cy - sh), _
              P( sc, strings.Format( "the editor below it: y {} height {}", vv->y, PaneCH( mw, vv ) ) ) )
@@ -1367,7 +1367,7 @@ public sub TabsPass( byref t as Tally, byval sc as single )
     SetTabStrip( mw, false )
     vv = mw.View( ).Widget( )
     t.Check( (tkWidget_IsVisible( mw.tabs ) = false) andalso (tkWidget_IsVisible( mw.tabNav ) = false) andalso (vv->y = mh) andalso (PaneCH( mw, vv ) = cy - sh - mh), _
-             P( sc, "tab_strip off: the strip gone, the editor under the menu bar" ) )
+             P( sc, "tab_strip off: the strip gone, the editor under the toolbar" ) )
 
     for each d as DocRef in mw.Docs
         d->Main.SetSavePoint( )
@@ -1481,7 +1481,7 @@ public sub FindPass( byref t as Tally, byval sc as single )
     mw.View( ).SetLineEnding( docencoding.LineEnd.Lf, false )
     mw.View( ).SetText( "alpha beta alpha" & nl & "ALPHA gamma" & nl & "alpha" & nl )
     dim as long cx = h->root->cw, cy = h->root->ch
-    dim as long rowH = tkForm_Scale( mw.form, findstrip.ROW_CY ), sh = mw.StatusHeight( ), top = mw.MenuHeight( ) + mw.TabsHeight( )
+    dim as long rowH = tkForm_Scale( mw.form, findstrip.ROW_CY ), sh = mw.StatusHeight( ), top = mw.TopHeight( ) + mw.TabsHeight( )
 
     ' ---- Ctrl+F: the strip above the status line, typing finds as it goes
     Chord( h, SDLK_F, SDL_SCANCODE_F, KMOD_PRIMARY )
@@ -2418,7 +2418,7 @@ public sub BuildPass( byref t as Tally, byval sc as single )
     t.Check( v->CaretLine( ) = 2, P( sc, strings.Format( "the caret went to the first error, line {}", v->CaretLine( ) ) ) )
     t.Check( v->SquiggleAt( v->SelectionStart( ) ) <> 0, P( sc, "a squiggle under it" ) )
     dim as long cy = h->root->cw * 0 + h->root->ch
-    dim as long oh = tkForm_Scale( mw.form, outputpane.PANE_CY ), sh = mw.StatusHeight( ), top = mw.MenuHeight( ) + mw.TabsHeight( )
+    dim as long oh = tkForm_Scale( mw.form, outputpane.PANE_CY ), sh = mw.StatusHeight( ), top = mw.TopHeight( ) + mw.TabsHeight( )
     t.Check( (mw.Out.frame->y = cy - sh - oh) andalso (mw.Out.frame->ch = oh), P( sc, strings.Format( "the pane above the status line: {} {}", mw.Out.frame->y, mw.Out.frame->ch ) ) )
     t.Check( PaneCH( mw, v->Widget( ) ) = cy - sh - oh - top, P( sc, "the view ends above the pane" ) )
     Chord( h, SDLK_PAGEDOWN, SDL_SCANCODE_PAGEDOWN, SDL_KMOD_ALT )
@@ -3299,7 +3299,7 @@ public sub ExplorerPass( byref t as Tally, byval sc as single )
     mw.Show( )
     dim as TK_HOST ptr h = tkForm_Host( mw.form )
     tkTest_PumpFor( h, 150 )
-    dim as long cx = h->root->cw, cy = h->root->ch, mh = mw.MenuHeight( ), bar = tkForm_Scale( mw.form, 5 ), sh = mw.StatusHeight( )
+    dim as long cx = h->root->cw, cy = h->root->ch, mh = mw.TopHeight( ), bar = tkForm_Scale( mw.form, 5 ), sh = mw.StatusHeight( )
     dim as ustring dir_ = Files( ), nl = wchr( 10 )
     dim as ustring pathA = fs.PathJoin( dir_, "a.tiko" ), pathB = fs.PathJoin( dir_, "b.tiko" )
     WriteBytes( pathA, "dim a as long" & chr( 10 ) )
@@ -3650,7 +3650,7 @@ public sub MenuPass( byref t as Tally, byval sc as single )
     dim as TK_HOST ptr h = tkForm_Host( mw.form )
     tkTest_PumpFor( h, 150 )
     dim as long cx = h->root->cw, cy = h->root->ch, sh = mw.StatusHeight( )
-    dim as long mh = tkForm_Scale( mw.form, 26 )
+    dim as long mh = tkForm_Scale( mw.form, 26 ), tb = mw.ToolbarHeight( )   ' the toolbar, under it
 
     ' ---- on by default (a new settings.toml): along the top, eight menus, the start panel below it
     t.Check( instr( fs.ReadAllText( mw.SettingsFile( ) ).ValueOr( "" ), chr( 10 ) & "show_menu = true" ) > 0, _
@@ -3715,7 +3715,7 @@ public sub MenuPass( byref t as Tally, byval sc as single )
     t.Check( (hsm <> 0) andalso (tkPopupMenu_GetItemCount( hsm ) = 4) andalso (cfm <> 0) andalso (tkPopupMenu_GetItemCount( cfm ) = 2) andalso _
              tkPopupMenu_GetItemEnabled( dsm, clng( Cmd.FormLockControls ) ), _
              P( sc, "menu: Design > Horizontal Spacing (4 rows), Center in Form (2), Lock Controls" ) )
-    t.Check( mw.Start.frame->y = mh, P( sc, strings.Format( "menu: the start panel under it ({})", mw.Start.frame->y ) ) )
+    t.Check( mw.Start.frame->y = mh + tb, P( sc, strings.Format( "menu: the start panel under it ({})", mw.Start.frame->y ) ) )
 
     ' ---- File opens on a click; with no buffer what acts on one is greyed
     ClickMenuTitle( mw, 0 )
@@ -3768,8 +3768,8 @@ public sub MenuPass( byref t as Tally, byval sc as single )
 
     ' ---- under it the tab strip, then the editor
     dim as TK_WIDGET ptr v = mw.View( ).Widget( )
-    dim as long top = mh + mw.TabsHeight( )
-    t.Check( (mw.tabs->y = mh) andalso (v->y = top) andalso (PaneCH( mw, v ) = cy - sh - top), _
+    dim as long top = mh + tb + mw.TabsHeight( )
+    t.Check( (mw.tabs->y = mh + tb) andalso (v->y = top) andalso (PaneCH( mw, v ) = cy - sh - top), _
              P( sc, strings.Format( "menu: the tabs at {}, the editor at {} h {}", mw.tabs->y, v->y, PaneCH( mw, v ) ) ) )
 
     ' ---- View > Output: a row runs the same command as its key
@@ -3791,12 +3791,12 @@ public sub MenuPass( byref t as Tally, byval sc as single )
     ' ---- Ctrl+Shift+M hides it and says so in settings.toml; again brings it back
     Chord( h, SDLK_M, SDL_SCANCODE_M, KMOD_PRIMARY or SDL_KMOD_SHIFT )
     v = mw.View( ).Widget( )
-    t.Check( (tkWidget_IsVisible( mw.menuBar ) = false) andalso (mw.MenuHeight( ) = 0) andalso (mw.tabs->y = 0) andalso _
-             (v->y = mw.TabsHeight( )), P( sc, strings.Format( "menu: Ctrl+Shift+M hid it: tabs at {}, editor at {}", mw.tabs->y, v->y ) ) )
+    t.Check( (tkWidget_IsVisible( mw.menuBar ) = false) andalso (mw.MenuHeight( ) = 0) andalso (mw.tabs->y = tb) andalso _
+             (v->y = tb + mw.TabsHeight( )), P( sc, strings.Format( "menu: Ctrl+Shift+M hid it: tabs at {}, editor at {}", mw.tabs->y, v->y ) ) )
     t.Check( instr( fs.ReadAllText( mw.SettingsFile( ) ).ValueOr( "" ), chr( 10 ) & "show_menu = false" ) > 0, _
              P( sc, "menu: and settings.toml says show_menu = false" ) )
     Chord( h, SDLK_M, SDL_SCANCODE_M, KMOD_PRIMARY or SDL_KMOD_SHIFT )
-    t.Check( tkWidget_IsVisible( mw.menuBar ) andalso (mw.tabs->y = mh) andalso _
+    t.Check( tkWidget_IsVisible( mw.menuBar ) andalso (mw.tabs->y = mh + tb) andalso _
              (instr( fs.ReadAllText( mw.SettingsFile( ) ).ValueOr( "" ), chr( 10 ) & "show_menu = true" ) > 0), _
              P( sc, "menu: again: back, and settings.toml says true" ) )
 
@@ -3804,7 +3804,7 @@ public sub MenuPass( byref t as Tally, byval sc as single )
     discard fs.WriteAtomic( mw.SettingsFile( ), "version = 1" & chr( 10 ) & "[ui]" & chr( 10 ) & "show_menu = false" & chr( 10 ) )
     mw.ReloadSettings( )
     tkTest_PumpFor( h, 60 )
-    t.Check( (tkWidget_IsVisible( mw.menuBar ) = false) andalso (mw.tabs->y = 0), P( sc, "menu: show_menu = false in settings.toml hides it" ) )
+    t.Check( (tkWidget_IsVisible( mw.menuBar ) = false) andalso (mw.tabs->y = tb), P( sc, "menu: show_menu = false in settings.toml hides it" ) )
 
     ' ---- the titles and rows in the interface's language
     discard fs.WriteAtomic( mw.SettingsFile( ), "version = 1" & chr( 10 ) & "[ui]" & chr( 10 ) & "language = 'de'" & chr( 10 ) )
@@ -3836,7 +3836,7 @@ public sub StartPass( byref t as Tally, byval sc as single )
     ' ---- in the panes' place, no tab strip, no view, no bars; the focus is its own
     t.Check( mw.ShowsStart( ) andalso (mw.Docs.Count( ) = 1) andalso (mw.TabsHeight( ) = 0) andalso (tkWidget_IsVisible( mw.tabs ) = false), _
              P( sc, "start: shown at the start, one (blank) buffer, no tab strip" ) )
-    dim as long mh = mw.MenuHeight( )
+    dim as long mh = mw.TopHeight( )
     t.Check( tkWidget_IsVisible( sp ) andalso (sp->x = 0) andalso (sp->y = mh) andalso (sp->cw = cx) andalso (sp->ch = cy - sh - mh), _
              P( sc, strings.Format( "start: at {},{} {}x{}, want 0,{} {}x{}", sp->x, sp->y, sp->cw, sp->ch, mh, cx, cy - sh - mh ) ) )
     t.Check( (tkWidget_IsVisible( mw.Pane1->Main.Widget( ) ) = false) andalso (tkWidget_IsVisible( mw.vbar( 0 ) ) = false) andalso _
