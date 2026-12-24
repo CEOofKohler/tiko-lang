@@ -1225,7 +1225,7 @@ sub Walk_ _
     CheckStrict_( c, id, k, innerResult ) : if k = N_UNARY then CheckTry_( c, id, innerResult )   '' #strict: semstrict.tiko; '?': semtry.tiko
     if k = N_DELETE_STMT then CheckDelete_( c, id, here )
     if k = N_MEMBER then CheckDeref_( c, id )
-    if k = N_MEMBER then CheckMemberIsValue_( c, id )
+    if k = N_MEMBER then CheckMemberIsValue_( c, id ) : CheckTypeField_( c, id )
     if k = N_MEMBER then CheckArrowOnValue_( c, id )
     if k = N_MEMBER then CheckBaseCallAbstract_( c, id )
     if k = N_BINARY then CheckProcPtrArith_( c, id )
@@ -1315,6 +1315,7 @@ sub Walk_ _
         case N_UNARY, N_ADDROF, N_DEREF, N_AWAIT, N_YIELD
             dim as UnaryPayload ptr up = _
                 c.ast->UnaryOf( id )
+            if k = N_ADDROF then NoteAddrMember_( c, up->operand )   '' staticcall.tiko
             Walk_( c, up->operand, inner, innerByref, innerConst, innerWith, innerResult )
             return
         '' THE LIST KINDS, SPELLED OUT. 'data' is an index into ONE OF FOUR POOLS and
@@ -1328,9 +1329,11 @@ sub Walk_ _
             dim as ListPayload ptr lp = _
                 c.ast->ListOf( id )
             if k <> N_NEW then Walk_( c, lp->target, inner, innerByref, innerConst, innerWith, innerResult )
+            if k = N_CALL then c.inNameOperand = IsNameOperandCall_( c, id )   '' staticcall.tiko
             for i as int32 = 0 to lp->count - 1
                 Walk_( c, c.ast->ChildAt( lp->first, i ), inner, innerByref, innerConst, innerWith, innerResult )
             next
+            c.inNameOperand = false
             return
         case else
             '' EVERYTHING ELSE STOPS HERE -- a literal, an identifier, a closure and the

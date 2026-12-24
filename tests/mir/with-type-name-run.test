@@ -1,0 +1,17 @@
+'' RUN: 'with T' over a type's name constructs one object for the whole body (mir/lowerparam.tiko
+'' BareTypeNameTemp_). tiko constructed one per '.f', so '.n += 3' was lost. Output identical to fbc
+'' 1.10.1's.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/mir/src/with-type-name-run.bas -o tests/mir/withtypename.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/mir/withtypename.exe
+'' RUN: tests/mir/withtypename.exe
+'' EXPECT-RUN-OUT: ctor
+'' EXPECT-RUN-OUT:  7
+'' EXPECT-RUN-OUT: ctor
+'' EXPECT-RUN-OUT:  20
+'' EXPECT-RUN-OUT: dtor
+'' EXPECT-RUN-OUT:  7
+'' EXPECT-RUN-OUT: dtor
+'' EXPECT-RUN-OUT: end
