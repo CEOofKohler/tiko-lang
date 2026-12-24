@@ -1,0 +1,20 @@
+'' fs.Glob( "a*" ) lost the pattern's first character and gave every entry of the current folder,
+'' and "*/x.txt" never matched anything.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/std/filesystem/glob-folders.tiko -o tests/std/filesystem/glob-folders.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/std/filesystem/glob-folders.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: [*.txt] 2 .:a.txt .:b.txt
+'' EXPECT-RUN-OUT: [a.txt] 1 .:a.txt
+'' EXPECT-RUN-OUT: [a*] 1 .:a.txt
+'' EXPECT-RUN-OUT: [.b*] 1 .:.b.log
+'' EXPECT-RUN-OUT: [./a*] 1 .:a.txt
+'' EXPECT-RUN-OUT: [nothing*] 0
+'' EXPECT-RUN-OUT: [**/x.txt] 3 deep:x.txt one:x.txt two:x.txt
+'' EXPECT-RUN-OUT: [*/x.txt] 2 one:x.txt two:x.txt
+'' EXPECT-RUN-OUT: [t*/*/x.txt] 1 deep:x.txt
+'' EXPECT-RUN-OUT: [one/*.txt] 1 one:x.txt
+'' EXPECT-RUN-OUT: [tmp/*/x.txt] 2 one:x.txt two:x.txt
+'' EXPECT-RUN-OUT: [tmp/**/x.txt] 3 deep:x.txt one:x.txt two:x.txt
