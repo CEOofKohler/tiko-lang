@@ -321,6 +321,27 @@ sub AwaitSpawn_( byref c as Ctx, byval aw as Tko.NodeId, byval scope_ as Tko.Sco
     next
 end sub
 
+'' WHAT A LAMBDA'S CAPTURE NAMES: the variable the same name means in an expression there, by the
+'' rules of WalkExpr's N_IDENT. A module variable that is not SHARED is hidden in a procedure and a
+'' local declared further down is not declared yet -- SYMBOL_NONE for both -- and a field of a base
+'' comes before a name outside the type. A plain LookupTyped captured the wrong variable for each:
+'' 'sub[ byref total ]( )' in a method added to the module's total, not to the inherited one.
+'' A base's method is no variable, and a static method has no object to read a field from.
+private function CaptureSym_ _
+    ( byref c as Ctx, byval cn as Tko.NodeId, byval scope_ as Tko.ScopeId ) as Tko.SymbolId
+    dim as Tko.InternId nm = IdentNameOf( c, cn )
+    dim as Tko.SymbolId sid = VisibleAbove_( c, c.syms->LookupTyped( scope_, nm, false ), cn, scope_, nm )
+    sid = VisibleToUse_( c, sid, scope_ )
+    if (sid <> Tko.SYMBOL_NONE) andalso (SymbolIsOuterName_( c, sid ) = false) then return sid
+    dim as Tko.SymbolId inh = Tko.SYMBOL_NONE
+    if InheritedMember_( c, scope_, nm, inh ) = false then return sid
+    select case cast( Tko.SymbolKind, c.syms->SymbolAt( inh )->kind )
+    case Tko.SYM_VARIABLE : return inh
+    case Tko.SYM_FIELD : return iif( IsStaticProc_( c, c.currentProc ), sid, inh )
+    end select
+    return sid
+end function
+
 sub BuildClosureType_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval scope_ as Tko.ScopeId )
 
@@ -342,7 +363,7 @@ sub BuildClosureType_ _
     for k as int32 = 0 to sp->count - 1
         dim as Tko.NodeId cn = c.ast->ChildAt( sp->first, k )
         if c.ast->Kind( cn ) <> Tko.N_IDENT then return
-        dim as Tko.SymbolId csid = c.syms->LookupTyped( scope_, IdentNameOf( c, cn ), false )
+        dim as Tko.SymbolId csid = CaptureSym_( c, cn, scope_ )
         dim as Tko.Symbol ptr cs = c.syms->SymbolAt( csid )
         '' A CAPTURE THAT NAMES NOTHING is reported where it is written (T73): fbc's
         '' error 354, as the TKO0743 every other undeclared name gets. Left silent, the
