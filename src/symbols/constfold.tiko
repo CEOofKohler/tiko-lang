@@ -1064,12 +1064,12 @@ private function ConstCall_ _
         '' integer literal took the float path because it is a literal.
         if iv.known then return CV_( cast( int64, cast( int32, iv.value ) ) )
         if isNum then return FloatToInt_( d, Tko.TY_LONG )
-    case "int"
-        if isNum then return CV_( cast( int64, int( d ) ) )
-        if iv.known then return CV_( ConstTo64( iv ) )
-    case "fix"
-        if isNum then return CV_( cast( int64, fix( d ) ) )
-        if iv.known then return CV_( ConstTo64( iv ) )
+    case "int", "fix"
+        '' AN INTEGER IS ITSELF, and keeps its type (intrinsics.tiko). A literal took the float
+        '' path first, and 'int( 9223372036854775807 )' came back as 2^63, negative.
+        if iv.known andalso (iv.bits = 128) then return iv
+        if iv.known then return CVWU_( ConstTo64( iv ), 64, iv.uns andalso (iv.bits = 64) )
+        if isNum then return CV_( cast( int64, iif( nm = "int", int( d ), fix( d ) ) ) )
 
     '' THE REST OF THE CONVERSION FAMILY, which folds by TRUNCATING to the target's
     '' width and carrying its signedness. Only CINT, CLNG and CLNGINT were here, so
