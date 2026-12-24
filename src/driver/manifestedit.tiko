@@ -2,6 +2,7 @@
 
 #import "std/containers"
 #include once "driver/manifestedit.ti"
+#include once "driver/tomlsub.ti"
 
 namespace Tko.Modules
 
@@ -100,6 +101,37 @@ private function ValueStart_( byref l as string ) as int32
     return i
 end function
 
+'' Where key k's value starts in the inline table whose '{' is at st in l, the table read as the
+'' manifest is; 0 when it has no such key.
+private function InlineKey_( byref l as string, byval st as int32, byref k as string ) as int32
+    dim as Tko.Toml.Cursor c
+    dim as string have, v, kind
+    c.s = l
+    c.p = st + 1
+    while Tko.Toml.Key( c, have )
+        Tko.Toml.Ws( c )
+        if (c.p > len( c.s )) orelse (c.s[c.p - 1] <> asc( "=" )) then return 0
+        c.p += 1
+        Tko.Toml.Ws( c )
+        dim as int32 at = c.p
+        if Tko.Toml.Value( c, v, kind ) = false then return 0
+        if have = k then return at
+        Tko.Toml.Ws( c )
+        if (c.p <= len( c.s )) andalso (c.s[c.p - 1] = asc( "," )) then c.p += 1
+    wend
+    return 0
+end function
+
+'' The string that starts at st in l, replaced by v; false when no string starts there.
+private function PutString_( byref l as string, byval st as int32, byref v as string ) as boolean
+    dim as string q = mid( l, st, 1 )
+    if (q <> """") andalso (q <> "'") then return false
+    dim as int32 e = instr( st + 1, l, q )
+    if e = 0 then return false
+    l = left( l, st ) & v & mid( l, e )
+    return true
+end function
+
 '' The lines of table t: [first, last] key lines' span, header at h; h = -1 when absent.
 private sub Section_( byref ls as Tko.StrVec, byref t as string, byref h as int32, byref after as int32 )
     h = -1
@@ -177,23 +209,36 @@ function ManifestSetDep _
     return ""
 end function
 
+'' Is header hd dependency lname's own table, or its .defines?
+private function DepHeader_( byref hd as string, byref lname as string ) as boolean
+    return (hd = "dependencies." & lname) orelse (hd = "dev-dependencies." & lname) orelse _
+           (hd = "dependencies." & lname & ".defines") orelse (hd = "dev-dependencies." & lname & ".defines")
+end function
+
 function ManifestRemoveDep( byref text_ as string, byref lname as string ) as string
     dim as Tko.StrVec ls, out_
     dim as string nl
     dim as boolean endNl
     Split_( text_, ls, nl, endNl )
-    '' A [dependencies.x] BLOCK, and its .defines: from its header to the next header.
+    '' A [dependencies.x] BLOCK, and its .defines: from its header to its last key, and the blank
+    '' lines after that. A comment below them is about the next table and stays, unless that table
+    '' goes as well.
     dim as boolean found = false
     dim as int32 i = 0
     while i < ls.Count
-        dim as string hd = Header_( ls[i] )
-        if (hd = "dependencies." & lname) orelse (hd = "dev-dependencies." & lname) orelse _
-           (hd = "dependencies." & lname & ".defines") orelse (hd = "dev-dependencies." & lname & ".defines") then
+        if DepHeader_( Header_( ls[i] ), lname ) then
             found = true
             i += 1
+            dim as int32 past = i
             while (i < ls.Count) andalso (len( Header_( ls[i] ) ) = 0)
                 i += 1
+                if len( Key_( ls[i - 1] ) ) > 0 then past = i
             wend
+            if (i < ls.Count) andalso DepHeader_( Header_( ls[i] ), lname ) then continue while
+            while (past < i) andalso (len( trim( ls[past], any " " & chr( 9 ) ) ) = 0)
+                past += 1
+            wend
+            i = past
             continue while
         end if
         out_.Push( ls[i] )
@@ -254,12 +299,10 @@ function ManifestSetVersion( byref text_ as string, byref lname as string, byref
                 dim as string l = ls[k]
                 dim as int32 vs = ValueStart_( l )
                 if ValueEnd_( l, vs ) = 0 then return "'" & lname & "'s value spans lines; edit it by hand"
-                dim as int32 p = instr( vs, l, "version" )
+                dim as int32 p = InlineKey_( l, vs, "version" )
                 if p = 0 then return "'" & lname & "' has no version to raise"
-                dim as int32 q1 = instr( p, l, """" )
-                dim as int32 q2 = iif( q1 > 0, instr( q1 + 1, l, """" ), 0 )
-                if q2 = 0 then return "'" & lname & "'s version is not a string on its line"
-                ls[k] = left( l, q1 ) & req & mid( l, q2 )
+                if PutString_( l, p, req ) = false then return "'" & lname & "'s version is not a string on its line"
+                ls[k] = l
                 text_ = Join_( ls, nl, endNl )
                 return ""
             end if
@@ -270,10 +313,8 @@ function ManifestSetVersion( byref text_ as string, byref lname as string, byref
             dim as int32 k = FindKey_( ls, h, "version" )
             if k < 0 then return "[" & tables(q) & "." & lname & "] has no version to raise"
             dim as string l = ls[k]
-            dim as int32 q1 = instr( l, """" )
-            dim as int32 q2 = iif( q1 > 0, instr( q1 + 1, l, """" ), 0 )
-            if q2 = 0 then return "'" & lname & "'s version is not a string on its line"
-            ls[k] = left( l, q1 ) & req & mid( l, q2 )
+            if PutString_( l, ValueStart_( l ), req ) = false then return "'" & lname & "'s version is not a string on its line"
+            ls[k] = l
             text_ = Join_( ls, nl, endNl )
             return ""
         end if
