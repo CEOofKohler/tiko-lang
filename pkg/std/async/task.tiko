@@ -86,7 +86,7 @@ end type
 #assert sizeof( TaskHeader ) = TASK_RESULT_OFFSET
 
 type TimerEntry
-    as float64          due      '' timer( ) seconds
+    as float64          due      '' MonoNow_( ) seconds
     as TaskHeader ptr   h        '' a Delay's task -- or 0, and the callback below (TimerAdd)
     as sub( byval arg as any ptr, byval fire as boolean ) cb
     as any ptr          arg
@@ -702,7 +702,7 @@ end function
 function DelayAwaiter.Suspend( byref k as Resumer ) as boolean
     dim as EventLoop ptr lp = cast( EventLoop ptr, k.h->loop )
     k.h->refs += 1                         '' a cancelled task is not freed under its timer
-    TimerPush_( lp, timer( ) + this.ms / 1000.0, k.h )
+    TimerPush_( lp, MonoNow_( ) + this.ms / 1000.0, k.h )
     return true
 end function
 
