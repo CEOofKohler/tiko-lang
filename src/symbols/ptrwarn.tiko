@@ -454,7 +454,8 @@ end function
 '' tiko warned about none of them. An INTEGER for a pointer parameter is fbc's WARNING 1, "Passing scalar
 '' as pointer" (1.10.1 and 1.20, 2026-12-23): 't 1', 't( i )' and 't( cint( 5 ) )' over a 'byval p as long
 '' ptr', 'any ptr', 'zstring ptr', 'U ptr' or 'sub( )', and an enum's member -- not a constant zero, or a
-'' default, which its declaration's warning 4 is for. 't( byval 5 )' warns there and not here.
+'' default, which its declaration's warning 4 is for. A FLOAT, or an integer that is not pointer-sized
+'' (IntPtrNarrow_ has the table: 't lg' over a LONG, 't( u.a )', 't( 5l )'), is its error 24 as well.
 ''
 '' A DEFAULT is judged the same way and reported at the call that takes it, 'where' (initwarn.tiko).
 sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval at as TypeId, byval where as SourceLoc )
@@ -466,7 +467,9 @@ sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval
     end if
     dim as TypeId au = c.types->Unqualify( at )
     if c.types->Kind( au ) = TK_REFERENCE then au = c.types->Unqualify( c.types->Inner( au ) )
-    if PtrSuspicious_( c, pt, au, arg ) = false then return
+    dim as boolean isFloat = (c.types->Kind( au ) = TK_BUILTIN) andalso (c.types->Kind( c.types->Unqualify( pt ) ) = TK_POINTER)
+    if isFloat then isFloat = (c.types->BuiltinOf( au ) = TY_SINGLE) orelse (c.types->BuiltinOf( au ) = TY_DOUBLE)
+    if (isFloat = false) andalso (PtrSuspicious_( c, pt, au, arg ) = false) then return
     if c.types->Kind( au ) <> TK_POINTER then
         '' No text, and no constant that folds to zero, an enum's member included.
         dim as TypeId tu = PwNorm_( c, au )
@@ -475,7 +478,11 @@ sub PtrArgWarn_ ( byref c as Ctx, byval arg as NodeId, byval pt as TypeId, byval
         end if
         dim as Check.ConstVal cv = Check.ConstOf( *c.ast, arg, *c.srcMgr, *c.names, 64, c.syms, SCOPE_GLOBAL, 0, c.types, c.info )
         if cv.known andalso (cv.value = 0) then return
-        if where = 0 then c.diags->Report( TKO1431, PointRange( c.ast->Loc( arg ) ), c.types->Name( au ), c.types->Name( pt ) )
+        if where <> 0 then return
+        c.diags->Report( TKO1431, PointRange( c.ast->Loc( arg ) ), c.types->Name( au ), c.types->Name( pt ) )
+        if isFloat orelse IntPtrNarrow_( c, pt, au, arg ) then
+            if Reported_( c, c.ast->Loc( arg ), TKO0698 ) = false then c.diags->Report( TKO0698, PointRange( c.ast->Loc( arg ) ) )
+        end if
         return
     end if
     if PwOverloadedAddr_( c, arg ) then return

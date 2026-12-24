@@ -740,6 +740,16 @@ private function StrCaseCompare_ _
     dim as MirValue none_
     dim as containers.Array( of uint32 ) args
     dim as MirValue cmp
+    '' A USTRING VALUE makes the comparison a USTRING one, whatever the subject is, as in 's = u': its
+    '' UTF-16 was read as the subject's own narrow or wide text, and 'case u' matched nothing.
+    dim as boolean valU = IsUStringType( c, c.info->TypeOf_( val ) ) orelse IsUStrChain_( c, val ) orelse UdtCastIsUStr_( c, val )
+    if (subj.strMode <> 1) andalso IsUdtValue_( c, Unparen_( c, val ) ) andalso (StrTermFlavour_( c, val ) = STF_WIDE) then valU = true   '' ...or a 'byref as wstring' cast
+    if (subj.fixed_ <> Tko.NODE_NONE) andalso valU then
+        if UStrCmpOperand_( c, args, subj.fixed_ ) = false then return none_
+        if UStrCmpOperand_( c, args, val ) = false then return none_
+        cmp = EmitRtl( c, RTL_USTR_COMPARE, args )
+        return StrCaseResult_( c, cmp, op )
+    end if
     if subj.fixed_ <> Tko.NODE_NONE then
         if EmitStrTerm( c, args, subj.fixed_, false ) = false then return none_
         if EmitStrTerm( c, args, val, false ) = false then return none_
@@ -749,7 +759,13 @@ private function StrCaseCompare_ _
     dim as MirValue subjPtr = LowerExprLoad( c, subj.addr, MT_PTR )
     if subjPtr.kind = cast( uint8, MV_NONE ) then return none_
 
-    if subj.strMode = 1 then
+    if (subj.strMode = 1) andalso valU then
+        dim as containers.Array( of uint32 ) wsub
+        wsub.Push( cast( uint32, subjPtr.kind ) ) : wsub.Push( cast( uint32, subjPtr.id ) )
+        PushStrArg( args, EmitRtl( c, RTL_WSTR_TO_USTR, wsub ) )
+        if UStrCmpOperand_( c, args, val ) = false then return none_
+        cmp = EmitRtl( c, RTL_USTR_COMPARE, args )
+    elseif subj.strMode = 1 then
         dim as MirValue rv
         if WideOperand_( c, val, rv ) = false then
             if NarrowToWideTemp_( c, val, rv ) = false then return none_
@@ -774,6 +790,12 @@ private function StrCaseCompare_ _
         end if
         '' A REAL STRING AS THE CASE VALUE IS CONVERTED, not reinterpreted -- the same
         '' fact as an ordinary ustring comparison. A literal still follows the subject.
+        if valU andalso (isU = false) then
+            dim as MirValue su = EmitRtl( c, RTL_STR_TO_USTR, args )
+            args.Clear( )
+            PushStrArg( args, su )
+            isU = true
+        end if
         if isU then
             if UStrCmpOperand_( c, args, val ) = false then return none_
             cmp = EmitRtl( c, RTL_USTR_COMPARE, args )
@@ -847,8 +869,12 @@ private function CasePromote_ _
     if sBool andalso vBool then return false
     if sBool orelse vBool then
         dim as int32 bits = MirTypeBits_( iif( sBool, vmt, smt ) )
-        if (bits = 0) orelse (bits > 64) then return false
+        if bits > 64 then return false
         pmt = MT_I64
+        if bits = 0 then       '' -1 or 0 beside a float too
+            pmt = MT_F64
+            if (iif( sBool, vmt, smt ) <> MT_F64) andalso (iif( sBool, vmt, smt ) <> MT_F32) then return false
+        end if
         puns = false
         outMixed = true
         return true
@@ -906,20 +932,35 @@ private function CaseCompare_ _
     dim as boolean puns = subj.isUns
     dim as boolean mixed = false
     dim as Tko.TypeId valT = c.info->TypeOf_( val )
+    '' A UDT IS READ THROUGH ITS CAST (boolcheck.tiko BcUdtBad_ has refused one with none that fits).
+    dim as MirValue udtV
+    dim as Tko.TypeId thT = ThisCastValueType_( c, val )      '' 'case this' too
+    if IsUdtValue_( c, Unparen_( c, val ) ) orelse (c.types->Kind( thT ) = Tko.TK_UDT) then
+        if IsUdtValue_( c, Unparen_( c, val ) ) = false then valT = thT
+        dim as Tko.SymbolId ncs = UserCastNumOverload_( c, c.types->Unqualify( valT ), subj.ty )
+        if (c.types->Kind( c.types->Unqualify( subj.ty ) ) = Tko.TK_POINTER) andalso UserCastToPtr_( c, val, udtV, subj.ty ) then
+            valT = subj.ty
+        else
+            valT = c.types->Builtin( Tko.TY_ULONG )     '' ...or the character of a 'byref as zstring'
+            if ncs <> Tko.SYMBOL_NONE then valT = c.syms->SymbolAt( ncs )->type_
+            if UserCastToNum_( c, val, udtV, subj.ty ) = false then return none_
+        end if
+    end if
     if IsBooleanType( c, subj.ty ) then
         '' 'case *z' OVER A BOOLEAN is the character's code beside -1 or 0: fbc takes it for "" alone.
         valT = CharCodeType_( c, valT )
     end if
     CasePromote_( c, subj.ty, valT, pmt, puns, mixed, val )
     dim as Tko.TypeId sDst = Tko.TYPE_NONE, vDst = subj.ty
-    if mixed then sDst = c.types->Builtin( Tko.TY_LONGINT ) : vDst = sDst
+    if mixed then sDst = c.types->Builtin( iif( pmt = MT_F64, Tko.TY_DOUBLE, Tko.TY_LONGINT ) ) : vDst = sDst
 
     '' THE VALUE BEFORE THE SUBJECT'S LOAD, which its call may have changed. 'case is' loads
     '' first where there is no call: nothing can tell, and its code is what it was.
     dim as MirInst ins
     dim as boolean loadFirst = isRel andalso (CaseCalls_( c, val ) = false)
     if loadFirst then ins.a = CoerceTy( c, LoadSubject_( c, subj ), pmt, subj.ty, sDst )
-    ins.b = CoerceTy( c, LowerExpr( c, val ), pmt, valT, vDst )
+    if udtV.kind = cast( uint8, MV_NONE ) then udtV = LowerExpr( c, val )
+    ins.b = CoerceTy( c, udtV, pmt, valT, vDst )
     if ins.b.kind = cast( uint8, MV_NONE ) then return none_
     ins.op = cast( uint16, BinOpFor( op, pmt, puns ) )
     ins.ty = cast( uint8, MT_I8 )

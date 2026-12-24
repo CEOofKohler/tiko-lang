@@ -597,9 +597,9 @@ end sub
 private sub DecideCtorConvArgs_( byref c as Ctx )
     for i as int32 = 1 to c.ast->Count( )
         dim as Tko.NodeId n = cast( Tko.NodeId, i )
-        if c.ast->Kind( n ) <> Tko.N_CALL then continue for
-        dim as Tko.ListPayload ptr cp = c.ast->ListOf( n )
-        if (cp->target = Tko.NODE_NONE) orelse (cp->count <= 0) then continue for
+        dim as Tko.ListPayload la
+        if CallView( *c.ast, *c.info, n, la ) = false then continue for
+        dim as Tko.ListPayload ptr cp = @la
         dim as Tko.SymbolId callee = c.info->RefOf( n )
         if callee = Tko.SYMBOL_NONE then callee = c.info->RefOf( cp->target )
         dim as Tko.Symbol ptr s = c.syms->SymbolAt( callee )
@@ -644,9 +644,9 @@ end sub
 private sub DecidePtrCastArgs_( byref c as Ctx )
     for i as int32 = 1 to c.ast->Count( )
         dim as Tko.NodeId n = cast( Tko.NodeId, i )
-        if c.ast->Kind( n ) <> Tko.N_CALL then continue for
-        dim as Tko.ListPayload ptr cp = c.ast->ListOf( n )
-        if (cp->target = Tko.NODE_NONE) orelse (cp->count <= 0) then continue for
+        dim as Tko.ListPayload la
+        if CallView( *c.ast, *c.info, n, la ) = false then continue for
+        dim as Tko.ListPayload ptr cp = @la
         dim as Tko.SymbolId callee = c.info->RefOf( cp->target )
         dim as Tko.Symbol ptr s = c.syms->SymbolAt( callee )
         if s = nullptr then continue for
@@ -678,17 +678,85 @@ private sub DecidePtrCastArgs_( byref c as Ctx )
     next
 end sub
 
+'' May a 'byref' number or enum bind a variable of another such type? One size, and both or neither a float.
+private function ByrefNumFits_( byref c as Ctx, byval at as Tko.TypeId, byval pt as Tko.TypeId ) as boolean
+    dim as Tko.TypeId a = c.types->Unqualify( at ), p = c.types->Unqualify( pt )
+    if a = p then return true
+    if c.types->Layout( a ).size <> c.types->Layout( p ).size then return false
+    dim as boolean fa = (a = c.types->Builtin( Tko.TY_SINGLE )) orelse (a = c.types->Builtin( Tko.TY_DOUBLE ))
+    dim as boolean fp = (p = c.types->Builtin( Tko.TY_SINGLE )) orelse (p = c.types->Builtin( Tko.TY_DOUBLE ))
+    return fa = fp
+end function
+
+'' A variable, field, element or dereference, through parentheses; a constant is not one.
+private function BindsDirect_( byref c as Ctx, byval a as Tko.NodeId ) as boolean
+    for guard as int32 = 0 to 15
+        if c.ast->Kind( a ) <> Tko.N_PAREN then exit for
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( a )
+        if lp->count <> 1 then return false
+        a = cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) )
+    next
+    dim as Tko.SymbolId sid = c.info->RefOf( a )
+    select case c.ast->Kind( a )
+    case Tko.N_DEREF, Tko.N_INDEX
+        return true
+    case Tko.N_MEMBER
+        if sid = Tko.SYMBOL_NONE then sid = c.info->RefOf( c.ast->BinaryOf( a )->rhs )
+    case Tko.N_IDENT
+    case Tko.N_CALL
+        dim as Tko.Symbol ptr vs = c.syms->SymbolAt( c.info->RefOf( c.ast->ListOf( a )->target ) )
+        if vs = nullptr then return false
+        if (vs->kind <> cast( uint8, Tko.SYM_VARIABLE )) orelse (vs->type_ = Tko.TYPE_NONE) then return false
+        dim as Tko.TypeId u = c.types->Unqualify( vs->type_ )
+        return (c.types->Kind( u ) = Tko.TK_ARRAY) orelse c.types->IsDynArray( u )
+    case else
+        return false
+    end select
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sid )
+    if s = nullptr then return false
+    select case cast( Tko.SymbolKind, s->kind )
+    case Tko.SYM_VARIABLE, Tko.SYM_PARAMETER, Tko.SYM_FIELD
+        return true
+    end select
+    return false
+end function
+
+'' What no overload takes and the scoring let through (fbc's 99): a 'zstring * N' or 'wstring * N' for
+'' a number, whose first byte was read as it, and an enum for a string, read as its descriptor.
+private function OvlArgBad_( byref c as Ctx, byval a as Tko.NodeId, byval at as Tko.TypeId, byval pt as Tko.TypeId ) as boolean
+    if c.types->Kind( at ) = Tko.TK_ENUM then return AmText_( c, pt ) orelse AmPlainUdt_( c, pt, "__ctor", "" )
+    if IsNumericBuiltin_( c, pt ) = false then return false
+    if c.types->Kind( at ) <> Tko.TK_ARRAY then return false
+    return AmText_( c, at )
+end function
+
+'' 'operator cast( ) byref as short' FOR A 'byref as long': the cast names a variable, so its width counts
+'' as any variable's does -- fbc's 58 for every pair of two sizes. A cast by value makes a temporary.
+private function ByrefCastBad_( byref c as Ctx, byval at as Tko.TypeId, byval pt as Tko.TypeId ) as boolean
+    if c.types->Kind( at ) = Tko.TK_REFERENCE then at = c.types->Unqualify( c.types->Inner( at ) )
+    if (c.types->Kind( at ) <> Tko.TK_UDT) orelse (IsNumericBuiltin_( c, pt ) = false) then return false
+    dim as int32 ties
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( NumCastArgPick( *c.ast, *c.syms, *c.types, *c.names, at, pt, ties ) )
+    if s = nullptr then s = c.syms->SymbolAt( NumericCastPick( *c.syms, *c.types, *c.names, at, pt ) )
+    if (s = nullptr) orelse (s->payload = 0) then return false
+    if (c.ast->Flags( cast( Tko.NodeId, s->payload ) ) and Tko.NF_BYREF) = 0 then return false
+    dim as Tko.TypeId ct = c.types->Unqualify( s->type_ )
+    if c.types->Kind( ct ) = Tko.TK_REFERENCE then ct = c.types->Unqualify( c.types->Inner( ct ) )
+    return IsNumericBuiltin_( c, ct ) andalso (ByrefNumFits_( c, ct, pt ) = false)
+end function
+
 '' A BYREF NUMERIC PARAMETER GIVEN AN LVALUE OF ANOTHER NUMERIC TYPE -- fbc's 58, against the overload
 '' it CHOSE: measured, 'r( i )' over r( byref x as long ) and r( byval x as double ) with i an
 '' INTEGER picks the long one (the closer type) and refuses it, where tiko quietly called the
 '' double one. One procedure alone is the same 58. A constant gets a temporary and is fine;
-'' integer and its same-width twin are one type (ByrefSameInt_).
+'' integers of one width are one type whatever their sign, and so are a boolean and a byte; an enum
+'' is an integer (measured over every pair, 1.10.1 and 1.20, 2026-12-23).
 private sub DecideByrefNumArgs_( byref c as Ctx )
     for i as int32 = 1 to c.ast->Count( )
         dim as Tko.NodeId n = cast( Tko.NodeId, i )
-        if c.ast->Kind( n ) <> Tko.N_CALL then continue for
-        dim as Tko.ListPayload ptr cp = c.ast->ListOf( n )
-        if (cp->target = Tko.NODE_NONE) orelse (cp->count <= 0) then continue for
+        dim as Tko.ListPayload la
+        if CallView( *c.ast, *c.info, n, la ) = false then continue for
+        dim as Tko.ListPayload ptr cp = @la
         dim as Tko.SymbolId callee = c.info->RefOf( n )
         if callee = Tko.SYMBOL_NONE then callee = c.info->RefOf( cp->target )
         dim as Tko.Symbol ptr s = c.syms->SymbolAt( callee )
@@ -698,10 +766,10 @@ private sub DecideByrefNumArgs_( byref c as Ctx )
         if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then continue for
         dim as Tko.StmtPayload ptr pp = c.ast->StmtOf( pn )
         if (pp->extra and Tko.PF_GENERIC_PROC) <> 0 then continue for
-        '' ONE PROCEDURE ALONE is ReportArgMismatch_'s: only a chain of two or more is judged here.
+        '' ONE PROCEDURE ALONE is ReportArgMismatch_'s, but for a UDT's cast.
         dim as Tko.SymbolId hd = c.syms->LookupLocal( s->parent, s->name )
         if hd = Tko.SYMBOL_NONE then continue for
-        if (c.syms->SymbolAt( hd )->nextOverload = Tko.SYMBOL_NONE) then continue for
+        dim as boolean lone = (c.syms->SymbolAt( hd )->nextOverload = Tko.SYMBOL_NONE)
         dim as int32 ai = 0
         for k as int32 = 0 to pp->count - 1
             dim as Tko.NodeId prm = c.ast->ChildAt( pp->first, k )
@@ -709,15 +777,40 @@ private sub DecideByrefNumArgs_( byref c as Ctx )
             if ai >= cp->count then exit for
             dim as Tko.NodeId a = c.ast->ChildAt( cp->first, ai )
             ai += 1
-            if (c.ast->Flags( prm ) and Tko.NF_BYREF) = 0 then continue for
             if (c.ast->Flags( prm ) and Tko.NF_ARRAY) <> 0 then continue for
             dim as Tko.NodeId pta = c.ast->StmtOf( prm )->a
             if pta = Tko.NODE_NONE then continue for
             dim as Tko.TypeId pt = TypeOf_( c, pta )
             dim as Tko.TypeId at = TypeOf_( c, a )
-            if IsNumericBuiltin_( c, pt ) andalso IsNumericBuiltin_( c, at ) then
-                if (c.types->Unqualify( at ) <> c.types->Unqualify( pt )) andalso (ByrefSameInt_( c, at, pt ) = false) then
-                    if IsLvalueShape_( c, a ) then
+            if (pt = Tko.TYPE_NONE) orelse (at = Tko.TYPE_NONE) then continue for
+            if (lone = false) andalso OvlArgBad_( c, a, c.types->Unqualify( at ), c.types->Unqualify( pt ) ) then
+                c.diags->Report( Tko.TKO0698, Tko.PointRange( c.ast->Loc( a ) ) )
+                exit for
+            end if
+            if (c.ast->Flags( prm ) and Tko.NF_BYREF) = 0 then continue for
+            if ByrefCastBad_( c, c.types->Unqualify( at ), c.types->Unqualify( pt ) ) then
+                c.diags->Report( Tko.TKO0698, Tko.PointRange( c.ast->Loc( a ) ) )
+                exit for
+            end if
+            if lone then continue for
+            if c.types->IsConst( at ) andalso (c.types->IsConst( pt ) = false) then continue for   '' TKO0699's
+            if c.ast->Kind( a ) = Tko.N_UNARY then
+                '' 'byval x' hands over the address itself, so it is a pointer's size: 'r( byval sh )' is refused.
+                if cast( Tko.TokenKind, c.ast->UnaryOf( a )->op ) = Tko.KW_BYVAL then
+                    if IsNumericBuiltin_( c, at ) then
+                        if ByrefNumFits_( c, at, c.types->Builtin( Tko.TY_INTEGER ) ) = false then
+                            c.diags->Report( Tko.TKO0698, Tko.PointRange( c.ast->Loc( a ) ) )
+                            exit for
+                        end if
+                    end if
+                    continue for
+                end if
+            end if
+            dim as boolean pe = (c.types->Kind( c.types->Unqualify( pt ) ) = Tko.TK_ENUM)
+            dim as boolean ae = (c.types->Kind( c.types->Unqualify( at ) ) = Tko.TK_ENUM)
+            if (pe orelse IsNumericBuiltin_( c, pt )) andalso (ae orelse IsNumericBuiltin_( c, at )) then
+                if ((pe andalso ae) = false) andalso (ByrefNumFits_( c, at, pt ) = false) then
+                    if BindsDirect_( c, a ) then
                         c.diags->Report( Tko.TKO0698, Tko.PointRange( c.ast->Loc( a ) ) )
                         exit for
                     end if

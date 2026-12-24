@@ -9,6 +9,7 @@
 ''                                                       it is one value: 'f( 1 ), 5' is 'f( (1), 5 )'
 ''     len( s ), 5    cint( i ), 5    chr( 65 ), 5  3, 10, 24 or 119: a built-in of one argument
 ''     (s), 5    (f( 1 )), 5                        10 and 3
+''     g( 1 )( 2 ), 5    run( "a" ), 5              3 and 58
 ''     f += 1 in f's own body, by value             3    '=' alone sets the result; over a BYREF result
 ''                                                       'f += 1' is a call, and writes what it answers
 ''
@@ -26,9 +27,10 @@ namespace Tko.Sem
 #include once "symbols/visctx.ti"
 #include once "symbols/semcalls.ti"
 
+'' 'd' was said at n, or, with DIAG_NONE, anything was.
 private function StmtErrorAt_( byref c as Ctx, byval d as DiagId, byval n as NodeId ) as boolean
     for i as int32 = 0 to c.diags->pending.Count - 1
-        if (c.diags->pending[i].id = d) andalso (c.diags->pending[i].range.first = c.ast->Loc( n )) then return true
+        if ((d = DIAG_NONE) orelse (c.diags->pending[i].id = d)) andalso (c.diags->pending[i].range.first = c.ast->Loc( n )) then return true
     next
     return false
 end function
@@ -97,6 +99,21 @@ private sub CheckStmtTextArgs_( byref c as Ctx, byval id as NodeId )
     if (c.ast->Kind( callee ) <> N_IDENT) andalso (c.ast->Kind( callee ) <> N_MEMBER) then return
     dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
     if s = nullptr then s = c.syms->SymbolAt( c.info->RefOf( callee ) )
+    if (s = nullptr) andalso (c.ast->Kind( callee ) = N_IDENT) then
+        '' ...AND THE RUNTIME'S OWN whose text lowering does not ask about: 'run( "a", 5 )' ran.
+        dim as int32 texts = 0
+        select case lcase( c.names->Spelling( c.ast->IdentOf( callee )->name ) )
+        case "run" : texts = 2
+        case "chain", "setdate", "settime", "bload", "bsave", "dylibload" : texts = 1
+        end select
+        for i as int32 = 0 to iif( count < texts, count, texts ) - 1
+            dim as NodeId ra = c.ast->ChildAt( first, i )
+            if IsNumberArg_( c, ra ) = false then continue for
+            if StmtErrorAt_( c, TKO0698, ra ) = false then c.diags->Report( TKO0698, PointRange( c.ast->Loc( ra ) ) )
+            return
+        next
+        return
+    end if
     if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) orelse (s->nextOverload <> SYMBOL_NONE) then return
     dim as NodeId decl = cast( NodeId, s->payload )
     if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return
@@ -119,6 +136,11 @@ private sub CheckStmtTextArgs_( byref c as Ctx, byval id as NodeId )
         case TY_STRING, TY_ZSTRING, TY_WSTRING, TY_USTRING
         case else : continue for
         end select
+        '' 'f( byval 0 )' passes the number as the address: any integer, not 1.5.
+        if c.ast->Kind( arg ) = N_UNARY then
+            if (c.ast->UnaryOf( arg )->op = cast( uint16, KW_BYVAL )) andalso _
+               (IsFloatBuiltin_( c, c.types->Unqualify( c.info->TypeOf_( arg ) ) ) = false) then continue for
+        end if
         if IsNumberArg_( c, arg ) = false then continue for
         if StmtErrorAt_( c, TKO0698, arg ) = false then c.diags->Report( TKO0698, PointRange( c.ast->Loc( arg ) ) )
         return
@@ -159,7 +181,14 @@ private function CheckAfterList_( byref c as Ctx, byval id as NodeId ) as boolea
             return true
         end if
         dim as NodeId first = cast( NodeId, c.ast->ChildSlot( sp->first ) )
-        if c.ast->Kind( first ) <> N_ELIDED then return false
+        '' 'g( 1 )( 2 ), 5' over a function whose result is called: the second list is the whole list too.
+        '' The parser took the '( 2 )' for a first argument, as it is in 'f ( 2 ), 5'.
+        if (c.ast->Kind( first ) = N_ERROR) orelse StmtErrorAt_( c, DIAG_NONE, first ) then return true
+        if c.ast->Kind( first ) <> N_ELIDED then
+            if sp->count > 1 then first = cast( NodeId, c.ast->ChildSlot( sp->first + 1 ) )
+            c.diags->Report( TKO0420, PointRange( c.ast->Loc( first ) ) )
+            return true
+        end if
         dim as NodeId tgt = c.ast->ListOf( sp->a )->target
         if tgt = NODE_NONE then return false
         dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( tgt ) )
@@ -170,6 +199,13 @@ private function CheckAfterList_( byref c as Ctx, byval id as NodeId ) as boolea
         c.diags->Report( TKO0420, PointRange( c.ast->Loc( cast( NodeId, c.ast->ChildSlot( sp->first ) ) ) ) )
         return true
     case N_IDENT
+        if c.info->RefOf( sp->a ) = SYMBOL_NONE then
+            select case lcase( c.names->Spelling( c.ast->IdentOf( sp->a )->name ) )
+            case "rgb", "rgba", "bit", "bitset", "bitreset"        '' 'bit 1, 2', a macro's value
+                c.diags->Report( TKO0874, PointRange( c.ast->Loc( sp->a ) ) )
+                return true
+            end select
+        end if
         if (sp->count < 2) orelse (c.info->RefOf( sp->a ) <> SYMBOL_NONE) then return false
         dim as string nm = lcase( c.names->Spelling( c.ast->IdentOf( sp->a )->name ) )
         if OneArgBuiltin_( nm ) = false then return false
@@ -179,8 +215,61 @@ private function CheckAfterList_( byref c as Ctx, byval id as NodeId ) as boolea
     return false
 end function
 
+'' 'f.a = 3', 'f.s &= "x"' OR 'f.b( 1 ) = 3' IN THE BODY OF A BY-VALUE f: fbc calls f again and stores into
+'' what that returns, which nobody sees -- without an end to the recursion, a crash. Meant as 'set a field
+'' of the result', it never is, so tiko refuses it (TKO1434). Not 'f( ).a = 3', a call by its looks, nor a
+'' store that goes through a pointer: 'f.p->a', 'f.p[ 0 ]', 'f->a'.
+private function OwnResultPart_( byref c as Ctx, byval tg as NodeId ) as boolean
+    if (c.curProc = NODE_NONE) orelse (tg = NODE_NONE) then return false
+    dim as NodeId n = tg
+    for guard as int32 = 0 to 255
+        select case c.ast->Kind( n )
+        case N_MEMBER
+            if c.info->RefOf( n ) <> SYMBOL_NONE then
+                dim as Symbol ptr ms = c.syms->SymbolAt( c.info->RefOf( n ) )
+                if (ms <> nullptr) andalso (ms->kind = cast( uint8, SYM_PROC )) then exit for   '' 'N.f.a'
+            end if
+            if (c.ast->Flags( n ) and (NF_ARROW or NF_WITH_DOT)) <> 0 then return false
+            n = c.ast->BinaryOf( n )->lhs
+        case N_CALL, N_INDEX
+            n = c.ast->ListOf( n )->target
+            if n = NODE_NONE then return false
+            dim as TypeId t = c.info->TypeOf_( n )
+            if t = TYPE_NONE then return false
+            t = c.types->Unqualify( t )
+            if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+            if (c.types->Kind( t ) <> TK_ARRAY) andalso (c.types->Kind( t ) <> TK_BUILTIN) then return false
+        case else
+            exit for
+        end select
+        if n = NODE_NONE then return false
+    next
+    if (n = tg) orelse ((c.ast->Kind( n ) <> N_IDENT) andalso (c.ast->Kind( n ) <> N_MEMBER)) then return false
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( n ) )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return false
+    if (cast( NodeId, s->payload ) <> c.curProc) andalso (s <> c.syms->SymbolAt( c.info->RefOf( c.curProc ) )) then return false
+    if (c.ast->Flags( c.curProc ) and NF_BYREF) <> 0 then return false
+    c.diags->Report( TKO1434, PointRange( c.ast->Loc( n ) ), c.names->Spelling( s->name ) )
+    return true
+end function
+
 sub CheckStmtShape_( byref c as Ctx, byval id as NodeId )
     dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+    if c.ast->Kind( id ) = N_INTRINSIC then
+        if (sp->op = cast( uint16, KW_SEEK )) andalso (sp->count = 1) then      '' 'seek 1': where to, fbc's 16
+            c.diags->Report( TKO0801, PointRange( c.ast->Loc( id ) ), "seek" )
+            return
+        end if
+        '' 'name 5, "b"': fbc passes 5 as the address, under its warning 1.
+        if sp->op <> cast( uint16, KW_NAME ) then return
+        if IsNumberArg_( c, sp->a ) then
+            c.diags->Report( TKO0698, PointRange( c.ast->Loc( sp->a ) ) )
+        elseif IsNumberArg_( c, sp->b ) then
+            c.diags->Report( TKO0698, PointRange( c.ast->Loc( sp->b ) ) )
+        end if
+        return
+    end if
+    if (c.info->AmbiguousOf( id ) = AMB_ASSIGN) andalso OwnResultPart_( c, sp->a ) then return
     select case c.info->AmbiguousOf( id )
     case AMB_CALL, AMB_UNRESOLVED
         if CheckAfterList_( c, id ) = false then CheckStmtTextArgs_( c, id )

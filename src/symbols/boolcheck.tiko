@@ -9,6 +9,8 @@
 ''     select case i : case b to 5    case is < b                when a bound is a boolean
 ''     select case *z : case b                                   error 24
 ''     select case b : case is = true    case *z                 fine
+''     select case zp[ 0 ] : case 97                             error 24, but not AS CONST
+''     select case x : case u, u a UDT with no cast that suits x  error 24
 ''
 '' 'cptr( byte, i )', and so for short, single, double and boolean, is a 'cast' with fbc's warning 27;
 '' for long, integer and an enum it is one with none.
@@ -83,6 +85,49 @@ private function BcPtrText_ ( byref c as Ctx, byval sText as boolean, byval su a
     return BcIsString_( c, t ) orelse CharAccess_( c, v, t )
 end function
 
+'' A UDT CASE VALUE IS READ THROUGH ITS CAST, and never through an 'operator =': text beside text, a
+'' number, or the character of a 'byref as zstring', beside a number, an enum beside its enum. Any other
+'' is error 24 (fbc 1.10.1 and 1.20, 2026-12-23); lowering stopped on TKO0994.
+private function BcUdtBad_ ( byref c as Ctx, byval sText as boolean, byval su as TypeId, byval v as NodeId, byval order as boolean ) as boolean
+    if IsThisBase_( c, v ) then return false
+    dim as TypeId t = BcValueType_( c, v )
+    if t = TYPE_NONE then return false
+    if c.types->Kind( t ) <> TK_UDT then return false
+    if sText then
+        dim as int32 oc, cls
+        if Tko.Check.StrCastPick( *c.ast, *c.syms, *c.types, *c.names, t, Tko.Check.CT_STRING, oc, cls ) = SYMBOL_NONE then return true
+        select case cls
+        case Tko.Check.CR_STRING, Tko.Check.CR_USTRING, Tko.Check.CR_CHAR, Tko.Check.CR_WCHAR : return false
+        end select
+        return true
+    end if
+    if (c.types->Kind( su ) <> TK_BUILTIN) andalso (c.types->Kind( su ) <> TK_ENUM) andalso (c.types->Kind( su ) <> TK_POINTER) then return false
+    dim as SymbolId ns = Tko.Check.NumericCastPick( *c.syms, *c.types, *c.names, t, su )
+    if c.types->Kind( su ) = TK_POINTER then
+        dim as int32 pf = Tko.Check.PtrCastFit( *c.ast, *c.syms, *c.types, *c.names, t, su )
+        if pf >= 0 then return (pf <> 0)
+        if ns = SYMBOL_NONE then return true
+    end if
+    if ns = SYMBOL_NONE then
+        dim as TypeId chT
+        return (Tko.Check.CharRefCastPick( *c.ast, *c.syms, *c.types, *c.names, t, chT ) = SYMBOL_NONE)
+    end if
+    dim as TypeId nt = c.types->Unqualify( c.syms->SymbolAt( ns )->type_ )
+    if c.types->Kind( nt ) = TK_REFERENCE then nt = c.types->Unqualify( c.types->Inner( nt ) )
+    if c.types->Kind( nt ) = TK_ENUM then return (nt <> su)
+    if BcIsBool_( c, nt ) then return order orelse (c.types->Kind( su ) = TK_POINTER)
+    return (c.types->Kind( su ) = TK_POINTER) andalso (c.types->Kind( nt ) = TK_BUILTIN) andalso ((c.types->BuiltinOf( nt ) = TY_SINGLE) orelse (c.types->BuiltinOf( nt ) = TY_DOUBLE))
+end function
+
+'' A NUMBER BESIDE A CHARACTER READ THROUGH A POINTER, 'select case zp[ 0 ] : case 97': text to fbc, so
+'' error 24, where it matched nothing here. 'case zp[ 0 ]' over a number, and AS CONST, are fine.
+private function BcNumberCase_ ( byref c as Ctx, byval v as NodeId ) as boolean
+    dim as TypeId t = BcValueType_( c, v )
+    if t = TYPE_NONE then return false
+    if c.types->Kind( t ) = TK_ENUM then return true
+    return (c.types->Kind( t ) = TK_BUILTIN) andalso (CharAccess_( c, v, t ) = false) andalso (BcIsString_( c, t ) = false)
+end function
+
 '' The CASE values of a plain SELECT over a 'su': an ordering test has no boolean in it, and a
 '' character read through a pointer is a string there.
 sub CheckBoolCases_ ( byref c as Ctx, byval sp as StmtPayload ptr, byval su as TypeId )
@@ -105,8 +150,19 @@ sub CheckBoolCases_ ( byref c as Ctx, byval sp as StmtPayload ptr, byval su as T
                 case else
                     bad = sBool orelse BcIsBool_( c, BcValueType_( c, rp->a ) ) orelse BcIsBool_( c, BcValueType_( c, rp->b ) )
                 end select
-            elseif sChar then
-                bad = BcIsBool_( c, BcValueType_( c, v ) )
+            end if
+            if bad = false then
+                dim as NodeId v1 = v, v2 = NODE_NONE
+                dim as boolean order = false
+                if c.ast->Kind( v ) = N_CASE_RANGE then
+                    v1 = c.ast->StmtOf( v )->a : v2 = c.ast->StmtOf( v )->b
+                    select case cast( TokenKind, c.ast->StmtOf( v )->op )
+                    case TK_EQ, TK_NE
+                    case else : order = true
+                    end select
+                end if
+                bad = BcUdtBad_( c, sText, su, v1, order ) orelse (sChar andalso BcNumberCase_( c, v1 ))
+                if (bad = false) andalso (v2 <> NODE_NONE) then bad = BcUdtBad_( c, sText, su, v2, order ) orelse (sChar andalso BcNumberCase_( c, v2 ))
             end if
             if bad = false then
                 if c.ast->Kind( v ) = N_CASE_RANGE then

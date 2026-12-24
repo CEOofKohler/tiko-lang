@@ -177,8 +177,7 @@ private sub LenOperandPrefix_ _
     dim as Tko.Symbol ptr ts = c.syms->SymbolAt( ots )
     if (ops = nullptr) orelse (ts = nullptr) orelse (Tko.Check.TypeNameWins( *c.syms, scope_, ops, ts ) = false) then return
     if (ops->kind <> cast( uint8, Tko.SYM_PROC )) andalso DeclaredBelow_( c, ots, rt, scope_ ) then return
-    if rt = op0 then Tko.Check.WarnLenNamesType( *c.diags, *c.types, *c.names, c.ast->Loc( rt ), nm, ops, ts )
-    c.info->SetRef( rt, ots )
+    if MeasuredType_( c, op0, rt, nm, ops, ts ) then c.info->SetRef( rt, ots )   '' twomeanings.tiko
 end sub
 
 '' 'offsetof( T, field )' NAMES A FIELD OF T, not a value in scope, so the field is not walked.

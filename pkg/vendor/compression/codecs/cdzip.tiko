@@ -101,11 +101,11 @@ operator ZipReader.let( byref other as const ZipReader )
 end operator
 
 destructor ZipReader( )
-    this.Close( )
+    discard this.Close( )
 end destructor
 
 function ZipReader.Open( byref path as const ustring ) as FsResultBool
-    this.Close( )
+    discard this.Close( )
 #ifdef TIKO_OS_WINDOWS
     dim as zlib_filefunc64_def ff
     fill_win32_filefunc64W( @ff )
@@ -279,11 +279,11 @@ operator ZipWriter.let( byref other as const ZipWriter )
 end operator
 
 destructor ZipWriter( )
-    this.Close( )
+    discard this.Close( )
 end destructor
 
 function ZipWriter.Create( byref path as const ustring ) as FsResultBool
-    this.Close( )
+    discard this.Close( )
 #ifdef TIKO_OS_WINDOWS
     dim as zlib_filefunc64_def ff
     fill_win32_filefunc64W( @ff )
@@ -354,7 +354,7 @@ function ZipWriter.AddFile( byref entryName as const ustring, byref path as cons
     dim as FsResultBool o = f.OpenRead( path )
     if o.IsOk( ) = false then return o
     dim as FsResultI64 size = f.Seek( 0, SEEK_FROM_END )
-    f.Seek( 0 )
+    discard f.Seek( 0 )
     dim as FsResultBool s = StartEntry( entryName, level, size.IsOk( ) andalso size.Value( ) >= &hFFFFFFFF )
     if s.IsOk( ) = false then return s
     dim as ubyte buf( 0 to CD_CHUNK - 1 )

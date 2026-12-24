@@ -992,7 +992,9 @@ function LowerLen _
     if (isSizeof = false) andalso LowerSliceLen( c, a, outv ) then return true   '' a string slice, lowerslice.tiko
     '' 'sizeof' IS THE CONSTANT IT IS IN A 'const' -- symbols/constsize.tiko, one rule for both. And 'len'
     '' of a concatenation: 'len( K & "x" )' over 'const K = "a" & 5' was TKO0994.
-    if isSizeof orelse (c.ast->Kind( Unparen_( c, a ) ) = Tko.N_BINARY) then
+    '' ...and of an ALIAS of a string type, whose name was read as a string: 'len( T )' over 'type T as zstring * 5'.
+    dim as Tko.Symbol ptr als = c.syms->SymbolAt( c.info->RefOf( a ) )
+    if isSizeof orelse (c.ast->Kind( Unparen_( c, a ) ) = Tko.N_BINARY) orelse ((als <> nullptr) andalso (als->kind = cast( uint8, Tko.SYM_TYPEDEF ))) then
         dim as Tko.Check.ConstVal zv = Tko.Check.ConstOf( *c.ast, id, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, iif( c.info->ScopeOf( id ) = Tko.SCOPE_NONE, Tko.SCOPE_GLOBAL, c.info->ScopeOf( id ) ), 0, c.types, c.info )
         if zv.known then outv = ConstInt( c, zv.value, MT_I64 ) : return (outv.kind <> cast( uint8, MV_NONE ))
     end if

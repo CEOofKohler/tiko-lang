@@ -1,0 +1,17 @@
+'' A BYREF FUNCTION'S BARE NAME IS THE CALL, and what is written through it lands: 'f.a = 3' over a T that fits
+'' a register was lost, 'fr.v( 2 ) = 8' was TKO0874, and in the function's own body 'k += 1', 'o.a = 30' and,
+'' over a pointer result, 'p->a = 3' were TKO0711 or the result. Only a bare 'f = v' is. Expected output is
+'' fbc 1.10.1's and 1.20's. See symbols/twomeanings.tiko, mir/lowerarr.tiko.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/byref-name-store.bas -o tests/codegen/byrefnamestore.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/byrefnamestore.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT:  3 1
+'' EXPECT-RUN-OUT:  4 9 3
+'' EXPECT-RUN-OUT:  19 4 6
+'' EXPECT-RUN-OUT:  7 abc 8 10
+'' EXPECT-RUN-OUT: ccc 5 5
+'' EXPECT-RUN-OUT:  30 5 3
+'' EXPECT-RUN-OUT:  3 8 6

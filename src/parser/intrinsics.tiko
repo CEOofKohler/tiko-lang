@@ -857,6 +857,24 @@ private function KeywordAsCall_( byref p as Tko.ParserState, byval k as Tko.Toke
     return callN
 end function
 
+'' The cursor is on a '(' whose list has a ',' of its own.
+private function ParenPair_( byref p as Tko.ParserState ) as boolean
+    if Peek( p ) <> Tko.TK_LPAREN then return false
+    dim as int32 depth = 0, i = p.pos
+    while HasTok( p, i )
+        select case cast( Tko.TokenKind, p.toks->At( i ).kind )
+        case Tko.TK_LPAREN, Tko.TK_LBRACKET, Tko.TK_LBRACE : depth += 1
+        case Tko.TK_RPAREN, Tko.TK_RBRACKET, Tko.TK_RBRACE
+            depth -= 1
+            if depth = 0 then return false
+        case Tko.TK_COMMA : if depth = 1 then return true
+        case Tko.TK_EOL, Tko.TK_EOF : return false
+        end select
+        i += 1
+    wend
+    return false
+end function
+
 '' A STATEMENT THAT NEEDS SOMETHING AFTER IT, AND HAS NOTHING -- 'erase', '.get', 'poke' alone.
 '' Measured 2026-12-22, both fbcs: 14 for erase, input, read and swap, 6, 9 or 327 for the rest.
 '' tiko took each and stopped in lowering (TKO0994). The cursor is past the keyword.
@@ -907,6 +925,16 @@ function ParseIntrinsic( byref p as Tko.ParserState ) as Tko.NodeId
     case Tko.IFORM_ON       : IntrOn( p, sp )
 
     case Tko.IFORM_SWAP, Tko.IFORM_NAME
+        '' 'name( a, b )', as the function it is (fbc 1.10.1 and 1.20). 'name ("a"), "b"' has one in parentheses.
+        if (k = Tko.KW_NAME) andalso ParenPair_( p ) then
+            Advance( p )
+            sp.a = Expression( p )
+            Expect( p, Tko.TK_COMMA, "," )
+            sp.b = Expression( p )
+            Expect( p, Tko.TK_RPAREN, ")" )
+            if Peek( p ) = Tko.TK_COMMA then return ErrorNode( p, Tko.TKO0420 )
+            exit select
+        end if
         sp.a = Expression( p )
         if Accept( p, Tko.TK_COMMA ) = false then Accept( p, Tko.KW_AS )
         sp.b = Expression( p )

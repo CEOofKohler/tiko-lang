@@ -79,7 +79,8 @@ private function ReadCallAssignAsCall_ _
         dim as Tko.NodeId cal3 = ListOf( c, sp->a )->target
         if (c.ast->Kind( cal3 ) = Tko.N_MEMBER) andalso (c.info->RefOf( cal3 ) = Tko.SYMBOL_NONE) then
             dim as Tko.BinaryPayload ptr mb3 = c.ast->BinaryOf( cal3 )
-            if c.ast->Kind( mb3->lhs ) = Tko.N_CALL then
+            '' ...or of the function's bare name, which is the call: 'fr.v( 2 ) = 8'.
+            if (c.ast->Kind( mb3->lhs ) = Tko.N_CALL) orelse ((c.ast->Kind( mb3->lhs ) = Tko.N_IDENT) andalso (c.info->RefOf( mb3->lhs ) = sid)) then
                 dim as Tko.TypeId bt3 = c.types->Unqualify( s->type_ )
                 if ((c.ast->Flags( cal3 ) and Tko.NF_ARROW) <> 0) andalso (c.types->Kind( bt3 ) = Tko.TK_POINTER) then
                     bt3 = c.types->Unqualify( c.types->Inner( bt3 ) )
@@ -476,7 +477,7 @@ private sub ResolveAmbiguous _
     '' in place, so everything below reads the corrected statement.
     ReadDotArgAsCall_( c, id, sp, scope_ )
     if isAssign = false then
-        sp->a = DotRuntimeName_( c, sp->a )   '' '.deallocate p'
+        sp->a = DotRuntimeName_( c, sp->a ) : BuiltinStmt_( c, sp )   '' '.deallocate p', 'val "1"'
     elseif (dotName <> Tko.NODE_NONE) andalso (c.ast->Kind( sp->a ) = Tko.N_IDENT) andalso (c.info->RefOf( sp->a ) = Tko.SYMBOL_NONE) then
         '' '.len = 5', made a builtin's name by resolvedotname.tiko.
         c.diags->Report( Tko.TKO0743, Tko.PointRange( c.ast->Loc( dotName ) ), c.names->Spelling( IdentNameOf( c, sp->a ) ) )
@@ -598,7 +599,7 @@ private sub ResolveAmbiguous _
 
         '' Assigning to the enclosing function name is BASIC's result assignment.
         dim as boolean isResult = (c.currentProc <> Tko.SYMBOL_NONE) andalso _
-                                  (sid = c.currentProc)
+                                  (sid = c.currentProc) andalso ResultTarget_( c, sp, sid )   '' twomeanings.tiko
         '' ...AND ANY OTHER FUNCTION'S NAME IS NOT A TARGET AT ALL (T54). 'NoArg = 42' at module
         '' level, or inside another procedure, is fbc's error 317, "Function result assignment
         '' outside of the function" -- byref result or not, measured. tiko read it as an

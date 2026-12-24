@@ -581,11 +581,19 @@ private function UdtArgBad_ ( byref c as Ctx, byval pt as TypeId, byval at as Ty
     return true
 end function
 sub CheckArgConversions_ ( byref c as Ctx, byval id as NodeId )
-    dim as ListPayload ptr lp = _
-        c.ast->ListOf( id )
-    if lp->target = NODE_NONE then return
-    if TryCastJudged_( c, id ) then return                         '' semiface.tiko
-    if HashValueJudged_( c, id ) orelse EnumIntrJudged_( c, id ) orelse VisitJudged_( c, id ) then return   '' derive.tiko (RFC 0019, 0020)
+    '' THE STATEMENT 'f x' TOO, whose binding is on its callee (callview.tiko).
+    dim as ListPayload la
+    dim as ListPayload ptr lp = @la
+    dim as NodeId bound = id
+    if c.ast->Kind( id ) = N_CALL then
+        la = *c.ast->ListOf( id )
+        if lp->target = NODE_NONE then return
+        if TryCastJudged_( c, id ) then return                         '' semiface.tiko
+        if HashValueJudged_( c, id ) orelse EnumIntrJudged_( c, id ) orelse VisitJudged_( c, id ) then return   '' derive.tiko (RFC 0019, 0020)
+    else
+        if Tko.Check.CallView( *c.ast, *c.info, id, la ) = false then return
+        bound = lp->target
+    end if
     '' A BUILTIN'S NAME OVERLOADED BY THE PROGRAM IS NOT THE CALLEE FOR A BUILTIN ARGUMENT.
     '' AfxNova declares 'Left OVERLOAD( byref as DWSTRING, n )' and calls 'LEFT( w, 1 )' over
     '' a 'byref as const wstring'; measured, fbc runs the builtin (scratchpad afx/ov.bas), and
@@ -603,11 +611,11 @@ sub CheckArgConversions_ ( byref c as Ctx, byval id as NodeId )
         '' ...AND NOTHING BOUND TO THE CALL ITSELF means the builtin (or a user OPERATOR of
         '' that name) is what runs: the name's head symbol is just the first overload, and
         '' 'LEN( dwsOut )' judged against BSTRING's operator was a false TKO0698.
-        if builtinNm andalso (c.info->RefOf( id ) = SYMBOL_NONE) then return
+        if builtinNm andalso (c.info->RefOf( bound ) = SYMBOL_NONE) then return
         '' ...AND A USER OPERATOR BOUND TO IT is picked by the argument's UDT where it runs
         '' (LowerLen), not by the chain head: 'LEN( dws )' beside BSTRING's OPERATOR LEN.
         if builtinNm then
-            dim as Symbol ptr bops = c.syms->SymbolAt( c.info->RefOf( id ) )
+            dim as Symbol ptr bops = c.syms->SymbolAt( c.info->RefOf( bound ) )
             if bops <> nullptr then
                 if (bops->kind = cast( uint8, SYM_PROC )) andalso (bops->payload <> 0) then
                     dim as NodeId bpn = cast( NodeId, bops->payload )
@@ -618,7 +626,7 @@ sub CheckArgConversions_ ( byref c as Ctx, byval id as NodeId )
             end if
         end if
     end if
-    dim as Symbol ptr callee = c.syms->SymbolAt( c.info->RefOf( id ) )
+    dim as Symbol ptr callee = c.syms->SymbolAt( c.info->RefOf( bound ) )
     if callee = nullptr then callee = c.syms->SymbolAt( c.info->RefOf( lp->target ) )
     if callee = nullptr then return
     if callee->kind <> cast( uint8, SYM_PROC ) then return
@@ -725,7 +733,16 @@ sub CheckArgConversions_ ( byref c as Ctx, byval id as NodeId )
         '' over an overload set: a candidate is chosen only where the types fit, and a call none
         '' fits is TKO0632 already -- fbc's 99, with no warning beside it.
         dim as boolean ovl = ((callee->flags and SYMF_OVERLOAD) <> 0) orelse (callee->nextOverload <> SYMBOL_NONE)
-        if (ovl = false) andalso (c.types->Kind( c.types->Unqualify( pt ) ) = TK_POINTER) then PtrArgWarn_( c, arg, pt, at )
+        if (ovl = false) andalso (c.types->Kind( c.types->Unqualify( pt ) ) = TK_POINTER) then
+            '' 't( byval x )' over a byval parameter is 't( x )'.
+            dim as NodeId val_ = arg
+            if (c.ast->Kind( arg ) = N_UNARY) andalso ((c.ast->Flags( prm ) and NF_BYREF) = 0) then
+                if cast( TokenKind, c.ast->UnaryOf( arg )->op ) = KW_BYVAL then val_ = c.ast->UnaryOf( arg )->operand
+            end if
+            dim as int32 err0 = c.diags->ErrorCount( )
+            PtrArgWarn_( c, val_, pt, c.info->TypeOf_( val_ ) )
+            if c.diags->ErrorCount( ) <> err0 then return
+        end if
         '' ...AND A POINTER FOR A NUMBER OR A BOOLEAN, fbc's warning 2 (ptrwarn.tiko ScalarArgWarn_).
         if ovl = false then ScalarArgWarn_( c, arg, pt, ThisValueType_( c, arg, at ) )
 
@@ -753,6 +770,7 @@ sub CheckArgConversions_ ( byref c as Ctx, byval id as NodeId )
             dim as boolean constArg = c.types->IsConst( at )
             if plc <> arg then constArg = ConstOut_( c, plc )
             if (constArg = false) andalso (c.ast->Kind( plc ) = N_MEMBER) then constArg = Tko.MemberConst.OfConst( *c.ast, *c.syms, *c.types, *c.info, plc )
+            if (bound <> id) andalso (plc <> arg) andalso (c.ast->Kind( plc ) = N_IDENT) then constArg = false   '' 'f str( s )': constout.tiko's
             if constArg andalso (c.types->IsConst( pt ) = false) then
                 '' A POINTER COUNTS TOO: 'f( r )' over 'byref l as any ptr' with an 'any
                 '' const ptr' argument binds the reference to a const pointer and drops
