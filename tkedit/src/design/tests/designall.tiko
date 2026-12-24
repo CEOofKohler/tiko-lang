@@ -2166,6 +2166,13 @@ sub ResourceSuite( )
     Check( a.Items[0].Kind = "image", "resources: the kind from the extension" )
     Check( resfile.AddFile( a, dir_, fs.PathJoin( dir_, "notes.txt" ), problem ) = -1, "resources: not an image or a font is refused", problem )
     resfile.Check( a, dir_, probs )
+    ' a file already in files/ is shared, and in use until the last resource with it goes
+    dim as long i3 = resfile.AddFile( a, dir_, fs.PathJoin( dir_, "files", "my logo.png" ), problem )
+    Check( (i3 = 2) andalso (a.Items[2].File = "my logo.png"), "resources: a file in files/ is taken as it is", problem )
+    a.Items.Remove( 0 )
+    Check( resfile.UsesFile( a, "my logo.png" ), "resources: its file is in use while another has it" )
+    a.Items.Remove( 1 )
+    Check( (resfile.UsesFile( a, "my logo.png" ) = false) andalso resfile.UsesFile( a, "my logo2.png" ), "resources: and free after the last" )
     discard fs.RemoveDirAll( dir_ )
 
     ' the generated module
