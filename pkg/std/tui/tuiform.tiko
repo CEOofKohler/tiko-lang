@@ -705,16 +705,23 @@ sub TuiSelect.Render( byref f as TuiFrame, byval area as TuiRect )
 
     dim as long vis = iif( maxVisible > 0, maxVisible, 6 )
     if( vis > options.Count( ) ) then vis = options.Count( )
+    '' no more rows than there are below the box
+    dim as TuiRect whole = f.Area( )
+    if( vis > whole.Bottom( ) - ( area.y + 1 ) ) then vis = whole.Bottom( ) - ( area.y + 1 )
     if( vis <= 0 ) then exit sub
+
+    '' the list scrolls just far enough to show the highlighted option
+    dim as long first = state->highlight - vis + 1
+    if( first > options.Count( ) - vis ) then first = options.Count( ) - vis
+    if( first < 0 ) then first = 0
 
     dim as TuiRect drop = TuiRectOf( area.x, area.y + 1, area.w, vis )
     f.PushLayer( drop )
     f.FillRect( drop, " ", listStyle )
     for i as long = 0 to vis - 1
-        if( i >= options.Count( ) ) then exit for
-        dim as TuiStyle ls = iif( i = state->highlight, highlightStyle, listStyle )
+        dim as TuiStyle ls = iif( first + i = state->highlight, highlightStyle, listStyle )
         f.FillRect( TuiRectOf( drop.x, drop.y + i, drop.w, 1 ), " ", ls )
-        f.DrawText( drop.x, drop.y + i, TuiTruncate( options[i], drop.w ), ls )
+        f.DrawText( drop.x, drop.y + i, TuiTruncate( options[first + i], drop.w ), ls )
     next
     f.PopLayer( )
 end sub
