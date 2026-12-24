@@ -235,7 +235,7 @@ function SelfOpMemberCall_ _
     if want = Tko.SYMBOL_NONE then return LowerCompoundViaCast_( c, target, value, op, ut )
     if ties > 0 then return false
 
-    dim as MirValue self_ = LowerAddr( c, target )
+    dim as MirValue self_ = InitSourceAddr_( c, target )
     if self_.kind = cast( uint8, MV_NONE ) then return false
 
     dim as MirValue av
@@ -334,7 +334,7 @@ function LowerCompoundViaCast_ _
     dim as MirType pmt = LowerType( pt, *c.types )
     if (pmt = MT_VOID) orelse (pmt = MT_AGG) then return false
 
-    dim as MirValue self_ = LowerAddr( c, target )
+    dim as MirValue self_ = InitSourceAddr_( c, target )
     if self_.kind = cast( uint8, MV_NONE ) then return false
     dim as MirValue cur = EmitMemberCall( c, cs, self_, LowerType( ct, *c.types ) )
     if cur.kind = cast( uint8, MV_NONE ) then return false

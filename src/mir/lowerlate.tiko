@@ -177,9 +177,7 @@ end function
 private function AddrShape_( byref c as Ctx, byval n as Tko.NodeId ) as int32
     if n = Tko.NODE_NONE then return -1
     '' The open 'with' subject's address was taken when the block was entered.
-    for wi as int32 = 0 to c.withNode.Count - 1
-        if cast( Tko.NodeId, c.withNode[wi] ) = n then return 0
-    next
+    if IsWithSubject_( c, n ) then return 0
     dim as Tko.Symbol ptr s = SymOf_( c, n )
     select case c.ast->Kind( n )
     case Tko.N_IDENT
