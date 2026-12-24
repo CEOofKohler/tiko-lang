@@ -29,9 +29,9 @@
 '' comparisons and removes the whole defect class.
 ''
 '' WHY THERE IS A CACHE AT ALL, rather than rebuilding every call: DRAW's scale
-'' and angle, COLOR's pair and the last point all PERSIST between statements on
-'' the same target. tools/abtest-draw.bas pins that directly -- "S8" in one call
-'' sets the scale "R10" uses in the next.
+'' and angle and the last point all PERSIST between statements on the same
+'' target. tools/abtest-draw.bas pins that directly -- "S8" in one call sets the
+'' scale "R10" uses in the next. COLOR's pair is the screen's, see below.
 
 #pragma once
 
@@ -140,6 +140,20 @@ dim shared as GfxContext ScreenCtx
 dim shared as GfxContext ImageCtx(0 to GFXCTX_IMAGES - 1)
 dim shared as long ImageCtxNext
 
+'' THERE IS ONE COLOUR PAIR, the one COLOR sets, and an image draws in it too: gfxlib2 has
+'' it once for every target. An image keeps a pair of its own only where the screen's says
+'' nothing -- with no screen open, or at another pixel size, where the same number is
+'' another colour.
+private function ContextSharesColors( byref c as GfxContext ) as boolean
+    return (TheScreen.isOpen <> 0) andalso (c.surf.bpp = ScreenCtx.surf.bpp)
+end function
+
+private sub ContextTakeColors( byref c as GfxContext )
+    if ContextSharesColors( c ) = false then exit sub
+    c.draw.fg_color = ScreenCtx.draw.fg_color
+    c.draw.bg_color = ScreenCtx.draw.bg_color
+end sub
+
 '' Build a context over an image, from the header as it reads NOW.
 private sub ContextBindImage( byref c as GfxContext, byval img as TkoAbi.PUT_HEADER ptr )
     dim as long w, h, bpp, pitch, size
@@ -151,9 +165,9 @@ private sub ContextBindImage( byref c as GfxContext, byval img as TkoAbi.PUT_HEA
 
     SurfaceInit( c.surf, px, w, h, pitch, bpp )
     ViewportInit( c.vp, w, h )
-    '' An image target's colour pair starts from the image's own depth, not the
-    '' screen's: COLOR's legacy rules are depth-selected (raster/color.ti).
+    '' White on black at the image's own depth, unless the screen's pair counts.
     DrawStateInit( c.draw, bpp * 8 )
+    ContextTakeColors( c )
 
     c.target  = img
     c.inuse   = 1
@@ -190,6 +204,7 @@ private function ContextFor( byval target as any ptr ) as GfxContext ptr
                 '' -- the allocator is free to hand back the same geometry at a
                 '' new address -- so the surface is re-pointed even on a hit.
                 ImageCtx(i).surf.pixels = px
+                ContextTakeColors( ImageCtx(i) )
                 return @ImageCtx(i)
             end if
             '' Same address, different image. Rebuild in place rather than
