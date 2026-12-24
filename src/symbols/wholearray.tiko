@@ -159,6 +159,7 @@ sub CheckWholeArrays_ ( byref c as Ctx )
         dim as NodeId id = cast( NodeId, i )
         select case as const c.ast->Kind( id )
         case N_CALL : WaCall_( c, id )
+        case N_INDEX : WaValue_( c, id, c.ast->ListOf( id )->target )   '' 'arr[i]': '[ ]' indexes a pointer
         case N_UNARY
             if c.ast->UnaryOf( id )->op <> cast( uint16, TK_QUESTION ) then WaValue_( c, id, c.ast->UnaryOf( id )->operand )
         case N_TUPLE, N_NEW
