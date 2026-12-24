@@ -403,6 +403,51 @@ private function X86NaN_( byval d as float64, byval l as float64, byval r as flo
     return *cast( float64 ptr, @bits )
 end function
 
+function IntegerClass_( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as boolean
+    if t = Tko.TYPE_NONE then return false
+    t = types.Unqualify( t )
+    if types.Kind( t ) = Tko.TK_ENUM then return true
+    if types.Kind( t ) <> Tko.TK_BUILTIN then return false
+    return (Tko.BuiltinClass( types.BuiltinOf( t ) ) = Tko.TC_INT) orelse (Tko.BuiltinClass( types.BuiltinOf( t ) ) = Tko.TC_INTPTR)
+end function
+
+'' A folded integer as a double, by its own signedness: a ulong's -1 is 4294967295.
+function ConstAsFloat_( byref v as ConstVal ) as float64
+    if v.bits = 128 then
+        dim as I128 x = Const128Wide( v )
+        dim as boolean neg = (v.uns = false) andalso I128IsNeg( x )
+        if neg then x = I128Neg( x )
+        '' Down to 64 bits first, a lost bit kept in the lowest, so that it rounds once.
+        dim as float64 p = 1
+        while x.hi <> 0
+            x = I128Of( (x.lo shr 1) or (x.lo and 1) or (x.hi shl 63), x.hi shr 1 )
+            p *= 2
+        wend
+        dim as float64 d = cast( float64, x.lo ) * p
+        return iif( neg, -d, d )
+    end if
+    if v.uns then return cast( float64, cast( uint64, ConstTo64( v ) ) )
+    return cast( float64, v.value )
+end function
+
+'' AN EXPRESSION OF AN INTEGER'S TYPE, as Check typed it. False without the tables, and for an
+'' operator of the program's own.
+private function IntTyped_( byval types as Tko.TypeContext ptr, byval info as Tko.SemanticInfo ptr, byval id as Tko.NodeId ) as boolean
+    if (types = nullptr) orelse (info = nullptr) then return false
+    if info->RefOf( id ) <> Tko.SYMBOL_NONE then return false
+    return IntegerClass_( *types, info->TypeOf_( id ) )
+end function
+
+'' ...IS FOLDED AS INTEGERS inside a floating one, and its answer converted: in doubles
+'' '9007199254740993 - 9007199254740992' is 0.
+private function IntPartOf_ _
+    ( byref ast as Tko.AstArena, byval id as Tko.NodeId, byref outd as float64, byval syms as Tko.SymbolTable ptr, _
+      byval scope_ as Tko.ScopeId, byval names as Tko.Interner ptr, byval sized as FloatSizes ptr ) as boolean
+    dim as ConstVal v = ConstOf128( ast, id, *sized->src, *names, sized->types->target.pointerBits, syms, scope_, 0, sized->types, sized->info )
+    if v.known then outd = ConstAsFloat_( v )
+    return v.known
+end function
+
 function ConstFloatOf _
     ( byref ast as Tko.AstArena, byval id as Tko.NodeId, byref outd as float64, _
       byval depth as int32 = 0, byval syms as Tko.SymbolTable ptr = nullptr, _
@@ -436,6 +481,9 @@ function ConstFloatOf _
     case Tko.N_UNARY
         dim as Tko.UnaryPayload ptr up = _
             ast.UnaryOf( id )
+        if (sized <> nullptr) andalso (names <> nullptr) then
+            if IntTyped_( sized->types, sized->info, id ) then return IntPartOf_( ast, id, outd, syms, scope_, names, sized )
+        end if
         if ConstFloatOf( ast, up->operand, outd, depth + 1, syms, scope_, names, sized ) = false then
             return false
         end if
@@ -449,6 +497,9 @@ function ConstFloatOf _
     case Tko.N_BINARY
         dim as Tko.BinaryPayload ptr bp = _
             ast.BinaryOf( id )
+        if (sized <> nullptr) andalso (names <> nullptr) then
+            if IntTyped_( sized->types, sized->info, id ) then return IntPartOf_( ast, id, outd, syms, scope_, names, sized )
+        end if
         dim as float64 l, r
         if ConstFloatOf( ast, bp->lhs, l, depth + 1, syms, scope_, names, sized ) = false then
             return false
@@ -587,6 +638,17 @@ function FloatToInt_( byval d as float64, byval bt as Tko.BuiltinType ) as Const
     dim as int64 r = RoundHalfEven_( d )
     if (bt = Tko.TY_LONG) andalso ((r > 2147483647ll) orelse (r < -2147483648ll)) then r = -2147483648ll
     return CV_( r )
+end function
+
+'' ConstFloatOf WITH THE TYPE TABLES, or without them where there are none.
+function ConstFloatTyped _
+    ( byref ast as Tko.AstArena, byval id as Tko.NodeId, byref outd as float64, byref src as Tko.SourceManager, _
+      byref names as Tko.Interner, byval syms as Tko.SymbolTable ptr, byval scope_ as Tko.ScopeId, _
+      byval types as Tko.TypeContext ptr, byval info as Tko.SemanticInfo ptr ) as boolean
+    if (types = nullptr) orelse (info = nullptr) then return ConstFloatOf( ast, id, outd, 0, syms, scope_, @names )
+    dim as FloatSizes fs
+    fs.src = @src : fs.types = types : fs.info = info
+    return ConstFloatOf( ast, id, outd, 0, syms, scope_, @names, @fs )
 end function
 
 '' The intrinsics fbc folds at compile time. Anything not listed simply does not fold,
@@ -913,7 +975,8 @@ private function ConstCall_ _
         end if
         if (cvv.known = false) andalso ((Tko.BuiltinClass( cbt ) = Tko.TC_INT) orelse (Tko.BuiltinClass( cbt ) = Tko.TC_INTPTR)) then
             dim as float64 fcd
-            if ConstFloatOf( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first + 1 ) ), fcd, 0, syms, scope_, @names ) then
+            if IntTyped_( types, info, cast( Tko.NodeId, ast.ChildSlot( cp->first + 1 ) ) ) then return cvv     '' its integers do not fold
+            if ConstFloatTyped( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first + 1 ) ), fcd, src, names, syms, scope_, types, info ) then
                 cvv = FloatToInt_( fcd, cbt )
             end if
         end if
@@ -1043,8 +1106,9 @@ private function ConstCall_ _
     '' asked for when the integer folder already said it had nothing, so a named
     '' INTEGER constant keeps the exact integer path below rather than going round
     '' through a double it may not fit in.
-    if (isNum = false) andalso (iv.known = false) then
-        isNum = ConstFloatOf( ast, a0, d, 0, syms, scope_, @names )
+    '' ...and not of an integer expression, whose integers do not fold: each level would ask twice.
+    if (isNum = false) andalso (iv.known = false) andalso (IntTyped_( types, info, a0 ) = false) then
+        isNum = ConstFloatTyped( ast, a0, d, src, names, syms, scope_, types, info )
     end if
 
     select case nm
