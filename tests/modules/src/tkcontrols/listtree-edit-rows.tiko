@@ -1,0 +1,92 @@
+'' Rows inserted, deleted and moved while a label is edited, and around the caret row.
+#import "vendor/tkControls/tkListTree"
+#import "vendor/tkControls/tkTest"
+#import "vendor/tkControls/tkTextBox"
+using tkListTree
+using tkTest
+using tkTextBox
+using tkHost
+using tkPaint
+
+function OnEndEdit( byval hList as TK_WIDGET ptr, byval row as integer, byval newText as ustring ) as boolean
+    print "row " & row & " = " & newText
+    return true
+end function
+
+sub OnSelChange( byval hList as TK_WIDGET ptr, byval row as integer )
+    print "now at " & tkListTree_GetText( hList, row )
+end sub
+
+'' The list filled with A B C D, the label of B (row 1) open and changed to B2.
+sub FillAndEdit( byval l as TK_WIDGET ptr )
+    tkListTree_Clear( l )
+    tkListTree_AddString( l, "A" )
+    tkListTree_AddString( l, "B" )
+    tkListTree_AddString( l, "C" )
+    tkListTree_AddString( l, "D" )
+    if tkListTree_BeginEdit( l, 1, 0 ) = false then print "no editor" : end 1
+    tkTextBox_SetText( tkListTree_GetEditor( l ), "B2" )
+end sub
+
+sub Finish( byval l as TK_WIDGET ptr, byref what as const ustring )
+    dim as integer top_ = tkListTree_GetEditor( l )->y
+    dim as ustring s = what & ":"
+    tkListTree_EndEdit( l, true )
+    for r as integer = 0 to tkListTree_GetCount( l ) - 1
+        s &= " " & tkListTree_GetText( l, r )
+    next
+    print s & ", editor at row " & (top_ \ tkListTree_GetItemHeightPx( l ))
+end sub
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+dim as TK_HOST ptr h = tkHost_Create( "listtree-edit-rows", 640, 480, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if h = 0 then print "no window" : end 1
+tkHost_Show( h )
+dim as TK_WIDGET ptr l = tkListTree_Create( tkHost_Root( h ), 200 )
+tkWidget_SetPos( l, 10, 10, 300, 300 )
+tkListTree_SetRowHeight( l, 20 )
+tkListTree_EnableLabelEdit( l, true )
+tkListTree_SetEndLabelEditCallback( l, @OnEndEdit )
+
+FillAndEdit( l )
+tkListTree_InsertString( l, 0, "New" )
+Finish( l, "inserted above" )
+
+FillAndEdit( l )
+tkListTree_InsertString( l, 2, "New" )
+Finish( l, "inserted below" )
+
+FillAndEdit( l )
+tkListTree_DeleteString( l, 0 )
+Finish( l, "deleted above" )
+
+FillAndEdit( l )
+tkListTree_BeginUpdate( l )
+tkListTree_InsertString( l, 0, "X" )
+tkListTree_InsertString( l, 0, "Y" )
+tkListTree_DeleteString( l, 5 )
+tkListTree_EndUpdate( l )
+Finish( l, "in an update" )
+
+FillAndEdit( l )
+dim as integer src( 0 to 0 ) = { 0 }
+tkListTree_MoveRows( l, src( ), 4 )
+Finish( l, "moved" )
+
+'' the caret stays on its row, and Down goes on from there
+tkListTree_SetSelChangeCallback( l, @OnSelChange )
+FillAndEdit( l )
+tkListTree_EndEdit( l, false )
+tkListTree_SetCurSel( l, 1 )
+tkListTree_InsertString( l, 0, "New" )
+print "caret: " & tkListTree_GetText( l, tkListTree_GetCurSel( l ) )
+tkListTree_DeleteString( l, 0 )
+print "caret: " & tkListTree_GetText( l, tkListTree_GetCurSel( l ) )
+tkListTree_InsertString( l, 0, "New" )
+tkHost_SetFocus( h, tkListTree_GetSurface( l ) )
+tkTest_PushKey( h, SDLK_DOWN )
+
+tkHost_Destroy( h )
+TTF_Quit( )
+SDL_Quit( )
