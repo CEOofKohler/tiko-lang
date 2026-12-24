@@ -1,0 +1,15 @@
+'' A permit left on the thread's parker does not end Channel.Send, Receive, ReceiveFor or
+'' WaitGroup.WaitFor before its time: Receive returned FALSE at once, as if the channel were closed.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -mt -i toolchains/tiko-windows/inc tests/std/concurrency/stale-wake.tiko -o tests/std/concurrency/stale-wake.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/std/concurrency/stale-wake.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: Receive: yes 7
+'' EXPECT-RUN-OUT: ReceiveFor: yes 8
+'' EXPECT-RUN-OUT: Send: yes
+'' EXPECT-RUN-OUT: WaitFor: yes
+'' EXPECT-RUN-OUT: timed out: yes in time: yes
+'' EXPECT-RUN-OUT: WaitFor timed out: yes
+'' EXPECT-RUN-OUT: end

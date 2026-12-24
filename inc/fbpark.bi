@@ -81,6 +81,11 @@ declare sub      Unpark        alias "fb_Unpark"        ( byval parker as any pt
 '' quota, and it is what every other language's runtime uses.
 declare function CpuCount      alias "fb_CpuCount"      ( ) as long
 
+'' ParkTimed's kind of clock, for a caller that parks again until a deadline: counts, and counts per
+'' second. Not timer( ), which on Linux and macOS is the time of day and may be set meanwhile.
+declare function ParkClock     alias "fb_DtMonoTimestamp" ( ) as longint
+declare function ParkClockRate alias "fb_DtMonoFrequency" ( ) as longint
+
 end extern
 
 end namespace

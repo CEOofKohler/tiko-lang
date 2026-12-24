@@ -188,7 +188,18 @@ function WaitGroup.hWait( byval forever as boolean, byval ms as ulong ) as boole
             if( done_ ) then exit do
         loop
     else
-        ParkTimed( w.parker, ms )
+        '' The same loop against a deadline.
+        dim as double deadline = ParkClock( ) / ParkClockRate( ) + ms / 1000
+        dim as ulong leftms = ms
+        do while( ParkTimed( w.parker, leftms ) <> 0 )
+            MutexLock( this.lok )
+            dim as boolean done_ = ( this.n = 0 )
+            MutexUnlock( this.lok )
+            if( done_ ) then exit do
+            dim as double remaining = ( deadline - ParkClock( ) / ParkClockRate( ) ) * 1000
+            if( remaining < 1 ) then exit do
+            if( remaining < leftms ) then leftms = culng( remaining )
+        loop
     end if
 
     MutexLock( this.lok )
