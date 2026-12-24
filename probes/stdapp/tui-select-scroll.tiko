@@ -1,0 +1,29 @@
+'' An open list keeps the highlighted option on screen.
+#import "std/tui"
+using tui
+
+dim as TuiSelectState st
+dim as TuiSelect s
+for i as long = 0 to 9
+    dim as ustring t = "opt" & str( i )
+    s.options.Push( t )
+next
+s.state = @st
+s.maxVisible = 5
+s.SetFocused( TRUE )
+
+dim as TuiEvent enter_, down_
+enter_.kind = TUIEVENT_KEY : enter_.key.code = TUIKEY_ENTER
+down_.kind = TUIEVENT_KEY : down_.key.code = TUIKEY_DOWN
+s.HandleEvent( enter_ )
+for i as long = 1 to 8
+    s.HandleEvent( down_ )
+next
+
+dim as TuiScreen scr
+scr.Resize( 20, 12 )
+dim as TuiFrame ptr f = scr.BeginFrame( )
+s.Render( *f, TuiRectOf( 0, 0, 10, 1 ) )
+dim as string shown = scr.Render( TUIDEPTH_MONO )
+print "highlight:"; st.highlight
+if instr( shown, "opt8" ) > 0 then print "on screen" else print "off screen"

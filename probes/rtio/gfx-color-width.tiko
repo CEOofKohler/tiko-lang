@@ -1,0 +1,25 @@
+'' COLOR sets the default colour for drawing into images too; in SCREEN 9 its second argument
+'' changes palette entry 0 and not the background index; WIDTH picks the 8x8 font.
+#include once "fbgfx.bi"
+
+function P( byval x as integer, byval y as integer ) as long
+    return point( x, y )
+end function
+
+open cons for output as #1
+
+screenres 32, 32, 32, , fb.GFX_NULL
+dim as any ptr img = imagecreate( 8, 8, rgba( 0, 0, 0, 255 ) )
+color rgba( 10, 20, 30, 255 )
+pset img, (2, 2)
+print #1, "image "; hex( point( 2, 2, img ), 8 )
+
+screen 9, , , fb.GFX_NULL
+color 14, 1
+cls
+print #1, "background"; P( 0, 0 )
+
+screen 12, , , fb.GFX_NULL
+width 80, 60
+dim as integer w = width( )
+print #1, "width"; clng( loword( w ) ); clng( hiword( w ) )

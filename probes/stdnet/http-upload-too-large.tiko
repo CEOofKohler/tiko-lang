@@ -1,0 +1,34 @@
+'' A request body over the server's MaxBodyBytes: the client gets the server's 413.
+#import "std/async"
+#import "std/containers"
+#import "std/http"
+using containers
+
+async function Handle( byval req as http.ServerRequest ) as http.Response
+    dim as http.Response r
+    r.StatusCode = 200
+    return r
+end function
+
+async sub Main( )
+    dim as http.Server srv
+    srv.Handler = @Handle
+    srv.MaxBodyBytes = 1000
+    if srv.Listen( "127.0.0.1:0" ).IsOk( ) = false then print "no listen" : exit sub
+    dim as async.Task st = async.StartSub( srv.Serve( ) )
+
+    dim as http.AsyncClient c
+    c.TimeoutMs = 3000
+    dim as http.Request q = http.Request( "POST", "http://127.0.0.1:" & srv.Port( ) & "/up" )
+    dim as Array( of ubyte ) body
+    body.Reserve( 16777216 )
+    body.SetCount( 16777216 )
+    q.SetBodyBytes( body )
+    dim as http.HttpResultResponse r = await c.Send( q )
+    if r.IsOk( ) then print "status"; r.Value( ).StatusCode else print r.Failure( ).Message( )
+
+    srv.Close( )
+    await st
+end sub
+
+async.RunSub( Main( ) )

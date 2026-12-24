@@ -1,0 +1,18 @@
+'' '*' as a whole folder in the middle of a pattern matches one level.
+#import "std/containers"
+#import "std/fs"
+
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no folder" : end 1
+
+fs.CreateDirAll( fs.PathJoin( tmp, "one" ) )
+fs.CreateDirAll( fs.PathJoin( tmp, "two", "deep" ) )
+fs.WriteAllText( fs.PathJoin( tmp, "one", "x.txt" ), "1" )
+fs.WriteAllText( fs.PathJoin( tmp, "two", "x.txt" ), "2" )
+fs.WriteAllText( fs.PathJoin( tmp, "two", "deep", "x.txt" ), "3" )
+
+dim as containers.Array( of ustring ) hits
+print "*/x.txt: "; fs.Glob( fs.PathJoin( tmp, "*", "x.txt" ), hits ).ValueOr( -1 )
+print "**/x.txt:"; fs.Glob( fs.PathJoin( tmp, "**", "x.txt" ), hits ).ValueOr( -1 )
+
+fs.RemoveDirAll( tmp )

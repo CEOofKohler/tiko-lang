@@ -1,0 +1,19 @@
+'' PAINT with a pattern: 8 x 8 pixels is 64 bytes on an 8-bit screen, 128 on a 16-bit one,
+'' and a shorter string is padded with zeros.
+#include once "fbgfx.bi"
+
+function P( byval x as integer, byval y as integer ) as long
+    return point( x, y )
+end function
+
+open cons for output as #1
+screenres 32, 32, 8, , fb.GFX_NULL
+
+dim as string pat = string( 64, 7 )
+paint (5, 5), pat, 15
+print #1, "full"; P( 5, 5 ); P( 20, 20 )
+
+line (0, 0)-(31, 31), 1, bf
+dim as string half = string( 32, 9 )
+paint (5, 5), half, 15
+print #1, "half"; P( 5, 1 ); P( 5, 5 )

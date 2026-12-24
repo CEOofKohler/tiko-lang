@@ -1,0 +1,22 @@
+'' A loan paid at the start of each period: the first payment carries no interest, and the
+'' last one is about the size of the others.
+#import "std/money"
+using money
+
+dim as LoanTerms t = LoanTermsMake( DecimalFromInt( 1200 ), DecimalParse( "0.12" ).Value( ), 12, _
+                                    PAY_MONTHLY, COMPOUND_MONTHLY )
+t.Timing_ = PAY_BEGIN_OF_PERIOD
+
+var sched = LoanSchedule( t )
+dim as Decimal firstInterest = DecimalZero( )
+dim as Decimal lastPayment = DecimalZero( )
+for each row in sched.Value( )
+    if( row.Period_ = 1 ) then firstInterest = row.Interest_
+    lastPayment = row.Payment_
+next
+
+print "payment:        "; sched.Value( ).Payment( ).ToStringFixed( 2 )
+print "first interest: "; firstInterest.ToStringFixed( 2 )
+dim as double diff = lastPayment.ToDouble( ) - sched.Value( ).Payment( ).ToDouble( )
+dim as boolean ok1 = ( abs( diff ) < 1.0 )
+print "last is level:  "; ok1

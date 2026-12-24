@@ -1,0 +1,15 @@
+'' A float whose fifth character is '-' is a float, not a date.
+#import "std/config"
+
+function F( byref text as const ustring ) as string
+    dim as config.ConfigResultToml r = config.ParseToml( "x = " & text )
+    if r.IsOk( ) = false then return "refused"
+    dim as double d = r.Value( ).Path( "x" ).ValueOr( config.TomlValue( ) ).AsFloat( ).ValueOr( -1 )
+    dim as string plain = text
+    if d = val( plain ) then return "read"
+    return "wrong"
+end function
+
+print "1.5e-3       "; F( "1.5e-3" )
+print "1.5e-00010   "; F( "1.5e-00010" )
+print "123e-00001   "; F( "123e-00001" )

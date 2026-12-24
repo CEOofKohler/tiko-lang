@@ -1,0 +1,21 @@
+'' PUT with XOR (the default) and OR on an 8-bit screen, for widths that are not a multiple of 4.
+#include once "fbgfx.bi"
+
+function P( byval x as integer, byval y as integer ) as long
+    return point( x, y )
+end function
+
+open cons for output as #1
+screenres 32, 32, 8, , fb.GFX_NULL
+
+dim as any ptr three = imagecreate( 3, 3, 5 )
+put (0, 0), three
+print #1, "xor"; P( 0, 0 ); P( 1, 1 ); P( 2, 2 ); P( 3, 3 )
+
+dim as any ptr seven = imagecreate( 7, 1, 6 )
+put (0, 10), seven, or
+print #1, "or";
+for x as integer = 0 to 7
+    print #1, P( x, 10 );
+next
+print #1, ""

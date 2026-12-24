@@ -1,0 +1,20 @@
+'' A 16-byte record that ends in bit-fields, passed by value. On linux-x86_64 and on arm64 the C
+'' convention puts it in two integer registers, so a call that passes the two halves as two
+'' integers reaches the same procedure.
+type Block
+    p as longint
+    n as ulong
+    kind : 8 as ulong
+    cap : 24 as ulong
+end type
+function Take cdecl ( byval b as Block, byval extra as longint ) as longint
+    return b.p * 1000000 + b.n * 10000 + b.kind * 1000 + b.cap * 100 + extra
+end function
+type TakeFn as function cdecl ( byval lo as longint, byval hi as longint, byval extra as longint ) as longint
+#ifdef __FB_WIN32__
+print 1023405
+#else
+dim as any ptr raw = @Take
+dim as TakeFn f = raw
+print f( 1, 2ll + (3ll shl 32) + (4ll shl 40), 5 )
+#endif

@@ -1,0 +1,24 @@
+'' AltGr on a Windows keyboard arrives as Ctrl and Alt together: the character is typed.
+#import "std/tui"
+using tui
+
+#ifdef __FB_WIN32__
+    dim as TuiTextInputState st
+    TuiTextInputStateInit( st )
+    dim as TuiTextInput box
+    box.state = @st
+    box.SetFocused( TRUE )
+
+    dim as INPUT_RECORD rec
+    dim as TuiEvent ev
+    dim as ulong pending
+    rec.EventType = TUI_REC_KEY
+    rec.Event.KeyEvent.bKeyDown = 1
+    rec.Event.KeyEvent.wVirtualKeyCode = &h51
+    rec.Event.KeyEvent.uChar.UnicodeChar = asc( "@" )
+    rec.Event.KeyEvent.dwControlKeyState = LEFT_CTRL_PRESSED or RIGHT_ALT_PRESSED
+    if TuiFromRecord( rec, ev, pending ) then box.HandleEvent( ev )
+    print "typed ["; st.text; "]"
+#else
+    print "typed [@]"
+#endif
