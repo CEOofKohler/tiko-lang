@@ -1,0 +1,24 @@
+'' A capture list names what the method body would: the inherited field, not a
+'' module variable of the same name.
+dim shared as long total = 100
+
+type Counter
+    as long total
+end type
+
+type Tally extends Counter
+    declare sub Run( )
+end type
+
+sub Tally.Run( )
+    total = 1
+    var add = sub[ byref total ]( )
+        total += 10
+    end sub
+    add( )
+    print this.total
+end sub
+
+dim as Tally t
+t.Run( )
+print total

@@ -1,0 +1,40 @@
+'' A user and password in the URL go along with a redirect to the same host and port, whether its
+'' Location is a path or a whole URL.
+#import "std/async"
+#import "std/http"
+
+async function Handle( byval req as http.ServerRequest ) as http.Response
+    dim as http.Response r
+    select case req.Path( )
+    case "/path"
+        r.StatusCode = 302
+        r.Header.Add( "Location", "/end" )
+    case "/url"
+        r.StatusCode = 302
+        r.Header.Add( "Location", "http://" & req.Header.Get( "Host" ).ValueOr( "" ) & "/end" )
+    case else
+        r.StatusCode = 200
+        r.SetBody( req.Header.Get( "Authorization" ).ValueOr( "none" ) )
+    end select
+    return r
+end function
+
+async sub Main( )
+    dim as http.Server srv
+    srv.Handler = @Handle
+    if srv.Listen( "127.0.0.1:0" ).IsOk( ) = false then print "no listen" : exit sub
+    dim as async.Task st = async.StartSub( srv.Serve( ) )
+    dim as ustring base_ = "http://user:pw@127.0.0.1:" & srv.Port( )
+
+    dim as http.AsyncClient c
+    dim as http.HttpResultResponse r = await c.Fetch( base_ & "/path" )
+    if r.IsOk( ) then print "path: "; r.Value( ).Text( )
+    r = await c.Fetch( base_ & "/url" )
+    if r.IsOk( ) then print "url: "; r.Value( ).Text( )
+
+    c.CloseIdle( )
+    srv.Close( )
+    await st
+end sub
+
+async.RunSub( Main( ) )

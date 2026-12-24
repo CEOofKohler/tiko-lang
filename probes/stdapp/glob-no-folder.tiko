@@ -1,0 +1,25 @@
+'' A pattern with no folder in front of it looks in the current folder, as written.
+#import "std/containers"
+#import "std/fs"
+
+function Count( byref pattern as const ustring ) as long
+    dim as containers.Array( of ustring ) hits
+    return fs.Glob( pattern, hits ).ValueOr( -1 )
+end function
+
+dim as ustring home = fs.CurrentDir( ).ValueOr( "" )
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if ( len( home ) = 0 ) orelse ( len( tmp ) = 0 ) then print "no folder" : end 1
+
+fs.WriteAllText( fs.PathJoin( tmp, "a.txt" ), "a" )
+fs.WriteAllText( fs.PathJoin( tmp, "b.txt" ), "b" )
+fs.WriteAllText( fs.PathJoin( tmp, "b.log" ), "b" )
+fs.SetCurrentDir( tmp )
+
+print "*.txt:   "; Count( "*.txt" )
+print "a.txt:   "; Count( "a.txt" )
+print "a*:      "; Count( "a*" )
+print "**/*.txt:"; Count( "**/*.txt" )
+
+fs.SetCurrentDir( home )
+fs.RemoveDirAll( tmp )

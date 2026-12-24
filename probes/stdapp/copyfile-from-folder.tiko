@@ -1,0 +1,13 @@
+'' CopyFile from a folder fails and leaves the destination file as it was.
+#import "std/fs"
+
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no folder" : end 1
+dim as ustring dst = fs.PathJoin( tmp, "keep.txt" )
+fs.CreateDirAll( fs.PathJoin( tmp, "folder" ) )
+fs.WriteAllText( dst, "precious" )
+print "copied "; fs.CopyFile( fs.PathJoin( tmp, "folder" ), dst, true ).IsOk( )
+print "holds ["; fs.ReadAllText( dst ).ValueOr( "?" ); "]"
+print "copied "; fs.CopyFile( fs.PathJoin( tmp, "folder" ), fs.PathJoin( tmp, "new.txt" ) ).IsOk( )
+print "new file "; fs.Exists( fs.PathJoin( tmp, "new.txt" ) )
+fs.RemoveDirAll( tmp )

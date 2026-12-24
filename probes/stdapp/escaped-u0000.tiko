@@ -1,0 +1,23 @@
+'' \u0000 in a JSON or a TOML string is one character of the text.
+#import "std/config"
+#import "std/json"
+
+dim as ustring Q = chr( 34 ), U0 = chr( 92 ) & "u0000"
+
+dim as json.JsonResult j = json.Parse( Q & "a" & U0 & "b" & Q )
+if j.IsOk( ) = false then print "json refused" : end 1
+dim as ustring s = j.Value( ).StringOr( "" )
+print "json length:"; len( s )
+
+'' two different names, so two members
+dim as json.JsonResult o = json.Parse( "{" & Q & "k" & Q & ":1," & Q & "k" & U0 & Q & ":2}" )
+if o.IsOk( ) = false then print "json refused" : end 1
+dim as json.JsonValue v = o.Value( )
+print "json members:"; v.Count( )
+print "json k:"; v.Member( "k" ).IntOr( -1 )
+
+dim as config.ConfigResultToml t = config.ParseToml( "x = " & Q & "a" & U0 & "b" & Q )
+if t.IsOk( ) = false then print "toml refused" : end 1
+dim as config.TomlValue doc = t.Value( )
+dim as ustring x = doc.Path( "x" ).ValueOr( config.TomlValue( ) ).AsString( ).ValueOr( "" )
+print "toml length:"; len( x )

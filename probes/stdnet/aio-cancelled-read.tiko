@@ -1,0 +1,44 @@
+'' A read is cancelled just after its bytes arrived: the next read on the stream gives them.
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#import "std/outcome"
+using containers
+using outcome
+
+async function ReadText( byval c as aio.TcpStream ) as ustring
+    dim as Array( of ubyte ) b
+    b.Reserve( 64 )
+    dim as aio.BufResult r = await c.Read( move( b ) )
+    if r.IsOk( ) = false then return "error"
+    b = r.Value( )
+    dim as ustring t
+    for i as int32 = 0 to b.Count( ) - 1
+        t &= chr( b[i] )
+    next
+    return t
+end function
+
+async function Main( ) as int32
+    dim as net.TcpListener l
+    if l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1
+    dim as aio.StreamResult cr = await aio.Connect( l.LocalAddress( ).Value( ) )
+    if cr.IsOk( ) = false then return 2
+    dim as aio.TcpStream c = cr.Value( )
+    dim as net.TcpStream peer
+    if l.Accept( peer, 2000 ).IsOk( ) = false then return 3
+
+    dim as async.Task( of ustring ) t = async.Start( ReadText( c ) )
+    await async.Delay( 20 )                      '' the read is waiting now
+    if peer.WriteUtf8( "hello" ).IsOk( ) = false then return 4
+    sleep 100, 1                                 '' the loop's thread is busy; the bytes arrive
+    t.Cancel( )
+
+    dim as Optional( of ustring ) o = await async.WithTimeout( 1000, ReadText( c ) )
+    if o.HasValue( ) then print "got "; o.Value( ) else print "got nothing"
+    return 0
+end function
+
+dim as int32 code = async.Run( Main( ) )
+print "run:"; code

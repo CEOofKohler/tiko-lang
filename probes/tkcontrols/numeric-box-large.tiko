@@ -1,0 +1,27 @@
+'' A numeric text box shows the value it was given, whatever its size and decimal places.
+#import "vendor/tkControls/tkTextBox"
+using tkTextBox
+using tkHost
+using tkPaint
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+dim as TK_HOST ptr h = tkHost_Create( "probe", 640, 480, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if h = 0 then print "no window" : end 1
+tkHost_Show( h )
+dim as TK_WIDGET ptr t = tkTextBox_Create( tkHost_Root( h ), 101 )
+tkWidget_SetPos( t, 10, 10, 200, 30 )
+tkTextBox_SetNumericMode( t, true )
+tkTextBox_SetValue( t, 1234.5 )
+print tkTextBox_GetText( t )
+tkTextBox_SetValue( t, 10000000000.0 )
+print tkTextBox_GetText( t )
+tkTextBox_SetDecimalPlaces( t, 8 )
+tkTextBox_SetValue( t, 60000.0 )
+print tkTextBox_GetText( t )
+tkTextBox_SetDecimalPlaces( t, 0 )
+tkTextBox_SetValue( t, 2000000000000.0 )
+print tkTextBox_GetText( t )
+tkHost_Destroy( h )
+TTF_Quit( )
+SDL_Quit( )

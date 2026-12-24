@@ -1,0 +1,21 @@
+'' A key that SetValue takes is there again after ToText and ParseIni.
+#import "std/config"
+
+sub Trip( byref label as const string, byref key as const ustring )
+    dim as config.IniFile a
+    a.SetValue( "files", key, "1" )
+    dim as config.ConfigResultIni r = config.ParseIni( a.ToText( ) )
+    if r.IsOk( ) = false then
+        print label; " not readable"
+    elseif r.Value( ).Get( "files", key ).ValueOr( "?" ) = "1" then
+        print label; " kept"
+    else
+        print label; " lost"
+    end if
+end sub
+
+Trip( "plain", "name" )
+Trip( "drive", "C:/data/a.txt" )
+Trip( "equals", "a=b" )
+Trip( "hash", "#1" )
+Trip( "bracket", "[x]" )

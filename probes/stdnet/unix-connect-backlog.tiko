@@ -1,0 +1,27 @@
+'' UnixStream.Connect with a timeout waits for that long when the listener's queue is full.
+#import "std/net"
+#import "std/fs"
+
+sub Main_( )
+#ifdef __FB_UNIX__
+    dim as ustring p = "/tmp/tiko-unix-connect-backlog.sock"
+#else
+    dim as ustring p = "unix-connect-backlog.sock"
+#endif
+    discard fs.RemoveFile( p )
+    dim as net.UnixListener l
+    if l.Bind( p, 1 ).IsOk( ) = false then print "no bind" : exit sub
+    dim as net.UnixStream s( 0 to 7 )
+    for i as int32 = 0 to 7                      '' nobody accepts: the queue fills
+        dim as double t0 = timer( )
+        dim as net.NetResultBool r = s( i ).Connect( p, 300 )
+        if r.IsOk( ) = false then
+            print "timed out: "; cbool( r.Failure( ).Code( ) = net.NET_TIMED_OUT )
+            print "after its time: "; cbool( timer( ) - t0 >= 0.25 )
+            exit for
+        end if
+    next
+    discard l.Close( )
+end sub
+
+Main_( )

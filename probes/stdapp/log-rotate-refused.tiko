@@ -1,0 +1,37 @@
+'' A rotation that cannot move the live file leaves the older backups alone.
+#import "std/fs"
+#import "std/logs"
+
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no folder" : end 1
+dim as ustring path_ = fs.PathJoin( tmp, "app.log" )
+
+scope
+    dim as logs.FileSink app = logs.FileSink( path_ )
+    app.policy = logs.RP_SIZE
+    app.maxbytes = 1                    '' every record starts a new file
+    app.maxbackups = 3
+    dim as logs.Logger lg
+    lg.AddSink( @app )
+
+    for i as long = 1 to 4
+        lg.Warn( "early" )
+    next
+    dim as long n = 0
+    for i as long = 1 to 3
+        if fs.Exists( app.BackupPath( i ) ) then n += 1
+    next
+    print "backups before:"; n
+
+    for i as long = 1 to 3
+        fs.RemoveFile( path_ )          '' nothing to move at the next rotation
+        lg.Warn( "later" )
+    next
+    n = 0
+    for i as long = 1 to 3
+        if fs.Exists( app.BackupPath( i ) ) then n += 1
+    next
+    print "backups after: "; n
+    app.Close( )
+end scope
+fs.RemoveDirAll( tmp )

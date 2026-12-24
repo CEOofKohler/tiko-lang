@@ -1,0 +1,23 @@
+'' CIRCLE's radius is in WINDOW units, and a SCREEN mode has its own default aspect.
+#include once "fbgfx.bi"
+
+function P( byval x as integer, byval y as integer ) as long
+    return point( x, y )
+end function
+
+open cons for output as #1
+
+screenres 100, 100, 8, , fb.GFX_NULL
+window screen (0, 0)-(10, 10)
+circle (5, 5), 3, 15, , , 1.0
+window
+print #1, "window"; P( 80, 50 ); P( 53, 50 )
+
+'' 320 x 200 on a 4:3 screen: the y radius is 5/6 of the x radius, so 60 across is 50 down.
+screen 13, , , fb.GFX_NULL
+circle (160, 100), 60, 15
+dim as integer lowest = 0
+for y as integer = 100 to 199
+    if P( 160, y ) = 15 then lowest = y - 100
+next
+print #1, "aspect"; P( 220, 100 ); " "; iif( abs( lowest - 50 ) <= 2, "flattened", "not flattened" )
