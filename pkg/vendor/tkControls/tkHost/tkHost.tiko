@@ -284,6 +284,7 @@ public type TK_WIDGET_
     pColorRecipe  as any ptr            ' per-field colour overrides (tkTheme_SetRecipe)
     pContextMenu  as TK_WIDGET ptr      ' the component that is this widget's right-click menu, 0 = none
     pOnMouseMove  as TK_MouseMoveSub    ' told of moves over it, and over descendants with none of their own
+    bNoTooltips   as boolean = false    ' tkWidget_SetShowTooltips( w, false ): no tooltip on it or inside it
     bAdorner      as boolean = false    ' an ADORNMENT of its parent (tkWidget_SetAdorner): painted after the
                                         ' parent's subtree with the parent's own clip, never hit-tested
 end type
@@ -1214,6 +1215,26 @@ public function tkWidget_IsEnabled( byval w as TK_WIDGET ptr ) as boolean
     dim as TK_WIDGET ptr p = w
     while p
         if p->isEnabled = false then return false
+        p = p->pParent
+    wend
+    return w <> 0
+end function
+
+' Tooltips on or off for a widget and everything inside it: tkTooltip shows none, hovered or tracked,
+' while this is off anywhere from the attached widget up. On at create. A tip that is up goes away.
+public sub tkWidget_SetShowTooltips( byval w as TK_WIDGET ptr, byval bShow as boolean )
+    if w then w->bNoTooltips = (bShow = false)
+end sub
+
+' The widget's own setting; tkWidget_TooltipsAllowed also asks its ancestors.
+public function tkWidget_GetShowTooltips( byval w as TK_WIDGET ptr ) as boolean
+    return (w <> 0) andalso (w->bNoTooltips = false)
+end function
+
+public function tkWidget_TooltipsAllowed( byval w as TK_WIDGET ptr ) as boolean
+    dim as TK_WIDGET ptr p = w
+    while p
+        if p->bNoTooltips then return false
         p = p->pParent
     wend
     return w <> 0

@@ -224,7 +224,8 @@ One row is hot at a time, cleared when the pointer leaves. The tooltip text is y
 callback's (`""` for no tip), else the row's own text; it is asked again when the hot row
 changes. The initial delay is 250 ms; `SetHoverTime`, `SetAutoPopTime` and `SetReshowTime`
 change the delays, and `GetTooltipHandle` returns the `TK_TIP ptr` for
-[tkTooltip](tkTooltip) calls.
+[tkTooltip](tkTooltip) calls. For no tooltips at all, on the rows or the header, call
+`tkWidget_SetShowTooltips( hList, false )` (**ShowTooltips** in the Form Designer).
 
 A left press gives the rows the focus before anything else happens. If the list must not keep
 it (an autocomplete list over an editor, say), give it back from the message callback.

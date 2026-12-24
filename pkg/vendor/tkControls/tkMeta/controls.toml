@@ -46,6 +46,10 @@
 # visual = false: a component, not a control (a Timer). It is created on the form and set up like a
 # control, but never shown or laid out; a designer draws it as a width x height box of its own.
 #
+# ShowTooltips: every control that can show a tooltip has it, its own or one inside it (a CheckedList's
+# list); tkmetagen refuses a control whose module makes a tip (tkTipHost_Ensure) without it. TabControl
+# has its own setter: tkWidget_SetShowTooltips also covers a control's children, the pages' controls.
+#
 # common_events: events every visual control has, after its own, through a tkHost setter that works
 # on any widget. MouseMove: the nearest widget with a watcher is told, so a container's (or the
 # form's) handler also sees moves over children that have none.
@@ -124,6 +128,7 @@ props = [
   { name="Default", kind="bool", set="tkButton_SetDefault", get="tkButton_GetDefault", default="false" },
   { name="CornerCurvature", kind="int", set="tkButton_SetCornerCurvature", get="tkButton_GetCornerCurvature", theme="CornerRadius", scale=2 },
   { name="TooltipText", kind="text", set="tkButton_SetTooltipText", get="tkButton_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="GlyphLeft", kind="glyph", set="tkButton_SetGlyphLeft", get="" },
   { name="GlyphRight", kind="glyph", set="tkButton_SetGlyphRight", get="" },
   { name="Font", kind="font", set="tkButton_SetFont", get="tkButton_GetFont" },
@@ -181,6 +186,7 @@ props = [
   { name="BoxAlign", kind="enum", enum="Left=CHK_BOXALIGN_LEFT,Right=CHK_BOXALIGN_RIGHT", set="tkCheckBox_SetBoxAlign", get="tkCheckBox_GetBoxAlign", default="Left" },
   { name="TextAlign", kind="enum", enum="Left=CHK_TEXTALIGN_LEFT,Center=CHK_TEXTALIGN_CENTER,Right=CHK_TEXTALIGN_RIGHT", set="tkCheckBox_SetTextAlign", get="tkCheckBox_GetTextAlign", default="Left" },
   { name="TooltipText", kind="text", set="tkCheckBox_SetTooltipText", get="tkCheckBox_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="Font", kind="font", set="tkCheckBox_SetFont", get="tkCheckBox_GetFont" },
   { name="GlyphUnchecked", kind="glyph", set="tkCheckBox_SetGlyphUnchecked", get="tkCheckBox_GetGlyphUnchecked" },
   { name="GlyphChecked", kind="glyph", set="tkCheckBox_SetGlyphChecked", get="tkCheckBox_GetGlyphChecked" },
@@ -242,6 +248,7 @@ props = [
   { name="BoxAlign", kind="enum", enum="Left=OPT_BOXALIGN_LEFT,Right=OPT_BOXALIGN_RIGHT", set="tkOptionButton_SetBoxAlign", get="tkOptionButton_GetBoxAlign", default="Left" },
   { name="TextAlign", kind="enum", enum="Left=OPT_TEXTALIGN_LEFT,Center=OPT_TEXTALIGN_CENTER,Right=OPT_TEXTALIGN_RIGHT", set="tkOptionButton_SetTextAlign", get="tkOptionButton_GetTextAlign", default="Left" },
   { name="TooltipText", kind="text", set="tkOptionButton_SetTooltipText", get="tkOptionButton_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="Font", kind="font", set="tkOptionButton_SetFont", get="tkOptionButton_GetFont" },
   { name="BoxGap", kind="int", set="tkOptionButton_SetBoxGap", get="tkOptionButton_GetBoxGap" },
   { name="RingThickness", kind="int", set="tkOptionButton_SetRingThickness", get="tkOptionButton_GetRingThickness" },
@@ -300,6 +307,7 @@ props = [
   { name="TrackSize", kind="list", enum="TrackWidth:int,TrackHeight:int", set="tkToggle_SetTrackSize", get="" },
   { name="FocusRing", kind="list", enum="Gap:int,Thickness:int", set="tkToggle_SetFocusRing", get="" },
   { name="TooltipText", kind="text", set="tkToggle_SetTooltipText", get="tkToggle_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkToggle_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkToggle_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkToggle_SetReshowTime", get="" },
@@ -416,6 +424,7 @@ props = [
   { name="ValuePadding", kind="list", enum="Left:int,Right:int,Vert:int", set="tkNumericUpDown_SetValuePadding", get="" },
   { name="GlyphSize", kind="list", enum="Length:int,Thickness:int", set="tkNumericUpDown_SetGlyphSize", get="" },
   { name="TooltipText", kind="text", set="tkNumericUpDown_SetTooltipText", get="tkNumericUpDown_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkNumericUpDown_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkNumericUpDown_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkNumericUpDown_SetReshowTime", get="" },
@@ -491,6 +500,7 @@ props = [
   { name="FocusRing", kind="list", enum="Gap:int,Thickness:int", set="tkSlider_SetFocusRing", get="" },
   { name="AutoRepeat", kind="list", enum="DelayMs:int,IntervalMs:int", set="tkSlider_SetAutoRepeat", get="" },
   { name="TooltipText", kind="text", set="tkSlider_SetTooltipText", get="tkSlider_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkSlider_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkSlider_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkSlider_SetReshowTime", get="" },
@@ -553,6 +563,7 @@ props = [
   { name="FocusRing", kind="list", enum="Gap:int,Thickness:int", set="tkComboBox_SetFocusRing", get="" },
   { name="SelectedIndex", kind="int", set="tkComboBox_SetCurSel", get="tkComboBox_GetCurSel", default="-1" },
   { name="TooltipText", kind="text", set="tkComboBox_SetTooltipText", get="tkComboBox_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkComboBox_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkComboBox_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkComboBox_SetReshowTime", get="" },
@@ -627,6 +638,7 @@ props = [
   { name="MinDate", kind="list", enum="Year:int,Month:int,Day:int", set="tkDatePicker_SetMinDate", get="" },
   { name="MaxDate", kind="list", enum="Year:int,Month:int,Day:int", set="tkDatePicker_SetMaxDate", get="" },
   { name="Date", kind="list", enum="Year:int,Month:int,Day:int", set="tkDatePicker_SetDateParts", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="DateChanged", set="tkDatePicker_SetDateChangedCallback", type="DTP_DateChangedCallbackSub", sig="byval hCtrl as TK_WIDGET ptr, byval pDate as TKDATE ptr, byval bHasDate as boolean", params="byval pDate as TKDATE ptr, byval bHasDate as boolean", args="pDate, bHasDate" },
@@ -689,6 +701,7 @@ props = [
   { name="MonthNames", kind="text", set="tkCalendar_SetMonthNamesText", get="" },
   { name="MonthAbbrevs", kind="text", set="tkCalendar_SetMonthAbbrevsText", get="" },
   { name="WeekdayAbbrevs", kind="text", set="tkCalendar_SetWeekdayAbbrevsText", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="DateActivated", set="tkCalendar_SetDateActivatedCallback", type="CAL_DateActivatedCallbackSub", sig="byval hCtrl as TK_WIDGET ptr, byval pDate as TKDATE ptr", params="byval pDate as TKDATE ptr", args="pDate" },
@@ -764,6 +777,7 @@ props = [
   { name="MinTime", kind="list", enum="Hour:int,Minute:int,Second:int", set="tkTimePicker_SetMinTime", get="" },
   { name="MaxTime", kind="list", enum="Hour:int,Minute:int,Second:int", set="tkTimePicker_SetMaxTime", get="" },
   { name="Time", kind="list", enum="Hour:int,Minute:int,Second:int", set="tkTimePicker_SetTimeParts", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="TimeChanged", set="tkTimePicker_SetTimeChangedCallback", type="TPK_TimeChangedCallbackSub", sig="byval hCtrl as TK_WIDGET ptr, byval pTime as TKTIME ptr, byval bHasTime as boolean", params="byval pTime as TKTIME ptr, byval bHasTime as boolean", args="pTime, bHasTime" },
@@ -852,6 +866,7 @@ props = [
   { name="MinDateTime", kind="list", enum="Year:int,Month:int,Day:int,Hour:int,Minute:int,Second:int", set="tkDateTimePicker_SetMinDateTime", get="" },
   { name="MaxDateTime", kind="list", enum="Year:int,Month:int,Day:int,Hour:int,Minute:int,Second:int", set="tkDateTimePicker_SetMaxDateTime", get="" },
   { name="DateTime", kind="list", enum="Year:int,Month:int,Day:int,Hour:int,Minute:int,Second:int", set="tkDateTimePicker_SetDateTimeParts", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="DateTimeChanged", set="tkDateTimePicker_SetDateTimeChangedCallback", type="DTM_DateTimeChangedCallbackSub", sig="byval hCtrl as TK_WIDGET ptr, byval pDT as TKDATETIME ptr, byval bHasValue as boolean", params="byval pDT as TKDATETIME ptr, byval bHasValue as boolean", args="pDT, bHasValue" },
@@ -937,6 +952,7 @@ props = [
   { name="Reverse", kind="bool", set="tkProgressBar_SetReverse", get="tkProgressBar_GetReverse", default="false" },
   { name="Segmented", kind="bool", set="tkProgressBar_SetSegmented", get="tkProgressBar_GetSegmented", default="false" },
   { name="TooltipText", kind="text", set="tkProgressBar_SetTooltipText", get="tkProgressBar_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="Font", kind="font", set="tkProgressBar_SetFont", get="tkProgressBar_GetFont" },
   { name="StepSize", kind="int", set="tkProgressBar_SetStep", get="tkProgressBar_GetStep" },
   { name="MarqueeStyle", kind="enum", enum="Bounce=PRG_MARQUEE_BOUNCE,Wrap=PRG_MARQUEE_WRAP", set="tkProgressBar_SetMarqueeStyle", get="tkProgressBar_GetMarqueeStyle" },
@@ -1113,6 +1129,7 @@ props = [
   { name="Closable", kind="bool", set="tkTabControl_SetClosable", get="tkTabControl_GetClosable", default="false" },
   { name="GlyphFont", kind="font", set="tkTabControl_SetGlyphFont", get="tkTabControl_GetGlyphFont" },
   { name="SelectedIndex", kind="int", set="tkTabControl_SetCurSel", get="tkTabControl_GetCurSel", default="0" },
+  { name="ShowTooltips", kind="bool", set="tkTabControl_SetShowTooltips", get="tkTabControl_GetShowTooltips", default="true" },
 ]
 events = [
   { name="SelChange", set="tkTabControl_SetSelChangeCallback", type="TC_SelChangeCallbackSub", sig="byval hTabControl as TK_WIDGET ptr, byval idxOld as int32, byval idxNew as int32", params="byval idxOld as int32, byval idxNew as int32", args="idxOld, idxNew" },
@@ -1207,6 +1224,7 @@ props = [
   { name="EnterEdits", kind="bool", set="tkListTree_SetEnterEdits", get="", default="false" },
   { name="EditSelectAll", kind="bool", set="tkListTree_SetEditSelectAll", get="", default="true" },
   { name="EditTextInset", kind="int", set="tkListTree_SetEditTextInset", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkListTree_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkListTree_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkListTree_SetReshowTime", get="" },
@@ -1304,6 +1322,7 @@ props = [
   { name="ScrollBarWidth", kind="int", set="tkDataGrid_SetScrollBarWidth", get="" },
   { name="Font", kind="font", set="tkDataGrid_SetFont", get="tkDataGrid_GetFont" },
   { name="HeaderFont", kind="font", set="tkDataGrid_SetHeaderFont", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkDataGrid_SetHoverTime", get="" },
 ]
 events = [
@@ -1358,6 +1377,7 @@ color_fields = [
 ]
 props = [
   { name="Font", kind="font", set="tkSelectBar_SetFont", get="tkSelectBar_GetFont" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkSelectBar_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkSelectBar_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkSelectBar_SetReshowTime", get="" },
@@ -1395,6 +1415,7 @@ props = [
   { name="ShowNew", kind="bool", set="tkNavigator_SetShowNew", get="tkNavigator_GetShowNew", default="true" },
   { name="ShowDelete", kind="bool", set="tkNavigator_SetShowDelete", get="tkNavigator_GetShowDelete", default="true" },
   { name="PositionText", kind="text", set="tkNavigator_SetPositionText", get="tkNavigator_GetPositionText", default="{1} of {2}" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="Navigate", set="tkNavigator_SetNavigateCallback", type="NAV_NavigateCallbackFunc", sig="byval hNav as TK_WIDGET ptr, byval action as int32, byval target as int32", params="byval action as int32, byval target as int32, byref Allow as boolean", args="action, target, Allow", returns="boolean", result="Allow", result_init="true" },
@@ -1432,6 +1453,7 @@ props = [
   { name="BackColor", kind="color", set="tkTabBar_SetBackColor", get="tkTabBar_GetBackColor", inspector=false },
   { name="BorderColor", kind="color", set="tkTabBar_SetBorderColor", get="tkTabBar_GetBorderColor", inspector=false },
   { name="GlyphFont", kind="font", set="tkTabBar_SetGlyphFont", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkTabBar_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkTabBar_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkTabBar_SetReshowTime", get="" },
@@ -1470,6 +1492,7 @@ props = [
   { name="Font", kind="font", set="tkColumnHeader_SetFont", get="tkColumnHeader_GetFont" },
   { name="Padding", kind="int", set="tkColumnHeader_SetPadding", get="" },
   { name="BackColor", kind="color", set="tkColumnHeader_SetBackColor", get="tkColumnHeader_GetBackColor", inspector=false },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkColumnHeader_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkColumnHeader_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkColumnHeader_SetReshowTime", get="" },
@@ -1530,6 +1553,7 @@ props = [
   { name="SeparatorHeight", kind="int", set="tkToolbar_SetSeparatorHeight", get="tkToolbar_GetSeparatorHeight" },
   { name="TextFont", kind="font", set="tkToolbar_SetTextFont", get="tkToolbar_GetTextFont" },
   { name="GlyphFont", kind="font", set="tkToolbar_SetGlyphFont", get="tkToolbar_GetGlyphFont" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkToolbar_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkToolbar_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkToolbar_SetReshowTime", get="" },
@@ -1571,6 +1595,7 @@ props = [
   { name="Justify", kind="enum", enum="Left=IP_JUSTIFY_LEFT,Center=IP_JUSTIFY_CENTER,Right=IP_JUSTIFY_RIGHT", set="tkIconPanel_SetJustify", get="tkIconPanel_GetJustify", default="Left" },
   { name="Font", kind="font", set="tkIconPanel_SetFont", get="tkIconPanel_GetFont" },
   { name="SeparatorWidth", kind="int", set="tkIconPanel_SetSeparatorWidth", get="tkIconPanel_GetSeparatorWidth" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkIconPanel_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkIconPanel_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkIconPanel_SetReshowTime", get="" },
@@ -1606,6 +1631,7 @@ props = [
   { name="BackColor", kind="color", set="tkStatusBar_SetBackColor", get="tkStatusBar_GetBackColor", inspector=false },
   { name="Font", kind="font", set="tkStatusBar_SetFont", get="tkStatusBar_GetFont" },
   { name="Padding", kind="int", set="tkStatusBar_SetPadding", get="tkStatusBar_GetPadding" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkStatusBar_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkStatusBar_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkStatusBar_SetReshowTime", get="" },
@@ -1710,6 +1736,7 @@ props = [
   { name="XAutoScale", kind="bool", set="tkChart_SetXAutoScale", get="tkChart_GetXAutoScale", default="true" },
   { name="SecondaryAutoScale", kind="bool", set="tkChart_SetSecondaryAutoScale", get="tkChart_GetSecondaryAutoScale", default="true" },
   { name="TooltipText", kind="text", set="tkChart_SetTooltipText", get="tkChart_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkChart_SetHoverTime", get="" },
   { name="ValueRange", kind="list", enum="Lo:float,Hi:float", set="tkChart_SetValueRange", get="" },
   { name="XRange", kind="list", enum="Lo:float,Hi:float", set="tkChart_SetXRange", get="" },
@@ -1904,6 +1931,7 @@ props = [
   { name="ValueSeparator", kind="text", set="tkCheckedList_SetValueSeparator", get="tkCheckedList_GetValueSeparator", default=";" },
   { name="RowHeight", kind="int", set="tkCheckedList_SetRowHeight", get="tkCheckedList_GetRowHeight" },
   { name="Font", kind="font", set="tkCheckedList_SetFont", get="tkCheckedList_GetFont" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="CheckedChanged", set="tkCheckedList_SetCheckedChangedCallback", type="CKL_CheckedChangedCallbackSub", sig="byval hList as TK_WIDGET ptr", params="", args="" },
@@ -1959,6 +1987,7 @@ props = [
   { name="ListMaxRows", kind="int", set="tkCheckedCombo_SetListMaxRows", get="", default="12" },
   { name="Font", kind="font", set="tkCheckedCombo_SetFont", get="tkCheckedCombo_GetFont" },
   { name="TooltipText", kind="text", set="tkCheckedCombo_SetTooltipText", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="CheckedChanged", set="tkCheckedCombo_SetCheckedChangedCallback", type="CCB_CheckedChangedCallbackSub", sig="byval hCombo as TK_WIDGET ptr", params="", args="" },
@@ -2008,6 +2037,7 @@ props = [
   { name="CommitOnBlur", kind="bool", set="tkTokenBox_SetCommitOnBlur", get="", default="true" },
   { name="MaxSuggestions", kind="int", set="tkTokenBox_SetMaxSuggestions", get="", default="8" },
   { name="Font", kind="font", set="tkTokenBox_SetFont", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="TokensChanged", set="tkTokenBox_SetTokensChangedCallback", type="TKB_NotifyCallbackSub", sig="byval hBox as TK_WIDGET ptr", params="", args="" },
@@ -2123,6 +2153,7 @@ props = [
   { name="Title", kind="text", set="tkReportViewer_SetTitle", get="tkReportViewer_GetTitle" },
   { name="ShowToolbar", kind="bool", set="tkReportViewer_SetShowToolbar", get="tkReportViewer_GetShowToolbar", default="true" },
   { name="ShowStatus", kind="bool", set="tkReportViewer_SetShowStatus", get="tkReportViewer_GetShowStatus", default="true" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="BeforePrint", set="tkReportViewer_SetBeforePrintCallback", type="RV_BeforePrintFunc", sig="byval hViewer as TK_WIDGET ptr, byref job as TKPRINTJOB", params="byref job as TKPRINTJOB, byref Allow as boolean", args="job, Allow", returns="boolean", result="Allow", result_init="true" },
@@ -2178,6 +2209,7 @@ props = [
   { name="BorderThickness", kind="int", set="tkRating_SetBorderThickness", get="tkRating_GetBorderThickness", theme="BorderWidth", scale=1 },
   { name="FocusRing", kind="list", enum="Gap:int,Thickness:int", set="tkRating_SetFocusRing", get="" },
   { name="TooltipText", kind="text", set="tkRating_SetTooltipText", get="tkRating_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
   { name="HoverTime", kind="int", set="tkRating_SetHoverTime", get="" },
   { name="AutoPopTime", kind="int", set="tkRating_SetAutoPopTime", get="" },
   { name="ReshowTime", kind="int", set="tkRating_SetReshowTime", get="" },
@@ -2241,6 +2273,7 @@ props = [
   { name="Justify", kind="enum", enum="Left=TKBADGE_JUSTIFY_LEFT,Center=TKBADGE_JUSTIFY_CENTER,Right=TKBADGE_JUSTIFY_RIGHT", set="tkBadge_SetJustify", get="tkBadge_GetJustify", default="Left" },
   { name="Font", kind="font", set="tkBadge_SetFont", get="tkBadge_GetFont" },
   { name="TooltipText", kind="text", set="tkBadge_SetTooltipText", get="tkBadge_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="Paint", set="tkBadge_SetPaintCallback", type="BDG_PaintCallbackSub", sig="byval p as TKBADGE_PAINTINFO ptr", params="byval p as TKBADGE_PAINTINFO ptr", args="p", widget="p->hBadge" },
@@ -2283,6 +2316,7 @@ props = [
   { name="Clickable", kind="bool", set="tkAvatar_SetClickable", get="tkAvatar_GetClickable", default="false" },
   { name="NameTip", kind="bool", set="tkAvatar_SetNameTip", get="", default="true" },
   { name="TooltipText", kind="text", set="tkAvatar_SetTooltipText", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="Click", set="tkAvatar_SetClickCallback", type="AVT_ClickCallbackSub", sig="byval hAvatar as TK_WIDGET ptr", params="", args="" },
@@ -2314,6 +2348,7 @@ props = [
   { name="Shape", kind="enum", enum="Circle=TKAVATAR_CIRCLE,Rounded=TKAVATAR_ROUNDED,Square=TKAVATAR_SQUARE", set="tkAvatarGroup_SetShape", get="", default="Circle" },
   { name="ColorMode", kind="enum", enum="Colorful=TKAVATAR_COLORFUL,Neutral=TKAVATAR_NEUTRAL,Accent=TKAVATAR_ACCENT,Custom=TKAVATAR_CUSTOM", set="tkAvatarGroup_SetColorMode", get="", default="Colorful" },
   { name="Interactive", kind="bool", set="tkAvatarGroup_SetInteractive", get="", default="false" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="ItemClick", set="tkAvatarGroup_SetItemClickCallback", type="AVG_ItemClickCallbackSub", sig="byval hGroup as TK_WIDGET ptr, byval idx as int32", params="byval idx as int32", args="idx" },
@@ -2372,6 +2407,7 @@ props = [
   { name="MaxLabelWidth", kind="int", set="tkChip_SetMaxLabelWidth", get="", default="200" },
   { name="Font", kind="font", set="tkChip_SetFont", get="" },
   { name="TooltipText", kind="text", set="tkChip_SetTooltipText", get="" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="Click", set="tkChip_SetClickCallback", type="CHP_ClickCallbackSub", sig="byval hChip as TK_WIDGET ptr", params="", args="" },
@@ -2427,6 +2463,7 @@ props = [
   { name="Shape", kind="enum", enum="Pill=TKCHIP_PILL,Rounded=TKCHIP_ROUNDED", set="tkChipGroup_SetShape", get="", default="Pill" },
   { name="Appearance", kind="enum", enum="Filled=TKCHIP_FILLED,Outlined=TKCHIP_OUTLINED", set="tkChipGroup_SetAppearance", get="", default="Filled" },
   { name="MaxLabelWidth", kind="int", set="tkChipGroup_SetMaxLabelWidth", get="", default="200" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="ItemClick", set="tkChipGroup_SetItemClickCallback", type="CHG_ItemClickCallbackSub", sig="byval hGroup as TK_WIDGET ptr, byval idx as int32", params="byval idx as int32", args="idx" },
@@ -2487,6 +2524,7 @@ props = [
   { name="BarHeightMm", kind="float", set="tkBarcode_SetBarHeightMm", get="tkBarcode_GetBarHeightMm", default="0" },
   { name="Font", kind="font", set="tkBarcode_SetFont", get="tkBarcode_GetFont" },
   { name="TooltipText", kind="text", set="tkBarcode_SetTooltipText", get="tkBarcode_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="Click", set="tkBarcode_SetClickCallback", type="BC_ClickCallbackSub", sig="byval hBarcode as TK_WIDGET ptr, byval id as int32", params="", args="" },
@@ -2597,6 +2635,7 @@ props = [
   { name="Font", kind="font", set="tkGauge_SetFont", get="tkGauge_GetFont" },
   { name="ValueFont", kind="font", set="tkGauge_SetValueFont", get="tkGauge_GetValueFont" },
   { name="TooltipText", kind="text", set="tkGauge_SetTooltipText", get="tkGauge_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="Click", set="tkGauge_SetClickCallback", type="GGE_ClickCallbackSub", sig="byval hGauge as TK_WIDGET ptr, byval id as int32", params="", args="" },
@@ -2650,6 +2689,7 @@ props = [
   { name="Decimals", kind="int", set="tkSparkline_SetDecimals", get="tkSparkline_GetDecimals", default="-1" },
   { name="Font", kind="font", set="tkSparkline_SetFont", get="tkSparkline_GetFont" },
   { name="TooltipText", kind="text", set="tkSparkline_SetTooltipText", get="tkSparkline_GetTooltipText" },
+  { name="ShowTooltips", kind="bool", set="tkWidget_SetShowTooltips", get="tkWidget_GetShowTooltips", default="true" },
 ]
 events = [
   { name="Click", set="tkSparkline_SetClickCallback", type="SPK_ClickCallbackSub", sig="byval hSpark as TK_WIDGET ptr, byval id as int32", params="", args="" },

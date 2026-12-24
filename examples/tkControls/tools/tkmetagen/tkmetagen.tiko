@@ -593,6 +593,15 @@ dim as TomlValue ptr ctls = doc.Find( "control" )
 for c as long = 0 to ctls->Count( ) - 1
     CheckColors_( ctls->Item( c ), root )
     CheckBind_( ctls->Item( c ), root )
+    ' a control that makes a tooltip needs the property that turns it off
+    if instr( ModuleText_( root, Str_( ctls->Item( c ), "module" ) ), "tkTipHost_Ensure(" ) then
+        dim as TomlValue ptr pl = ctls->Item( c ).Find( "props" )
+        dim as boolean has_ = false
+        for i as long = 0 to pl->Count( ) - 1
+            if Str_( pl->Item( i ), "name" ) = "ShowTooltips" then has_ = true
+        next
+        if has_ = false then Fail_( Str_( ctls->Item( c ), "name" ) & ": shows tooltips but has no ShowTooltips property" )
+    end if
     ' layout_hook = "<proc>": a public sub of the control's module, "( h, layout )"
     dim as ustring hk = Str_( ctls->Item( c ), "layout_hook" )
     if len( hk ) andalso (instr( ModuleText_( root, Str_( ctls->Item( c ), "module" ) ), NL & "public sub " & hk & "(" ) = 0) then
