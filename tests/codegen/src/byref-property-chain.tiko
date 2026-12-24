@@ -1,0 +1,31 @@
+type Thing
+    v as long
+    declare property P( ) as long
+    declare property P( byval n as long )
+end type
+property Thing.P( ) as long
+    return v
+end property
+property Thing.P( byval n as long )
+    v = n
+end property
+type H
+    t as Thing
+    declare property Inner( ) byref as Thing
+end type
+property H.Inner( ) byref as Thing
+    return t
+end property
+function twice( byval x as Thing ) as long
+    x.v *= 2
+    return x.v
+end function
+
+dim as H h1
+h1.t.v = 3
+print "get"; h1.Inner.P
+h1.Inner.P = 8
+print "set"; h1.t.v; h1.Inner.P
+h1.Inner.P += 1
+print "compound"; h1.t.v
+print "byval"; twice( h1.Inner ); h1.t.v

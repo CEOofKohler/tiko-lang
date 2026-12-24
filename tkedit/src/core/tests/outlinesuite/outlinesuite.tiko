@@ -24,6 +24,12 @@ private function Listing( byref text as const ustring ) as ustring
     return s
 end function
 
+' The outline of two subs, the first with this line in it.
+private function Around( byref body as const ustring ) as ustring
+    dim as ustring nl = chr( 10 )
+    return Listing( "sub A( )" & nl & body & nl & "end sub" & nl & "sub B( )" & nl & "end sub" )
+end function
+
 public sub Run( byref c as tally.Checker )
     c.Begin( "outline" )
     dim as ustring nl = chr( 10 )
@@ -78,6 +84,23 @@ public sub Run( byref c as tally.Checker )
     dim as ustring q3 = chr( 34, 34, 34 )
     dim as ustring blockStr = "dim s as string = " & q3 & nl & "sub InString( )" & nl & q3 & nl & "sub After( )" & nl
     c.Same( Listing( blockStr ), "sub After@3", "a block string hides what is in it" )
+    ' three quotes open one only where a string starts with them and the line ends after them
+    dim as ustring q = chr( 34 )
+    c.Same( Around( "    if left( t, 1 ) = " & q3 & q & " then print t" ), "sub A@0|sub B@3", "a quote written as four quotes" )
+    c.Same( Around( "    print " & q & "say " & q & q & "hi" & q3 ), "sub A@0|sub B@3", "a string that ends in a quote" )
+    c.Same( Around( "    print " & q3 & "hi" & q3 ), "sub A@0|sub B@3", "a string in quotes of its own" )
+    c.Same( Around( "    x = 1   ' " & q3 ), "sub A@0|sub B@3", "three quotes in a comment" )
+    c.Same( Around( "    x = /' " & q3 & " '/ 1" ), "sub A@0|sub B@3", "three quotes in a block comment" )
+    c.Same( Listing( "x = !" & q & "\" & q & q & " & " & q3 & nl & "sub InString( )" & nl & q3 & nl & "sub After( )" ), _
+            "sub After@3", "a block string after an escaped quote" )
+    ' and only a line that starts with them ends it; the code after them may open the next one
+    c.Same( Listing( "s = " & q3 & "  " & nl & "a " & q3 & " b" & nl & "sub InString( )" & nl & "    " & q3 & " & " & q3 & nl & _
+                     "sub Second( )" & nl & q3 & nl & "sub After( )" ), "sub After@6", "the end of a block string" )
+    c.Check( outline.IsEndSub( "end sub" ) andalso outline.IsEndSub( "    End Sub   ' A" ) andalso _
+             outline.IsEndSub( chr( 9 ) & "end sub" ) andalso outline.IsEndSub( "end  sub" ), "ends of a sub" )
+    c.Check( (outline.IsEndSub( "end function" ) = false) andalso (outline.IsEndSub( "end subs" ) = false) andalso _
+             (outline.IsEndSub( "endsub" ) = false) andalso (outline.IsEndSub( "' end sub" ) = false) andalso _
+             (outline.IsEndSub( "" ) = false), "and no ends of one" )
     dim as ustring crlf = "sub A( )" & chr( 13, 10 ) & "end sub" & chr( 13, 10 ) & "sub B( )" & chr( 13 ) & "sub C( )"
     c.Same( Listing( crlf ), "sub A@0|sub B@2|sub C@3", "CRLF and CR line numbers" )
     c.Same( Listing( "" ), "", "an empty text" )

@@ -589,10 +589,11 @@ function LowerConvIntrinsic _
     if x.kind = cast( uint8, MV_NONE ) then return v
 
     '' CBOOL is a COMPARISON, not a narrowing: fbc emits '(boolean)(V != 0)', so
-    '' cbool( 256 ) is true where a truncation to one byte would make it false.
+    '' cbool( 256 ) is true where a truncation to one byte would make it false. 'cast( boolean, v )'
+    '' is the same conversion, and it did truncate: 256 and 0.25 both came out false.
     if ((nm = "cbool") orelse (nm = "cast")) andalso IsBooleanType( c, c.info->TypeOf_( arg ) ) andalso _
        IsBooleanType( c, c.info->TypeOf_( id ) ) then return StoredBool_( c, x )   '' no conversion: the byte it is
-    if nm = "cbool" then
+    if (nm = "cbool") orelse IsBooleanType( c, c.types->Unqualify( c.info->TypeOf_( id ) ) ) then
         dim as MirInst ins
         ins.op = cast( uint16, iif( IsFloatTy( cast( MirType, x.ty ) ), _
                                     M_FCMP_NE, M_ICMP_NE ) )

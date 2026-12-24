@@ -1,0 +1,28 @@
+'' SetTimes with times before 1970, which are negative counted from there: a whole second, and one
+'' with a fraction. Stat reads back what was set.
+#import "std/fs"
+using fs
+
+const EPOCH = 621355968000000000ll      '' 1970-01-01 in ticks of 100 ns
+
+dim as ustring tmp = CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no temp dir" : end 1
+dim shared as ustring p
+p = PathJoin( tmp, "old.txt" )
+WriteAllText( p, "x" )
+
+sub Try_( byref what as string, byval when_ as longint )
+    if SetTimes( p, when_, when_ ).IsOk( ) = false then
+        print what; ": failed"
+        exit sub
+    end if
+    dim as FsResultInfo st = Stat( p )
+    print what; ": "; iif( st.Value( ).ModifiedUtc( ) = when_, "ok", "read back wrong" )
+end sub
+
+Try_( "whole second", EPOCH - 10000000 )
+Try_( "half a second", EPOCH - 5000000 )
+Try_( "a year and a tick", EPOCH - 315360000000000 - 1 )
+Try_( "the epoch", EPOCH )
+Try_( "after it", EPOCH + 5000000 )
+RemoveDirAll( tmp )

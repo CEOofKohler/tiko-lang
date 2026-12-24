@@ -1,0 +1,132 @@
+'' std/aio: bytes that had arrived when their read was cancelled are given to the next read. They
+'' were freed with the cancelled one -- on Windows whenever they came before the cancel did, on
+'' every system once the read was done and only its task had not gone on yet.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#import "std/outcome"
+
+using containers
+using outcome
+
+dim shared as int32 nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+'' One read of at most 'room' bytes, as text; "(end)" for the end of the stream.
+async function ReadText( byval c as aio.TcpStream, byval room as int32 ) as ustring
+    dim as Array( of ubyte ) b
+    b.Reserve( room )
+    dim as aio.BufResult r = await c.Read( move( b ) )
+    if r.IsOk( ) = false then return "(error)"
+    b = r.Value( )
+    if b.Count( ) = 0 then return "(end)"
+    dim as ustring t
+    for i as int32 = 0 to b.Count( ) - 1
+        t &= chr( b[i] )
+    next
+    return t
+end function
+
+'' The same, or "(nothing)" after two seconds.
+async function Soon( byval c as aio.TcpStream, byval room as int32 ) as ustring
+    dim as Optional( of ustring ) o = await async.WithTimeout( 2000, ReadText( c, room ) )
+    if o.HasValue( ) then return o.Value( )
+    return "(nothing)"
+end function
+
+'' Cancels t when something comes from c.
+async sub CancelOnRead( byval c as aio.TcpStream, byval t as async.Task( of ustring ) )
+    dim as Array( of ubyte ) b
+    b.Reserve( 16 )
+    discard await c.Read( move( b ) )
+    t.Cancel( )
+end sub
+
+async function Main( ) as int32
+    dim as net.TcpListener l
+    if l.Bind( net.SocketAddress( net.Loopback( ), 0 ) ).IsOk( ) = false then return 1
+    dim as net.TcpStream peer, peer2
+    dim as aio.TcpStream c, c2
+    scope                                    '' a StreamResult holds a handle too: let it go
+        dim as aio.StreamResult r = await aio.Connect( l.LocalAddress( ).Value( ) )
+        if r.IsOk( ) = false then return 2
+        c = r.Value( )
+        if l.Accept( peer, 2000 ).IsOk( ) = false then return 3
+        r = await aio.Connect( l.LocalAddress( ).Value( ) )
+        if r.IsOk( ) = false then return 4
+        c2 = r.Value( )
+        if l.Accept( peer2, 2000 ).IsOk( ) = false then return 5
+    end scope
+
+    '' 1. The bytes arrive while the loop's thread is busy; then the read is cancelled.
+    dim as async.Task( of ustring ) t = async.Start( ReadText( c, 64 ) )
+    await async.Delay( 20 )
+    discard peer.WriteUtf8( "hello" )
+    sleep 100, 1
+    t.Cancel( )
+    Check( await Soon( c, 64 ), "hello", "arrived before the cancel" )
+
+    '' 2. The next reads have less room than there are bytes; what comes later follows.
+    t = async.Start( ReadText( c, 64 ) )
+    await async.Delay( 20 )
+    discard peer.WriteUtf8( "0123456789abcdefghijklmnop" )
+    sleep 100, 1
+    t.Cancel( )
+    dim as ustring all_
+    while len( all_ ) < 26
+        dim as ustring part = await Soon( c, 16 )
+        if left( part, 1 ) = "(" then exit while
+        all_ &= part
+    wend
+    Check( all_, "0123456789abcdefghijklmnop", "in pieces" )
+    discard peer.WriteUtf8( "next" )
+    Check( await Soon( c, 64 ), "next", "the stream goes on" )
+
+    '' 3. Two reads are done in one turn of the loop, and the first one's task cancels the second's,
+    '' which is ready to go on and has not. (Should the system report them the other way round, the
+    '' second has its bytes, and that is right too.)
+    t = async.Start( ReadText( c, 64 ) )
+    discard async.StartSub( CancelOnRead( c2, t ) )
+    await async.Delay( 20 )
+    discard peer2.WriteUtf8( "x" )
+    sleep 50, 1
+    discard peer.WriteUtf8( "done" )
+    sleep 100, 1
+    await async.Delay( 20 )
+    if t.IsCancelled( ) then
+        Check( await Soon( c, 64 ), "done", "read, and not yet taken" )
+    else
+        Check( await t, "done", "read, and not cancelled" )
+    end if
+
+    '' 4. Nothing had arrived. The next read starts at once, is cancelled too, and one more gets it.
+    t = async.Start( ReadText( c, 64 ) )
+    await async.Delay( 20 )
+    t.Cancel( )
+    dim as async.Task( of ustring ) t2 = async.Start( ReadText( c, 64 ) )
+    await async.Yield( )
+    t2.Cancel( )
+    dim as async.Task( of ustring ) t3 = async.Start( ReadText( c, 64 ) )
+    await async.Delay( 20 )
+    discard peer.WriteUtf8( "late" )
+    Check( await t3, "late", "a read behind two cancelled ones" )
+
+    '' 5. The end of the stream is still the end.
+    discard peer.Close( )
+    Check( await Soon( c, 64 ), "(end)", "the peer closed" )
+    return 0
+end function
+
+dim as int32 code = async.Run( Main( ) )
+Check( str( code ), "0", "Main" )
+print "cancelread: "; nPass; " passed,"; nFail; " failed"

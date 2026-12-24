@@ -92,6 +92,49 @@ private sub PutXor32( byval src as any ptr, byval dst as any ptr, _
     TKO_PUT_ROWS( d[i] = d[i] xor s[i] )
 end sub
 
+'' THE SAME FOUR OVER A WIDTH IN BYTES, for a surface of any depth: the whole
+'' dwords of each row, then the one to three bytes left of it. An 8bpp row is any
+'' number of bytes wide and a 16bpp one any even number, and a clipped image gets
+'' such a width at the edge whatever its own is.
+#macro TKO_PUT_TAILS( body )
+    if (w and 3) = 0 then exit sub
+    dim as integer row = 0
+    while row < h
+        dim as ubyte ptr s = cptr( ubyte ptr, src ) + row * src_pitch
+        dim as ubyte ptr d = cptr( ubyte ptr, dst ) + row * dst_pitch
+        dim as integer i = w and (not 3)
+        while i < w
+            body
+            i += 1
+        wend
+        row += 1
+    wend
+#endmacro
+
+private sub PutPResetBytes( byval src as any ptr, byval dst as any ptr, _
+        byval w as integer, byval h as long, byval src_pitch as long, byval dst_pitch as long )
+    PutPReset32( src, dst, w \ 4, h, src_pitch, dst_pitch )
+    TKO_PUT_TAILS( d[i] = s[i] xor &hFF )
+end sub
+
+private sub PutAndBytes( byval src as any ptr, byval dst as any ptr, _
+        byval w as integer, byval h as long, byval src_pitch as long, byval dst_pitch as long )
+    PutAnd32( src, dst, w \ 4, h, src_pitch, dst_pitch )
+    TKO_PUT_TAILS( d[i] = d[i] and s[i] )
+end sub
+
+private sub PutOrBytes( byval src as any ptr, byval dst as any ptr, _
+        byval w as integer, byval h as long, byval src_pitch as long, byval dst_pitch as long )
+    PutOr32( src, dst, w \ 4, h, src_pitch, dst_pitch )
+    TKO_PUT_TAILS( d[i] = d[i] or s[i] )
+end sub
+
+private sub PutXorBytes( byval src as any ptr, byval dst as any ptr, _
+        byval w as integer, byval h as long, byval src_pitch as long, byval dst_pitch as long )
+    PutXor32( src, dst, w \ 4, h, src_pitch, dst_pitch )
+    TKO_PUT_TAILS( d[i] = d[i] xor s[i] )
+end sub
+
 '' Skip magenta -- and STRIP THE ALPHA CHANNEL from what is written.
 ''
 '' gfxlib2 computes `c = *s and &h00FFFFFF` and writes `c`, not `*s`. So TRANS

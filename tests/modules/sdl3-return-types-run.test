@@ -1,0 +1,16 @@
+'' vendor/SDL3/image and mixer: four functions that return pointers were declared to return the
+'' record, or a character, itself, so a call passed a hidden first argument and lost the result.
+'' Nothing of SDL is called: -O 2 drops the headers' own functions, and no library is linked.
+'' TEST: cli
+'' HOSTS: windows
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.vsdl3returns
+'' ARGS: -target windows-x86_64 -O 2 tests/modules/src/vsdl3/returns.tiko -o build/.vsdl3returns/returns.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.vsdl3returns/returns.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: GIF: 8
+'' EXPECT-RUN-OUT: ANI: 8
+'' EXPECT-RUN-OUT: APNG: 8
+'' EXPECT-RUN-OUT: AVIF: 8
+'' EXPECT-RUN-OUT: tags: 8

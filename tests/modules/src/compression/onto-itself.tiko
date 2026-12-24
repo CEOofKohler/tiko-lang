@@ -1,0 +1,34 @@
+'' CompressFile and DecompressFile with one file as source and target refuse and leave it alone.
+#import "std/fs"
+#import "vendor/compression/codecs"
+
+const PLAIN_ = "build/.compression/onto-itself.txt"
+const PACKED_ = "build/.compression/onto-itself.gz"
+
+sub Show( byref what as const string, byref r as fs.FsResultBool )
+    if r.IsOk( ) then
+        print what & ": ok"
+    else
+        print what & ": " & iif( r.Failure( ).Code( ) = fs.FS_INVALID_ARGUMENT, "refused", "another error" )
+    end if
+end sub
+
+sub ShowText( byref path as const ustring )
+    dim as fs.FsResultUStr t = fs.ReadAllText( path )
+    if t.IsOk( ) then print "contents: " & t.Value( ) else print "contents: no file"
+end sub
+
+discard fs.WriteAllText( PLAIN_, "twenty-six letters of text" )
+Show( "compress onto itself", codecs.CompressFile( PLAIN_, PLAIN_, codecs.CODEC_GZIP ) )
+ShowText( PLAIN_ )
+'' the same file by another spelling
+Show( "another spelling", codecs.CompressFile( PLAIN_, "build/../build/.compression/ONTO-ITSELF.TXT", codecs.CODEC_GZIP ) )
+ShowText( PLAIN_ )
+
+'' to a new file, and again over it
+Show( "to another file", codecs.CompressFile( PLAIN_, PACKED_, codecs.CODEC_GZIP ) )
+Show( "over an old file", codecs.CompressFile( PLAIN_, PACKED_, codecs.CODEC_GZIP ) )
+Show( "decompress onto itself", codecs.DecompressFile( PACKED_, PACKED_ ) )
+discard fs.WriteAllText( PLAIN_, "overwritten" )
+Show( "decompress", codecs.DecompressFile( PACKED_, PLAIN_ ) )
+ShowText( PLAIN_ )
