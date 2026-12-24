@@ -1,0 +1,30 @@
+'' One sample that is not a number: the graph is still drawn.
+#import "std/tui"
+using tui
+
+dim shared as long done_
+
+sub DrawOne( byval unused as any ptr )
+    dim as double zero = 0
+    dim as TuiSeries s
+    s.data.Push( 1 )
+    s.data.Push( zero / zero )
+    s.data.Push( 3 )
+    dim as TuiGraph g
+    g.graphKind = TUIGRAPH_BRAILLE
+    g.autoScale = TRUE
+    g.series.Push( s )
+    dim as TuiScreen scr
+    scr.Resize( 20, 5 )
+    dim as TuiFrame ptr f = scr.BeginFrame( )
+    g.Render( *f, f->Area( ) )
+    done_ = 1
+end sub
+
+dim as any ptr th = threadcreate( @DrawOne, 0, 1 shl 20 )
+for i as long = 1 to 30
+    if done_ <> 0 then exit for
+    sleep 100, 1
+next
+if done_ <> 0 then print "drawn" else print "still drawing after 3 seconds"
+end 0
