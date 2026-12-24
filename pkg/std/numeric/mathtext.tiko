@@ -522,7 +522,22 @@ public function ToString overload ( byval v as double, byref f as NumFormat ) as
         body = *cast( zstring ptr, @buf )
     case else
         body = ToString( x )
+        '' "1e+05" is the shorter text, but the caller asked for "100,000".  Below 1e15 a
+        '' double holds every digit of such a whole number, so it can be written out.
+        if( f.grouping andalso ( x < 1.0e15 ) andalso ( instr( body, "e+" ) > 0 ) ) then
+            fmt = "%.0f"
+            c_snprintf( @buf, 512, @fmt, x )
+            body = *cast( zstring ptr, @buf )
+        end if
     end select
+
+    '' the exponent is kept out of the way: it is never grouped
+    dim as string expo = ""
+    dim as long expAt = instr( body, "e" )
+    if( expAt > 0 ) then
+        expo = mid( body, expAt )
+        body = left( body, expAt - 1 )
+    end if
 
     '' split, group, and re-join with the caller's separators
     dim as long dotAt = instr( body, "." )
@@ -535,6 +550,7 @@ public function ToString overload ( byval v as double, byref f as NumFormat ) as
 
     dim as string r = ipart
     if( len( fpart ) > 0 ) then r += f.decimalSep + fpart
+    r += expo
 
     dim as string sgn_ = ""
     if( neg ) then
