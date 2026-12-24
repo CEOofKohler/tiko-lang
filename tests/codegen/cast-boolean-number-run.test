@@ -1,0 +1,16 @@
+'' RUN: 'cast( boolean, v )' is true for every number that is not zero, as 'cbool( v )' is. It kept
+'' the number's low byte instead, so 256 and 0.25 came out false.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/cast-boolean-number.bas -o tests/codegen/castboolnum.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/castboolnum.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: 256 true true yes-1
+'' EXPECT-RUN-OUT: 0 false false no 0
+'' EXPECT-RUN-OUT: 5 true true yes-1
+'' EXPECT-RUN-OUT: quarter true true yes-1
+'' EXPECT-RUN-OUT: zero false false no 0
+'' EXPECT-RUN-OUT: big true true yes-1
+'' EXPECT-RUN-OUT: bit true
+'' EXPECT-RUN-OUT: boolean true-1
