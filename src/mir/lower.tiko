@@ -576,7 +576,7 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
     case Tko.N_FOREACH
         dim as int32 eachScope = c.scopeMark.Count
         if LowerForEachArray( c, id ) = false then SkipStmt( c, id )
-        if c.scopeMark.Count > eachScope then CloseScope( c )   '' EachTextScope_'s
+        if c.scopeMark.Count > eachScope then CloseScope( c )   '' EachTempScope_'s
 
     case Tko.N_DELETE_STMT
         if LowerDelete( c, id ) = false then SkipStmt( c, id )
@@ -611,21 +611,7 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
                 PushScope( c, cast( uint32, wp->b ) or SCOPE_KEY_OPT )
                 wscope = true
                 ScopeTextTemps( c, wtm )
-                dim as int32 wk = wumark
-                while wk < c.udtTemps.Count
-                    dim as Tko.TypeId wt = cast( Tko.TypeId, c.udtTempTypes[wk] )
-                    if c.types->IsDynArray( wt ) then
-                        wk += 1
-                    else
-                        RegisterForUdtDtor_( c, wt, cast( int32, c.udtTemps[wk] ) )
-                        for m as int32 = wk to c.udtTemps.Count - 2
-                            c.udtTemps[m] = c.udtTemps[m + 1]
-                            c.udtTempTypes[m] = c.udtTempTypes[m + 1]
-                        next
-                        c.udtTemps.Pop( )
-                        c.udtTempTypes.Pop( )
-                    end if
-                wend
+                ScopeUdtTemps( c, wumark )
             end if
             if wa.kind <> cast( uint8, MV_NONE ) then
                 '' INTO A SLOT, not held as a value. A GOTO may jump INTO the body --
