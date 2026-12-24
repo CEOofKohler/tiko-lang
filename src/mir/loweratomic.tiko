@@ -287,14 +287,23 @@ function LowerAtomicIntr_ _
     if q.nOrd = 2 then k1 = KnownOrder_( c, q.ord(1) )
     dim as MirValue r = EmitOrdered_( c, q, KnownOrder_( c, q.ord(0) ), k1 )
     if q.op = M_CMPXCHG then
-        '' THE VALUE FOUND goes back to *pexpected, success or not: on success it is the
-        '' expected value already, so writing it changes nothing.
+        '' THE VALUE FOUND goes back to *pexpected ONLY WHEN THE EXCHANGE FAILED, as in C11. On
+        '' success it is the value already there, but the place may be another thread's by then:
+        '' a push hands over 'node->next', and the exchange that publishes the node lets anyone
+        '' pop it, relink it or free it.
+        if r.kind = cast( uint8, MV_NONE ) then return false
+        dim as int32 failB = NewBlock( c, "cas.fail" )
+        dim as int32 doneB = NewBlock( c, "cas.done" )
+        Terminate( c, MTERM_CONDBR, doneB, failB, r )
+        c.curBlock = failB
         dim as MirValue pa
         pa.kind = cast( uint8, MV_LOCAL ) : pa.ty = cast( uint8, MT_PTR ) : pa.id = cast( uint32, pairSlot )
         dim as MirValue found = LowerExprLoad( c, pa, q.vt )
         dim as MirInst st
         st.op = cast( uint16, M_STORE ) : st.a = pexp : st.b = found
         Emit( c, st )
+        Terminate( c, MTERM_BR, doneB, -1, NoVal( ) )
+        c.curBlock = doneB
     end if
     if q.op = M_ATOMIC_STORE then
         outv = NoVal( )
