@@ -10,6 +10,10 @@ Holds a loan's principal, rate, term, frequencies, rounding and first payment da
 t.Principal_  t.NominalAnnualRate_  t.Compounding_  t.PaymentFrequency_  t.TermMonths_  t.Timing_  t.BalloonAmount_  t.Rounding_  t.FirstPaymentDate_  t.Basis_
 ```
 
+## Notes
+
+- `Timing_ = PAY_BEGIN_OF_PERIOD` makes the first payment the day the money is lent, so it is all principal and its row carries no interest. A balloon is then due one period after the last payment: the last closing balance is the amount that grows to the balloon by that date.
+
 ## Examples
 
 ```freebasic

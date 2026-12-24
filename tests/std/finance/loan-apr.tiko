@@ -1,0 +1,75 @@
+'' money: the annual percentage rate counts everything the loan asks for. With no fees it is the
+'' note rate for every shape of loan: with a balloon, paid at the start of each period, and for
+'' the accelerated frequencies. The rates with fees were computed apart from this library, by
+'' bisection over the list of payments.
+#import "std/money"
+using money
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+function RateText( byref r as FinResultDec ) as ustring
+    if r.IsOk( ) = false then return r.Failure( ).Message( )
+    return r.Value( ).ToStringFixed( 6 )
+end function
+
+function AprText( byref t as LoanTerms, byval fees as long ) as ustring
+    dim as FinResultDec r = LoanAnnualPercentageRate( t, DecimalFromInt( fees ) )
+    return RateText( r )
+end function
+
+'' a plain loan, as before
+dim as LoanTerms t = LoanTermsUsMortgage( DecimalFromInt( 400000 ), DecimalParse( "0.0595" ).Value( ), 30 )
+Check( AprText( t, 0 ), "0.059500", "plain" )
+Check( AprText( t, 8000 ), "0.061389", "plain, fees" )
+
+'' half of it due at maturity
+t.BalloonAmount_ = DecimalFromInt( 200000 )
+Check( AprText( t, 0 ), "0.059500", "half a balloon" )
+
+'' interest only: payments of 500 and the whole 100,000 at maturity
+dim as LoanTerms b = LoanTermsMake( DecimalFromInt( 100000 ), DecimalParse( "0.06" ).Value( ), 60, _
+                                    PAY_MONTHLY, COMPOUND_MONTHLY )
+b.BalloonAmount_ = DecimalFromInt( 100000 )
+Check( AprText( b, 0 ), "0.060000", "balloon" )
+Check( AprText( b, 2000 ), "0.064692", "balloon, fees" )
+
+'' paid at the start of each month
+dim as LoanTerms d = LoanTermsMake( DecimalFromInt( 1200000 ), DecimalParse( "0.12" ).Value( ), 12, _
+                                    PAY_MONTHLY, COMPOUND_MONTHLY )
+d.Timing_ = PAY_BEGIN_OF_PERIOD
+Check( AprText( d, 0 ), "0.120000", "paid at the start" )
+Check( AprText( d, 12000 ), "0.142703", "paid at the start, fees" )
+
+'' accelerated: 638 biweekly payments of 1,192.68, or 1,273 weekly ones of 596.34
+dim as LoanTerms a = LoanTermsMake( DecimalFromInt( 400000 ), DecimalParse( "0.0595" ).Value( ), 360, _
+                                    PAY_ACCELERATED_BIWEEKLY, COMPOUND_MONTHLY )
+Check( AprText( a, 0 ), "0.059500", "accelerated biweekly" )
+Check( AprText( a, 8000 ), "0.061671", "accelerated biweekly, fees" )
+a.PaymentFrequency_ = PAY_ACCELERATED_WEEKLY
+Check( AprText( a, 0 ), "0.059500", "accelerated weekly" )
+Check( AprText( a, 8000 ), "0.061675", "accelerated weekly, fees" )
+
+'' ...and the Canadian quotation of the same product
+dim as LoanTerms c = LoanTermsCanadianMortgage( DecimalFromInt( 400000 ), DecimalParse( "0.0595" ).Value( ), 30 )
+c.PaymentFrequency_ = PAY_ACCELERATED_BIWEEKLY
+Check( AprText( c, 0 ), "0.059500", "accelerated, semiannual compounding" )
+Check( AprText( c, 8000 ), "0.061714", "accelerated, semiannual compounding, fees" )
+
+'' the rate a posted accelerated payment implies
+dim as FinResultDec r = LoanImpliedRate( DecimalFromInt( 400000 ), DecimalParse( "1192.68" ).Value( ), 360, _
+                                         PAY_ACCELERATED_BIWEEKLY, COMPOUND_MONTHLY )
+Check( RateText( r ), "0.059500", "implied, accelerated biweekly" )
+r = LoanImpliedRate( DecimalFromInt( 400000 ), DecimalParse( "596.34" ).Value( ), 360, _
+                     PAY_ACCELERATED_WEEKLY, COMPOUND_MONTHLY )
+Check( RateText( r ), "0.059500", "implied, accelerated weekly" )
+
+print "loan-apr: "; nPass; " passed,"; nFail; " failed"
