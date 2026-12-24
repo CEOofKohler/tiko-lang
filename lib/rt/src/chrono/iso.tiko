@@ -676,6 +676,17 @@ function tkort_DtIsoParseTime alias "fb_DtIsoParseTime" _
 	return 0
 end function
 
+'' *total += v * per + extra, all of them >= 0; 1, and nothing added, when the
+'' result would pass 2^63 - 1.
+private function hAddTicks( byval total as int64 ptr, byval v as int64, _
+                            byval per as int64, byval extra as int64 ) as int32
+	dim as int64 room = 9223372036854775807ll - *total
+
+	if( extra > room ) then return 1
+	if( v > (room - extra) \ per ) then return 1
+	*total += v * per + extra
+	return 0
+end function
 
 '' ISO 8601 duration.
 ''
@@ -690,6 +701,8 @@ end function
 ''
 '' A FRACTION IS LEGAL ONLY ON SECONDS, and only inside the time part. "P1.5D"
 '' is an error rather than 36 hours.
+''
+'' A LENGTH PAST 2^63 - 1 TICKS IS AN ERROR TOO, about 29,000 years; it used to wrap.
 function tkort_DtIsoParseDuration alias "fb_DtIsoParseDuration" _
 	( byval s as uint8 ptr, byval length as int32, byval out_ticks as int64 ptr ) as int32
 
@@ -733,9 +746,9 @@ function tkort_DtIsoParseDuration alias "fb_DtIsoParseDuration" _
 
 		while( hRemaining( @sc ) > 0 )
 			if( hIsDigit( *sc.p ) = 0 ) then exit while
-			'' Bounded so a long digit ndig cannot overflow the tick
-			'' multiply below. The limit is on the VALUE, not the digit
-			'' count, so "P0000000000001D" is still legal.
+			'' Bounded so a long digit ndig cannot overflow v itself; the
+			'' tick multiply below has its own check. The limit is on the
+			'' VALUE, not the digit count, so "P0000000000001D" is still legal.
 			if( v > 1000000000000ll ) then return 1
 			v = v * 10 + (*sc.p - 48)
 			nd += 1
@@ -777,19 +790,19 @@ function tkort_DtIsoParseDuration alias "fb_DtIsoParseDuration" _
 		select case unit
 		case 87, 119                            '' 'W' -- weeks, 7 days each
 			if( inTime <> 0 ) then return 1
-			total += v * 7ll * FB_DT_TICKS_PER_DAY
+			if( hAddTicks( @total, v, 7ll * FB_DT_TICKS_PER_DAY, 0 ) <> 0 ) then return 1
 		case 68, 100                            '' 'D'
 			if( inTime <> 0 ) then return 1
-			total += v * FB_DT_TICKS_PER_DAY
+			if( hAddTicks( @total, v, FB_DT_TICKS_PER_DAY, 0 ) <> 0 ) then return 1
 		case 72, 104                            '' 'H'
 			if( inTime = 0 ) then return 1
-			total += v * FB_DT_TICKS_PER_HOUR
+			if( hAddTicks( @total, v, FB_DT_TICKS_PER_HOUR, 0 ) <> 0 ) then return 1
 		case 83, 115                            '' 'S'
 			if( inTime = 0 ) then return 1
-			total += v * FB_DT_TICKS_PER_SECOND + fracv
+			if( hAddTicks( @total, v, FB_DT_TICKS_PER_SECOND, fracv ) <> 0 ) then return 1
 		case 77, 109                            '' 'M' -- minutes ONLY in time
 			if( inTime = 0 ) then return 1
-			total += v * FB_DT_TICKS_PER_MINUTE
+			if( hAddTicks( @total, v, FB_DT_TICKS_PER_MINUTE, 0 ) <> 0 ) then return 1
 		case 89, 121                            '' 'Y' -- never a fixed span
 			return 1
 		case else
