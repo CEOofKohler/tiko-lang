@@ -22,6 +22,11 @@ private function CtfeConstSym_ ( byref c as Ctx, byval s as Symbol ptr, byval de
     else
         dim as int32 calls = 0
         if (ConstInitBad_( c, v, 0, @calls ) = NODE_NONE) andalso (calls > 0) then return true
+        '' KNOWN AS IT STANDS: the constants it names need not be asked. Each was, at every use of
+        '' it, so a few constants that each name the last several times took hours.
+        if Check.ConstOf( *c.ast, v, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, s->parent, 0, c.types, c.info ).known then return false
+        dim as float64 fv
+        if Check.ConstFloatOf( *c.ast, v, fv, 0, c.syms, s->parent, c.names ) then return false
     end if
     return (CtfeLate_( c, v, depth + 1 ) <> NODE_NONE)
 end function
