@@ -1049,9 +1049,11 @@ sub InitSharedGlobal _
             end if
         end if
         dim as float64 fd
-        if CtfeFloatOf( c, fe, fd ) orelse StaticFloatOf_( c, fe, VarScopeOf_( c, sid ), fd ) then
+        if CtfeFloatOf( c, fe, fd ) then
             cv.known = true
             cv.value = Tko.Check.RoundHalfEven( fd )
+        else
+            cv.known = StaticIntOf_( c, fe, c.m->globals[g].frontendType, VarScopeOf_( c, sid ), cv.value )
         end if
     end if
     if cv.known = false then
@@ -1061,7 +1063,7 @@ sub InitSharedGlobal _
     '' AN UNSIGNED 32-BIT CONSTANT IS ZERO-EXTENDED (ConstVal keeps it sign-extended beside 'uns'):
     '' 'dim shared as integer k = &hFF010203ul' read back &hFFFFFFFFFF010203 (beside fbc-examples r2ice05).
     if cv.uns andalso (cv.bits = 32) then cv.value = cv.value and &hFFFFFFFFll
-    c.m->globals[g].initInt = iif( IsBooleanType( c, c.m->globals[g].frontendType ) andalso (cv.value <> 0), 1ll, cv.value )   '' the byte 1, as at run time
+    c.m->globals[g].initInt = iif( IsBooleanType( c, c.m->globals[g].frontendType ) andalso Tko.Check.ConstIsTrue( cv ), 1ll, cv.value )   '' the byte 1, as at run time
     c.m->globals[g].initHi = cast( int64, Tko.Check.Const128Wide( cv ).hi )   '' read for an i128 only
     c.m->globals[g].hasInit = true
 end sub

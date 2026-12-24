@@ -159,7 +159,7 @@ function LowerExprIn_ _
         dim as Tko.NodeKind fk = c.ast->Kind( id )
         if (fk = Tko.N_BINARY) orelse (fk = Tko.N_UNARY) then
             dim as float64 fd
-            if Tko.Check.ConstFloatOf( *c.ast, id, fd, 0, c.syms, c.info->ScopeOf( id ), c.names ) then
+            if Tko.Check.ConstFloatTyped( *c.ast, id, fd, *c.srcMgr, *c.names, c.syms, c.info->ScopeOf( id ), c.types, c.info ) then
                 return ConstFloat( c, fd, mt )
             end if
         end if
@@ -1300,7 +1300,7 @@ function LowerExprIn_ _
             dim as Tko.ScopeId dsc = c.info->ScopeOf( id )
             if dsc = Tko.SCOPE_NONE then dsc = c.procScope
             if dsc = Tko.SCOPE_NONE then dsc = c.modScope
-            dim as Tko.Check.ConstVal dcv = Tko.Check.ConstOf128( *c.ast, id, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, dsc )
+            dim as Tko.Check.ConstVal dcv = Tko.Check.ConstOf128( *c.ast, id, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, dsc, 0, c.types, c.info )
             if dcv.known andalso (mt = MT_I128) then return ConstInt128( c, dcv.value, cast( int64, Tko.Check.Const128Wide( dcv ).hi ), mt )
             if dcv.known then return ConstInt( c, dcv.value, mt )
         end if
