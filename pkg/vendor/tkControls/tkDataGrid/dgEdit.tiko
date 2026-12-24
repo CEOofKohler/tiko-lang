@@ -607,8 +607,16 @@ function DgEndEdit( byval p as TKDATAGRID_STATE ptr, byval bCommit as boolean ) 
             if ok andalso (DgConvert( v, p->cols(col).c.valueKind ) = false) then ok = false : errText = "Not a valid value"
         elseif ed = p->wEdMask then
             text = tkMaskEdit_GetText( ed )
+            dim as string held = text
             if tkMaskEdit_IsEmpty( ed ) then text = ""
             ok = DgParseCell( p, col, text, v, errText )
+            if ok then
+                ' still the text the edit began with: the value as it was, not what its mask shows of it
+                dim as TKDG_VALUE was
+                DgRead( p, row, col, was )
+                dim as string s8 = DgDefaultText( was )
+                if held = tkMask_TextOfCanonical( p->cols(col).mspec, s8 ) then v = was
+            end if
         else
             text = tkTextBox_GetText( ed )
             ok = DgParseCell( p, col, text, v, errText )

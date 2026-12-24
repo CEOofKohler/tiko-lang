@@ -164,7 +164,8 @@ content), `TKDG_EDIT_ONKEYSTROKEORF2` (the default), `TKDG_EDIT_PROGRAMMATIC` (`
   ButtonClick.
 - **The lifecycle**: `CellBeginEdit` may veto. On commit the text is parsed by the column's value
   kind; `CellParse` may change the value or refuse it, and a refusal keeps the editor open, framed in
-  the error colour, with the reason in `GetEditError`. A changed value is written and fires
+  the error colour, with the reason in `GetEditError`. A masked cell whose text was not touched keeps
+  its value, also when its mask shows it rounded. A changed value is written and fires
   `CellValueChanged`; then `CellEndEdit`. `BeginEdit`, `EndEdit( h, bCommit )`, `IsEditing`,
   `GetEditor`.
 - **The row transaction**: the row of a changed cell is the **dirty row** (`GetDirtyRow`) until it
