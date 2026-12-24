@@ -1,0 +1,79 @@
+'' A folder renamed inside a watched tree: what changes in it afterwards carries its new name, and
+'' so does what changes in the folders below it. And a watched folder that was removed leaves its
+'' place to a new one, however many come and go.
+#import "std/fs"
+#import "std/containers"
+
+using fs, containers
+
+'' Waits for the file leaf to be created, and answers the last two folders of its path.
+function FoldersOf( byref w as FileWatcher, byref leaf as const ustring ) as ustring
+    dim as Array( of FsChange ) ch
+    for attempt as long = 1 to 8
+        if w.Poll( ch, 300 ).IsOk( ) = false then return "poll failed"
+        for i as long = 0 to ch.Count( ) - 1
+            if ch[i].Kind( ) = FS_CHANGE_CREATED then
+                dim as ustring p = ch[i].Path( )
+                if PathFileName( p ) = leaf then
+                    dim as ustring d = PathParent( p )
+                    return PathFileName( PathParent( d ) ) & " " & PathFileName( d )
+                end if
+            end if
+        next
+    next
+    return "not seen"
+end function
+
+'' Takes what is waiting, until nothing comes for ms.
+sub Drain( byref w as FileWatcher, byval ms as long )
+    dim as Array( of FsChange ) ch
+    do
+        dim as FsResultLong n = w.Poll( ch, ms )
+        if n.IsOk( ) = false then exit do
+        if n.Value( ) = 0 then exit do
+    loop
+end sub
+
+'' inotify has a watch for each folder, and the watcher room for 4096.
+#ifdef __FB_LINUX__
+const ROUNDS = 4200
+#else
+const ROUNDS = 10
+#endif
+
+dim as ustring tmp = CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no temp dir" : end 1
+dim as ustring root = PathJoin( tmp, "tree" )
+CreateDirAll( PathJoin( root, "before", "inner" ) )
+
+scope
+    dim as FileWatcher w
+    if w.Start( root, true ).IsOk( ) = false then print "start failed"
+
+    MoveFile( PathJoin( root, "before" ), PathJoin( root, "after" ) )
+    Drain( w, 200 )
+    MoveFile( PathJoin( root, "after", "inner" ), PathJoin( root, "after", "again" ) )
+    Drain( w, 200 )
+    WriteAllText( PathJoin( root, "after", "one.txt" ), "x" )
+    print "renamed: "; FoldersOf( w, "one.txt" )
+    WriteAllText( PathJoin( root, "after", "again", "two.txt" ), "x" )
+    print "folder below: "; FoldersOf( w, "two.txt" )
+
+    dim as ustring passing = PathJoin( root, "passing" )
+    dim as Array( of FsChange ) ch
+    for i as long = 1 to ROUNDS
+        CreateDir( passing )
+        w.Poll( ch, 100 )
+        RemoveDir( passing )
+        w.Poll( ch, 100 )
+    next
+    Drain( w, 100 )
+    dim as ustring late = PathJoin( root, "after", "late" )
+    CreateDir( late )
+    Drain( w, 200 )
+    WriteAllText( PathJoin( late, "three.txt" ), "x" )
+    print "after many: "; FoldersOf( w, "three.txt" )
+    w.Stop( )
+end scope
+
+RemoveDirAll( tmp )
