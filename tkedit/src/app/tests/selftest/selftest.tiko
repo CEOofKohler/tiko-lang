@@ -1568,6 +1568,20 @@ public sub FindPass( byref t as Tally, byval sc as single )
     t.Check( mw.View( ).Text( ) = "yy yy" & nl & "yy yy" & nl & "x x" & nl, P( sc, "only inside the selection: " & mw.View( ).Text( ) ) )
     StripKey( mw, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE )
 
+    ' ---- a pattern that matches nothing ($, x*) moves on; a match replaced by nothing hides no other
+    dim as editor.FindOptions literal, pattern
+    pattern.Regex = true
+    mw.View( ).SetText( "a" & nl & "b" )
+    dim as long found = mw.View( ).CountMatches( "$", pattern ), replaced = mw.View( ).ReplaceAll( "$", ";", pattern )
+    t.Check( (found = 2) andalso (replaced = 2) andalso (mw.View( ).Text( ) = "a;" & nl & "b;"), _
+             P( sc, strings.Format( "$ replaced once a line: {} found, {} replaced: ", found, replaced ) & mw.View( ).Text( ) ) )
+    mw.View( ).SetText( "xxab" )
+    replaced = mw.View( ).ReplaceAll( "x*", "-", pattern )
+    t.Check( mw.View( ).Text( ) = "--a-b", P( sc, "x* replaced, empty matches too: " & mw.View( ).Text( ) ) )
+    mw.View( ).SetText( "aaaa b" )
+    replaced = mw.View( ).ReplaceAll( "a", "", literal )
+    t.Check( (replaced = 4) andalso (mw.View( ).Text( ) = " b"), P( sc, strings.Format( "every a deleted ({})", replaced ) ) )
+
     ' ---- Ctrl+G: go to line, and to line:column
     mw.View( ).SetText( "one" & nl & "two" & nl & "three" & nl & "four" & nl )
     Chord( h, SDLK_G, SDL_SCANCODE_G, KMOD_PRIMARY )

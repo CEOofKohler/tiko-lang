@@ -1,0 +1,29 @@
+'' A PRE-RELEASE IS TAKEN ONLY WHEN ASKED FOR. The index has acme/util 1.0.0 and 1.1.0-beta.0:
+'' 'tiko add' writes "1.0", and 'tiko update', --major too, has nothing to raise from there. Both
+'' took the beta. A requirement that names a pre-release of the same version is raised to it, and a
+'' package that has nothing else is added by its version.
+'' TEST: cli
+'' ENV: TIKO_PKGSTORE=build/.pkgt/pre/store
+'' ENV: TIKO_INDEX=file:build/.pkgt/pre/index
+'' CLEAN: build/.pkgt/pre
+'' COPY: tests/packages/src/index => build/.pkgt/pre/index
+'' WRITE: build/.pkgt/pre/index/packages/acme/util.toml :: [package]\nname = "acme/util"\n\n[[version]]\nv = "1.0.0"\nsource = "archives/paulsquires-textutil-1.0.0.tar.gz"\ntree = "sha256-tree1:8210fa804a80485c3606c500069ec179912ef09f9b9c3b07ed4112d43b6969a5"\n\n[[version]]\nv = "1.1.0-beta.0"\nsource = "archives/paulsquires-textutil-1.1.0.tar.gz"\ntree = "sha256-tree1:7021ea26b57be3f4b7273303660470a3000575ab18898486f634b9a43bb17a4f"\n
+'' WRITE: build/.pkgt/pre/index/packages/acme/early.toml :: [package]\nname = "acme/early"\n\n[[version]]\nv = "1.0.0-beta.0"\nsource = "archives/paulsquires-textutil-1.0.0.tar.gz"\ntree = "sha256-tree1:8210fa804a80485c3606c500069ec179912ef09f9b9c3b07ed4112d43b6969a5"\n
+'' WRITE: build/.pkgt/pre/app/tiko.toml :: [package]\nname = "app"\n
+'' STEP: add acme/util --manifest build/.pkgt/pre/app
+'' STEP-OUT: added util = { pkg = "acme/util", version = "1.0" }
+'' STEP: update --manifest build/.pkgt/pre/app
+'' STEP-OUT: nothing to update
+'' STEP: update --major --manifest build/.pkgt/pre/app
+'' STEP-OUT: nothing to update
+'' STEP-EXIT: 1
+'' STEP: add acme/early --manifest build/.pkgt/pre/app
+'' STEP-OUT: a pre-release is added by its version, acme/early@<version>
+'' STEP: add acme/early@1.0.0-beta.0 --manifest build/.pkgt/pre/app
+'' STEP-OUT: added early = { pkg = "acme/early", version = "1.0.0-beta.0" }
+'' WRITE: build/.pkgt/pre/app2/tiko.toml :: [package]\nname = "app2"\n\n[dependencies]\nutil = { pkg = "acme/util", version = "1.1.0-alpha.1" }\n
+'' ARGS: update --manifest build/.pkgt/pre/app2
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: util: 1.1.0-alpha.1 -> 1.1.0-beta.0
+'' EXPECT-FILE-HAS: build/.pkgt/pre/app/tiko.toml :: util = { pkg = "acme/util", version = "1.0" }
+'' EXPECT-FILE-HAS: build/.pkgt/pre/app2/tiko.toml :: util = { pkg = "acme/util", version = "1.1.0-beta.0" }

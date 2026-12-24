@@ -6,6 +6,30 @@
 '' Nothing in it changed in the move.
 
 
+'' -1, 0 or 1 for a 128-bit value: 'above zero' less 'below zero', each 0 or 1 in MIR.
+private function SgnI128_( byref c as Ctx, byref v as MirValue, byval uns as boolean ) as MirValue
+    dim as MirValue w = Coerce( c, v, MT_I128, uns )
+    dim as MirInst above
+    above.op = cast( uint16, iif( uns, M_ICMP_NE, M_ICMP_SGT ) )
+    above.ty = cast( uint8, MT_I32 )
+    above.a = w
+    above.b = ConstInt( c, 0, MT_I128 )
+    dim as MirValue av = Emit( c, above )
+    if uns then return av
+    dim as MirInst below
+    below.op = cast( uint16, M_ICMP_SLT )
+    below.ty = cast( uint8, MT_I32 )
+    below.a = w
+    below.b = ConstInt( c, 0, MT_I128 )
+    dim as MirValue bv = Emit( c, below )
+    dim as MirInst diff
+    diff.op = cast( uint16, M_SUB )
+    diff.ty = cast( uint8, MT_I32 )
+    diff.a = av
+    diff.b = bv
+    return Emit( c, diff )
+end function
+
 '' THE MATH INTRINSICS -- int, fix, frac, abs, sgn, sqr and the transcendentals.
 ''
 '' None of them were lowered, so every one declined. 'ctr1 = 1 + int( (b - a) / s )' is
@@ -166,6 +190,18 @@ function LowerMathCall_ _
         return (outv.kind <> cast( uint8, MV_NONE ))
     end if
 
+    '' SGN OF AN int128 IS TWO COMPARES: the runtime's fb_SGN* stop at 64 bits, and the low
+    '' half alone says 0 for 2^100.
+    if (nm = "sgn") andalso (amt = MT_I128) then
+        dim as MirValue wv = pre
+        if havePre = false then wv = LowerExpr( c, a0 )
+        if wv.kind = cast( uint8, MV_NONE ) then return false
+        outv = SgnI128_( c, wv, uns )
+        dim as MirType st = LowerType( c.info->TypeOf_( id ), *c.types )
+        if (outv.kind <> cast( uint8, MV_NONE )) andalso (st <> MT_VOID) then outv = Coerce( c, outv, st, false )
+        return (outv.kind <> cast( uint8, MV_NONE ))
+    end if
+
     '' FIX / FRAC / SGN -- the runtime three. SGN is the odd one out twice over: it
     '' accepts integers as well as floats, and its result is int32 whatever went in.
     dim as RtlId r = RTL_NONE
@@ -246,6 +282,9 @@ function LowerMathCall_ _
             op = M_FABS : rty = MT_F32
         elseif amt = MT_F64 then
             op = M_FABS : rty = MT_F64
+        elseif amt = MT_I128 then
+            '' tiko's int128 keeps its width, as its type does (symbols/intrinsics.tiko).
+            op = M_IABS : rty = MT_I128
         else
             op = M_IABS : rty = MT_I64
         end if
@@ -264,6 +303,10 @@ function LowerMathCall_ _
     if havePre = false then v0 = LowerExpr( c, a0 )
     if v0.kind = cast( uint8, MV_NONE ) then return false
     v0 = Coerce( c, v0, rty, uns )
+    if (rty = MT_I128) andalso uns then   '' ABS of a uint128: itself, from 2^127 up too
+        outv = v0
+        return (outv.kind <> cast( uint8, MV_NONE ))
+    end if
     dim as MirInst ins
     ins.op = cast( uint16, op )
     ins.ty = cast( uint8, rty )

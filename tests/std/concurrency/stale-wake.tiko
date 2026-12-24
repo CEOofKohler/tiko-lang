@@ -1,0 +1,69 @@
+'' std/tasks: a wake that nobody's Send or Receive made does not end a wait. The thread's parker
+'' keeps one permit, so 'Unpark( ParkerSelf( ) )' stands for whatever left it there.
+#import "std/tasks"
+#include once "fbpark.bi"
+using FB
+
+dim shared as tasks.Channel( of long ) ch
+dim shared as tasks.WaitGroup wg
+
+sub SendLater( byval v as long )
+    sleep 100, 1
+    ch.Send( v )
+end sub
+
+sub ReceiveLater( )
+    dim as long v
+    sleep 100, 1
+    ch.Receive( v )
+    wg.Done( )
+end sub
+
+sub DoneLater( )
+    sleep 100, 1
+    wg.Done( )
+end sub
+
+function Yes( byval b as boolean ) as string
+    return iif( b, "yes", "no" )
+end function
+
+ch = tasks.Channel( of long )( 0 )
+dim as long v = 0
+dim as boolean ok
+
+Unpark( ParkerSelf( ) )
+spawn SendLater( 7 )
+ok = ch.Receive( v )
+print "Receive: "; Yes( ok ); v
+
+Unpark( ParkerSelf( ) )
+spawn SendLater( 8 )
+ok = ch.ReceiveFor( v, 10000 )
+print "ReceiveFor: "; Yes( ok ); v
+
+wg.Add( 1 )
+Unpark( ParkerSelf( ) )
+spawn ReceiveLater( )
+ok = ch.Send( 9 )
+print "Send: "; Yes( ok )
+wg.Wait( )
+
+wg.Add( 1 )
+Unpark( ParkerSelf( ) )
+spawn DoneLater( )
+ok = wg.WaitFor( 10000 )
+print "WaitFor: "; Yes( ok )
+
+'' and a deadline still ends a wait
+Unpark( ParkerSelf( ) )
+dim as double t = timer
+ok = ch.ReceiveFor( v, 200 )
+t = timer - t
+print "timed out: "; Yes( ok = false ); " in time: "; Yes( ( t > 0.15 ) andalso ( t < 5 ) )
+wg.Add( 1 )
+Unpark( ParkerSelf( ) )
+ok = wg.WaitFor( 100 )
+print "WaitFor timed out: "; Yes( ok = false )
+wg.Done( )
+print "end"

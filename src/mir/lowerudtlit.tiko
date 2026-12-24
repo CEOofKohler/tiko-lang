@@ -655,7 +655,7 @@ function LowerFieldList_ _
             if c.types->Kind( landT ) = Tko.TK_UDT then
                 lsz = SizeOfType( c, landT )
             elseif fmt = MT_VOID then
-                ov = CoerceTy( c, ov, MT_I64, c.info->TypeOf_( e ) )
+                ov = BitVal_( c, ov, c.info->TypeOf_( e ), BoolDst_( c, c.types->Unqualify( c.udts->fields[fFt[cur]].type_ ) ) )
                 bLeaf.Push( cast( uint32, cur ) )
                 bVal.Push( cast( uint32, ov.kind ) ) : bVal.Push( cast( uint32, ov.id ) ) : bVal.Push( cast( uint32, ov.ty ) )
                 cur += 1
@@ -694,7 +694,7 @@ function LowerFieldList_ _
             end if
         end if
         if (wholeUdt = false) andalso (fmt = MT_VOID) then
-            dim as MirValue bv = LowerNumArg_( c, e, MT_I64 )
+            dim as MirValue bv = LowerNumArg_( c, e, MT_I64, BoolDst_( c, c.types->Unqualify( c.udts->fields[fFt[cur]].type_ ) ) )
             if (bv.kind = cast( uint8, MV_NONE )) orelse (bv.ty = cast( uint8, MT_AGG )) then return false
             bLeaf.Push( cast( uint32, cur ) )
             bVal.Push( cast( uint32, bv.kind ) ) : bVal.Push( cast( uint32, bv.id ) ) : bVal.Push( cast( uint32, bv.ty ) )

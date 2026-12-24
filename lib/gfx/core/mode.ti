@@ -92,6 +92,14 @@ private function ModeFontHeight( byval mode as long ) as long
     end select
 end function
 
+'' CIRCLE's aspect when none is written: the shape of the mode's pixels on a 4:3
+'' monitor, so 5/6 for 320x200 and 1 for 640x480. Mode 0 is SCREENRES, or no
+'' screen, whose pixels are square.
+private function ModeAspect( byval mode as long ) as single
+    if ModeSupported( mode ) = 0 then return 1.0
+    return (4.0 / 3.0) * (ModeTable(mode).h / ModeTable(mode).w)
+end function
+
 '' Number of palette entries for a mode, or 0 if unsupported.
 private function ModePaletteColors( byval mode as long ) as long
     if ModeSupported( mode ) = 0 then return 0

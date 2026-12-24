@@ -394,6 +394,21 @@ function IifArmsScalar_ _
     return true
 end function
 
+'' 'desc', WHAT StrDescriptorOf_ GAVE FOR 'id', FOR A RUNTIME ENTRY THAT READS IT TO A NUL --
+'' kill, mkdir, environ, valint. A 'string * N' has no NUL and its descriptor is borrowed over the
+'' field itself, so a full field ran on into the next one: 'valint( r.id )' read both numbers.
+'' fb_LEFT makes the copy that ends in a NUL, as for a slice (LowerSliceCast), and the entry
+'' releases it as it does 'left( s, n )'. Anything else is left as it is.
+sub FixStrEndNul_( byref c as Ctx, byval id as Tko.NodeId, byref desc as MirValue )
+    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( Unparen_( c, id ) ) )
+    dim as int64 tag
+    if StrSwapKind_( c, t, tag ) <> 3 then exit sub
+    dim as containers.Array( of uint32 ) la
+    la.Push( cast( uint32, desc.kind ) ) : la.Push( cast( uint32, desc.id ) )
+    PushStrLen_( c, la, c.types->ElemCount( t ) )
+    desc = EmitRtl( c, RTL_STR_LEFT, la )
+end sub
+
 '' A STRING IIF THAT CANNOT FINISH AN ARM still leaves a well-formed function: every arm
 '' block it opened branches to the join, and lowering carries on from the join. Before,
 '' it returned from inside the THEN arm and the rest of the procedure was emitted there.

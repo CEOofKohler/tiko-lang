@@ -1,0 +1,50 @@
+'' An open TuiSelect keeps the highlighted option on screen, wherever the box is.
+#import "std/tui"
+using tui
+
+dim shared as TuiSelectState st
+
+sub Show( byref what as const string, byval y as long, byval want as long )
+    dim as TuiSelect s
+    for i as long = 0 to 9
+        dim as ustring t = "opt" & str( i )
+        s.options.Push( t )
+    next
+    s.state = @st
+    s.maxVisible = 5
+    st.open_ = TRUE
+    st.highlight = want
+    dim as TuiScreen scr
+    scr.Resize( 10, 12 )
+    dim as TuiFrame ptr f = scr.BeginFrame( )
+    s.Render( *f, TuiRectOf( 0, y, 10, 1 ) )
+    dim as string shown = scr.Render( TUIDEPTH_MONO )
+    print what; ":";
+    '' the box itself shows option 0, so that one is on screen anyway
+    for i as long = 1 to 9
+        if instr( shown, "opt" & str( i ) ) > 0 then print i;
+    next
+    print
+end sub
+
+st.selected = 0
+Show( "top", 0, 0 )
+Show( "last that fits", 0, 4 )
+Show( "one further", 0, 5 )
+Show( "end", 0, 9 )
+Show( "three rows left", 8, 8 )
+Show( "no row left", 11, 3 )
+
+'' the keys that led there
+dim as TuiSelect k
+for i as long = 0 to 9
+    dim as ustring t = "opt" & str( i )
+    k.options.Push( t )
+next
+k.state = @st
+k.SetFocused( TRUE )
+st.open_ = FALSE
+dim as TuiEvent enter_ = TuiKeyEvent( TUIKEY_ENTER ), up_ = TuiKeyEvent( TUIKEY_UP )
+k.HandleEvent( enter_ )
+k.HandleEvent( up_ )
+Show( "up from the first", 0, st.highlight )

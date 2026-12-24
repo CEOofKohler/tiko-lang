@@ -409,9 +409,10 @@ private async function AExchange_( byval cl as AsyncClient ptr, byval req as Req
         AAppend_( out_, cptr( const ubyte ptr, strptr( head ) ), len( head ) )
         if req.Body.Count( ) > 0 then AAppend_( out_, req.Body.Data( ), req.Body.Count( ) )
         dim as net.NetResultBool w = await ASendAll_( c, move( out_ ), ms )
+        '' As the Client's: the server closed on the request, and may have answered it first.
         if w.IsOk( ) = false then
             if reused then continue for
-            return ANetFail_( of Response )( w.Failure( ), "Send", url )
+            if w.Failure( ).Code( ) = net.NET_TIMED_OUT then return ANetFail_( of Response )( w.Failure( ), "Send", url )
         end if
 
         dim as WireHead h
@@ -436,6 +437,9 @@ private async function AExchange_( byval cl as AsyncClient ptr, byval req as Req
             end select
             dim as boolean none_ = ( c->pos >= c->buf.Count( ) ) andalso ( interim = 0 )
             dim as net.NetResultI64 g = await ARecv_( c, ms )
+            if ( w.IsOk( ) = false ) andalso ( g.IsOk( ) = false orelse g.Value( ) = 0 ) then
+                return ANetFail_( of Response )( w.Failure( ), "Send", url )
+            end if
             if g.IsOk( ) = false then
                 if none_ andalso reused andalso ( g.Failure( ).Code( ) = net.NET_CONNECTION_RESET ) then retry = true : exit do
                 return ANetFail_( of Response )( g.Failure( ), "Send", url )
@@ -451,7 +455,7 @@ private async function AExchange_( byval cl as AsyncClient ptr, byval req as Req
         dim as WireBody b
         if WireResponseBody( h, req.Method, b ) = false then return HttpFail( of Response )( HTTP_BAD_RESPONSE, 0, "Send", url, h.Detail )
         dim as boolean reuse = b.Reuse
-        if WireHasToken( req.Header, "Connection", "close" ) orelse ( cl->KeepAlive = false ) then reuse = false
+        if ( w.IsOk( ) = false ) orelse WireHasToken( req.Header, "Connection", "close" ) orelse ( cl->KeepAlive = false ) then reuse = false
         dim as Response res
         res.StatusCode = h.StatusCode
         res.Reason = h.Reason

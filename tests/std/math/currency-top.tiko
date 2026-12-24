@@ -1,0 +1,42 @@
+'' money: rounding a Currency past the largest amount is Invalid, as adding past it is, and so is
+'' building one from its parts. Both wrapped round to a negative amount.
+#import "std/money"
+using money
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+const as longint LARGEST = 9223372036854775807
+
+dim as Currency top = CurrencyFromRaw( LARGEST )              '' 922337203685477.5807
+dim as Currency bottom = CurrencyFromRaw( -LARGEST )
+Check( top.Ceiling( ).ToString( ), "Invalid", "Ceiling" )
+Check( top.Round( 0 ).ToString( ), "Invalid", "Round" )
+Check( top.Round( 2 ).ToString( ), "922337203685477.5800", "Round( 2 ), which goes down" )
+Check( top.RoundMode( 2, CUR_UP ).ToString( ), "Invalid", "to two decimals, away from zero" )
+Check( top.Floor( ).ToString( ), "922337203685477.0000", "Floor" )
+Check( bottom.Floor( ).ToString( ), "Invalid", "Floor of the smallest" )
+Check( bottom.Round( 0 ).ToString( ), "Invalid", "Round of the smallest" )
+Check( bottom.Ceiling( ).ToString( ), "-922337203685477.0000", "Ceiling of the smallest" )
+Check( bottom.Truncate( ).ToString( ), "-922337203685477.0000", "Truncate of the smallest" )
+
+'' the last amounts that still round
+Check( CurrencyFromRaw( 9223372036854764999 ).Round( 0 ).ToString( ), "922337203685476.0000", "just below a half" )
+Check( CurrencyFromRaw( 9223372036854765001 ).Round( 0 ).ToString( ), "922337203685477.0000", "just above one" )
+Check( CurrencyFromRaw( -9223372036854765001 ).Round( 0 ).ToString( ), "-922337203685477.0000", "and below zero" )
+
+Check( CurrencyFromParts( 922337203685477, 5807 ).ToString( ), "922337203685477.5807", "the largest, from parts" )
+Check( CurrencyFromParts( 922337203685477, 5808 ).ToString( ), "Invalid", "one more" )
+Check( CurrencyFromParts( -922337203685477, 5807 ).ToString( ), "-922337203685477.5807", "the smallest, from parts" )
+Check( CurrencyFromParts( -922337203685477, 5808 ).ToString( ), "Invalid", "one less" )
+Check( CurrencyFromParts( 19, 9900 ).ToString( ), "19.9900", "an ordinary amount" )
+
+print "currency-top: "; nPass; " passed,"; nFail; " failed"

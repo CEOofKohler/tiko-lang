@@ -17,7 +17,7 @@ end type
 
 ## Description
 
-A line graph over one or more series. TUIGRAPH_BRAILLE gives the highest resolution; _BLOCK and _BAR are the coarser fallbacks for a terminal without a braille font. Turn autoScale off and set minY/maxY when the axis should be stable -- a percentage plot that rescales itself is unreadable.
+A line graph over one or more series. TUIGRAPH_BRAILLE gives the highest resolution; _BLOCK and _BAR are the coarser fallbacks for a terminal without a braille font. Turn autoScale off and set minY/maxY when the axis should be stable -- a percentage plot that rescales itself is unreadable. A sample that is NaN leaves a gap, and an infinite one is drawn at the edge; neither counts for the scale.
 
 ## Example
 
