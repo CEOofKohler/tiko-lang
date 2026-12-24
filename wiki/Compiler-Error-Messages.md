@@ -86,6 +86,7 @@ Failures after code generation -- clang, the archiver, the linker, the resource 
 | `TKO0155` | error | 'link ‹arg1›' on '#import "‹arg2›"': package '‹arg3›' links nothing |
 | `TKO0156` | error | 'link ‹arg1›': package '‹arg2›' ships no ‹arg1› link of module '‹arg3›' |
 | `TKO0157` | error | module '‹arg1›' is imported with 'link ‹arg2›' here and 'link ‹arg3›' elsewhere; a program links it one way |
+| `TKO0158` | error | module '‹arg1›' links dynamic, and '‹arg2›', which its shared library needs, is 'link static'; link both one way |
 | `TKO0160` | error | no target named '‹arg1›' (targets: ‹arg2›) |
 | `TKO0161` | error | target '‹arg1›': '‹arg2›' is a module directory; modules are reached through #import, not listed |
 | `TKO0162` | error | target '‹arg1›': '‹arg2›' not found |

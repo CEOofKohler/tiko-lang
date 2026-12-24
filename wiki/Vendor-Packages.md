@@ -93,14 +93,14 @@ Every routine, type and constant of the library's C header is callable as the li
 
 ### SDL linked in
 
-`link static` puts SDL inside the program, on every target: the toolchain builds SDL3, SDL3_ttf and SDL3_image as archives itself. Each module's mode is its own, so a program that wants all of it inside writes `link static` on each:
+`link static` puts SDL inside the program, on every target: the toolchain builds SDL3, SDL3_ttf and SDL3_image as archives itself. One line covers all three, wherever they are imported -- a [tkControls](Category-tkControls) program never names `ttf` and `image` itself:
 
 ```freebasic
 #import "vendor/SDL3" link static
-#import "vendor/SDL3/ttf" link static
-#import "vendor/SDL3/image" link static
-#import "vendor/tkControls/tkCodeEdit" link static     ' scintk too
+#import "vendor/tkControls/tkCodeEdit" link static     ' only for the code editor: scintk too
 ```
+
+Up to tiko 0.2.3 each module needs its own `link static`.
 
 The program then needs only what the operating system provides. SDL still loads the display libraries itself when it starts (X11 or Wayland and GL on Linux), as it does when linked dynamically.
 
@@ -110,7 +110,7 @@ The program then needs only what the operating system provides. SDL still loads 
 | linux-x86_64 | `libm`, `libdl`, `libpthread`, `librt`, and the system's `libstdc++` (HarfBuzz and scintk are C++) |
 | macos-arm64 | the system frameworks SDL uses (Cocoa, Metal, IOKit and others), `libiconv` and `libc++` |
 
-`vendor/SDL3/image` linked in decodes through its built-in codecs: PNG, JPEG, BMP, GIF, TGA and the other formats SDL_image carries itself; AVIF, JPEG XL, TIFF and WebP are not included. `vendor/SDL3/mixer` is dynamic only.
+`vendor/SDL3/image` linked in decodes through its built-in codecs: PNG, JPEG, BMP, GIF, TGA and the other formats SDL_image carries itself; AVIF, JPEG XL, TIFF and WebP are not included. `vendor/SDL3/mixer` is dynamic only, so it cannot be used beside a static SDL3 (`TKO0158`).
 
 ## `link static` and `link dynamic`
 
@@ -144,7 +144,7 @@ public #include once "sqlite3-residue.ti"
 - **`TIKO_LINK_STATIC`** or **`TIKO_LINK_DYNAMIC`** (each `1`) is defined in the module when an importer wrote `link`; with no `link` anywhere, neither is, and the module's `#else` decides. The mode is part of the module's cache entry, so changing it rebuilds the module.
 - **`sqlite3.ti`** is the C header translated by `tiko c2t ... --shared-macro "SQLITE_API=__attribute__((dllimport))"`: a variable the library exports is written twice, `extern import` for a dynamic link on Windows and plain `extern` otherwise.
 - **`sqlite3-residue.ti`** is written by hand: what the translation could not carry (`SQLITE_STATIC` and `SQLITE_TRANSIENT`, which are pointers), each with the reason.
-- **`tiko.toml`** says what the package ships: `[vendor.sqlite3] links = ["static", "dynamic"]`, and what a module needs beside the program at run time: `runtime = [...]` (below).
+- **`tiko.toml`** says what the package ships: `[vendor.sqlite3] links = ["static", "dynamic"]`, and what a module needs beside the program at run time: `runtime = [...]` (below). `links_with = "SDL3"`, in `[vendor.SDL3.ttf]`, names the module whose library this one's is built on: `link static` there links this one in too.
 - **`lib/`** holds the library files. They are not part of the source: `build/vendorfetch.sh` downloads them, or builds them from the library's source where no binary is published, each archive pinned by version and SHA-256, from the module's `fetch.toml`.
 
 ### Files a module needs at run time
@@ -187,6 +187,7 @@ A public header is read twice: once in the module, and again in every program th
 | `TKO0155` | `link` on a package that ships no library |
 | `TKO0156` | a link mode the package does not ship |
 | `TKO0157` | two imports of one module with different link modes |
+| `TKO0158` | a module linked dynamically beside a static one its library is built on, such as `vendor/SDL3/mixer` with a static `vendor/SDL3` |
 | `TKO0171` | the dynamic library, or a runtime file, could not be copied beside the output |
 | `TKO0176` | a file a module's `runtime` lists is not there |
 | `TKO0369` | `public #include` outside a module file |

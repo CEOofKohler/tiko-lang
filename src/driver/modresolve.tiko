@@ -334,6 +334,7 @@ sub ResetPackages( byref ctx as Tko.CompilerContext )
     ctx.pkgDefOwner.Clear( ) : ctx.pkgDefText.Clear( )
     ctx.pkgDdDep.Clear( ) : ctx.pkgDdText.Clear( )
     ctx.pkgLinkOwner.Clear( ) : ctx.pkgLinkMod.Clear( ) : ctx.pkgLinkModes.Clear( )
+    ctx.pkgWithOwner.Clear( ) : ctx.pkgWithMod.Clear( ) : ctx.pkgWithBase.Clear( )
     ctx.pkgRtOwner.Clear( ) : ctx.pkgRtMod.Clear( ) : ctx.pkgRtFiles.Clear( )
     ctx.pkgRootKnown = false
 end sub
@@ -428,6 +429,9 @@ private function Register_ _
     next
     for k as int32 = 0 to m.vendorMods.Count - 1
         ctx.pkgLinkOwner.Push( idx ) : ctx.pkgLinkMod.Push( m.vendorMods[k] ) : ctx.pkgLinkModes.Push( m.vendorLinks[k] )
+    next
+    for k as int32 = 0 to m.vendorWith.Count - 1
+        ctx.pkgWithOwner.Push( idx ) : ctx.pkgWithMod.Push( m.vendorWithMods[k] ) : ctx.pkgWithBase.Push( m.vendorWith[k] )
     next
     for k as int32 = 0 to m.vendorRtMods.Count - 1
         ctx.pkgRtOwner.Push( idx ) : ctx.pkgRtMod.Push( m.vendorRtMods[k] ) : ctx.pkgRtFiles.Push( m.vendorRtFiles[k] )
@@ -545,6 +549,21 @@ function LinkModesOf( byref ctx as Tko.CompilerContext, byref name_ as string, b
     for k as int32 = 0 to ctx.pkgLinkOwner.Count - 1
         if (ctx.pkgLinkOwner[k] = idx) andalso (Tko.Text.LowerAscii( ctx.pkgLinkMod[k] ) = below) then
             return ctx.pkgLinkModes[k]
+        end if
+    next
+    return ""
+end function
+
+'' THE MODULE THAT MODULE 'chain' OF PACKAGE 'name_' LINKS WITH -- its manifest's
+'' [vendor.<module>] links_with -- as a lowercased chain, or "" when it names none.
+function LinksWithOf( byref ctx as Tko.CompilerContext, byref name_ as string, byref chain as string ) as string
+    dim as int32 at = PkgIndex_( ctx, Tko.Text.LowerAscii( name_ ) )
+    if at < 0 then return ""
+    dim as string idx = str( at )
+    dim as string below = ModBelow_( name_, chain )
+    for k as int32 = 0 to ctx.pkgWithOwner.Count - 1
+        if (ctx.pkgWithOwner[k] = idx) andalso (Tko.Text.LowerAscii( ctx.pkgWithMod[k] ) = below) then
+            return Tko.Text.LowerAscii( name_ & "." & ctx.pkgWithBase[k] )
         end if
     next
     return ""

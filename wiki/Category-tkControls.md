@@ -127,6 +127,20 @@ Each control's procedures are named `tk<Name>_*` (`tkButton_SetText`) and its co
 - **Windows** (x86-64), **Linux** (x86-64 or arm64), or **macOS** on Apple Silicon.
 - **SDL3, SDL3_ttf and SDL3_image.** On Windows the toolchain ships them and copies them beside the program. On Linux the program links the system's libraries: install the distribution's SDL3 development packages. On macOS it links Homebrew's: `brew install sdl3 sdl3_ttf sdl3_image`. See [Vendor Packages](Vendor-Packages).
 
+### A program with no SDL3 to install
+
+Put this line in the program's main file:
+
+```freebasic
+#import "vendor/SDL3" link static
+```
+
+SDL3, SDL3_ttf and SDL3_image are then inside the program, on Windows, Linux and macOS, and the people who run it install nothing. Up to tiko 0.2.3, write the same line for `vendor/SDL3/ttf` and `vendor/SDL3/image` too.
+
+- **[tkCodeEdit](tkCodeEdit)** and **[tkBarcode](tkBarcode)** each use one more library: add `#import "vendor/tkControls/tkCodeEdit" link static` or `#import "vendor/zint" link static`.
+- **Fonts** are still files beside the program. Ship them with it, or build them in with `#embed` and `tkHost_AddFontData`; without them, text uses a font installed on the computer.
+- **On Windows** the computer that builds needs Visual Studio's C++ libraries. The computers that run the program do not.
+
 ## Licence
 
 [Mozilla Public License 2.0](https://github.com/PaulSquires/tiko-lang/blob/master/pkg/vendor/tkControls/LICENSE), file-level copyleft: use the controls in closed-source software freely; if you modify these files, publish those files' changes. The fonts keep their own licences (SIL OFL 1.1 for Inter and Cascadia Mono, MIT for Fluent UI System Icons), copied beside them; scintk's Scintilla and Lexilla keep theirs.

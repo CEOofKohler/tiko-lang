@@ -10,7 +10,7 @@
 '' the distribution's development package, and on macOS Homebrew's (brew install sdl3_ttf).
 '' 'link static': ../lib/SDL3_ttf_<os>_<arch>.a, built by ../static/build.sh with FreeType and
 '' HarfBuzz inside it; HarfBuzz is C++, so Linux and macOS link the system C++ library too.
-'' Write 'link static' on vendor/SDL3 as well -- each module's mode is its own.
+'' 'link static' on vendor/SDL3 links this in as well (../../tiko.toml, links_with).
 #module "ttf"
 
 #import "vendor/SDL3" public
@@ -21,7 +21,7 @@ public #include once "SDL_ttf.ti"
     #ifdef TIKO_OS_ANDROID
         #foreignlib SDL3_ttf static "../lib/SDL3_ttf", "system:c++_static", "system:c++abi", "system:m"
     #elseifdef TIKO_OS_WINDOWS
-        #foreignlib SDL3_ttf static "../lib/SDL3_ttf"
+        #foreignlib SDL3_ttf static "../lib/SDL3_ttf", "system:libvcruntime"
     #elseifdef TIKO_OS_MACOS
         #foreignlib SDL3_ttf static "../lib/SDL3_ttf", "system:c++"
     #else
