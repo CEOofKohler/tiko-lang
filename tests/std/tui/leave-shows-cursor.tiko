@@ -1,0 +1,19 @@
+'' The cursor is back after Leave, also for a program that did not ask Enter to hide it.
+#import "std/tui"
+using tui
+
+const SHOW_ = chr( 27 ) & "[?25h"
+
+dim as TuiTermOptions o = TuiTermOptionsDefault( )
+print "hidden by Enter: "; cbool( instr( TuiLeaveSeq( o ), SHOW_ ) > 0 )
+o.hideCursor = FALSE
+print "not by Enter: "; cbool( instr( TuiLeaveSeq( o ), SHOW_ ) > 0 )
+print "before the main screen: "; cbool( instr( TuiLeaveSeq( o ), SHOW_ ) < instr( TuiLeaveSeq( o ), "[?1049l" ) )
+
+'' what hides it: a frame in which no widget has the cursor
+dim as TuiScreen scr
+scr.Resize( 10, 2 )
+dim as TuiFrame ptr f = scr.BeginFrame( )
+f->DrawText( 0, 0, "x", TuiStyleDefault( ) )
+print "hidden by a frame: "; cbool( instr( scr.Render( TUIDEPTH_MONO ), chr( 27 ) & "[?25l" ) > 0 )
+print "Enter leaves it: "; cbool( instr( TuiEnterSeq( o ), "[?25" ) = 0 )
