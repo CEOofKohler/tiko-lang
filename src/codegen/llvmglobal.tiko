@@ -171,7 +171,7 @@ private sub EmitGlobal( byref e as EmitCtx, byref g as MirGlobal )
                 end if
                 body += "ptr " & GlobalName( e, e.m->globals[cast( int32, ref )].name )
             case 2
-                body += "ptr @""" & e.names->Spelling( cast( Tko.InternId, ref ) ) & """"
+                body += "ptr " & GlobalName( e, cast( Tko.InternId, ref ) )
             case 3
                 if cast( int32, ref ) >= e.m->globals.Count then
                     Ice( e, "a pointer table entry naming a global that does not exist" )
@@ -270,7 +270,7 @@ private sub EmitMixedGlobal_ _
             end if
             pv = "ptr " & BiasedName_( e, cast( int32, ref ), e.m->ptrBias[g.ptrFirst + i] )
         case 2
-            pv = "ptr @" & chr( 34 ) & e.names->Spelling( cast( Tko.InternId, ref ) ) & chr( 34 )
+            pv = "ptr " & GlobalName( e, cast( Tko.InternId, ref ) )
         end select
         if len( mtys ) > 0 then mtys += ", " : mvals += ", "
         mtys += "ptr"
@@ -340,7 +340,7 @@ sub EmitVarGlobal _
                     end if
                     tbody += "ptr " & BiasedName_( e, cast( int32, ref ), e.m->ptrBias[g.ptrFirst + i] )
                 case 2
-                    tbody += "ptr @""" & e.names->Spelling( cast( Tko.InternId, ref ) ) & """"
+                    tbody += "ptr " & GlobalName( e, cast( Tko.InternId, ref ) )
                 case else
                     Ice( e, "a pointer word of an unknown kind" )
                     return
@@ -404,7 +404,7 @@ sub EmitVarGlobal _
             init_ = baseSym
         end if
     elseif g.initRelocFn <> 0 then
-        init_ = "@""" & e.names->Spelling( g.initRelocFn ) & """"
+        init_ = GlobalName( e, g.initRelocFn )
     end if
 
     '' AN ADDRESS IN AN INTEGER SLOT IS A ptrtoint. 'static f as uinteger =
