@@ -173,15 +173,6 @@ sub CheckDefaultArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind 
     end if
     dim as NodeId decl = cast( NodeId, s->payload )
     if (decl = NODE_NONE) orelse (c.ast->Kind( decl ) <> N_PROC) then return
-    '' THE STATEMENT 'f @d': 'f( @d )' is judged where its types are (assigncheck.tiko).
-    if (k = N_AMBIGUOUS) andalso (c.info->AmbiguousOf( id ) = AMB_CALL) andalso (s->nextOverload = SYMBOL_NONE) andalso ((s->flags and SYMF_OVERLOAD) = 0) then
-        for i as int32 = 0 to count - 1
-            dim as NodeId prm = ProcDeclParam_( c.ast, decl, i )
-            if prm = NODE_NONE then exit for
-            if ((c.ast->Flags( prm ) and (NF_ARRAY or NF_VARIADIC)) <> 0) orelse (c.ast->StmtOf( prm )->a = NODE_NONE) then continue for
-            WrittenArgWarn_( c, cast( NodeId, c.ast->ChildSlot( first + i ) ), c.info->TypeOf_( c.ast->StmtOf( prm )->a ) )
-        next
-    end if
     select case cast( TokenKind, c.ast->StmtOf( decl )->op )
     case KW_SUB, KW_FUNCTION : DefaultWarns_( c, c.ast->Loc( id ), decl, first, count )
     end select

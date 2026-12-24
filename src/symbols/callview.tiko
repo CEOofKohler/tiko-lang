@@ -1,0 +1,35 @@
+'' callview.tiko -- A CALL'S CALLEE AND WRITTEN ARGUMENTS, HOWEVER IT IS SPELLED.
+'' Its own unit (build/sources.txt).
+''
+'' 'f( a, b )' is an N_CALL and the statement 'f a, b' an N_AMBIGUOUS that Resolve read as a call, so a
+'' rule asked of N_CALLs alone let the second through: 'tg s', a SHORT for a 'byref as long', read and
+'' wrote past the variable, and 't lg', a LONG for a 'long ptr', took the number for an address. fbc
+'' 1.10.1 and 1.20 judge both spellings alike, 2026-12-23 (tests/diagnostics/stmt-call-args.test).
+
+#import "std/containers"
+#include once "symbols/check.ti"
+
+namespace Tko.Check
+
+'' True, with the callee and the arguments in 'v', for a call with at least one argument. A statement's
+'' binding is on its callee, 'v.target'. 'f( a )' alone on its line holds an N_CALL, and is that one.
+function CallView _
+    ( byref ast as Tko.AstArena, byref info as Tko.SemanticInfo, byval n as Tko.NodeId, byref v as Tko.ListPayload ) as boolean
+    select case ast.Kind( n )
+    case Tko.N_CALL
+        v = *ast.ListOf( n )
+    case Tko.N_AMBIGUOUS
+        if info.AmbiguousOf( n ) <> Tko.AMB_CALL then return false
+        dim as Tko.StmtPayload ptr sp = ast.StmtOf( n )
+        if (sp->a = Tko.NODE_NONE) orelse (sp->b <> Tko.NODE_NONE) then return false
+        if (ast.Kind( sp->a ) <> Tko.N_IDENT) andalso (ast.Kind( sp->a ) <> Tko.N_MEMBER) then return false
+        v.target = sp->a
+        v.first = sp->first
+        v.count = sp->count
+    case else
+        return false
+    end select
+    return (v.target <> Tko.NODE_NONE) andalso (v.count > 0)
+end function
+
+end namespace

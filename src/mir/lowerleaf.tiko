@@ -23,6 +23,71 @@ private function ObjAddr_( byref c as Ctx, byval e as Tko.NodeId ) as MirValue
     return LowerAddr( c, e )
 end function
 
+'' THE VALUE A CAST TO A TRIVIAL UDT YIELDS: 'operator cast( ) byref as U' hands back an ADDRESS, so it is
+'' what that points at. Read as the aggregate itself, 'tk n' and 'dim as T t = n' over a 'byval x as U'
+'' were IR clang refused, where fbc runs them.
+function CastResultValue_ _
+    ( byref c as Ctx, byval cs as Tko.SymbolId, byval isRef as boolean, byref self_ as MirValue, _
+      byval pt as Tko.TypeId ) as MirValue
+    if isRef = false then return EmitMemberCall( c, cs, self_, MT_AGG )
+    dim as MirValue ra = EmitMemberCall( c, cs, self_, MT_PTR )
+    if ra.kind = cast( uint8, MV_NONE ) then return ra
+    return LowerExprLoad( c, ra, MT_AGG, SizeOfType( c, pt ) )
+end function
+
+'' 'operator cast( ) byref as long' INTO A 'byref as long' IS THAT VARIABLE, not a temporary: the
+'' callee writes through it, as it does for a string (fbc 1.10.1 and 1.20, 2026-12-23).
+function UdtNumPlace_( byref c as Ctx, byval argNode as Tko.NodeId, byval pt as Tko.TypeId ) as MirValue
+    dim as MirValue none_
+    if (argNode = Tko.NODE_NONE) orelse (pt = Tko.TYPE_NONE) then return none_
+    if c.types->Kind( CastSrcType_( c, argNode ) ) = Tko.TK_UDT then
+        dim as Tko.TypeId pu = c.types->Unqualify( pt )
+        if c.types->Kind( pu ) = Tko.TK_REFERENCE then pu = c.types->Unqualify( c.types->Inner( pu ) )
+        dim as Tko.SymbolId bcs = Tko.SYMBOL_NONE
+        if c.types->Kind( pu ) <> Tko.TK_UDT then bcs = UserCastNumOverload_( c, CastSrcType_( c, argNode ), pu, true )
+        dim as Tko.Symbol ptr bsy = c.syms->SymbolAt( bcs )
+        if bsy <> nullptr then
+            dim as Tko.TypeId bt = c.types->Unqualify( bsy->type_ )
+            if c.types->Kind( bt ) = Tko.TK_REFERENCE then bt = c.types->Unqualify( c.types->Inner( bt ) )
+            if (bt = pu) andalso (bsy->payload <> 0) then
+                dim as MirValue bself
+                if ((c.ast->Flags( cast( Tko.NodeId, bsy->payload ) ) and Tko.NF_BYREF) <> 0) andalso UdtSelfAddr_( c, argNode, bself ) then
+                    return EmitMemberCall( c, bcs, bself, MT_PTR )
+                end if
+            end if
+        end if
+    end if
+    return none_
+end function
+
+'' Is argument 'at_' of this constructor call a plain value its UDT parameter is BUILT from? It waits for
+'' the parameter then: 'T( g( ) )' over 'byval x as U' called g twice.
+function CtorArgBuilt_ _
+    ( byref c as Ctx, byval ctors as Tko.SymbolId, byval first_ as uint32, byval count as int32, byval at_ as int32 ) as boolean
+    dim as containers.Array( of uint32 ) argT
+    for i as int32 = 0 to count - 1
+        argT.Push( cast( uint32, CtorArgTypeOf_( c, c.ast->ChildAt( first_, i ) ) ) )
+    next
+    dim as Tko.TypeId at = cast( Tko.TypeId, argT[at_] )
+    if (at = Tko.TYPE_NONE) orelse (c.types->Kind( c.types->Unqualify( at ) ) = Tko.TK_UDT) then return false
+    dim as Tko.SymbolId pick = PickCtor( c, ctors, argT )
+    if pick = Tko.SYMBOL_NONE then return false
+    dim as Tko.TypeId pt = ParamTypeAt( c, pick, at_ )
+    if pt = Tko.TYPE_NONE then return false
+    pt = c.types->Unqualify( pt )
+    if c.types->Kind( pt ) = Tko.TK_REFERENCE then pt = c.types->Unqualify( c.types->Inner( pt ) )
+    return c.types->Kind( pt ) = Tko.TK_UDT
+end function
+
+'' Does a constructor of 'pu' take this value, not a UDT, as its one argument?
+function CtorBuildsFrom_( byref c as Ctx, byval pu as Tko.TypeId, byval e as Tko.NodeId ) as boolean
+    dim as Tko.TypeId at = CtorArgTypeOf_( c, e )
+    if at = Tko.TYPE_NONE then return false
+    dim as containers.Array( of uint32 ) argT
+    argT.Push( cast( uint32, at ) )
+    return PickCtor( c, StructorOf( c, pu, "__ctor" ), argT ) <> Tko.SYMBOL_NONE
+end function
+
 '' A UDT VALUE CONVERTED TO ANOTHER UDT BY THE SOURCE'S OWN 'operator cast' -- the
 '' VALUE, where UdtConvTemp_ hands back somewhere to find it. An initialiser, an
 '' assignment and an explicit 'cast( )' all want the converted aggregate itself; only
@@ -61,14 +126,7 @@ function UdtCastValue_ _
     if cs = Tko.SYMBOL_NONE then return false
     dim as MirValue self_ = ObjAddr_( c, e )
     if self_.kind = cast( uint8, MV_NONE ) then return false
-    if UdtByrefCast_( c, au, du ) <> Tko.SYMBOL_NONE then
-        '' 'operator cast( ) byref as N' hands back an ADDRESS: the value is what it points at.
-        dim as MirValue ra = EmitMemberCall( c, cs, self_, MT_PTR )
-        if ra.kind = cast( uint8, MV_NONE ) then return false
-        outv = LowerExprLoad( c, ra, MT_AGG, SizeOfType( c, du ) )
-    else
-        outv = EmitMemberCall( c, cs, self_, MT_AGG )
-    end if
+    outv = CastResultValue_( c, cs, UdtByrefCast_( c, au, du ) <> Tko.SYMBOL_NONE, self_, du )
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
 

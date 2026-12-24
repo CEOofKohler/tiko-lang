@@ -502,7 +502,7 @@ private function UdtConvTemp_ _
             '' callee's whole return convention -- it zeroes retSize -- so the
             '' operator's own definition then reached the emitter still returning an
             '' aggregate, as 'the ABI pass has not run'.
-            dim as MirValue dval = EmitMemberCall( c, dcast, dself, MT_AGG )
+            dim as MirValue dval = CastResultValue_( c, dcast, UdtByrefCast_( c, aut, pt ) <> Tko.SYMBOL_NONE, dself, pt )
             if dval.kind = cast( uint8, MV_NONE ) then return false
             dim as MirValue ddst
             ddst.kind = cast( uint8, MV_LOCAL )
@@ -903,10 +903,15 @@ function CtorByvalUdtCastArg_ _
     pu = c.types->Unqualify( pu )
     if c.types->Kind( pu ) <> Tko.TK_UDT then return false
     dim as Tko.TypeId au = ArgUdtType_( c, argNode )
-    if (au = Tko.TYPE_NONE) orelse (c.types->Kind( au ) <> Tko.TK_UDT) orelse (au = pu) then return false
-    if c.types->BaseDistance( au, pu ) >= 0 then return false
-    if UdtCastToUdt_( c, au, pu ) = Tko.SYMBOL_NONE then return false
-    if HasUdtConvCtor_( c, pu, au ) then return false
+    if (au = Tko.TYPE_NONE) orelse (au = pu) then return false
+    if c.types->Kind( au ) <> Tko.TK_UDT then
+        '' ...OR A PLAIN VALUE THE PARAMETER'S OWN CONSTRUCTOR TAKES: 'dim as T t = 4', U built from a long.
+        if ParamIsIndirectUdt_( c, ctor, idx ) orelse (CtorBuildsFrom_( c, pu, argNode ) = false) then return false
+    else
+        if c.types->BaseDistance( au, pu ) >= 0 then return false
+        if UdtCastToUdt_( c, au, pu ) = Tko.SYMBOL_NONE then return false
+        if HasUdtConvCtor_( c, pu, au ) then return false
+    end if
     dim as MirValue ta
     dim as int32 tslot = -1
     dim as Tko.TypeId ttype = Tko.TYPE_NONE
@@ -1055,11 +1060,11 @@ end function
 
 private function ArgNeedsUdtConv_ _
     ( byref c as Ctx, byval callee as Tko.SymbolId, byval idx as int32, _
-      byval argNode as Tko.NodeId ) as boolean
+      byval argNode as Tko.NodeId, byval viaT as Tko.TypeId = Tko.TYPE_NONE ) as boolean
 
     if argNode = Tko.NODE_NONE then return false
     if ParamIsArray( c, callee, idx ) then return false
-    dim as Tko.TypeId pt = ParamTypeAt( c, callee, idx )
+    dim as Tko.TypeId pt = iif( viaT <> Tko.TYPE_NONE, viaT, ParamTypeAt( c, callee, idx ) )   '' viaT: a procedure pointer's parameter
     if pt = Tko.TYPE_NONE then return false
     if c.types->Kind( pt ) = Tko.TK_REFERENCE then pt = c.types->Inner( pt )
     pt = c.types->Unqualify( pt )
@@ -1391,6 +1396,7 @@ function LetViaCast_ _
             if lself.kind = cast( uint8, MV_NONE ) then return false
             dim as MirValue lref = CastResultAddr_( c, lpc, lIsRef, lself, pt )
             if lref.kind = cast( uint8, MV_NONE ) then return false
+            if (ParamIsByref( c, cur, 0 ) = false) andalso (ParamIsIndirectUdt_( c, cur, 0 ) = false) then lref = LowerExprLoad( c, lref, MT_AGG, SizeOfType( c, pt ) )
             dim as MirValue lda = DstAddr_( c, target, dstp )
             if lda.kind = cast( uint8, MV_NONE ) then return false
             dim as containers.Array( of uint32 ) llargs
@@ -1402,7 +1408,7 @@ function LetViaCast_ _
             dim as Tko.SymbolId cs = UdtCastToUdt_( c, avt, pt )
             dim as MirValue self_ = LowerAddr( c, value )
             if self_.kind = cast( uint8, MV_NONE ) then return false
-            dim as MirValue cv = EmitMemberCall( c, cs, self_, MT_AGG )
+            dim as MirValue cv = CastResultValue_( c, cs, UdtByrefCast_( c, avt, pt ) <> Tko.SYMBOL_NONE, self_, pt )
             if cv.kind = cast( uint8, MV_NONE ) then return false
             dim as int32 slot = NewTempLocal( c, MT_AGG, SizeOfType( c, pt ) )
             if slot < 0 then return false

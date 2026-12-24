@@ -732,6 +732,10 @@ private function PropIndexCost_ _
         '' ...AND A CONVERSION CONSTRUCTOR ON A UDT PARAMETER, as a call's argument has: 'pDisp.Put( "Pattern" )
         '' = ".is"' over 'byref dv as DVARIANT' found no setter and the statement was not compiled (TKO0994).
         if vc >= Tko.Check.CONV_NONE then vc = CtorUserConvCost_( c, vat, vpt )
+        '' ...AND A UDT CASTING TO THE PARAMETER'S: 'w.q = n' over 'n.cast( ) as U' found no setter either.
+        if (vc >= Tko.Check.CONV_NONE) andalso (c.types->Kind( vpu ) = Tko.TK_UDT) then
+            if UdtCastToUdt_( c, CastSrcType_( c, valNode ), vpu ) <> Tko.SYMBOL_NONE then vc = Tko.Check.CONV_USERDEF
+        end if
         if vc >= Tko.Check.CONV_NONE then return Tko.Check.CONV_NONE
         total += vc
     end if

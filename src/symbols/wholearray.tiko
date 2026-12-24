@@ -109,6 +109,17 @@ private sub WaValue_ ( byref c as Ctx, byval at_ as NodeId, byval v as NodeId, b
     c.diags->Report( TKO0649, PointRange( c.ast->Loc( v ) ) )
 end sub
 
+'' 'len( arr( ) )' and 'sizeof( arr( ) )' over a variable are fbc's 7; 'len( arr )', and a field's 'x.f( )', are not.
+private sub WaSize_ ( byref c as Ctx, byval at_ as NodeId, byval v as NodeId )
+    dim as NodeId n = v
+    for guard as int32 = 0 to 63
+        if (c.ast->Kind( n ) <> N_PAREN) orelse (c.ast->ListOf( n )->count <> 1) then exit for
+        n = c.ast->ChildAt( c.ast->ListOf( n )->first, 0 )
+    next
+    if c.ast->Kind( n ) <> N_CALL then return
+    if c.ast->Kind( c.ast->ListOf( n )->target ) = N_IDENT then WaValue_( c, at_, n, false )
+end sub
+
 private sub WaDest_ ( byref c as Ctx, byval at_ as NodeId, byval t as TypeId, byval v as NodeId )
     if (v <> NODE_NONE) andalso WaOneValue_( c, t ) then WaValue_( c, at_, v )
 end sub
@@ -124,6 +135,7 @@ private sub WaCall_ ( byref c as Ctx, byval id as NodeId )
             '' A conversion or a number's function, which no array suits.
             if c.ast->Kind( lp->target ) <> N_IDENT then return
             dim as string w = " " & lcase( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) ) & " "
+            if ((w = " len ") orelse (w = " sizeof ")) andalso (lp->count = 1) then WaSize_( c, id, c.ast->ChildAt( lp->first, 0 ) )
             if instr( " cbool cbyte cubyte cshort cushort cint cuint clng culng clngint culngint iif csng cdbl str wstr abs sgn int fix frac sqr sin cos tan atn exp log ", w ) = 0 then return
             for i as int32 = 0 to lp->count - 1 : WaValue_( c, id, c.ast->ChildAt( lp->first, i ) ) : next
             return
@@ -168,6 +180,10 @@ sub CheckWholeArrays_ ( byref c as Ctx )
             if c.ast->Kind( id ) = N_NEW then NewCtorArgs_( c, id, first, count )
             if count = 1 then WaDest_( c, id, c.info->TypeOf_( lp->target ), cast( NodeId, c.ast->ChildSlot( first ) ) )
         case N_ADDROF : WaValue_( c, id, c.ast->UnaryOf( id )->operand, false )   '' '@arr( )': fbc's 24
+        case N_FOR
+            for j as int32 = 0 to c.ast->StmtOf( id )->count - 1    '' from, to, step
+                WaValue_( c, id, c.ast->ChildAt( c.ast->StmtOf( id )->first, j ) )
+            next
         case N_IF_BRANCH, N_WHILE, N_SELECT
             WaValue_( c, id, c.ast->StmtOf( id )->a )
         case N_CASE

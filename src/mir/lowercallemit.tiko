@@ -238,12 +238,34 @@ function EmitMemberCallArgs_ _
     return r
 end function
 
+'' Is this a 'byref' cast to a number or a pointer, read as one? A string's is its address already.
+private function CastByrefValue_( byref c as Ctx, byval sym as Tko.SymbolId, byval rt as MirType ) as boolean
+    if (rt = MT_VOID) orelse (rt = MT_AGG) then return false
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( sym )
+    if s = nullptr then return false
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return false
+    if (c.ast->Flags( pn ) and Tko.NF_BYREF) = 0 then return false
+    if c.names->Spelling( s->name ) <> "cast" then return false
+    if rt <> MT_PTR then return true
+    dim as Tko.TypeId t = c.types->Unqualify( s->type_ )
+    if c.types->Kind( t ) = Tko.TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    return c.types->Kind( t ) = Tko.TK_POINTER
+end function
+
 function EmitMemberCall _
     ( byref c as Ctx, byval sym as Tko.SymbolId, byref self_ as MirValue, _
       byval rt as MirType ) as MirValue
     '' A VIRTUAL ONE THROUGH THE RECEIVER'S VPTR -- 'operator cast' and 'operator @' are reached
     '' only through here, and '*pa' over an 'A ptr' to a B called A's (virtual/virtual.bas
     '' virtualOperators). The slot is the declaring type's, which every derived table keeps.
+    '' ...AND 'operator cast( ) byref as long' HANDS BACK AN ADDRESS: the value is what it points at.
+    '' Every 'x = t', 't + 1' and 'f( t )' through one read the address itself.
+    if CastByrefValue_( c, sym, rt ) then
+        dim as MirValue ra = EmitMemberCallArgs_( c, sym, self_, MT_PTR, nullptr, MemberVSlot_( c, sym ) )
+        if ra.kind = cast( uint8, MV_NONE ) then return ra
+        return LowerExprLoad( c, ra, rt )
+    end if
     return EmitMemberCallArgs_( c, sym, self_, rt, nullptr, MemberVSlot_( c, sym ) )
 end function
 

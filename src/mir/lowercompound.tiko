@@ -102,8 +102,15 @@ function LowerCompoundAssign _
 
     '' THE ARITHMETIC RUNS IN WHAT 'target op value' WOULD BE, by Check's table: the target's
     '' type rounded a float operand first ('i += 0.5' printed 1, fbc 2) and worked '\' and
-    '' 'mod' unpromoted. A pointer target or a UDT operand keeps the target's type.
-    dim as Tko.TypeId rt = Tko.Check.BinaryResult( bop, tt, c.info->TypeOf_( value ), *c.types )
+    '' 'mod' unpromoted. A pointer target keeps the target's type, and a UDT operand is what its
+    '' numeric cast yields: 'i += d', d casting to a double 2.5, added 2 (fbc 1.10.1 and 1.20, 2026-12-23).
+    dim as Tko.TypeId vtn = c.info->TypeOf_( value )
+    if c.types->Kind( CastSrcType_( c, value ) ) = Tko.TK_UDT then
+        dim as Tko.Symbol ptr ncs = c.syms->SymbolAt( UserCastNumOverload_( c, CastSrcType_( c, value ), tt ) )
+        if ncs <> nullptr then vtn = c.types->Unqualify( ncs->type_ )
+        if c.types->Kind( vtn ) = Tko.TK_REFERENCE then vtn = c.types->Unqualify( c.types->Inner( vtn ) )
+    end if
+    dim as Tko.TypeId rt = Tko.Check.BinaryResult( bop, tt, vtn, *c.types )
     dim as MirType wt = MT_VOID
     if rt <> Tko.TYPE_NONE then wt = LowerType( rt, *c.types )
     if (wt = MT_VOID) orelse (wt = MT_AGG) orelse (wt = MT_PTR) then

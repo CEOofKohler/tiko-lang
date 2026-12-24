@@ -38,7 +38,8 @@ declare function ByrefCallValue_ ( byref c as Ctx, byval v as NodeId ) as boolea
 ''     static i as double           error 318
 ''     static i as long             error 318   -- the SAME SIZE, and still refused
 ''     static i as const integer    error 318   -- the qualifier counts
-''     ...and 'byref as const integer' takes the const one, so it is identity, not width.
+''     ...and 'byref as const integer' takes the const one, so it is identity, not width --
+'' ...but for two integers of one size and a boolean beside a byte, as 'dim byref' has it (byreffit.tiko).
 sub CheckByrefResultType_ _
     ( byref c as Ctx, byval id as NodeId, byval byrefResult as boolean, _
       byval resultType as TypeId )
@@ -119,7 +120,7 @@ sub CheckByrefResultType_ _
 
     dim as boolean valueConst = c.types->IsConst( vt )
     dim as boolean resConst = c.types->IsConst( rt )
-    if c.types->Unqualify( rt ) <> c.types->Unqualify( vt ) then
+    if ByrefTypeFits_( c, c.types->Unqualify( rt ), c.types->Unqualify( vt ) ) = false then
         c.diags->Report( TKO0667, PointRange( c.ast->Loc( rv ) ) )
         return
     end if

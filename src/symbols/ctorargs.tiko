@@ -2,61 +2,6 @@
 ''
 '' Included from latesweeps2.tiko, below declshape.tiko, in the same namespace and over the same Ctx.
 
-'' ...AND WHAT A DIRECT CALL REFUSES THAT ProcPtrArgBad_ DOES NOT ASK. 'T( v )' over one
-'' constructor is an ordinary call, so it takes the rule 'g( v )' over the same parameter takes
-'' (argmismatch.tiko AmBadPair_, which this pass cannot reach). Measured on fbc-modern 1.20,
-'' 2026-10-19, as 'var x = T( v )': lowering found no conversion for any of these and stopped
-'' on TKO0994.
-''
-''     a pointer, a boolean or an enum into a string parameter      58
-''     an enum variable into 'byref as long'                        58
-''     a pointer into a boolean, a float, 'byref as long' or an     warning 2, then 24
-''         integer not of pointer size                              (58 for the byref)
-''     a float, a boolean or a narrower integer VARIABLE into a     warning 1, then 24
-''         pointer -- a literal, a constant or 'i + 1' binds
-''
-'' What binds and still had no constructor -- an enum into a pointer, a pointer into an enum --
-'' is structpick.tiko's LoneScalarStructor.
-private function ExplicitArgBad_ ( byref c as Ctx, byval pt as TypeId, byval arg as NodeId ) as boolean
-    if pt = TYPE_NONE then return false
-    dim as TypeId at = c.info->TypeOf_( arg )
-    if at = TYPE_NONE then return false
-    if c.ast->Kind( arg ) = N_UNARY then
-        dim as UnaryPayload ptr aup = _
-            c.ast->UnaryOf( arg )
-        if cast( TokenKind, aup->op ) = KW_BYVAL then return false
-    end if
-    dim as TypeId pv = c.types->Unqualify( pt )
-    dim as boolean isRef = (c.types->Kind( pv ) = TK_REFERENCE)
-    if isRef then pv = c.types->Unqualify( c.types->Inner( pv ) )
-    dim as TypeId av = c.types->Unqualify( at )
-    if c.types->Kind( av ) = TK_REFERENCE then av = c.types->Unqualify( c.types->Inner( av ) )
-    dim as TypeKind pk = c.types->Kind( pv )
-    dim as TypeKind ak = c.types->Kind( av )
-    dim as int32 pc = ArgClass_( c, pv )
-    dim as int32 ac = ArgClass_( c, av )
-    if pc = 1 then
-        return (ak = TK_POINTER) orelse (ac = 3) orelse (ak = TK_ENUM)
-    end if
-    if ak = TK_POINTER then
-        if pc = 3 then return true
-        if pc = 2 then
-            if isRef orelse IsFloatBuiltin_( c, pv ) then return true
-            return (c.types->Layout( pv ).size <> c.types->Layout( av ).size)
-        end if
-        return false
-    end if
-    if pk = TK_POINTER then
-        if ((ac = 2) orelse (ac = 3)) andalso NamedLvalue_( c, arg ) then
-            if (ac = 3) orelse IsFloatBuiltin_( c, av ) then return true
-            return (c.types->Layout( av ).size <> c.types->Layout( pv ).size)
-        end if
-        return false
-    end if
-    if (ak = TK_ENUM) andalso isRef andalso (pk <> TK_ENUM) then return NamedLvalue_( c, arg )
-    return false
-end function
-
 '' CheckDirectCallArgs_ (latechecks.tiko) judges a SUB or FUNCTION's arguments and leaves a
 '' structor alone, so 'T( 1, "hi" )' over 'constructor( byval a as long, byref w as long )'
 '' compiled, and the constructor read a string descriptor as its long. Measured on
@@ -218,7 +163,7 @@ end function
 '' and the rest is ProcPtrArgBad_, the explicit call's rule. Over a SET, refused when no
 '' candidate takes it: 'byval as long' beside the copy constructor is 24 for a string, and so
 '' are 'long' and 'double' for a pointer. A parameter of ANOTHER UDT may build one from the
-'' value ('byref u as U', U built from a long, takes 5) and declines the whole question; the
+'' value ('byref u as U', U built from a long, takes 5), and refuses one it cannot build; the
 '' copy constructor takes nothing that is not a T. A UDT value is JudgeConversion_'s
 '' (latesweeps2.tiko). Not judged: a generic constructor, an array or variadic parameter, a
 '' generic instance.
@@ -229,6 +174,12 @@ private function InitPtrTakes_ ( byref c as Ctx, byval av as TypeId, byval pv as
     dim as TypeId pi = c.types->Inner( pv )
     dim as TypeId au = c.types->Unqualify( ai )
     dim as TypeId pu = c.types->Unqualify( pi )
+    '' '@z' over a 'zstring * 8' is a 'zstring ptr', and '@w' a 'wstring ptr'.
+    if ArgClass_( c, au ) = 1 then
+        if c.types->Kind( au ) = TK_ARRAY then au = c.types->Unqualify( c.types->Inner( au ) )
+        if c.types->BuiltinOf( au ) = TY_FIXSTR then au = c.types->Builtin( TY_ZSTRING )
+        av = c.types->Pointer_( au )
+    end if
     if (c.types->Kind( au ) = TK_BUILTIN) andalso (c.types->BuiltinOf( au ) = TY_ANY) then return true
     if (c.types->Kind( pu ) = TK_BUILTIN) andalso (c.types->BuiltinOf( pu ) = TY_ANY) then return true
     if c.types->IsConst( ai ) andalso (c.types->IsConst( pi ) = false) then return false
@@ -242,7 +193,7 @@ end function
 '' One candidate's first parameter 'prm' against the value 'arg': 1 refused, 0 taken, -1
 '' cannot tell. 't' is the type being built.
 private function InitArgFit_ _
-    ( byref c as Ctx, byval t as TypeId, byval prm as NodeId, byval arg as NodeId ) as int32
+    ( byref c as Ctx, byval t as TypeId, byval prm as NodeId, byval arg as NodeId, byval nested as boolean = false ) as int32
 
     if (c.ast->Flags( prm ) and (NF_ARRAY or NF_VARIADIC)) <> 0 then return -1
     dim as NodeId pref = c.ast->StmtOf( prm )->a
@@ -259,7 +210,12 @@ private function InitArgFit_ _
     dim as TypeKind ak = c.types->Kind( av )
     if pk = TK_UDT then
         if pv = t then return 1
-        return -1
+        '' ANOTHER UDT takes the value through a constructor of its own, and only through one: 'dim as T t
+        '' = 4' over 'byval x as U' is 24 where U has none, or none that takes a number. One step only.
+        dim as TypeId pj = pv
+        if StructorJudged_( c, pj, arg ) = false then return -1
+        if nested then return 1
+        return StructorChainFit_( c, pv, arg, "__ctor", true )
     end if
     if ProcPtrArgBad_( c, pt, arg ) then return 1
     if ak = TK_POINTER then
@@ -311,8 +267,8 @@ end function
 
 '' Does one of t's constructors ('__ctor') or 'let' operators ('let') take 'init' as its one
 '' argument? 1 none does -- none declared included -- 0 one does, -1 cannot tell.
-private function StructorChainFit_ _
-    ( byref c as Ctx, byval t as TypeId, byval init as NodeId, byref nm as string ) as int32
+function StructorChainFit_ _
+    ( byref c as Ctx, byval t as TypeId, byval init as NodeId, byref nm as string, byval nested as boolean ) as int32
 
     dim as Symbol ptr s = StructorOf_( c, t, nm )
     if s = nullptr then
@@ -350,7 +306,7 @@ private function StructorChainFit_ _
             end if
         next
         if (first_ <> NODE_NONE) andalso oneArg then
-            dim as int32 fit = InitArgFit_( c, t, first_, init )
+            dim as int32 fit = InitArgFit_( c, t, first_, init, nested )
             if fit <> 1 then return fit
         end if
         s = c.syms->SymbolAt( s->nextOverload )
@@ -671,6 +627,21 @@ end sub
 '' empty slot, once every check has seen the call as it was written, and the constructor is recorded
 '' (SemanticInfo.filledCtor): to lowering it is an argument like any other. tiko stopped on TKO0994,
 '' or could not parse it.
+'' ...AND NO LIST IN BRACES HAS AN EMPTY PLACE: '{ ( 1, , 3 ) }', a constructor or not.
+private sub ElidedInBraces_ ( byref c as Ctx, byval n as NodeId )
+    dim as ListPayload ptr lp = c.ast->ListOf( n )
+    dim as int32 first = lp->first, count = lp->count
+    for i as int32 = 0 to count - 1
+        dim as NodeId e = cast( NodeId, c.ast->ChildSlot( first + i ) )
+        select case c.ast->Kind( e )
+        case N_TUPLE
+            if (c.ast->Flags( e ) and NF_TYPE_LITERAL) = 0 then ElidedInBraces_( c, e )
+        case N_ELIDED
+            if (c.ast->Kind( n ) = N_TUPLE) andalso (Reported_( c, c.ast->Loc( e ), TKO0400 ) = false) then c.diags->Report( TKO0400, PointRange( c.ast->Loc( e ) ) )
+        end select
+    next
+end sub
+
 sub FillElidedArgs_ ( byref c as Ctx )
     dim as int32 total = c.ast->Count( )
     dim as boolean any_ = false
@@ -682,6 +653,7 @@ sub FillElidedArgs_ ( byref c as Ctx )
         dim as NodeId id = cast( NodeId, i )
         dim as NodeKind k = c.ast->Kind( id )
         dim as TypeId listT = TYPE_NONE
+        if k = N_INITIALIZER then ElidedInBraces_( c, id ) : continue for
         if k = N_VAR_ITEM then
             '' 'dim as P p = ( 1, , 3 )': a list has no empty place, unlike 'let ( a, , b ) = t'.
             id = c.ast->StmtOf( id )->b
@@ -777,6 +749,20 @@ sub TypeLitCtorArgs_ ( byref c as Ctx, byval n as NodeId, byval t as TypeId )
     CtorArgWarns_( c, n, t, first, count )   '' initwarn.tiko
 end sub
 
+'' AN OVERLOADED SET NONE OF WHOSE CONSTRUCTORS TAKES A POINTER GIVEN: 'T( @x )' over a long and a
+'' string. fbc's 99; 'new T( @x )' stored the address and 'T( @x )' stopped on TKO0994.
+private function CtorCallRefused_ ( byref c as Ctx, byval id as NodeId, byval t as TypeId, byval first as int32, byval count as int32 ) as boolean
+    dim as boolean ptrArg = false
+    for i as int32 = 0 to count - 1
+        dim as TypeId at = ValueType_( c, c.info->TypeOf_( cast( NodeId, c.ast->ChildSlot( first + i ) ) ) )
+        if at <> TYPE_NONE then ptrArg = ptrArg orelse (c.types->Kind( at ) = TK_POINTER)
+    next
+    if (ptrArg = false) orelse Reported_( c, c.ast->Loc( id ), TKO0660 ) orelse Tko.IsSumPlacement( *c.ast, *c.names, id ) then return false
+    if CtorSetRefused_( c, ValueType_( c, t ), first, count ) = false then return false
+    if Reported_( c, c.ast->Loc( id ), TKO0632 ) = false then c.diags->Report( TKO0632, PointRange( c.ast->Loc( id ) ), c.types->Name( ValueType_( c, t ) ) & ".constructor" )
+    return true
+end function
+
 '' 'T( ... )' naming the type, and 'new T( ... )'.
 sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
     dim as ListPayload ptr lp = c.ast->ListOf( id )
@@ -785,6 +771,7 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
         dim as int32 first, count
         NewCtorArgs_( c, id, first, count )
         if (count = 0) andalso EmptyNewBad_( c, id ) then return
+        if (count > 0) andalso CtorCallRefused_( c, id, c.info->TypeOf_( lp->target ), first, count ) then return
         '' 'new T' with no list is a default construction, judged elsewhere.
         if count > 0 then
             if CheckCtorArity_( c, c.info->TypeOf_( lp->target ), first, count, id ) then return
@@ -812,6 +799,7 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
     if (lp->count = 1) andalso (Reported_( c, c.ast->Loc( id ), TKO0632 ) = false) then
         if CtorUdtArgBad_( c, id, c.info->TypeOf_( id ), lp->first, 1 ) then return
     end if
+    if CtorCallRefused_( c, id, c.info->TypeOf_( id ), lp->first, lp->count ) then return
     CheckCtorArgsOf_( c, c.info->TypeOf_( id ), lp->first, lp->count )
     CtorArgWarns_( c, id, c.info->TypeOf_( id ), lp->first, lp->count )
 end sub

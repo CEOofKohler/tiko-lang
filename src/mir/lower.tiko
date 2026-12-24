@@ -296,7 +296,7 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
                 if c.types->Kind( CastSrcType_( c, resE ) ) = Tko.TK_UDT then   '' 'this' too: lowersub.tiko
                     rCast = UserConvToScalar_( c, resE, c.resultType, rval )
                 end if
-                if rCast = false then rval = LowerExpr( c, resE )
+                if (rCast = false) andalso (UdtCastValue_( c, resE, c.resultType, rval ) = false) then rval = LowerExpr( c, resE )   '' 'function = n', n casting to the UDT
                 if rval.kind = cast( uint8, MV_NONE ) then
                     SkipHere( c )
                 else
@@ -723,8 +723,8 @@ private sub LowerStmtInner( byref c as Ctx, byval id as Tko.NodeId )
                 elseif CastCtorReturn_( c, sp->a ) then
                     wideBuilt = true                    '' constructed from it, through a cast -- lowerinit.tiko
                 elseif UdtConvResult_( c, sp->a, true ) then
-                    '' Another type is CONSTRUCTED into the slot -- see UdtConvResult_.
-                    wideBuilt = true
+                    wideBuilt = true   '' another type is CONSTRUCTED into the slot
+                elseif UdtCastValue_( c, sp->a, c.resultType, uval ) then   '' ...or CASTS to the result's: n's own bytes were copied
                 elseif ThisObjectAddr_( c, sp->a, uthT, uthA ) then
                     dim as int32 uthSz = SizeOfType( c, uthT )
                     if uthSz > 0 then uval = LowerExprLoad( c, uthA, MT_AGG, uthSz )
