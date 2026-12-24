@@ -57,6 +57,8 @@ const UTF16_HALFSHIFT      = 10
 const UTF16_HALFBASE       = &h00010000u
 const UTF16_HALFMASK       = &h000003FFu
 
+const UNICODE_LAST         = &h0010FFFFu
+
 '' '?', the substitution for anything that will not fit the destination width.
 const SUBST = 63
 
@@ -219,7 +221,10 @@ end function
 '' The UTF-8 accumulator, shared by the three decoders that read UTF-8. Reads one
 '' lead byte, looks up how many continuation bytes follow, reads them in ONE
 '' call, then folds six bits at a time and subtracts the offset that undoes the
-'' lead-byte marker bits. Returns -1 at end of input.
+'' lead-byte marker bits. Returns -1 at end of input, AND ONLY THERE: a stray byte -- a
+'' Latin-1 letter in a file that is said to be UTF-8 -- makes a number past the last code
+'' point, which as an int32 can be negative and would end the line in the middle. That
+'' one is a '?' as well.
 private function hDecodeUTF8( byval fp as FILE ptr ) as int32
 
 	dim as uint8 c(0 to 6) = any
@@ -243,6 +248,7 @@ private function hDecodeUTF8( byval fp as FILE ptr ) as int32
 	next
 
 	wc -= __fb_utf8_offsetsTb.v( extbytes )
+	if( wc > UNICODE_LAST ) then wc = SUBST
 
 	return cast( int32, wc )
 end function
