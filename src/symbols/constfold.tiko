@@ -141,7 +141,7 @@ end function
 '' THE BUILTIN TYPE A TYPEREF NAMES, or TY_NONE for a pointer, a UDT and one not known yet. Read off
 '' the type table when the caller has one -- a typedef is its target -- and off its spelling when
 '' not: the keyword, the prelude's sized names and their '__tko_' targets.
-private function RefBuiltin_ _
+function RefBuiltin_ _
     ( byref ast as Tko.AstArena, byval tref as Tko.NodeId, byval names as Tko.Interner ptr, _
       byval types as Tko.TypeContext ptr, byval info as Tko.SemanticInfo ptr ) as Tko.BuiltinType
 
@@ -273,7 +273,6 @@ end function
 '' BY SQUARING: a loop of 'e' multiplications hung on 'const KP = 1 ^ 9000000000000000000'
 '' and took five seconds over 1 ^ 2000000000. The wrap is the same either way.
 private function IPow_( byval b as int64, byval e as int64 ) as int64
-    if e < 0 then return 0
     dim as int64 r = 1
     while e > 0
         if (e and 1) <> 0 then r *= b
@@ -283,6 +282,38 @@ private function IPow_( byval b as int64, byval e as int64 ) as int64
     return r
 end function
 
+'' 'a ^ b' IS A DOUBLE, whatever its operands: 0.5 for '2 ^ -1', which was 0 here. It is given as an
+'' integer only where it is exactly one, up to 2^53. Past that, and below 1, it is ConstFloatOf's.
+private function ConstPow_( byref l as ConstVal, byref r as ConstVal ) as ConstVal
+    dim as int64 b = ConstTo64( l ), e = ConstTo64( r )
+    if e < 0 then return CVNone_( )
+    if l.uns andalso (b < 0) then return CVNone_( )
+    if abs( FoldPow_( cast( float64, b ), cast( float64, e ) ) ) > 9007199254740992.0 then return CVNone_( )
+    return CVWU_( IPow_( b, e ), 64, false )
+end function
+
+'' ...so an expression with a '^' in its arithmetic is converted as a float is: 'clng( 2 ^ 32 )'
+'' does not wrap.
+private function HasPower_( byref ast as Tko.AstArena, byval id as Tko.NodeId, byval depth as int32 ) as boolean
+    if depth > 32 then return false
+    select case ast.Kind( id )
+    case Tko.N_PAREN
+        if ast.ListOf( id )->count <> 1 then return false
+        return HasPower_( ast, ast.ChildAt( ast.ListOf( id )->first, 0 ), depth + 1 )
+    case Tko.N_UNARY
+        if cast( Tko.TokenKind, ast.UnaryOf( id )->op ) = Tko.KW_NOT then return false
+        return HasPower_( ast, ast.UnaryOf( id )->operand, depth + 1 )
+    case Tko.N_BINARY
+        select case cast( Tko.TokenKind, ast.BinaryOf( id )->op )
+        case Tko.TK_CARET
+            return true
+        case Tko.TK_PLUS, Tko.TK_MINUS, Tko.TK_STAR
+            if HasPower_( ast, ast.BinaryOf( id )->lhs, depth + 1 ) then return true
+            return HasPower_( ast, ast.BinaryOf( id )->rhs, depth + 1 )
+        end select
+    end select
+    return false
+end function
 
 '' The numeric value of a literal argument, as a double, so the rounding intrinsics
 '' can see 2.5 rather than an integer. Returns false when it is not a literal.
@@ -549,8 +580,10 @@ end function
 '' A FLOAT CONSTANT CONVERTED TO AN INTEGER TYPE, 'clng( d )' and 'cast( long, d )' alike. Past a
 '' LONG it is the x86 "indefinite" value and does not wrap, and an unsigned 64-bit type takes its
 '' whole range: 'cast( ulongint, 1e19 )' went through a signed rounding and was 2^63.
-private function FloatToInt_( byval d as float64, byval bt as Tko.BuiltinType ) as ConstVal
+function FloatToInt_( byval d as float64, byval bt as Tko.BuiltinType ) as ConstVal
     if (bt = Tko.TY_ULONGINT) orelse (bt = Tko.TY_UINTEGER) then return CVWU_( cast( int64, culngint( d ) ), 64, true )
+    '' An int128 past 64 bits is left to the run time's conversion.
+    if ((bt = Tko.TY_INT128) orelse (bt = Tko.TY_UINT128)) andalso (abs( d ) >= 9223372036854775808.0) then return CVNone_( )
     dim as int64 r = RoundHalfEven_( d )
     if (bt = Tko.TY_LONG) andalso ((r > 2147483647ll) orelse (r < -2147483648ll)) then r = -2147483648ll
     return CV_( r )
@@ -874,6 +907,10 @@ private function ConstCall_ _
         '' A CALLER WITH NO TYPE TABLE gets both for a type its spelling tells (RefBuiltin_):
         '' '#assert cast( ubyte, -1 ) = 255' failed.
         dim as Tko.BuiltinType cbt = RefBuiltin_( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), @names, types, info )
+        '' '2 ^ 32' is a DOUBLE, converted as one ('clng' below).
+        if cvv.known andalso (cvv.bits <> 128) andalso (cbt = Tko.TY_LONG) andalso HasPower_( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first + 1 ) ), 0 ) then
+            cvv = FloatToInt_( cast( float64, ConstTo64( cvv ) ), cbt )
+        end if
         if (cvv.known = false) andalso ((Tko.BuiltinClass( cbt ) = Tko.TC_INT) orelse (Tko.BuiltinClass( cbt ) = Tko.TC_INTPTR)) then
             dim as float64 fcd
             if ConstFloatOf( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first + 1 ) ), fcd, 0, syms, scope_, @names ) then
@@ -1042,7 +1079,8 @@ private function ConstCall_ _
         ''
         '' AN INTEGER WRAPS: 'clng( &hFFFFFFFF )' is -1 and 'clng( 3000000000 )'
         '' -1294967296, measured -- the indefinite value is a FLOAT conversion's, and an
-        '' integer literal took the float path because it is a literal.
+        '' integer literal took the float path because it is a literal. '2 ^ 32' is a float one's.
+        if iv.known andalso (iv.bits <> 128) andalso HasPower_( ast, a0, 0 ) then return FloatToInt_( cast( float64, ConstTo64( iv ) ), Tko.TY_LONG )
         if iv.known then return CV_( cast( int64, cast( int32, iv.value ) ) )
         if isNum then return FloatToInt_( d, Tko.TY_LONG )
     case "int", "fix"
@@ -1302,7 +1340,7 @@ function ConstOf128 _
             if uw then return CVWU_( cast( int64, ua mod ub ), w, true )
             if b = -1 then return CVWU_( 0, w, false )   '' 'MIN mod -1' traps as the divide does
             return CVWU_( a mod b, w, false )
-        case Tko.TK_CARET     : return CVWU_( IPow_( a, b ), w, uw )
+        case Tko.TK_CARET     : return ConstPow_( l, r )
         '' SIGNEDNESS KEPT, as the arithmetic operators keep it: '(1ull shl 63) > 0' was
         '' false and '(&hFFFFFFFFFFFFFFFFull or 0ull) \ 2' 0, where fbc says -1 and
         '' 9223372036854775807.

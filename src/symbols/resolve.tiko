@@ -938,11 +938,9 @@ sub WalkStmt _
                 '' value -- 3 where fbc prints 4 -- with the name left unbound as well.
                 dim as Tko.ScopeId isc = iif( escope <> Tko.SCOPE_NONE, escope, here )
                 WalkExpr( c, ip->b, isc )
-                dim as Tko.Check.ConstVal ev = Tko.Check.ConstOf( _
-                    *c.ast, ip->b, *c.srcMgr, *c.names, 64, c.syms, isc, 0, c.types, c.info )
                 '' An initialiser that will not fold leaves the running value alone:
                 '' wrong by ONE member rather than by all of them.
-                if ev.known then enumNext = ev.value else ip->extra = 1    '' ctfelate.tiko refuses one known later
+                if BoundValue_( c, ip->b, isc, enumNext, true ) = false then ip->extra = 1    '' ctfelate.tiko refuses one known later
             end if
             '' TWO symbols may carry one member: the enum's OWN scope always holds
             '' it, and the enclosing scope holds it too when the name was free
