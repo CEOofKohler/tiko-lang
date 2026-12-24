@@ -166,7 +166,8 @@ capitalised), a password `TK_TEXT_PASSWORD` (not learned by the keyboard), a num
 has the focus changes the keyboard at once. On a desktop nothing visible changes.
 
 On focus loss a non-empty value is reformatted to exactly the decimal places (`"5."` becomes
-`"5.00"`), silently and before the focus callback runs. An empty box stays empty, and shows its
+`"5.00"`), silently and before the focus callback runs. A number with more digits than a `double`
+holds (15 to 16, the decimal places included) is left as typed. An empty box stays empty, and shows its
 cue banner, unless `tkTextBox_SetZeroWhenEmpty` is on; turning that on stamps the formatted zero
 at once if the box is numeric, empty and not focused. `tkTextBox_GetValue` reads empty, `"-"` and
 `"."` as 0; `tkTextBox_SetValue` formats to the decimal places, without thousands separators.
