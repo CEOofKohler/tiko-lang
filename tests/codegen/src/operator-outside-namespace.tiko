@@ -1,0 +1,74 @@
+namespace Geo
+    type V
+        as integer n
+        declare operator cast( ) as integer
+    end type
+    operator V.cast( ) as integer
+        return this.n
+    end operator
+    type Handle
+        as V ptr p
+    end type
+    type W
+        as integer n
+    end type
+    type Other
+        as V ptr p
+    end type
+    operator + ( byref a as W, byref b as W ) as integer
+        return 1000
+    end operator
+    operator - ( byref a as W ) as integer
+        return 2000
+    end operator
+    operator = ( byref a as W, byref b as W ) as long
+        return 0
+    end operator
+    operator len( byref a as W ) as long
+        return 3000
+    end operator
+    operator * ( byref a as W, byref b as W ) as integer
+        return 4000
+    end operator
+    operator -> ( byref h as Other ) byref as V
+        return *h.p
+    end operator
+end namespace
+
+operator + ( byref a as Geo.V, byref b as Geo.V ) as integer
+    return a.n * 100 + b.n
+end operator
+operator - ( byref a as Geo.V ) as integer
+    return a.n + 500
+end operator
+operator = ( byref a as Geo.V, byref b as Geo.V ) as long
+    return (a.n mod 10) = (b.n mod 10)
+end operator
+operator len( byref a as Geo.V ) as long
+    return 77
+end operator
+operator * ( byref a as Geo.W, byref b as Geo.W ) as integer
+    return 5000
+end operator
+operator -> ( byref h as Geo.Handle ) byref as Geo.V
+    return *h.p
+end operator
+
+dim as Geo.V x, y, z
+x.n = 2 : y.n = 3 : z.n = 12
+print "binary"; x + y
+print "unary"; -x
+print "compare"; x = z; x = y
+print "len"; len( x )
+dim as Geo.Handle h
+h.p = @y
+print "arrow"; h->n
+dim as ( Geo.V, long ) t1 = ( x, 1 ), t2 = ( z, 1 )
+print "tuple"; t1 = t2
+'' The namespace's own operators over its other types stay the ones called.
+dim as Geo.W w1, w2
+dim as Geo.Other o
+o.p = @x
+print "inner"; w1 + w2; -w1; len( w1 ); o->n
+'' Both have a '*' over W: the nearer one is called.
+print "nearer"; w1 * w2
