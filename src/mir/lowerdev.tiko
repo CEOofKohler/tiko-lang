@@ -297,6 +297,16 @@ end function
 ''
 '' 'name a, b' is the SAME statement as 'name a as b': fbc accepts both spellings and
 '' emits identical calls, and the parser already folds them into one shape.
+''
+'' EACH NAME IS READ TO ITS NUL, and a 'string * N' has none, so it goes through a temporary
+'' (FixStrZArgTemp_), released with the statement. Nothing is copied back: NAME only reads.
+private function RenameText_ _
+    ( byref c as Ctx, byval n as Tko.NodeId, byref outv as MirValue ) as boolean
+    dim as containers.Array( of uint32 ) types_, backN, backS
+    if FixStrZArgTemp_( c, n, outv, c.strTemps, types_, backN, backS ) then return true
+    return ZstrDataOf_( c, n, outv )
+end function
+
 private function EmitRename_ _
     ( byref c as Ctx, byval oldN as Tko.NodeId, byval newN as Tko.NodeId, _
       byref outv as MirValue ) as boolean
@@ -307,8 +317,8 @@ private function EmitRename_ _
     dim as boolean savedPath = c.stmt.pathUtf8
     c.stmt.pathUtf8 = true
     dim as MirValue oldp, newp
-    dim as boolean ok = ZstrDataOf_( c, oldN, oldp )
-    if ok then ok = ZstrDataOf_( c, newN, newp )
+    dim as boolean ok = RenameText_( c, oldN, oldp )
+    if ok then ok = RenameText_( c, newN, newp )
     c.stmt.pathUtf8 = savedPath
     if ok = false then return false
 

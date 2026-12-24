@@ -409,6 +409,11 @@ function LowerBuiltinProc _
         if wantsStrDesc then
             dim as MirValue sdv
             if StrDescriptorOf_( c, a, sdv ) then
+                '' These read the text to a NUL, which a 'string * N' has not got.
+                select case r
+                case RTL_DYLIB_LOAD, RTL_DYLIB_SYMBOL, RTL_RUN, RTL_CHAIN, RTL_SETDATE, RTL_SETTIME
+                    FixStrEndNul_( c, a, sdv )
+                end select
                 args.Push( cast( uint32, sdv.kind ) )
                 args.Push( cast( uint32, sdv.id ) )
                 continue for
