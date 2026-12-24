@@ -1,0 +1,22 @@
+'' RUN: 'cast' to a 64-bit integer type gives a constant the type's sign, and a float operand its
+'' whole range, as 'cuint' and 'culngint' do: 'cast( uinteger, -1 ) \ 2' was 0. 'cast( long, 1e10 )'
+'' is -2147483648, as 'clng( 1e10 )' is.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/constfold-cast-sign.bas -o tests/codegen/constfoldcastsign.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/constfoldcastsign.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: HalfOfAll 9223372036854775807
+'' EXPECT-RUN-OUT: Shifted 9223372036854775807
+'' EXPECT-RUN-OUT: Positive -1
+'' EXPECT-RUN-OUT: SignedHalf  0
+'' EXPECT-RUN-OUT: SignedLess -1
+'' EXPECT-RUN-OUT: FromFloat 10000000000000000000
+'' EXPECT-RUN-OUT: FromUlong  4294967295
+'' EXPECT-RUN-OUT: ByName 9223372036854775807
+'' EXPECT-RUN-OUT: FloatByName 10000000000000000000
+'' EXPECT-RUN-OUT: TooBig -2147483648
+'' EXPECT-RUN-OUT: TooBigByName -2147483648
+'' EXPECT-RUN-OUT: Wrapped -2147467259
+'' EXPECT-RUN-OUT: Rounded  6

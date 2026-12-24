@@ -1467,16 +1467,18 @@ function FoldAggInit_ _
             dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf128( _
                 *c.ast, e, *c.srcMgr, *c.names, c.types->target.pointerBits, _
                 c.syms, fsc, 0, c.types, c.info )
+            dim as Tko.TypeId lbt = c.types->Unqualify( t )
+            if c.types->Kind( lbt ) = Tko.TK_ARRAY then lbt = c.types->Inner( lbt )
+            if i < cast( int32, fFt.Count ) then lbt = cast( Tko.TypeId, fFt[i] )
+            '' A FLOAT IS CONVERTED, as in a global of its own: '{ 2 ^ 60, (2 ^ -1) * 8 }'.
+            if (cv.known = false) andalso (fmt <> MT_I128) then cv.known = StaticIntOf_( c, e, lbt, fsc, cv.value )
             if cv.known = false then return false
             bits = cv.value
             bitsHi = cast( int64, Tko.Check.Const128Wide( cv ).hi )   '' an int128 field's high bytes
             '' ...ZERO-EXTENDED when it is an unsigned 32-bit one -- see InitSharedGlobal.
             if cv.uns andalso (cv.bits = 32) then bits = bits and &hFFFFFFFFll
             '' A BOOLEAN IS THE BYTE 1, as a store at run time leaves it: 'true' folds to -1.
-            dim as Tko.TypeId lbt = c.types->Unqualify( t )
-            if c.types->Kind( lbt ) = Tko.TK_ARRAY then lbt = c.types->Inner( lbt )
-            if i < cast( int32, fFt.Count ) then lbt = cast( Tko.TypeId, fFt[i] )
-            if IsBooleanType( c, lbt ) andalso (bits <> 0) then bits = 1
+            if IsBooleanType( c, lbt ) andalso Tko.Check.ConstIsTrue( cv ) then bits = 1
         end if
 
         if (off < 0) orelse (off + wid > size_) then return false

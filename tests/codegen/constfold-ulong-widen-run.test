@@ -1,0 +1,31 @@
+'' RUN: an unsigned 32-bit constant -- 'rgb( )', a 'ul' literal, 'culng( )' -- is the same number in
+'' 64 bits: a declared type, a conversion, a sign, 'str', an enum member and a case value. Each took
+'' the sign-extended bits, so white was -1. A negation folds signed.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/constfold-ulong-widen.bas -o tests/codegen/constfoldulongwiden.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/constfoldulongwiden.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: White  4294967295
+'' EXPECT-RUN-OUT: Black 4278190080
+'' EXPECT-RUN-OUT: AllOnes  4294967295
+'' EXPECT-RUN-OUT: RedInt  4294901760
+'' EXPECT-RUN-OUT: RedUns 4294901760
+'' EXPECT-RUN-OUT: SizeOfIt  4294967295
+'' EXPECT-RUN-OUT: SignOfIt  1
+'' EXPECT-RUN-OUT: Negated -4294967295
+'' EXPECT-RUN-OUT: Flipped -4294967296
+'' EXPECT-RUN-OUT: AsText 4294967295
+'' EXPECT-RUN-OUT: AsText64 18446744073709551615
+'' EXPECT-RUN-OUT: Picked  4294967295
+'' EXPECT-RUN-OUT: Red  4294901760 4294901761
+'' EXPECT-RUN-OUT: plain red
+'' EXPECT-RUN-OUT: const red
+'' EXPECT-RUN-OUT: Lowest -1073741824
+'' EXPECT-RUN-OUT: IsNegative -1
+'' EXPECT-RUN-OUT: LowestText -2147483648
+'' EXPECT-RUN-OUT: Same -1
+'' EXPECT-RUN-OUT: Kept 4294967295
+'' EXPECT-RUN-OUT: asLong -1
+'' EXPECT-RUN-OUT: long other
