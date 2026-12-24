@@ -1,0 +1,65 @@
+'' A group header repeated at the top of a page belongs to the group the page continues.
+#import "vendor/tkControls/tkReport"
+using tkReport
+using tkBind
+using tkPrint
+using tkHost
+using tkPaint
+
+sub GetRow( byval rpt as TK_REPORT ptr, byval row as integer, byval f as long, byref v as TK_VALUE )
+    if f = 0 then
+        v.SetText( iif( row < 4, "A", "B" ) )
+    else
+        v.SetText( "item" & (row + 1) )
+    end if
+end sub
+
+function RF( byval l as single, byval t as single, byval r as single, byval b as single ) as TKRECTF
+    dim as TKRECTF rc
+    tkRectF_Set( rc, l, t, r, b )
+    return rc
+end function
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+
+'' Pages hold five 20-point bands: header A and its four rows fill page 1, so A's footer opens page 2.
+dim as TK_REPORT ptr rpt = tkReport_Create( "groups" )
+dim as TKPAGESETUP ps
+ps.paper = TK_PAPER_CUSTOM
+ps.widthPt = 300 : ps.heightPt = 100
+ps.marginL = 0 : ps.marginT = 0 : ps.marginR = 0 : ps.marginB = 0
+tkReport_SetPageSetup( rpt, ps )
+dim as ustring names(0 to 1) = { "Region", "Item" }
+dim as long kinds(0 to 1) = { TKV_TEXT, TKV_TEXT }
+tkReport_SetFields( rpt, names( ), kinds( ) )
+tkReport_SetRowCount( rpt, 5 )
+tkReport_SetGetValueCallback( rpt, @GetRow )
+tkReport_AddGroup( rpt, 0 )
+dim as TK_RBAND ptr b = tkReport_GetBand( rpt, TKRB_GROUP_HEADER, 0 )
+tkRBand_SetHeight( b, 20 )
+b->repeatOnEveryPage = true
+tkRBand_AddLabel( b, RF( 0, 0, 60, 20 ), "Head" )
+tkRBand_AddField( b, RF( 60, 0, 120, 20 ), 0 )
+b = tkReport_GetBand( rpt, TKRB_DETAIL )
+tkRBand_SetHeight( b, 20 )
+tkRBand_AddField( b, RF( 0, 0, 120, 20 ), 1 )
+b = tkReport_GetBand( rpt, TKRB_GROUP_FOOTER, 0 )
+tkRBand_SetHeight( b, 20 )
+tkRBand_AddLabel( b, RF( 0, 0, 60, 20 ), "Foot" )
+tkRBand_AddField( b, RF( 60, 0, 120, 20 ), 0 )
+
+dim as TK_PRINTDOC ptr doc = tkReport_Run( rpt )
+for p as long = 0 to tkPrintDoc_GetPageCount( doc ) - 1
+    dim as string s
+    for i as long = 0 to tkPrintDoc_GetOpCount( doc, p ) - 1
+        dim as TKPRINT_OPINFO oi
+        tkPrintDoc_GetOp( doc, p, i, oi )
+        if oi.op = TKREC_TEXT then s &= oi.text & "|"
+    next
+    print s
+next
+tkPrintDoc_Destroy( doc )
+tkReport_Destroy( rpt )
+TTF_Quit( )
+SDL_Quit( )

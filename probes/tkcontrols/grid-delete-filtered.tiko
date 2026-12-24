@@ -1,0 +1,34 @@
+'' Select all, then Delete, in a filtered grid: the rows on show go, the filtered-out rows stay.
+#import "vendor/tkControls/tkDataGrid"
+#import "vendor/tkControls/tkTest"
+using tkDataGrid
+using tkTest
+using tkHost
+using tkPaint
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+dim as TK_HOST ptr h = tkHost_Create( "probe", 640, 480, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if h = 0 then print "no window" : end 1
+tkHost_Show( h )
+dim as TK_WIDGET ptr g = tkDataGrid_Create( tkHost_Root( h ), 500 )
+tkWidget_SetPos( g, 10, 10, 400, 300 )
+tkDataGrid_AddColumnEx( g, "Name", TKDG_COL_TEXT, 120 )
+tkDataGrid_SetRowCount( g, 4 )
+tkDataGrid_SetCellText( g, 0, 0, "Alice" )
+tkDataGrid_SetCellText( g, 1, 0, "Bob" )
+tkDataGrid_SetCellText( g, 2, 0, "Carol" )
+tkDataGrid_SetCellText( g, 3, 0, "Dave" )
+tkDataGrid_SetQuickFilter( g, "Carol" )
+print "shown " & tkDataGrid_GetViewCount( g )
+tkHost_SetFocus( h, tkDataGrid_GetSurface( g ) )
+tkDataGrid_SelectAll( g )
+tkTest_PushKey( h, SDLK_DELETE )
+tkDataGrid_SetQuickFilter( g, "" )
+print "left " & tkDataGrid_GetRowCount( g )
+for r as integer = 0 to tkDataGrid_GetRowCount( g ) - 1
+    print tkDataGrid_GetCellText( g, r, 0 )
+next
+tkHost_Destroy( h )
+TTF_Quit( )
+SDL_Quit( )
