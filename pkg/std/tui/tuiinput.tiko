@@ -681,6 +681,12 @@ public function TuiFromRecord( byref rec as INPUT_RECORD, byref outEv as TuiEven
         if( ( cks and ( LEFT_ALT_PRESSED or RIGHT_ALT_PRESSED ) ) <> 0 )   then mods or= TUIMOD_ALT
         if( ( cks and SHIFT_PRESSED ) <> 0 )                               then mods or= TUIMOD_SHIFT
 
+        '' AltGr is Right Alt, and Windows holds Left Ctrl down with it. When the
+        '' layout made a character of it -- an '@' on a German keyboard -- that
+        '' character was typed; it is not the shortcut Ctrl+Alt+@.
+        dim as DWORD altGr = LEFT_CTRL_PRESSED or RIGHT_ALT_PRESSED
+        if( ( ( cks and altGr ) = altGr ) andalso ( ch >= 32 ) ) then mods = mods and TUIMOD_SHIFT
+
         '' surrogate pairing
         if( ( ch >= &hD800 ) andalso ( ch <= &hDBFF ) ) then
             pendingHigh = ch
