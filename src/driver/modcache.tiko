@@ -322,6 +322,21 @@ private function IfaceHash_( byref ctx as Tko.CompilerContext, byval i as int32 
     return Tko.DiskCache.Hash( ctx.ifaceTexts[i] )
 end function
 
+'' WHAT A KEY SAYS OF A SOURCE: the length and hash of its text AS LOADED, the text the compile
+'' reads. Never of the file, which may have been saved again since: the old text's object would be
+'' stored under the new text's key, and every later build would take it. A file with a byte-order
+'' mark was converted as it was loaded, and SourceSums has nothing for it: its converted text, and
+'' which encoding it was.
+private function LoadedSums_( byval sf as Tko.SourceFile ptr ) as string
+    if sf = nullptr then return ""
+    dim as string sums = SourceSums( sf )
+    if len( sums ) > 0 then return sums
+    dim as int32 n = sf->text.Count
+    dim as const uint8 ptr bp = nullptr
+    if n > 0 then bp = @sf->text[0]
+    return n & " " & Tko.DiskCache.HashBytes( bp, n ) & " encoding " & cast( int32, sf->encoding )
+end function
+
 function ModuleKey( byref ctx as Tko.CompilerContext, byval n as int32 ) as string
     dim as string nl = Nl_( )
     dim as Tko.DriverOptions ptr o = @ctx.options
@@ -348,10 +363,9 @@ function ModuleKey( byref ctx as Tko.CompilerContext, byval n as int32 ) as stri
     if TestFilesWanted( ctx, ctx.unit.modPkgName, ctx.ifaceDirs[n] ) then k &= "test 1" & nl
     '' Its sources, in the order the unit reads them -- sorted already (ModuleFiles). Each
     '' by its size and the hash of its bytes: AS THE SCAN RECORD HAS THEM, for a file it
-    '' vouched for and the graph did not load (modscan.tiko); AS LOADED, the bytes the
-    '' compile reads, when the source manager keeps them verbatim (UTF-8, or bytes that are
-    '' not); and read from the file again otherwise. Reading every file again was 2 of a
-    '' warm build's 3.4 ms here (std/strings, 51 files, 2026-11-29).
+    '' vouched for and the graph did not load (modscan.tiko); AS LOADED, what the compile
+    '' reads, for every other (LoadedSums_). Reading every file again was 2 of a warm build's
+    '' 3.4 ms here (std/strings, 51 files, 2026-11-29).
     for i as int32 = 0 to ctx.unit.modFiles.Count - 1
         dim as Tko.FileId f = cast( Tko.FileId, ctx.unit.modFiles[i] )
         dim as string sums = ""
@@ -361,7 +375,7 @@ function ModuleKey( byref ctx as Tko.CompilerContext, byval n as int32 ) as stri
             p = ctx.unit.modPaths[i]
         else
             p = ctx.sources.AbsPathOf( f )
-            sums = SourceSums( ctx.sources.FileAt( f ) )
+            sums = LoadedSums_( ctx.sources.FileAt( f ) )
         end if
         dim as int32 cut = instrrev( p, "/" )
         if instrrev( p, chr( 92 ) ) > cut then cut = instrrev( p, chr( 92 ) )
@@ -508,9 +522,7 @@ function UnitKey _
     k &= "cwd " & KeyPath_( curdir( ) ) & nl
     k &= "main " & iif( isMain, 1, 0 ) & " first " & iif( first, 1, 0 ) & nl
     dim as string p = ctx.sources.AbsPathOf( id )
-    dim as string text_
-    Tko.DiskCache.ReadAll( p, text_ )
-    k &= "source " & KeyPath_( p ) & " " & len( text_ ) & " " & Tko.DiskCache.Hash( text_ ) & nl
+    k &= "source " & KeyPath_( p ) & " " & LoadedSums_( ctx.sources.FileAt( id ) ) & nl
     dim as containers.Array( of uint8 ) seen
     dim as int32 r = cast( int32, id )
     dim as boolean known = (r >= 1) andalso (r < ctx.ifaceRootFirst.Count)
@@ -563,9 +575,9 @@ function ModuleCacheDeps( byref ctx as Tko.CompilerContext, byref dl as string )
         if sf->isVirtual then continue for
         dim as string p = ctx.sources.AbsPathOf( cast( Tko.FileId, f ) )
         if done_.Add( p ) = false then continue for
-        dim as string st = Tko.DiskCache.Stamp( p )
-        if len( st ) = 0 then return false
-        dl &= st & chr( 9 ) & p & Nl_( )
+        '' THE STAMP FROM BEFORE IT WAS READ: one taken now would vouch for a header saved since.
+        if len( sf->stamp ) = 0 then return false
+        dl &= sf->stamp & chr( 9 ) & p & Nl_( )
     next
     '' '#embed' FILES ARE READ WITHOUT BEING LEXED, so they are not in unitFilesRead, and
     '' are stamped the same way: size and mtime (docs/tiko-embed RFC-0001 section 5.6).

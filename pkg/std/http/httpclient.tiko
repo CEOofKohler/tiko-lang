@@ -463,6 +463,11 @@ function HttpRedirectNext( byref req as Request, byref u as net.Url, byref url a
         req.Header.Remove( "Proxy-Authorization" )
         req.Header.Remove( "Cookie" )
         noCreds = TRUE
+    elseif( ( len( nxt.User ) = 0 ) andalso ( len( nxt.Password ) = 0 ) ) then
+        '' The same origin: the URL's own user and password go along, as they do when the
+        '' Location is a path (Resolve keeps them then) and as the headers above do.
+        nxt.User = u.User
+        nxt.Password = u.Password
     end if
     dim as ustring m = ucase( req.Method )
     if( ( code = 303 andalso m <> "HEAD" ) orelse ( ( code = 301 orelse code = 302 ) andalso m = "POST" ) ) then

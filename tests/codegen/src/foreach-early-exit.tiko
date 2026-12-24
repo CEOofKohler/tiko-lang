@@ -1,0 +1,163 @@
+'' Every way out of a FOR EACH destroys the collection and the iterator it made.
+dim shared as long alive
+
+type Walker
+    as long pos_, last_
+    declare constructor( byval n as long )
+    declare constructor( byref o as const Walker )
+    declare destructor( )
+    declare function IsValid( ) as boolean
+    declare function Value( ) as long
+    declare sub MoveNext( )
+end type
+constructor Walker( byval n as long )
+    pos_ = 1 : last_ = n : alive += 1
+end constructor
+constructor Walker( byref o as const Walker )
+    pos_ = o.pos_ : last_ = o.last_ : alive += 1
+end constructor
+destructor Walker( )
+    alive -= 1
+end destructor
+function Walker.IsValid( ) as boolean
+    return pos_ <= last_
+end function
+function Walker.Value( ) as long
+    return pos_
+end function
+sub Walker.MoveNext( )
+    pos_ += 1
+end sub
+
+type Bag
+    as long n
+    declare constructor( byval count_ as long )
+    declare constructor( byref o as const Bag )
+    declare destructor( )
+    declare function GetIterator( ) as Walker
+end type
+constructor Bag( byval count_ as long )
+    n = count_ : alive += 1
+end constructor
+constructor Bag( byref o as const Bag )
+    n = o.n : alive += 1
+end constructor
+destructor Bag( )
+    alive -= 1
+end destructor
+function Bag.GetIterator( ) as Walker
+    return Walker( n )
+end function
+function MakeBag( ) as Bag
+    return Bag( 3 )
+end function
+
+type Item
+    as long v
+    declare constructor( byval n as long )
+    declare constructor( byref o as const Item )
+    declare destructor( )
+end type
+constructor Item( byval n as long )
+    v = n : alive += 1
+end constructor
+constructor Item( byref o as const Item )
+    v = o.v : alive += 1
+end constructor
+destructor Item( )
+    alive -= 1
+end destructor
+function Items( ) as Item( )
+    return { Item( 5 ), Item( 6 ) }
+end function
+
+dim shared as long seen
+
+sub ToTheEnd( )
+    for each v in MakeBag( )
+        seen += v
+    next
+end sub
+sub ByExitFor( )
+    for each v in MakeBag( )
+        if v = 2 then exit for
+        seen += v
+    next
+end sub
+function ByReturn( ) as long
+    for each v in MakeBag( )
+        if v = 2 then return v
+    next
+    return 0
+end function
+sub ByExitSub( )
+    for each v in MakeBag( )
+        if v = 2 then exit sub
+        seen += v
+    next
+end sub
+sub ByGoto( )
+    for each v in MakeBag( )
+        if v = 2 then goto out_
+        seen += v
+    next
+out_:
+end sub
+sub ByExitDo( )
+    do
+        for each v in MakeBag( )
+            if v = 2 then exit do
+            seen += v
+        next
+    loop
+end sub
+sub ByContinue( )
+    dim as long turn = 0
+    while turn < 2
+        turn += 1
+        for each v in MakeBag( )
+            if v = 2 then continue while
+            seen += v
+        next
+    wend
+end sub
+sub Nested( )
+    for each v in MakeBag( )
+        for each w in MakeBag( )
+            seen += w
+            if w = v then seen += 1 : return
+        next
+    next
+end sub
+
+sub ArrayToTheEnd( )
+    for each e as Item in Items( )
+        seen += e.v
+    next
+end sub
+function ArrayByReturn( ) as long
+    for each e as Item in Items( )
+        if e.v = 5 then return e.v
+    next
+    return 0
+end function
+
+sub Report( byref what as string )
+    print what & " " & seen & " left " & alive
+    seen = 0 : alive = 0
+end sub
+
+ToTheEnd( ) : Report( "to the end" )
+ByExitFor( ) : Report( "exit for" )
+seen = ByReturn( ) : Report( "return" )
+ByExitSub( ) : Report( "exit sub" )
+ByGoto( ) : Report( "goto" )
+ByExitDo( ) : Report( "exit do" )
+ByContinue( ) : Report( "continue" )
+Nested( ) : Report( "nested" )
+
+ArrayToTheEnd( )
+print "array end " & seen & " left " & alive
+alive = 0
+seen = ArrayByReturn( )
+print "array return " & seen & " left " & alive

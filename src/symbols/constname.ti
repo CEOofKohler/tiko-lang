@@ -1,0 +1,31 @@
+'' constname.ti -- the value of a constant named in a constant expression.
+
+#pragma once
+#include once "symbols/check.ti"
+
+namespace Tko.Check
+
+'' 's' names a constant or an enum member: its value, at the width and signedness of its declared
+'' type. Unknown for anything else, and for a constant that does not fold.
+declare function NamedConst _
+    ( byref ast as Tko.AstArena, byval s as Tko.Symbol ptr, byref src as Tko.SourceManager, _
+      byref names as Tko.Interner, byval intBits as int32, byval syms as Tko.SymbolTable ptr, _
+      byval types as Tko.TypeContext ptr, byval info as Tko.SemanticInfo ptr ) as ConstVal
+
+'' The same constant in a floating expression. False when it does not fold.
+declare function NamedFloat _
+    ( byref ast as Tko.AstArena, byval s as Tko.Symbol ptr, byref outd as float64, _
+      byval syms as Tko.SymbolTable ptr, byval names as Tko.Interner ptr, _
+      byval sized as FloatSizes ptr ) as boolean
+
+'' The folder's own (constfold.tiko), for these: the builtin type a TYPEREF names, TY_NONE for any
+'' other, and a float converted to an integer type.
+declare function RefBuiltin_ _
+    ( byref ast as Tko.AstArena, byval tref as Tko.NodeId, byval names as Tko.Interner ptr, _
+      byval types as Tko.TypeContext ptr, byval info as Tko.SemanticInfo ptr ) as Tko.BuiltinType
+declare function FloatToInt_( byval d as float64, byval bt as Tko.BuiltinType ) as ConstVal
+'' ...an integer type, an enum's included; and a folded integer as a double.
+declare function IntegerClass_( byref types as Tko.TypeContext, byval t as Tko.TypeId ) as boolean
+declare function ConstAsFloat_( byref v as ConstVal ) as float64
+
+end namespace

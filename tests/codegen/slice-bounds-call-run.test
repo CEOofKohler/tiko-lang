@@ -1,0 +1,16 @@
+'' RUN: a slice whose bounds call something reads its source after the calls, as 's[F( )]' does. It
+'' took the source's text and length first, so 's[0 to Grow( )]' was checked against the length s had
+'' before Grow ran, and stopped with runtime error 6. The source's own calls still come first.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/slice-bounds-call.tiko -o tests/codegen/sliceboundscall.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/sliceboundscall.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: high abcdef
+'' EXPECT-RUN-OUT: low def
+'' EXPECT-RUN-OUT: element xy ilh
+'' EXPECT-RUN-OUT: result ell slh
+'' EXPECT-RUN-OUT: again bcd lh
+'' EXPECT-RUN-OUT: array 6 50
+'' EXPECT-RUN-OUT: plain bc

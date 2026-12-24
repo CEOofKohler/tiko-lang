@@ -1,0 +1,23 @@
+'' RUN: '^' gives a DOUBLE in a constant too. '(2 ^ -1) * 8' in an integer constant or a shared
+'' integer was 0, and 'clng( 2 ^ 32 )' wrapped to 0 where a float past a LONG is -2147483648. A
+'' power past 2 ^ 53, which is no longer kept as an integer, still reaches an enum member, an array
+'' and a shared ULONGINT.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/constfold-power.bas -o tests/codegen/constfoldpower.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/constfoldpower.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: Eighths  4
+'' EXPECT-RUN-OUT: tenths  10
+'' EXPECT-RUN-OUT: Called -2147483648
+'' EXPECT-RUN-OUT: Casted -2147483648
+'' EXPECT-RUN-OUT: Large  1152921504606846976
+'' EXPECT-RUN-OUT: enum  1152921504606846976 4 5 1152921504606846976
+'' EXPECT-RUN-OUT: room  4
+'' EXPECT-RUN-OUT: list  1152921504606846976 4 8
+'' EXPECT-RUN-OUT: high 9223372036854775808
+'' EXPECT-RUN-OUT: flag true
+'' EXPECT-RUN-OUT: Kilo  341
+'' EXPECT-RUN-OUT: Cubed -8
+'' EXPECT-RUN-OUT: Below 9007199254740992

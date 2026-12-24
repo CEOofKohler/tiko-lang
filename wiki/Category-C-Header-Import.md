@@ -142,6 +142,7 @@ function C         ( byval x as int32 ) as int32 : return x : end function
 ## What does not
 
 - **Function-like macros.** `#define MAKEINTRESOURCE(i) ((LPWSTR)((ULONG_PTR)(i)))` is an arbitrary token sequence with C's semantics, and translating one means writing a C expression compiler. There is no safe partial version: a macro that translates to *nearly* the right expression is worse than one that does not translate at all. Write the expansion yourself.
+- **Macros that are a list.** `#define VERSION 3,10,349,0` is text for a resource script, not one value.
 - **`NULL`.** Dropped deliberately — the crt headers define it, and emitting it too would be a duplicate definition. Write `0`.
 - **C++.** C headers only.
 - **`int32 float64`**, and **infinity/NaN** as constant values. tiko has no spelling for either; both are skipped, with the reason in the ledger.

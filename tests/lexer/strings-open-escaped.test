@@ -1,0 +1,10 @@
+'' An escaped literal with no closing quote ends at its line, as a plain one does, even when the
+'' line's last byte is a backslash: it took the line break as the escaped byte and read on into the
+'' next line. The source must stay LF: after a CR the literal always ended.
+'' TEST: cli
+'' ARGS: --dump-tokens tests/lexer/src/strings-open-escaped.bas
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: STRING              kind=1 <abc\>
+'' EXPECT-OUT: STRING              kind=0 <next>
+'' EXPECT-OUT: STRING              kind=1 <a quote \" inside>
+'' EXPECT-OUT: strings-open-escaped.bas(1,7): warning TKO0201

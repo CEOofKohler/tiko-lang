@@ -121,23 +121,54 @@ public declare function Glob overload ( byref pattern as const ustring, results 
 '' because every entry path was BUILT by PathJoin( root, ... ) and so is known
 '' to carry it verbatim -- and because PathRelativeTo normalises, which would
 '' discard the very separators the pattern is matched against.
-function hGlobRelative( byref p as const ustring, byref root as const ustring ) as ustring
+function hGlobRelative( byref p as const ustring, byref root as const ustring, byval gram as long ) as ustring
     dim as ustring rel = mid( p, len( root ) + 1 )
 
     '' the root may or may not have ended in a separator ("C:\" does, "a\b"
-    '' does not), so strip whatever leads
+    '' does not), so strip whatever leads. A POSIX '\' is an escape or part of a
+    '' name, not a separator, and stays.
     do while( len( rel ) > 0 )
         dim as ustring c = left( rel, 1 )
-        if( ( c <> "\" ) andalso ( c <> "/" ) ) then exit do
+        if( ( c <> "/" ) andalso ( ( c <> "\" ) orelse ( gram <> FB_PATH_WIN32 ) ) ) then exit do
         rel = mid( rel, 2 )
     loop
 
     return rel
 end function
 
+'' The part of the pattern below its walk root. GlobRoot answers "." both for "./*.txt",
+'' where it is the pattern's first component, and for "*.txt", which names no folder: there
+'' the whole pattern is matched, and stripping a "." it does not have would eat its first
+'' character.
+function hGlobSubPattern( byref pattern as const ustring, byref root as const ustring, byval gram as long ) as ustring
+    if( root = "." ) then
+        dim as ustring lead = left( pattern, 2 )
+        if( ( lead <> "./" ) andalso ( ( lead <> ".\" ) orelse ( gram <> FB_PATH_WIN32 ) ) ) then return pattern
+    end if
+    return hGlobRelative( pattern, root, gram )
+end function
+
+'' How many components a sub-pattern has, split as MatchPattern splits it.
+function hGlobLevels( byref sub_ as const ustring, byval gram as long ) as long
+    dim as long n = 0
+    dim as boolean inside = FALSE
+    for i as long = 1 to len( sub_ )
+        dim as ustring c = mid( sub_, i, 1 )
+        if( ( c = "/" ) orelse ( ( c = "\" ) andalso ( gram = FB_PATH_WIN32 ) ) ) then
+            inside = FALSE
+        elseif( inside = FALSE ) then
+            inside = TRUE
+            n += 1
+        end if
+    next
+    return n
+end function
+
 public function Glob( byref pattern as const ustring, results as Array( of ustring ), byval gram as long ) as FsResultLong
     dim as ustring root = GlobRoot( pattern, gram )
-    dim as ustring sub_ = hGlobRelative( pattern, root )
+    dim as ustring sub_ = hGlobSubPattern( pattern, root, gram )
+    dim as long levels = hGlobLevels( sub_, gram )
+    dim as boolean recurses = PatternIsRecursive( pattern, gram )
     dim as long n = 0
 
     results.Clear( )
@@ -151,11 +182,16 @@ public function Glob( byref pattern as const ustring, results as Array( of ustri
         return FsFail( of long )( FS_NOT_A_DIRECTORY, "Glob", root )
     end if
 
-    '' Rule 3.2: a pattern without '**' never engages the walk machinery.
-    if( PatternIsRecursive( pattern, gram ) ) then
-        for each r in WalkDir( root )
+    '' Rule 3.2: a pattern whose wildcards are all in its last component never engages
+    '' the walk machinery. One with a wildcard in a folder's place ("src/*/x.txt") walks
+    '' exactly as many levels as it has components; only '**' walks them all.
+    if( recurses orelse ( levels > 1 ) ) then
+        dim as WalkOptions opts
+        if( recurses = FALSE ) then opts.MaxDepth = levels
+        for each r in WalkDir( root, opts )
             if( r.IsOk( ) ) then          '' rule 4: failures are skipped
-                if( MatchPattern( hGlobRelative( r.Value( ).Path( ), root ), sub_, gram ) ) then
+                '' the entry's path was joined with the system's own separator
+                if( MatchPattern( hGlobRelative( r.Value( ).Path( ), root, FB_PATH_NATIVE ), sub_, gram ) ) then
                     results.Push( r.Value( ).Path( ) )
                     n += 1
                 end if
