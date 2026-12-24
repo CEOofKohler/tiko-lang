@@ -22,6 +22,11 @@ private function CtfeConstSym_ ( byref c as Ctx, byval s as Symbol ptr, byval de
     else
         dim as int32 calls = 0
         if (ConstInitBad_( c, v, 0, @calls ) = NODE_NONE) andalso (calls > 0) then return true
+        '' KNOWN AS IT STANDS: the constants it names need not be asked. Each was, at every use of
+        '' it, so a few constants that each name the last several times took hours.
+        if Check.ConstOf( *c.ast, v, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, s->parent, 0, c.types, c.info ).known then return false
+        dim as float64 fv
+        if Check.ConstFloatTyped( *c.ast, v, fv, *c.srcMgr, *c.names, c.syms, s->parent, c.types, c.info ) then return false
     end if
     return (CtfeLate_( c, v, depth + 1 ) <> NODE_NONE)
 end function
@@ -209,7 +214,7 @@ private sub CheckIntWidth_ ( byref c as Ctx, byval id as NodeId, byval e as Node
                                  c.syms, c.info->ScopeOf( id ), 0, c.types, c.info )
     dim as float64 fv
     if v.known = false then
-        if Check.ConstFloatOf( *c.ast, e, fv, 0, c.syms, c.info->ScopeOf( id ), c.names ) = false then
+        if Check.ConstFloatTyped( *c.ast, e, fv, *c.srcMgr, *c.names, c.syms, c.info->ScopeOf( id ), c.types, c.info ) = false then
             '' A constant, and no number: 'integer<"32">', fbc's 11. (Untyped, it is reported already.)
             if c.info->TypeOf_( e ) <> TYPE_NONE then c.diags->Report( TKO0605, PointRange( c.ast->Loc( e ) ) )
             return
