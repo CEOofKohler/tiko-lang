@@ -165,9 +165,12 @@ If SQL text must be built from a value, **`mysql_real_escape_string`** is the on
 dim shared as MYSQL ptr m
 dim shared as string lasterror        ' the failing statement's own words
 
-'' Run "... ? ... ?" with an amount, then a name; return the error number,
-'' 0 for success. The message is copied before mysql_stmt_close, which
-'' discards it with the statement.
+'' MySQL's own number for "no data": here, no such account.
+const NO_ROW = 1329
+
+'' Run "... ? ... ?", which must change one row, with an amount, then a
+'' name; return the error number, 0 for success. The message is copied
+'' before mysql_stmt_close, which discards it with the statement.
 function Run2( byval sql as string, byval amount as int32, _
                byval name_ as string ) as uint32
     dim as MYSQL_STMT ptr st = mysql_stmt_init( m )
@@ -182,13 +185,18 @@ function Run2( byval sql as string, byval amount as int32, _
         mysql_stmt_execute( st )
     end if
     e = mysql_stmt_errno( st )
-    if e then lasterror = *mysql_stmt_sqlstate( st ) & " " & *mysql_stmt_error( st )
+    if e then
+        lasterror = *mysql_stmt_sqlstate( st ) & " " & *mysql_stmt_error( st )
+    elseif mysql_stmt_affected_rows( st ) <> 1 then
+        e = NO_ROW : lasterror = "02000 no row was changed"
+    end if
     mysql_stmt_close( st )
     return e
 end function
 
 '' Both updates or neither. A CHECK that fails is error 3819 on MySQL 8
 '' (4025 on MariaDB), SQLSTATE HY000: test the number, not the state.
+'' A commit can fail too, and then nothing was kept.
 function Transfer( byval src as string, byval dst as string, _
                    byval amount as int32 ) as uint32
     mysql_autocommit( m, 0 )
@@ -196,7 +204,12 @@ function Transfer( byval src as string, byval dst as string, _
         "update account set balance = balance - ? where name = ?", amount, src )
     if e = 0 then e = Run2( _
         "update account set balance = balance + ? where name = ?", amount, dst )
-    if e = 0 then mysql_commit( m ) else mysql_rollback( m )
+    if e then
+        mysql_rollback( m )
+    elseif mysql_commit( m ) <> 0 then
+        e = mysql_errno( m )
+        lasterror = *mysql_sqlstate( m ) & " " & *mysql_error( m )
+    end if
     mysql_autocommit( m, 1 )
     return e
 end function
@@ -227,6 +240,9 @@ Show( )
 print "alice pays bob 500: error "; str( Transfer( "alice", "bob", 500 ) ); _
       " -- "; lasterror
 Show( )
+print "alice pays carol 30: error "; str( Transfer( "alice", "carol", 30 ) ); _
+      " -- "; lasterror
+Show( )
 print "a second bob: error "; _
       str( Run2( "insert into account (balance, name) values (?, ?)", 0, "bob" ) ); " -- "; lasterror
 mysql_close( m )
@@ -239,10 +255,15 @@ alice pays bob 30: error 0
 alice pays bob 500: error 3819 -- HY000 Check constraint 'account_chk_1' is violated.
   alice 70.00
   bob 50.00
+alice pays carol 30: error 1329 -- 02000 no row was changed
+  alice 70.00
+  bob 50.00
 a second bob: error 1062 -- 23000 Duplicate entry 'bob' for key 'account.PRIMARY'
 ```
 
-**`mysql_autocommit( m, 0 )`** starts grouping statements, and **`mysql_commit`** or **`mysql_rollback`** ends the group, keeping all of it or none. The table must use a transactional engine; InnoDB, the default, is one.
+**`mysql_autocommit( m, 0 )`** starts grouping statements, and **`mysql_commit`** or **`mysql_rollback`** ends the group, keeping all of it or none. The table must use a transactional engine; InnoDB, the default, is one. **Look at `mysql_commit`'s result**: it can fail, for one when the connection is lost.
+
+**An `update` that finds no row is not an error.** Without the look at `mysql_stmt_affected_rows`, the transfer to carol would take 30 from alice and give it to nobody. It counts the rows that changed: an `update` that sets the value already there counts 0 too.
 
 **Test the error number.** MySQL's numbers are stable and documented (1062 a duplicate key, 1146 an unknown table, 1045 access denied, 3819 a check constraint), and MariaDB's are the same for most (its check constraint is 4025). The SQLSTATE is often only the generic `HY000`, as it is for the check here, and the message is in the server's language.
 
