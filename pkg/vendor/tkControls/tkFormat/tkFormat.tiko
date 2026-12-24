@@ -30,41 +30,66 @@ public type TKFMT
     hasNum   as boolean                 ' a number pattern was found
 end type
 
-' x with 'dec' decimals, thousands grouped with ',' when asked; rounded half away from zero.
+' Digits with ',' between the thousands.
+private function GroupF( byref ip as const string ) as string
+    dim as string g
+    dim as int32 c = 0
+    for i as int32 = len( ip ) to 1 step -1
+        g = mid( ip, i, 1 ) & g
+        c += 1
+        if (c mod 3 = 0) andalso (i > 1) then g = "," & g
+    next
+    return g
+end function
+
+' x with 'dec' decimals, thousands grouped with ',' when asked; rounded half away from zero. A value
+' whose whole part does not fit 64 bits is str( x ), and so is one with more than 18 decimals.
 public function tkFormat_Fixed( byval x as float64, byval dec as int32, byval grouped as boolean ) as string
+    dim as float64 a = abs( x )
+    if (a >= 9.2e18) orelse (dec > 18) then return str( x )
     dim as float64 p10 = 10 ^ dec
-    dim as int64 n = clngint( int( abs( x ) * p10 + 0.5 ) )
-    dim as string ip = str( n \ clngint( p10 ) ), fp
-    if dec > 0 then fp = "." & right( string( dec, "0" ) & str( n mod clngint( p10 ) ), dec )
-    if grouped then
-        dim as string g
-        dim as int32 c = 0
-        for i as int32 = len( ip ) to 1 step -1
-            g = mid( ip, i, 1 ) & g
-            c += 1
-            if (c mod 3 = 0) andalso (i > 1) then g = "," & g
-        next
-        ip = g
+    dim as int64 k = clngint( p10 ), w, d
+    if a * p10 < 1e14 then
+        dim as int64 n = clngint( int( a * p10 + 0.5 ) )
+        w = n \ k
+        d = n mod k
+    else
+        ' A float64 holds 15 to 16 digits. A longer x * p10 has no room for the half that rounds, and then
+        ' none for its own last digits: the whole part stays as it is, and only the fraction is scaled.
+        w = clngint( int( a ) )
+        d = clngint( int( (a - int( a )) * p10 + 0.5 ) )
+        if d >= k then w += 1 : d = 0
     end if
-    if (x < 0) andalso (n <> 0) then return "-" & ip & fp
+    dim as string ip = str( w ), fp
+    if dec > 0 then fp = "." & right( string( dec, "0" ) & str( d ), dec )
+    if grouped then ip = GroupF( ip )
+    if (x < 0) andalso ((w <> 0) orelse (d <> 0)) then return "-" & ip & fp
     return ip & fp
 end function
 
-' A number mask parsed: the first run of # 0 , . is the pattern, the text around it pre / post.
+' A number mask parsed: the first run of # 0 , . with a # or a 0 in it is the pattern, the text around
+' it pre / post. The point in "kr. #,##0.00" is text.
 public function tkFormat_Parse( byref mask as const ustring ) as TKFMT
     dim as TKFMT f
     f.mask = mask
     dim as string m = mask
     dim as int32 a = 0, b = 0
+    dim as boolean place = false                ' a # or 0 seen in the run
     for i as int32 = 1 to len( m )
-        if instr( "#0,.", mid( m, i, 1 ) ) then
+        dim as string c = mid( m, i, 1 )
+        if instr( "#0,.", c ) then
             if a = 0 then a = i
             b = i
-        elseif a then
+            if instr( "#0", c ) then place = true
+        elseif place then
             exit for
+        else
+            a = 0                               ' text so far: the pattern is further on
         end if
     next
-    if a = 0 then return f
+    if place = false then return f
+    ' "Rs.#,##0.00": with a second point in the run, one in front of it is text too
+    if (mid( m, a, 1 ) = ".") andalso (instr( mid( m, a + 1, b - a ), "." ) > 0) then a += 1
     f.hasNum = true
     dim as string pat = mid( m, a, b - a + 1 )
     dim as int32 dot = instr( pat, "." )
@@ -86,6 +111,17 @@ public function tkFormat_Number( byval x as float64, byref f as TKFMT ) as strin
     if f.hasNum = false then return f.mask & str( x )
     if f.percent then x *= 100
     return f.pre & tkFormat_Fixed( x, f.dec, f.grouped ) & f.post
+end function
+
+' A whole number by a parsed mask, with all its digits: a float64 holds 15 to 16.
+public function tkFormat_Whole( byval x as int64, byref f as TKFMT ) as string
+    if f.hasNum = false then return f.mask & str( x )
+    dim as string ip = str( x ), fp
+    if x < 0 then ip = mid( ip, 2 )
+    if f.percent andalso (x <> 0) then ip &= "00"
+    if f.grouped then ip = GroupF( ip )
+    if f.dec > 0 then fp = "." & string( f.dec, "0" )
+    return f.pre & iif( x < 0, "-", "" ) & ip & fp & f.post
 end function
 
 ' True / false by "Yes|No" (mask first, else boolText); a mask without a bar is the true text.
