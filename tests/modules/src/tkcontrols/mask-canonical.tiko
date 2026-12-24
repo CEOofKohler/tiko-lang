@@ -1,0 +1,27 @@
+'' A stored number shown through a number mask is rounded to the mask's decimals, never cut.
+#import "vendor/tkControls/tkMask"
+using tkMask
+
+sub Show( byref pattern as const ustring, byref s as const string, byval bNegative as boolean = true )
+    dim as TKMASK_SPEC m
+    if tkMask_Compile( m, TKMASK_NUMERIC, pattern ) = false then print "mask refused" : end 1
+    m.allowNeg = bNegative
+    print "[" & tkMask_TextOfCanonical( m, s ) & "]"
+end sub
+
+Show( "$#,##0.00", "1234.567" )
+Show( "$#,##0.00", "0.999" )
+Show( "$#,##0.00", str( 4.35 * 100 ) )
+Show( "$#,##0.00", "-2.499999" )
+Show( "#,##0", "1234.5" )
+'' what fits is as before, also in the mask's own form and as str( ) writes a large float
+Show( "$#,##0.00", "1234.5" )
+Show( "$#,##0.00", "$1,234.50" )
+Show( "$#,##0.00", "1e+3" )
+'' a percent mask's text holds the number shown
+Show( "0.0%", "12.55" )
+'' more digits than a mask holds, a sign it does not take, no number: nothing, instead of other digits
+Show( "#,##0", "12345678901234567" )
+Show( "#,##0", "123456789012345" )
+Show( "0.00", "-5", false )
+Show( "0.00", "abc" )

@@ -1,0 +1,21 @@
+'' Round( ) of a report expression keeps the last digits of a long number.
+#import "vendor/tkControls/tkRExpr"
+using tkRExpr
+
+sub Show( byref src as const ustring, byref mask as const ustring )
+    dim as TKREXPR_SCHEMA sch
+    dim as TKREXPR_CTX ctx
+    dim as TKREXPR_ERROR e
+    dim as TK_REXPR ptr x = tkRExpr_Compile( src, sch, e )
+    if x = 0 then print "refused: " & e.msg : end 1
+    print src & " = " & tkRExpr_EvalText( x, ctx, mask ) & "|"
+    tkRExpr_Destroy( x )
+end sub
+
+Show( "Round(35286921084688.52, 2)", "0.00" )
+Show( "Round(-35286921084688.52, 2)", "0.00" )
+Show( "Round(4503599627370497)", "0" )
+'' and rounds as before
+Show( "Round(2.346, 2)", "0.000" )
+Show( "Round(-2.5)", "0" )
+Show( "Round(123456789012345.5)", "0" )
