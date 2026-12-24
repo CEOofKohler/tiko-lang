@@ -358,6 +358,27 @@ function LowerBitfieldStoreValue_ _
     return BitfieldStoreParts_( c, addr, bitOff, bitWidth, unitTy, unitUns, val )
 end function
 
+'' 'x.a andalso= v' AND 'x.a orelse= v' OVER A BITFIELD, read and stored through ONE address --
+'' unless v has a call, which may move the object: the unit is addressed again after it then, x's
+'' own calls not made again. Declines, with nothing emitted, for any other target.
+function BitfieldShortCircuit_ _
+    ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId, _
+      byval isAnd as boolean ) as boolean
+
+    dim as MirValue addr, cur
+    dim as int32 bitOff, bitWidth
+    dim as MirType unitTy
+    dim as boolean unitUns
+    if IsBitfieldMember_( c, target ) = false then return false
+    dim as boolean ahead = CallsAhead_( c, target )
+    if BitfieldParts( c, target, addr, bitOff, bitWidth, unitTy, unitUns ) = false then return false
+    if BitfieldReadParts_( c, target, addr, bitOff, bitWidth, unitTy, unitUns, cur ) = false then return false
+    dim as MirValue res = LowerShortCircuitParts_( c, target, value, isAnd, MT_I64, @cur )
+    if res.kind = cast( uint8, MV_NONE ) then return false
+    if ahead andalso HasCall_( c, value ) then return LowerBitfieldStoreValue_( c, target, res )
+    return BitfieldStoreParts_( c, addr, bitOff, bitWidth, unitTy, unitUns, res )
+end function
+
 '' FIELD fi OF THE OBJECT AT base_, a bitfield, from a value already lowered to i64 -- what
 '' an initialiser naming fields by position has (lowerudtlit.tiko BitLeafStore_).
 function BitfieldFieldStore_ _
