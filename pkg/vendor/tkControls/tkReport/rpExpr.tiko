@@ -531,8 +531,9 @@ sub RpLateItem( byval r as TK_REPORT ptr, byval pg as TK_PAGE ptr, byref it as T
     r->nLate += 1
     ' a scope that is already over (the report's, with no rows left) is known now
     if r->eof then p.need and= not (RP_LATE_REPORT or RP_LATE_GROUP)
+    if q.closed then p.need and= not RP_LATE_GROUP
     if p.need = 0 then
-        RpXaSnapshot( r, p.xv )
+        if q.closed = false then RpXaSnapshot( r, p.xv )
         ResolveLate( r, p )
         DropResolved( r )
     end if

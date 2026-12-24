@@ -9,12 +9,12 @@ A report has the bands every reporting tool shares:
 | Band | Printed |
 |---|---|
 | Report Header | once, at the top of the first page (under the page header) |
-| Page Header | at the top of every page |
+| Page Header | at the top of every page; its fields are those of the page's first row |
 | Group Header *n* | when group *n*'s key changes, outer groups first; again at the top of each page the group continues on when `repeatOnEveryPage` |
 | Detail | once per row |
 | Group Footer *n* | when the group ends, inner groups first, with the group's totals |
 | Report Footer | once, after the last row |
-| Page Footer | at the bottom of every page |
+| Page Footer | at the bottom of every page; its fields are those of the page's last row |
 
 A band holds items placed in points from its top-left corner (the left margin):
 
