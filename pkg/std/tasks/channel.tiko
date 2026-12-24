@@ -480,7 +480,7 @@ function Channel( of T ).hWait( byref w as ChanWaiter( of T ), byval issend as b
     dim as ChanState( of T ) ptr s = cptr( ChanState( of T ) ptr, this.st )
 
     dim as double deadline = 0
-    if( timed ) then deadline = timer + ms / 1000
+    if( timed ) then deadline = ParkClock( ) / ParkClockRate( ) + ms / 1000
     dim as ulong leftms = ms
 
     do
@@ -498,7 +498,7 @@ function Channel( of T ).hWait( byref w as ChanWaiter( of T ), byval issend as b
         end if
 
         if( timed ) then
-            dim as double remaining = ( deadline - timer ) * 1000
+            dim as double remaining = ( deadline - ParkClock( ) / ParkClockRate( ) ) * 1000
             if( remaining < 1 ) then woken = FALSE
             if( remaining < leftms ) then leftms = iif( woken, culng( remaining ), 0 )
         end if
