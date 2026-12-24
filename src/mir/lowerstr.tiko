@@ -483,7 +483,7 @@ function LowerPredeclared _
         '' needs zero-extension to 128 bits comes back unknown and is lowered from its
         '' initialiser below (constfold.tiko, Mark128_).
         cv = Tko.Check.ClampConstToTypeRef( *c.ast, ip->a, cv, _
-                                            c.types->target.pointerBits, c.names )
+                                            c.types->target.pointerBits, c.names, c.types, c.info )
         dim as MirType mt = LowerType( c.info->TypeOf_( id ), *c.types )
         if mt = MT_VOID then mt = MT_I64
         '' AN INTEGER CONSTANT WHOSE INITIALISER THE EVALUATOR CANNOT FOLD is lowered
@@ -519,13 +519,19 @@ function LowerPredeclared _
         dim as float64 cfd
         if IsFloatTy( mt ) andalso CtfeFloatOf( c, ip->b, cfd ) then return ConstFloat( c, cfd, mt )   '' H5
         if IsFloatTy( mt ) then
+            '' ITS VALUE, folded with the constant's own scope. An expression node has none (Collect walks
+            '' declarations only), so LowerExpr could not fold a name in the initialiser and lowered THAT
+            '' one's initialiser: fifteen constants naming each other six times over were 6^14 additions.
+            dim as MirType imt = LowerType( c.info->TypeOf_( ip->b ), *c.types )
+            if IsFloatTy( imt ) andalso StaticFloatOf_( c, ip->b, s->parent, cfd ) then return Coerce( c, ConstFloat( c, cfd, imt ), mt )
             dim as MirValue fv = LowerExpr( c, ip->b )
             if fv.kind = cast( uint8, MV_NONE ) then return v
             return Coerce( c, fv, mt )
         end if
         '' AN int128 CONSTANT is both halves (ConstOf128); anything narrower is its low word.
         if mt = MT_I128 then return ConstInt128( c, cv.value, cast( int64, Tko.Check.Const128Wide( cv ).hi ), mt )
-        return ConstInt( c, cv.value, mt )
+        '' ...widened by its own signedness: 'const N = iif( 1, &hFFFFFFFFul, 5ll )' is 4294967295.
+        return ConstInt( c, iif( mt = MT_I64, Tko.Check.ConstTo64( cv ), cv.value ), mt )
     end if
     return v
 end function

@@ -257,12 +257,19 @@ private function Strip_( byref p as string, byval n as int32 ) as string
     return s
 end function
 
+'' rel in lower case, every letter and not only A to Z: NTFS and APFS hold one file for two names
+'' that differ in the case of any.
+private function Fold_( byref rel as string ) as string
+    dim as ustring u = rel
+    return lcase( u )
+end function
+
 '' Register one path in the case-folded map: 1 a file, 2 a directory. "" or why it clashes.
 private function Claim_( byref seen as Map( of string, long ), byref rel as string, byval kind as long ) as string
     '' Every parent is a directory.
     dim as int32 sl = instr( rel, "/" )
     while sl > 0
-        dim as string parent = lcase( left( rel, sl - 1 ) )
+        dim as string parent = Fold_( left( rel, sl - 1 ) )
         dim as long was = 0
         if seen.TryGet( parent, was ) then
             if was = 1 then return "'" & left( rel, sl - 1 ) & "' is a file and a directory"
@@ -271,7 +278,7 @@ private function Claim_( byref seen as Map( of string, long ), byref rel as stri
         end if
         sl = instr( sl + 1, rel, "/" )
     wend
-    dim as string key = lcase( rel )
+    dim as string key = Fold_( rel )
     dim as long was = 0
     if seen.TryGet( key, was ) then
         if (kind = 2) andalso (was = 2) then return ""

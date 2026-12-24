@@ -834,7 +834,7 @@ private function CaseValueFits_ _
     if sc = Tko.SCOPE_NONE then sc = c.procScope
     if sc = Tko.SCOPE_NONE then sc = c.modScope
     dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf( _
-        *c.ast, vnode, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, sc )
+        *c.ast, vnode, *c.srcMgr, *c.names, c.types->target.pointerBits, c.syms, sc, 0, c.types, c.info )
     if cv.known = false then return false
     dim as int64 v = cv.value
     if uns then
@@ -877,6 +877,14 @@ private function CasePromote_ _
         end if
         puns = false
         outMixed = true
+        return true
+    end if
+    '' A FLOAT CASE IS NOT ROUNDED TO THE SUBJECT: an integer beside a float is compared as that float, and
+    '' a single beside a double as a double, as lowerexpr.tiko does for one written out. Over 'dim as long
+    '' n = 2', 'case 2.5' became 2 and was taken, and 'case is < 2.5' was not. fbc: the other way round.
+    if IsFloatTy( vmt ) andalso ((MirTypeBits_( smt ) > 0) orelse ((smt = MT_F32) andalso (vmt = MT_F64))) then
+        pmt = vmt
+        puns = false
         return true
     end if
     '' A MIXED pair is promoted -- see lowerexpr.tiko -- and so is a WIDER value of the

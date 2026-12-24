@@ -117,7 +117,7 @@ Read the body to its end and `Close` the stream, and the connection goes back to
 
 ## Redirects
 
-A `301`, `302`, `303`, `307` or `308` with a `Location` is followed, up to `MaxRedirects` times; more than that is `HTTP_TOO_MANY_REDIRECTS`. A `303`, or a `301` or `302` answering a `POST`, becomes a `GET` without a body; `307` and `308` repeat the same method and body. The `Authorization` header is dropped when the redirect leads to another host.
+A `301`, `302`, `303`, `307` or `308` with a `Location` is followed, up to `MaxRedirects` times; more than that is `HTTP_TOO_MANY_REDIRECTS`. A `303`, or a `301` or `302` answering a `POST`, becomes a `GET` without a body; `307` and `308` repeat the same method and body. The `Authorization` header, and a user and password written in the URL, are dropped when the redirect leads to another scheme, host or port; on the same one they are kept.
 
 ## TLS On Its Own
 

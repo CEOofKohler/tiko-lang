@@ -17,7 +17,9 @@
 ' than the page is cut, with a warning). A group header is kept with what follows it down to the
 ' first Detail (no header alone at the bottom of a page). PageBreakBefore / After force a new page.
 ' A footer still queued when a page fills goes to the top of the next, under the repeated headers
-' (decided 2026-11-25, Report Designer RD2: it prints where it falls, as DevExpress's does).
+' (decided 2026-11-25, Report Designer RD2: it prints where it falls, as DevExpress's does). Those
+' headers and the page header then show the footer's row, and a page footer the last band's on its
+' page: the row in cur is one ahead there.
 '
 ' EXPRESSIONS (rpExpr.tiko): a row read gets its calculated fields, then the filter; the
 ' expressions' totals are fed as rows are read (group, report) or drawn (page); late items print
@@ -492,6 +494,26 @@ private function Loose( byval r as TK_REPORT ptr, byval b as TKREPORT_BAND ptr, 
     return q
 end function
 
+' The same with the values of a band of the queue, or of one drawn, instead of the row read last.
+private function LooseLike( byval r as TK_REPORT ptr, byval b as TKREPORT_BAND ptr, byref src as RP_QITEM ) as RP_QITEM
+    dim as RP_QITEM q = src
+    q.band = b
+    q.open_ = -1
+    ' a page's totals count what is drawn on it, not what was queued before it
+    for i as long = 0 to r->nXa - 1
+        if r->xa(i).reset = TKRS_SCOPE_PAGE then r->xa(i).acc.Result( q.xv(i) )
+    next
+    return q
+end function
+
+' Whether the group at 'level' that q's row is in ended with that row: the row read since is in another.
+private function GroupOver( byval r as TK_REPORT ptr, byref q as RP_QITEM, byval level as long ) as boolean
+    for L as long = 0 to level
+        if KeyEq( q.vals(r->groupKey(L)), r->keys(L) ) = false then return true
+    next
+    return false
+end function
+
 private function Shown( byval r as TK_REPORT ptr, byref q as RP_QITEM ) as boolean
     if q.band->visible = false then return false
     if q.band->pvis then
@@ -517,9 +539,23 @@ function RpPrintPage( byval doc as TK_PRINTDOC ptr, byval pg as TK_PAGE ptr, byv
     dim as single bottom = m.bottom
     dim as boolean showPf = (pf <> 0) andalso pf->visible andalso ((page > 0) orelse pf->printOnFirstPage)
     if showPf then bottom -= pf->height
+    ' A page that starts with a footer is still at the footer's row (cur holds the next one). nOpen: the
+    ' groups open around the band it starts with; one without a footer band is over at the next header.
+    dim as long nOpen = r->openLevels
+    dim as boolean atFooter = false
+    if r->nQ > 0 then
+        dim as long inside = nOpen
+        select case r->q(0).band->kind
+        case TKRB_GROUP_FOOTER : atFooter = true : inside = r->q(0).band->level + 1
+        case TKRB_REPORT_FOOTER : atFooter = true : inside = 0
+        case TKRB_GROUP_HEADER : inside = r->q(0).band->level
+        end select
+        if inside < nOpen then nOpen = inside
+    end if
     dim as TKREPORT_BAND ptr ph = FindBand( r, TKRB_PAGE_HEADER, 0 )
     if (ph <> 0) andalso ((page > 0) orelse ph->printOnFirstPage) then
-        dim as RP_QITEM q = Loose( r, ph, r->cur() )
+        dim as RP_QITEM q
+        if atFooter then q = LooseLike( r, ph, r->q(0) ) else q = Loose( r, ph, r->cur() )
         if Shown( r, q ) then
             dim as single h = Measure( r, pg, q )
             DrawBand( r, pg, q, x0, y, h, w )
@@ -527,10 +563,16 @@ function RpPrintPage( byval doc as TK_PRINTDOC ptr, byval pg as TK_PAGE ptr, byv
         end if
     end if
     if page > 0 then
-        for L as long = 0 to r->openLevels - 1
+        for L as long = 0 to nOpen - 1
             dim as TKREPORT_BAND ptr gh = FindBand( r, TKRB_GROUP_HEADER, L )
             if (gh = 0) orelse (gh->repeatOnEveryPage = false) then continue for
-            dim as RP_QITEM q = Loose( r, gh, r->cur() )
+            dim as RP_QITEM q
+            if atFooter then
+                q = LooseLike( r, gh, r->q(0) )
+                q.closed = GroupOver( r, q, L )
+            else
+                q = Loose( r, gh, r->cur() )
+            end if
             if Shown( r, q ) = false then continue for
             dim as single h = Measure( r, pg, q )
             DrawBand( r, pg, q, x0, y, h, w )
@@ -538,6 +580,7 @@ function RpPrintPage( byval doc as TK_PRINTDOC ptr, byval pg as TK_PAGE ptr, byv
         next
     end if
     dim as single contentTop = y
+    dim as RP_QITEM lastQ                      ' the last band drawn here, for the page footer
     while r->nQ > 0
         dim as RP_QITEM q = r->q(0)
         dim as TKREPORT_BAND ptr b = q.band
@@ -576,6 +619,7 @@ function RpPrintPage( byval doc as TK_PRINTDOC ptr, byval pg as TK_PAGE ptr, byv
             DrawBand( r, pg, q, x0, y, h, w )
         end if
         y += h
+        if showPf then lastQ = q
         QPop( r )
         if b->kind = TKRB_GROUP_HEADER then r->openLevels = b->level + 1
         if b->kind = TKRB_GROUP_FOOTER then r->openLevels = b->level
@@ -583,7 +627,8 @@ function RpPrintPage( byval doc as TK_PRINTDOC ptr, byval pg as TK_PAGE ptr, byv
         if b->pageBreakAfter then exit while
     wend
     if showPf then
-        dim as RP_QITEM q = Loose( r, pf, r->cur() )
+        dim as RP_QITEM q
+        if lastQ.band then q = LooseLike( r, pf, lastQ ) else q = Loose( r, pf, r->cur() )
         if Shown( r, q ) then DrawBand( r, pg, q, x0, bottom, pf->height, w )
     end if
     RpLateClose( r, RP_LATE_PAGE, 0, page )

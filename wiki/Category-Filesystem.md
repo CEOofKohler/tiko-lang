@@ -590,7 +590,9 @@ PatternIsRecursive( pattern ) does it contain a '**' component
 8. Matching is whole-string. There is no implicit `*` at either end.
 9. The empty string is one empty component, so `*` matches `""`.
 
-Glob splits the pattern at the last component with no wildcard and walks from there, so `C:\dev\tiko\src\*.tiko` walks src and not the whole volume. A pattern without `**` does a single ReadDir and never engages the walk.
+Glob splits the pattern at the last component with no wildcard and walks from there, so `C:\dev\tiko\src\*.tiko` walks src and not the whole volume. A pattern whose only wildcards are in its last component does a single ReadDir and never engages the walk; one with a `*` in a folder's place, such as `src/*/main.tiko`, walks as many levels as it has components, and only `**` walks them all.
+
+**A pattern with no folder looks in the current folder**, and the paths it gives begin with `./`, or `.\` on Windows.
 
 **Results are not sorted** -- directory order is whatever the filesystem gives. **Errors during the walk are skipped:** this is the one place in the library that swallows one, because Glob returns an array and has nowhere to put a per-entry failure. It fails as a whole only when the walk root cannot be opened. If you need per-entry errors, use WalkDir with MatchPattern -- which is what Glob itself does.
 

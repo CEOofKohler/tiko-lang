@@ -58,9 +58,11 @@ type DrawState
 end type
 
 private sub DrawStateInit( byref d as DrawState, byval depth as long )
-    '' gfxlib2 starts white on black at every depth; at 8bpp that is index 15.
+    '' gfxlib2 starts white on black at every depth; at 8bpp that is index 15. With 2 or 4
+    '' colours it is the LAST one: 15 has no colour there, and what it drew was black.
     if depth <= 8 then
         d.fg_color = 15
+        if depth < 4 then d.fg_color = (1 shl depth) - 1
         d.bg_color = 0
     else
         '' MEASURED, not FixColor. gfxlib2 opens white on black WITH ALPHA at
@@ -119,7 +121,7 @@ private function Color32( _
         '' Both colours are palette operations; neither drawing colour changes.
         if pal <> nullptr then
             if (flags and FB_COLOR_BG_DEFAULT) = 0 then
-                PaletteSetPacked( *pal, -(4 - (cast( long, bg ) and 3)), 0 )
+                PaletteSetCga( *pal, cast( long, bg ) )
             end if
             if (flags and FB_COLOR_FG_DEFAULT) = 0 then
                 PaletteSetPacked( *pal, 0, fg )

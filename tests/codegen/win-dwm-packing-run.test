@@ -1,0 +1,14 @@
+'' inc/win/DwmApi.bi: dwmapi.h packs its structures to one byte. Without that DwmGetCompositionTimingInfo
+'' refused the size, and DwmUpdateThumbnailProperties read fVisible from the padding.
+'' TEST: cli
+'' HOSTS: windows
+'' ARGS: -target windows-x86_64 tests/codegen/src/win-dwm-packing.tiko -o tests/codegen/windwmpacking.exe
+'' ENV: TIKO_INCLUDE=inc
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/windwmpacking.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: DWM_BLURBEHIND 20 8
+'' EXPECT-RUN-OUT: DWM_THUMBNAIL_PROPERTIES 45 37
+'' EXPECT-RUN-OUT: DWM_TIMING_INFO 292 12
+'' EXPECT-RUN-OUT: DWM_PRESENT_PARAMETERS 40 8

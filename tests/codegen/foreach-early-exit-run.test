@@ -1,0 +1,20 @@
+'' RUN: 'for each x in f( )' destroys the collection f returned, and the iterator made from it, on
+'' every way out of the loop: its end, exit for, return, exit sub, goto, and an exit or continue of
+'' the loop around it. They stayed on the statement's list and died only where the loop ends, so
+'' each of the others leaked both. A call that returns an array is erased the same way.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/foreach-early-exit.tiko -o tests/codegen/foreachearlyexit.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/foreachearlyexit.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: to the end 6 left 0
+'' EXPECT-RUN-OUT: exit for 1 left 0
+'' EXPECT-RUN-OUT: return 2 left 0
+'' EXPECT-RUN-OUT: exit sub 1 left 0
+'' EXPECT-RUN-OUT: goto 1 left 0
+'' EXPECT-RUN-OUT: exit do 1 left 0
+'' EXPECT-RUN-OUT: continue 2 left 0
+'' EXPECT-RUN-OUT: nested 2 left 0
+'' EXPECT-RUN-OUT: array end 11 left 0
+'' EXPECT-RUN-OUT: array return 5 left 0

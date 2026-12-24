@@ -1,0 +1,21 @@
+'' vendor/tkControls/tkReport: a page that opens with group A's footer repeats A's header above it, and
+'' a page footer shows the last row of its page. Both took the row read ahead, the next group's.
+'' TEST: cli
+'' HOSTS: windows
+'' NEEDS: pkg/vendor/SDL3/lib/SDL3_ttf.dll
+'' NEEDS: pkg/vendor/tkControls/fonts/Inter-Regular.ttf
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=pkg
+'' ENV: TIKO_MODCACHE=build/.tkcontrols/mc
+'' ENV: SDL_VIDEO_DRIVER=dummy
+'' ENV: SDL_RENDER_DRIVER=software
+'' ARGS: -target windows-x86_64 tests/modules/src/tkcontrols/report-group-pages.tiko -o build/.tkcontrols/report-group-pages.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.tkcontrols/report-group-pages.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: footers 1: Head A 10|1|2|3|4|to 4, 10 here|
+'' EXPECT-RUN-OUT: footers 2: Head A 10|Foot A 10|Head B 5|5|Foot B 5|to 5, 5 here|
+'' EXPECT-RUN-OUT: no footers 1: Head A 10|1|2|3|4|to 4, 10 here|
+'' EXPECT-RUN-OUT: no footers 2: Head B 11|5|6|to 6, 11 here|
+'' EXPECT-RUN-OUT: one group 1: Head A 10|1|2|3|4|to 4, 10 here|
+'' EXPECT-RUN-OUT: one group 2: Head A 10|Foot A 10|to 4, 0 here|
