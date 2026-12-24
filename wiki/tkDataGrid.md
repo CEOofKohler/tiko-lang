@@ -394,7 +394,8 @@ Its own module, so a grid that does not read SQLite does not link it.
   not prepare.
 - The row count is `select count(*) from ( query )`; rows are read **a block at a time** (`select *
   from ( query ) … limit ? offset ?`) into an LRU of blocks, so a paint costs one query per block it
-  has not seen, not one per cell.
+  has not seen, not one per cell. When SQLite fails in either (a locked database), rows stay empty or
+  are missing until the next `Refresh`, and `LastError` says why.
 - **Sorting happens in SQL**: the grid's sort keys become the query's `order by` (text columns
   `collate nocase`); clearing the keys goes back to the query's own order. `GetOrderBy`.
 - **Filtering happens in SQL too**: the grid's column filters become a `where` on the wrapped query,

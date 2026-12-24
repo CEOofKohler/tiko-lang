@@ -86,6 +86,8 @@ A report reads rows once, forward, through a `TKREPORT_SOURCE`: the field names 
 - **An SQLite query:** `tkReportSqlite_Open( rpt, db, "select ... order by ..." )` in the `tkReportSqlite` module. A field's kind comes from the column's declared type, and a NULL is empty. Close it with `tkReportSqlite_Close` before the database. A value that comes from outside the program goes in as a **parameter**, never pasted into the SQL: `tkReportSqlite_OpenEx( rpt, db, "select ... where region = ? order by ...", params() )`, a `TK_VALUE` per parameter, `params(0)` being parameter 1. It must hold exactly as many as the query has, or the report is not opened (`Open` is `OpenEx` with none, so it refuses a query that has parameters).
 - **Any other source:** fill a `TKREPORT_SOURCE` and call `tkReport_SetSource`.
 
+A source whose rows can fail (an SQLite query over a locked database) says so in its optional `ReadError`. The report then ends at the last row it got, and `tkPrintDoc_Warnings( doc )` says why: look there before trusting its totals.
+
 ## Running
 
 `tkReport_CreateDoc( rpt )` makes a document whose pages are the report, laid out a page at a time when shown, generated or printed. `tkReport_Run( rpt )` also generates every page at once. Laying out again (after a page setup change) rewinds the source. The report must outlive its documents.

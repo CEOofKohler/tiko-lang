@@ -60,10 +60,17 @@ private sub ReadRow( byval r as TK_REPORT ptr )
     RpCalcRow( r )
 end sub
 
-' The next row that passes the filter into cur; FALSE at the end of the rows.
+' The next row that passes the filter into cur; FALSE at the end of the rows, and at an error in
+' reading them, which the document then warns of.
 private function NextRow( byval r as TK_REPORT ptr ) as boolean
     do
-        if r->src.MoveNext( r->src.pCtx ) = false then return false
+        if r->src.MoveNext( r->src.pCtx ) = false then
+            if r->src.ReadError then
+                dim as ustring e = r->src.ReadError( r->src.pCtx )
+                if len( e ) then tkPrintDoc_Warn( r->doc, "the report's data could not be read to its end: " & e )
+            end if
+            return false
+        end if
         ReadRow( r )
         if RpPasses( r ) then return true
         r->nFiltered += 1
