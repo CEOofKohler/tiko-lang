@@ -30,6 +30,7 @@
 #import "std/containers"
 #include once "lowerctx.ti"
 #include once "lowercall.ti"
+#include once "lowerstore.ti"
 
 namespace Tko.Mir
 
@@ -190,6 +191,70 @@ function VarargI128_( byref c as Ctx, byref a as MirValue ) as MirValue
     vst.b = a
     Emit( c, vst )
     return vaddr
+end function
+
+'' A RECORD IN A '...' TAIL, given as the C rules give it. The ABI pass works from the declared
+'' parameters, so one past them went out as the aggregate itself, and LLVM passes an
+'' '[8 x i8]' as EIGHT arguments, one per byte: 'cva_arg( ap, longint )' read the first.
+''
+''   Windows      1, 2, 4 or 8 bytes in one slot, any other size the address of a copy
+''   SysV, arm64  up to 8 bytes in one slot or register, of the class of its fields
+''
+'' False for a record this cannot pass: over 8 bytes off Windows, where it is two registers or
+'' a copy on the stack, one whose fields must go to memory, and an arm64 float aggregate.
+'' True, 'a' untouched, for an argument that is no record or a callee that is not variadic.
+function VarargRecord_ _
+    ( byref c as Ctx, byval argNode as NodeId, byval callee as SymbolId, _
+      byval sigT as TypeId, byref a as MirValue ) as boolean
+
+    if cast( MirType, a.ty ) <> MT_AGG then return true
+    dim as boolean isTail = IsVariadicProc( c, callee )
+    if (isTail = false) andalso (sigT <> TYPE_NONE) then isTail = c.types->IsVariadic( sigT )
+    if isTail = false then return true
+    dim as TypeId rt = c.types->Unqualify( c.info->TypeOf_( argNode ) )
+    if c.types->Kind( rt ) = TK_REFERENCE then rt = c.types->Unqualify( c.types->Inner( rt ) )
+    if c.types->Kind( rt ) <> TK_UDT then return true
+    dim as int32 sz = SizeOfType( c, rt )
+    if sz <= 0 then return true
+
+    dim as MirType slotTy = MT_I64
+    if c.types->target.isWindows then
+        select case sz
+        case 1, 2, 4, 8
+        case else : slotTy = MT_PTR
+        end select
+    else
+        if sz > 8 then return false
+        dim as uint32 cls = ClassifyEightbytes( c, rt )
+        if TKO_AA_IS( cls ) then
+            if TKO_AA_HFAN( cls ) <> 0 then return false
+        else
+            select case TKO_EB_CLS( cls )
+            case TKO_EB_INTEGER
+            case TKO_EB_SSE : slotTy = MT_F64
+            case else : return false
+            end select
+        end if
+    end if
+
+    '' The copy, never narrower than the slot read out of it; what it does not fill is zero.
+    dim as MirValue addr
+    addr.kind = cast( uint8, MV_LOCAL )
+    addr.ty = cast( uint8, MT_PTR )
+    addr.id = cast( uint32, NewTempLocal( c, MT_AGG, iif( sz < 8, 8, sz ) ) )
+    dim as MirInst st
+    st.op = cast( uint16, M_STORE )
+    st.ty = cast( uint8, MT_VOID )
+    st.a = addr
+    if sz < 8 then
+        st.b = ConstInt( c, 0, MT_I64 )
+        Emit( c, st )
+    end if
+    st.b = a
+    st.imm = sz
+    Emit( c, st )
+    if slotTy = MT_PTR then a = addr else a = LowerExprLoad( c, addr, slotTy )
+    return (a.kind <> cast( uint8, MV_NONE ))
 end function
 
 '' 'cva_arg( list, TYPE )' IS AN EXPRESSION, and the only one of the four. Returns false
