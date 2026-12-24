@@ -1,0 +1,24 @@
+'' RUN: a 'cast' inside a constant expression narrows wherever the expression stands -- under '\' and
+'' 'mod', as a case value, a FOR step, in 'str' and 'chr', in a 'when' -- to a keyword's type and to
+'' a typedef's. 'cast( long, &h80004005 ) \ 2' was 1073750018.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/constfold-cast-lowering.bas -o tests/codegen/constfoldcastlowering.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/constfoldcastlowering.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: E \ 2 -1073733629
+'' EXPECT-RUN-OUT: E mod -49147
+'' EXPECT-RUN-OUT: F \ 2 -1073733629
+'' EXPECT-RUN-OUT: byte  22
+'' EXPECT-RUN-OUT: typedef  22
+'' EXPECT-RUN-OUT: ulong  2147483647
+'' EXPECT-RUN-OUT: range match
+'' EXPECT-RUN-OUT: const match
+'' EXPECT-RUN-OUT: small match
+'' EXPECT-RUN-OUT: down 3 2 1
+'' EXPECT-RUN-OUT: typedef down 3 2 1
+'' EXPECT-RUN-OUT: up 1 3 5
+'' EXPECT-RUN-OUT: Text 44
+'' EXPECT-RUN-OUT: Letter A
+'' EXPECT-RUN-OUT: when 44

@@ -884,32 +884,21 @@ private function ConstCall_ _
         '' ...AND A FLOAT OPERAND CAST TO AN INTEGER folds too, half to even as fbc folds it:
         '' D3DCOLOR_COLORVALUE's 'cast( DWORD, 1.0 * 255.f )' in a shared vertex table
         '' (fbc examples win32/d3d9_primitives) had no value and the table declined.
-        if (cvv.known = false) andalso (types <> nullptr) andalso (info <> nullptr) then
-            dim as Tko.TypeId fct = types->Unqualify( info->TypeOf_( cast( Tko.NodeId, ast.ChildSlot( cp->first ) ) ) )
-            if types->Kind( fct ) = Tko.TK_BUILTIN then
-                if (Tko.BuiltinClass( types->BuiltinOf( fct ) ) = Tko.TC_INT) orelse (Tko.BuiltinClass( types->BuiltinOf( fct ) ) = Tko.TC_INTPTR) then
-                    dim as float64 fcd
-                    if ConstFloatOf( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first + 1 ) ), fcd, 0, syms, scope_, @names ) then
-                        cvv = FloatToInt_( fcd, types->BuiltinOf( fct ) )
-                    end if
-                end if
+        '' A CALLER WITH NO TYPE TABLE gets both for a type its spelling tells (RefBuiltin_):
+        '' '#assert cast( ubyte, -1 ) = 255' failed.
+        dim as Tko.BuiltinType cbt = RefBuiltin_( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), @names, types, info )
+        if (cvv.known = false) andalso ((Tko.BuiltinClass( cbt ) = Tko.TC_INT) orelse (Tko.BuiltinClass( cbt ) = Tko.TC_INTPTR)) then
+            dim as float64 fcd
+            if ConstFloatOf( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first + 1 ) ), fcd, 0, syms, scope_, @names ) then
+                cvv = FloatToInt_( fcd, cbt )
             end if
         end if
-        '' A CAST TO int128 marks the value 128-bit (Mark128_), whoever can see the type.
-        select case RefBuiltin_( ast, cast( Tko.NodeId, ast.ChildSlot( cp->first ) ), @names, types, info )
+        '' A CAST TO int128 marks the value 128-bit (Mark128_).
+        select case cbt
         case Tko.TY_INT128  : return Mark128_( cvv, false )
         case Tko.TY_UINT128 : return Mark128_( cvv, true )
         end select
-        if (cvv.known) andalso (types <> nullptr) andalso (info <> nullptr) then
-            dim as Tko.NodeId cta = cast( Tko.NodeId, ast.ChildSlot( cp->first ) )
-            dim as Tko.TypeId ctt = info->TypeOf_( cta )
-            if ctt <> Tko.TYPE_NONE then
-                dim as Tko.TypeId ctu = types->Unqualify( ctt )
-                if types->Kind( ctu ) = Tko.TK_BUILTIN then
-                    return NarrowConstTo_( cvv, types->BuiltinOf( ctu ), intBits )
-                end if
-            end if
-        end if
+        if cvv.known then return NarrowConstTo_( cvv, cbt, intBits )
         return cvv
     end if
 
