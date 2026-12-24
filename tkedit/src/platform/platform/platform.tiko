@@ -14,6 +14,7 @@
 #import "std/fs"
 #import "std/containers"
 #import "std/outcome"
+#import "std/strings"
 using containers
 using outcome
 
@@ -230,6 +231,51 @@ private function CmdEchoText_( byref s as const ustring ) as ustring
     return out_
 end function
 
+' A path or word inside a .cmd's double quotes: % starts a variable there too.
+private function CmdQuoted_( byref s as const ustring ) as ustring
+    return chr( 34 ) & strings.Replace( s, "%", "%%" ) & chr( 34 )
+end function
+
+' One argument in a .cmd line. First as the program's C runtime splits it (project.SplitArgs'
+' rules): in quotes, a quote inside as \", the backslashes before one and at the end doubled. Then
+' for cmd: it counts every quote, \" too, and past an odd one reads & | < > as its own, so the
+' quotes are escaped with the rest and it sees none.
+private function CmdArg_( byref a as const ustring ) as ustring
+    dim as ustring bs = chr( 92 ), q = chr( 34 ), w = q
+    dim as long slashes = 0
+    for i as long = 1 to len( a )
+        dim as ustring ch = mid( a, i, 1 )
+        if ch = bs then
+            slashes += 1
+            continue for
+        end if
+        for k as long = 1 to iif( ch = q, slashes * 2 + 1, slashes )
+            w &= bs
+        next
+        slashes = 0
+        w &= ch
+    next
+    for k as long = 1 to slashes * 2
+        w &= bs
+    next
+    w &= q
+    dim as ustring out_
+    for i as long = 1 to len( w )
+        dim as ustring ch = mid( w, i, 1 )
+        select case ch
+        case q, "^", "&", "|", "<", ">", "(", ")" : out_ &= "^" & ch
+        case "%"                                  : out_ &= "%%"
+        case else                                 : out_ &= ch
+        end select
+    next
+    return out_
+end function
+
+' Text as one word for sh: in single quotes, a quote inside closed, escaped and reopened.
+public function ShQuote( byref s as const ustring ) as ustring
+    return "'" & strings.Replace( s, "'", "'\''" ) & "'"
+end function
+
 ' A Windows program built for the GUI subsystem (its PE header says so): started from a console,
 ' it never writes to it. False for anything else, or a file that can't be read.
 public function IsWindowsGuiExe( byref exe as const ustring ) as boolean
@@ -263,44 +309,39 @@ public function TerminalArgv(byref exe as const ustring, byref args as const Arr
         for each e as ustring in env
             if instr( e, "=" ) > 1 then envLines &= "set " & q & e & q & nl
         next
-        dim as ustring line_ = q & exe & q
+        dim as ustring line_ = CmdQuoted_( exe )
         for each a as ustring in args
-            line_ &= " " & q & a & q
+            line_ &= " " & CmdArg_( a )
         next
         ' note: a line printed before the program starts (Windows only: why a GUI program prints nothing here)
         dim as ustring noteLines
         ' (the script is UTF-8: the console reads the rest of it so once chcp 65001 has run)
         if len( note ) then noteLines = "chcp 65001 >nul" & nl & "echo " & CmdEchoText_( note ) & nl & "echo." & nl
         dim as ustring script = fs.PathJoin( scriptDir, "tkEdit-run.cmd" )
-        discard fs.WriteAllText( script, "@echo off" & nl & "cd /d " & q & workDir & q & nl & envLines & noteLines & line_ & nl & _
+        discard fs.WriteAllText( script, "@echo off" & nl & "cd /d " & CmdQuoted_( workDir ) & nl & envLines & noteLines & line_ & nl & _
                                  "echo." & nl & "pause" & nl )
         argv.Push( script )
         return argv
     end if
     dim as ustring nl = chr( 10 )
-    dim as ustring line_ = "'" & exe & "'"
+    dim as ustring line_ = ShQuote( exe )
     for each a as ustring in args
-        line_ &= " '" & a & "'"
+        line_ &= " " & ShQuote( a )
     next
-    ' export NAME='value': the value single-quoted, a quote in it closed, escaped and reopened
     dim as ustring envLines
     for each e as ustring in env
         dim as long eq = instr( e, "=" )
         if eq <= 1 then continue for
-        dim as ustring v = mid( e, eq + 1 ), qv = "'"
-        for i as long = 1 to len( v )
-            if mid( v, i, 1 ) = "'" then qv &= "'\''" else qv &= mid( v, i, 1 )
-        next
-        envLines &= "export " & left( e, eq - 1 ) & "=" & qv & "'" & nl
+        envLines &= "export " & left( e, eq - 1 ) & "=" & ShQuote( mid( e, eq + 1 ) ) & nl
     next
-    dim as ustring body = "#!/bin/sh" & nl & "cd '" & workDir & "'" & nl & envLines & line_ & nl & _
+    dim as ustring body = "#!/bin/sh" & nl & "cd " & ShQuote( workDir ) & nl & envLines & line_ & nl & _
                           "printf '\n[exit %s] press Enter ' $?" & nl & "read _" & nl
     if CurrentOs( ) = Os.MacOS then
         dim as ustring script = fs.PathJoin( scriptDir, "tkEdit-run.command" )
         discard fs.WriteAllText( script, body )
         ' Terminal.app runs a .command only when it is executable, and std/fs sets no mode bits
         argv.Push( "/bin/sh" ) : argv.Push( "-c" )
-        argv.Push( "chmod +x '" & script & "' && exec /usr/bin/open -a Terminal '" & script & "'" )
+        argv.Push( "chmod +x " & ShQuote( script ) & " && exec /usr/bin/open -a Terminal " & ShQuote( script ) )
         return argv
     end if
     dim as ustring script = fs.PathJoin( scriptDir, "tkEdit-run.sh" )
