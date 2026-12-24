@@ -38,6 +38,7 @@ type RSQ_CTX
     sql      as string                ' the query as given
     pv(any)  as TK_VALUE              ' its parameters by position (1 = pv(0))
     nP       as long
+    readErr  as ustring               ' why the last step gave no row, "" = there are no more
 end type
 
 private function KindOf( byref decl as string ) as long
@@ -67,10 +68,27 @@ private function QRowCount( byval p as any ptr ) as integer
     return -1
 end function
 private function QNext( byval p as any ptr ) as boolean
-    return sqlite3_step( cast( RSQ_CTX ptr, p )->stmt ) = SQLITE_ROW
+    dim as RSQ_CTX ptr c = p
+    dim as long rc = sqlite3_step( c->stmt )
+    c->readErr = ""
+    if rc = SQLITE_ROW then return true
+    if rc <> SQLITE_DONE then
+        ' a locked database, a damaged one, an error in an expression: not the end of the rows
+        dim as const zstring ptr z = sqlite3_errmsg( c->db )
+        dim as string s
+        if z then s = *z
+        if len( s ) = 0 then s = "SQLite error " & rc
+        c->readErr = s
+    end if
+    return false
 end function
+private function QReadError( byval p as any ptr ) as ustring
+    return cast( RSQ_CTX ptr, p )->readErr
+end function
+' sqlite3_reset always rewinds; the code it returns is that of the step before.
 private function QRewind( byval p as any ptr ) as boolean
-    return sqlite3_reset( cast( RSQ_CTX ptr, p )->stmt ) = SQLITE_OK
+    sqlite3_reset( cast( RSQ_CTX ptr, p )->stmt )
+    return true
 end function
 private sub QGet( byval p as any ptr, byval f as long, byref v as TK_VALUE )
     dim as RSQ_CTX ptr c = p
@@ -179,6 +197,7 @@ private sub SourceOf( byval c as RSQ_CTX ptr, byref src as TKREPORT_SOURCE )
     src.FieldCount = @QFieldCount : src.FieldName = @QFieldName : src.FieldKind = @QFieldKind
     src.RowCount = @QRowCount : src.MoveNext = @QNext : src.GetValue = @QGet : src.Rewind = @QRewind
     src.Sort = @QSort
+    src.ReadError = @QReadError
 end sub
 
 ' A statement over sql with params(0) as parameter 1 ...: its context (0 when it does not prepare or
