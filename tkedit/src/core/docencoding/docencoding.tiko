@@ -287,10 +287,16 @@ end function
 ' so a failed save leaves the old file as it was. A sharing violation is RETRIED, ten times 25 ms
 ' apart, as the old Doc_WriteToDisk measured it must be: a scan worker or a virus scanner briefly
 ' holding the file is the common cause, and it heals. Any other failure returns at once.
+' A symbolic link stays one: the file it leads to is written. A read-only file is refused: a rename
+' needs only the folder to be writable, so on Linux and macOS it would replace one.
 public function WriteFile( byref path as const ustring, byref bytes as Array( of ubyte ) ) as fs.FsResultBool
+    dim as ustring target = path
+    if fs.IsLink( path ) then target = fs.CanonicalPath( path, true ).ValueOr( target )
+    dim as fs.FsResultInfo info = fs.Stat( target )
+    if info.IsOk( ) andalso info.Value( ).IsReadOnly( ) then return fs.FsFail( of boolean )( fs.FS_READ_ONLY, "WriteFile", path )
     dim as fs.FsResultBool r
     for attempt as long = 1 to 10
-        r = fs.WriteAtomic( path, bytes )
+        r = fs.WriteAtomic( target, bytes )
         if r.IsOk( ) then return r
         dim as fs.FsErrorCode code_ = r.Failure( ).Code( )
         if ( code_ <> fs.FS_IN_USE ) andalso ( code_ <> fs.FS_ACCESS_DENIED ) then return r
