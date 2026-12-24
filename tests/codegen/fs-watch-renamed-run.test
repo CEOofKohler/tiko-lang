@@ -1,0 +1,12 @@
+'' RUN: a FileWatcher follows a folder that is renamed inside the tree it watches. On Linux the
+'' changes in it went on being reported under the old name, and a folder that was removed kept its
+'' watch, so after 4096 of them new folders were not watched any more.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/fs-watch-renamed.tiko -o tests/codegen/fswatchrenamed.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/fswatchrenamed.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: renamed: tree after
+'' EXPECT-RUN-OUT: folder below: after again
+'' EXPECT-RUN-OUT: after many: after late
