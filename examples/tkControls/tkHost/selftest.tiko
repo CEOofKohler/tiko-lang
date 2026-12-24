@@ -419,8 +419,24 @@ sub RunPass( byval fScale as single )
     dim as TKRECT rcA
     tkWidget_AbsRect( F1, rcA )
     dim as long px, py
+    ' room below it: the window at the top of the screen (SDL centres it before it grows to its scale, and
+    ' at 1.75 on a 1080-line screen the popup did not fit below, so it was right to flip)
+    dim as SDL_Rect rcUse
+    SDL_GetDisplayUsableBounds( SDL_GetDisplayForWindow( h->win ), @rcUse )
+    SDL_SetWindowPosition( h->win, rcUse.x + 40, rcUse.y + 40 )
+    SDL_SyncWindow( h->win )
+    tkHost_Pump( h )
     tkHost_PlacePopup( h, rcA, S( h, 160 ), S( h, 120 ), false, px, py )
     tkTest_Check( "popup placed below its anchor (room)", (px = rcA.left) andalso (py = rcA.bottom), px & "," & py )
+    ' and none: an anchor at the work area's bottom edge (Wayland tells no window where that is)
+    if *SDL_GetCurrentVideoDriver() <> "wayland" then
+        dim as long fx, fy
+        dim as TKRECT rcLow, rcWork
+        tkHost_WorkRect( h, rcWork )
+        tkRect_Set( rcLow, rcA.left, rcWork.bottom - 20, rcA.right, rcWork.bottom )
+        tkHost_PlacePopup( h, rcLow, S( h, 160 ), S( h, 120 ), false, fx, fy )
+        tkTest_Check( "popup placed above its anchor (no room below)", (fx = rcLow.left) andalso (fy = rcLow.top - S( h, 120 )), fx & "," & fy )
+    end if
     dim as TK_HOST ptr pop = tkHost_CreatePopup( h, px, py, S( h, 160 ), S( h, 120 ) )
     tkTest_Check( "popup created", pop <> 0, *SDL_GetError() )
     if pop then

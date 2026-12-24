@@ -247,6 +247,12 @@ private function TickerProc( byval w as TK_WIDGET ptr, byval m as TK_MSG ptr ) a
     return false
 end function
 
+' The Toolbox and the Object Tree: no tooltips (author 2026-12-24). Without a callback a tkListTree's
+' tooltip is the row's own text.
+private function NoRowTip_( byval h as TK_WIDGET ptr, byval row as integer, byval col as integer ) as ustring
+    return ""
+end function
+
 private function PanelsOf( byval w as TK_WIDGET ptr ) as DesignPanels ptr
     while w
         if w->proc = @PaletteProc then return w->pData
@@ -647,6 +653,7 @@ sub DesignPanels.BuildPalette( byval which as long, byval parent as TK_WIDGET pt
         ToolList = tkListTree_Create( Pal( which ).Frame, 2 )
         tkListTree_SetPaintCallback( ToolList, @tkListTree_PaintRowDefault )   ' a tkListTree draws no row by itself
         tkListTree_SetSelChangeCallback( ToolList, @OnToolPicked )
+        tkListTree_SetTooltipCallback( ToolList, @NoRowTip_ )
         tkListTree_SetActivateCallback( ToolList, @OnToolActivated )
         this.FillToolbox( )
         TreeTitle = tkLabel_Create( Pal( which ).Frame, 6 )
@@ -654,6 +661,7 @@ sub DesignPanels.BuildPalette( byval which as long, byval parent as TK_WIDGET pt
         Tree = tkListTree_Create( Pal( which ).Frame, 3 )
         tkListTree_SetPaintCallback( Tree, @tkListTree_PaintRowDefault )
         tkListTree_SetSelChangeCallback( Tree, @OnTreePicked )
+        tkListTree_SetTooltipCallback( Tree, @NoRowTip_ )
         TreeSig = "?"
     else
         tkLabel_SetText( Pal( which ).Title, i18n.Tr( "designer.properties", "Properties" ) )

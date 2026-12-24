@@ -241,6 +241,12 @@ private function RPaletteProc( byval w as TK_WIDGET ptr, byval m as TK_MSG ptr )
     return false
 end function
 
+' The Toolbox and the Object Tree: no tooltips (author 2026-12-24). Without a callback a tkListTree's
+' tooltip is the row's own text.
+private function NoRowTip_( byval h as TK_WIDGET ptr, byval row as integer, byval col as integer ) as ustring
+    return ""
+end function
+
 private function RPanelsOf( byval w as TK_WIDGET ptr ) as ReportPanels ptr
     while w
         if w->proc = @RPaletteProc then return w->pData
@@ -515,6 +521,7 @@ sub ReportPanels.BuildPalette( byval which as long, byval parent as TK_WIDGET pt
         ToolList = tkListTree_Create( f, 2 )
         tkListTree_SetPaintCallback( ToolList, @tkListTree_PaintRowDefault )   ' a tkListTree draws no row by itself
         tkListTree_SetSelChangeCallback( ToolList, @OnToolSel )
+        tkListTree_SetTooltipCallback( ToolList, @NoRowTip_ )
         TitleFields = tkLabel_Create( f, 3 )
         tkLabel_SetText( TitleFields, i18n.Tr( "report.fields", "Fields" ) )
         FieldTree = tkListTree_Create( f, 4 )
@@ -528,6 +535,7 @@ sub ReportPanels.BuildPalette( byval which as long, byval parent as TK_WIDGET pt
         Tree = tkListTree_Create( f, 2 )
         tkListTree_SetPaintCallback( Tree, @tkListTree_PaintRowDefault )
         tkListTree_SetSelChangeCallback( Tree, @OnTreeSel )
+        tkListTree_SetTooltipCallback( Tree, @NoRowTip_ )
         tkListTree_SetMessageCallback( Tree, @OnTreeMessage )
         ' two columns, no header: the type (the tree's indent with it), the name the rest of the width
         ' (author 2026-11-25)
