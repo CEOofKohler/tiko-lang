@@ -149,7 +149,8 @@ tab-separated text (Ctrl+C), the cells as shown.
 - Keys: arrows, Ctrl+arrows to the edge, Home / End (Ctrl: first / last cell), PgUp / PgDn, Enter /
   Shift+Enter down / up, Tab / Shift+Tab along the row (at the grid's ends the focus moves on,
   unless `SetTabWraps`), Shift extends, Shift+Space a row, Ctrl+Space a column, Ctrl+A, Ctrl+C,
-  Ctrl+V, Delete (whole rows, or empties cells), F2 edits, Esc cancels the row's changes.
+  Ctrl+V, Delete (the selected whole rows, except those a filter hides; or empties cells), F2
+  edits, Esc cancels the row's changes.
 
 ## Editing
 
@@ -169,8 +170,8 @@ content), `TKDG_EDIT_ONKEYSTROKEORF2` (the default), `TKDG_EDIT_PROGRAMMATIC` (`
   is left -- `RowValidating` may keep the current cell in it, then `RowCommitted` -- or Esc puts its
   values back (`CancelRowEdit`). `CommitRow`, `CancelRowEdit`.
 - `SetAllowAddRows( true )` shows a placeholder row after the last; typing in it makes it real
-  (`RowAdded`). `SetAllowDeleteRows`; `RowsDeleting` may keep the rows. `SetReadOnly` for the whole
-  grid, `SetColumnReadOnly` for one column.
+  (`RowAdded`). `SetAllowDeleteRows`; `RowsDeleting` may keep the rows, asked once for each run of
+  neighbouring rows. `SetReadOnly` for the whole grid, `SetColumnReadOnly` for one column.
 - `Paste` / `PasteText` put tab-separated text in from the current cell, rows down and columns
   right (a quoted field may hold tabs and line breaks). Each value is parsed by its column and one
   that will not go in is skipped; they are written at once, outside the row transaction.

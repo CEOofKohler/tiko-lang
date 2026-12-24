@@ -669,25 +669,47 @@ function DgClickButton( byval p as TKDATAGRID_STATE ptr, byval row as integer, b
     return false
 end function
 
-' Delete with whole rows selected (and AllowDeleteRows): those rows go, RowsDeleting asked once
-' per run, last run first. Otherwise the selected editable cells become EMPTY. TRUE when the key
-' did something.
+' The rows Delete takes, as runs of model rows, ascending: the whole rows selected that the view
+' shows, as Ctrl+C copies them. A row a filter hides is selected and stays. Returns how many runs.
+private function DgDeleteRuns( byval p as TKDATAGRID_STATE ptr, runs() as TKDG_SPAN ) as integer
+    dim as integer n = 0
+    for k as integer = 0 to iif( p->sel.bAll, 1, p->sel.nSpans ) - 1
+        dim as integer r = 0, last_ = p->rowCount - 1
+        if p->sel.bAll = false then
+            r = p->sel.spans(k).a
+            if p->sel.spans(k).b < last_ then last_ = p->sel.spans(k).b
+        end if
+        while r <= last_
+            if DgViewOf( p, r ) < 0 then
+                r += 1
+                continue while
+            end if
+            dim as integer first_ = r
+            if p->bViewMap then
+                while (r < last_) andalso (DgViewOf( p, r + 1 ) >= 0)
+                    r += 1
+                wend
+            else
+                r = last_                       ' no filter: the span is one run
+            end if
+            if n > ubound( runs ) then redim preserve runs( 0 to n * 2 + 7 )
+            runs(n).a = first_ : runs(n).b = r
+            n += 1
+            r += 1
+        wend
+    next
+    return n
+end function
+
+' Delete with whole rows selected (and AllowDeleteRows): those the view shows go, RowsDeleting
+' asked once per run, last run first. Otherwise the selected editable cells become EMPTY. TRUE when
+' the key did something.
 function DgDeleteKey( byval p as TKDATAGRID_STATE ptr ) as boolean
     if p->bReadOnly then return false
     if (p->sel.bAll orelse (p->sel.nSpans > 0)) andalso p->bAllowDelete then
         if p->bEditing then DgEndEdit( p, false )
         dim as TKDG_SPAN runs( any )
-        dim as integer n = 0
-        if p->sel.bAll then
-            if p->rowCount > 0 then redim runs( 0 to 0 ) : runs(0).a = 0 : runs(0).b = p->rowCount - 1 : n = 1
-        else
-            redim runs( 0 to p->sel.nSpans - 1 )
-            for k as integer = 0 to p->sel.nSpans - 1
-                runs(n) = p->sel.spans(k)
-                if runs(n).b > p->rowCount - 1 then runs(n).b = p->rowCount - 1
-                if runs(n).a <= runs(n).b then n += 1
-            next
-        end if
+        dim as integer n = DgDeleteRuns( p, runs() )
         dim as boolean any_ = false
         for k as integer = n - 1 to 0 step -1
             dim as integer cnt = runs(k).b - runs(k).a + 1

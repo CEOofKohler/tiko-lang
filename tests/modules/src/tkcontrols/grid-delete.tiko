@@ -1,0 +1,77 @@
+'' Delete on whole rows takes the rows the grid shows: one that a filter hides stays.
+#import "vendor/tkControls/tkDataGrid"
+#import "vendor/tkControls/tkTest"
+using tkDataGrid
+using tkTest
+using tkHost
+using tkPaint
+
+dim shared as ustring gAsked
+
+function OnDeleting( byval hGrid as TK_WIDGET ptr, byval row as integer, byval count as integer ) as boolean
+    gAsked &= " " & row & "+" & count
+    return true
+end function
+
+'' Five rows again, nothing filtered or selected.
+sub FillGrid( byval g as TK_WIDGET ptr )
+    dim as ustring names( 0 to 4 ) = { "Alice", "Bob", "Carol", "Dave", "Eve" }
+    tkDataGrid_SetQuickFilter( g, "" )
+    tkDataGrid_ClearSelection( g )
+    tkDataGrid_SetRowCount( g, 5 )
+    for r as integer = 0 to 4
+        tkDataGrid_SetCellText( g, r, 0, names( r ) )
+    next
+    gAsked = ""
+end sub
+
+'' Delete, then every row that is left, filtered or not.
+sub PressDelete( byval h as TK_HOST ptr, byval g as TK_WIDGET ptr, byref what as const ustring )
+    tkTest_PushKey( h, SDLK_DELETE )
+    dim as ustring s = ""
+    for r as integer = 0 to tkDataGrid_GetRowCount( g ) - 1
+        s &= " " & tkDataGrid_GetCellText( g, r, 0 )
+    next
+    print what & ": asked" & gAsked & ", left" & s & "."
+end sub
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+dim as TK_HOST ptr h = tkHost_Create( "grid-delete", 640, 480, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if h = 0 then print "no window" : end 1
+tkHost_Show( h )
+dim as TK_WIDGET ptr g = tkDataGrid_Create( tkHost_Root( h ), 500 )
+tkWidget_SetPos( g, 10, 10, 400, 300 )
+tkDataGrid_AddColumnEx( g, "Name", TKDG_COL_TEXT, 120 )
+tkDataGrid_SetRowsDeletingCallback( g, @OnDeleting )
+tkHost_SetFocus( h, tkDataGrid_GetSurface( g ) )
+
+'' "a" is in Alice, Carol and Dave
+FillGrid( g )
+tkDataGrid_SetQuickFilter( g, "a" )
+tkDataGrid_SelectAll( g )
+PressDelete( h, g, "all, filtered" )
+
+'' rows selected before the filter hides one of them
+FillGrid( g )
+tkDataGrid_SelectRows( g, 0, 2 )
+tkDataGrid_SetQuickFilter( g, "a" )
+PressDelete( h, g, "rows, then filtered" )
+
+'' a filter that hides every selected row leaves nothing to delete
+FillGrid( g )
+tkDataGrid_SelectRows( g, 1, 1 )
+tkDataGrid_SetQuickFilter( g, "a" )
+PressDelete( h, g, "hidden row" )
+
+FillGrid( g )
+tkDataGrid_SelectRows( g, 1, 2 )
+PressDelete( h, g, "rows, no filter" )
+
+FillGrid( g )
+tkDataGrid_SelectAll( g )
+PressDelete( h, g, "all, no filter" )
+
+tkHost_Destroy( h )
+TTF_Quit( )
+SDL_Quit( )
