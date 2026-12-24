@@ -1,0 +1,60 @@
+'' async: a timer further off than 2147483647 ms, or that far to the millisecond, is in the future.
+'' The time to it was handed on as a negative int32, which means that there is no timer: Run stopped
+'' with runtime error 1, and a host was told that it had nothing to wait for.
+#import "std/async"
+
+dim shared as int32 nPass, nFail, nFired, nDropped
+
+sub Check( byval ok as boolean, byref what as const ustring, byval got as int32 )
+    if ok then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got"; got
+    end if
+end sub
+
+sub Wake( byval arg as any ptr )
+end sub
+
+sub Fired( byval arg as any ptr, byval fire as boolean )
+    if fire then nFired += 1 else nDropped += 1
+end sub
+
+async sub Wait_( byval ms as int32 )
+    await async.Delay( ms )
+end sub
+
+'' Milliseconds to the one timer of a loop that runs Wait_( ms ).
+function ToDelay( byval ms as int32 ) as int32
+    dim as async.EventLoop ptr lp = async.HostOpen( @Wake, 0 )
+    discard async.StartSub( Wait_( ms ) )
+    dim as int32 r = async.HostDrain( lp )
+    async.HostClose( lp )
+    return r
+end function
+
+'' The same for a library's own timer.
+function ToTimer( byval ms as int64 ) as int32
+    dim as async.EventLoop ptr lp = async.HostOpen( @Wake, 0 )
+    async.TimerAdd( lp, ms, @Fired, 0 )
+    dim as int32 r = async.HostDrain( lp )
+    async.HostClose( lp )
+    return r
+end function
+
+dim as int32 ms = ToDelay( 2147483647 )
+Check( ms > 2147000000, "the longest Delay", ms )
+ms = ToDelay( 600000 )
+Check( ms > 500000 and ms <= 600001, "ten minutes", ms )
+ms = ToTimer( 3000000000 )
+Check( ms = 2147483647, "a timer of 3000000000 ms", ms )
+ms = ToTimer( 86400000000000 )
+Check( ms = 2147483647, "a timer of a million days", ms )
+ms = ToTimer( 600000 )
+Check( ms > 500000 and ms <= 600001, "a timer of ten minutes", ms )
+Check( nFired = 0 and nDropped = 3, "timers dropped, none fired", nDropped )
+ms = ToTimer( 0 )
+Check( nFired = 1 and ms = -1, "a timer already due", ms )
+
+print "longest-delay: "; nPass; " passed,"; nFail; " failed"
