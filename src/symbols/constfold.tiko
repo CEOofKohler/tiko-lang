@@ -13,6 +13,7 @@
 #include once "symbols/check.ti"
 #include once "symbols/fold128.ti"
 #include once "symbols/constsize.ti"
+#include once "symbols/constname.ti"
 #include once "support/text.ti"
 
 namespace Tko.Check
@@ -451,28 +452,8 @@ function ConstFloatOf _
     '' to look in passes nothing and gets the old answer.
     case Tko.N_IDENT
         if syms = nullptr then return false
-        if depth >= 16 then return false
-        dim as Tko.InternId inm = _
-            ast.IdentOf( id )->name
-        dim as Tko.SymbolId csid = syms->Lookup( scope_, inm )
-        if csid = Tko.SYMBOL_NONE then return false
-        dim as Tko.Symbol ptr cs = syms->SymbolAt( csid )
-        if cs = nullptr then return false
-        if cs->kind <> cast( uint8, Tko.SYM_CONSTANT ) then return false
-        if (cs->flags and Tko.SYMF_BUILTIN) <> 0 then return false
-        if cs->payload = 0 then return false
-        dim as Tko.NodeId citem = cast( Tko.NodeId, cs->payload )
-        if ast.Kind( citem ) <> Tko.N_VAR_ITEM then return false
-        dim as Tko.StmtPayload ptr cip = _
-            ast.StmtOf( citem )
-        if ConstFloatOf( ast, cip->b, outd, depth + 1, syms, cs->parent, names, sized ) = false then
-            return false
-        end if
-        '' 'const KS as single = 1.1' holds the SINGLE value: 'fa * KS * 2.4f * 5.4f'
-        '' is 41641895 in fbc, as for a '1.1f' literal. A builtin's TypeId is its kind.
-        if cs->type_ = cast( Tko.TypeId, Tko.TY_SINGLE ) then outd = cast( float32, outd )
-        if (cs->type_ >= Tko.TY_BYTE) andalso (cs->type_ <= Tko.TY_ULONGINT) andalso (abs( outd ) < 9e18) then outd = RoundHalfEven( outd )   '' 'const as integer q = 1.6' holds 2
-        return true
+        return NamedFloat( ast, syms->SymbolAt( syms->Lookup( scope_, ast.IdentOf( id )->name ) ), _
+                           outd, syms, names, sized )     '' constname.tiko
 
     '' AN INTRINSIC OVER A CONSTANT IS A CONSTANT to fbc, and it joins the regrouping of
     '' the arithmetic around it: 'a / (abs(42.3) + 1.5) * 1.7' is '(A / 43.8) * 1.7' in
@@ -1199,25 +1180,7 @@ function ConstOf128 _
             qsid = info->RefOf( qm->rhs )     '' '.k' and '..k', bound by resolvedotname.tiko
         end if
         if qsid = Tko.SYMBOL_NONE then return CVNone_( )
-        dim as Tko.Symbol ptr qsy = syms->SymbolAt( qsid )
-        if qsy = nullptr then return CVNone_( )
-        '' An ENUM MEMBER keeps THE VALUE in 'payload' -- see the N_IDENT case.
-        if qsy->kind = cast( uint8, Tko.SYM_ENUMCONST ) then
-            return CVW_( qsy->payload, 64 )
-        end if
-        '' A qualified 'const' is the ordinary constant path, re-entered at the
-        '' declaration's own scope so ITS initialiser folds in the right place.
-        if qsy->kind <> cast( uint8, Tko.SYM_CONSTANT ) then return CVNone_( )
-        if (qsy->flags and Tko.SYMF_BUILTIN) <> 0 then
-            return CVW_( cast( int64, qsy->payload ), 32 )
-        end if
-        if qsy->payload = 0 then return CVNone_( )
-        dim as Tko.NodeId qitem = cast( Tko.NodeId, qsy->payload )
-        if ast.Kind( qitem ) <> Tko.N_VAR_ITEM then return CVNone_( )
-        dim as Tko.StmtPayload ptr qip = ast.StmtOf( qitem )
-        dim as ConstVal qvv = ConstOf128( ast, qip->b, src, names, intBits, syms, _
-                                       qsy->parent, depth + 1, types, info )
-        return ClampConstToTypeRef( ast, qip->a, qvv, intBits, @names, types, info )
+        return NamedConst( ast, syms->SymbolAt( qsid ), src, names, intBits, syms, types, info )
 
     case Tko.N_IDENT
         '' A NAMED CONSTANT in a constant expression. 'const MAX = 9' followed by
@@ -1236,48 +1199,7 @@ function ConstOf128 _
         dim as Tko.SymbolId csid = iif( info <> nullptr, info->RefOf( id ), Tko.SYMBOL_NONE )
         if csid = Tko.SYMBOL_NONE then csid = syms->Lookup( scope_, inm )
         if csid = Tko.SYMBOL_NONE then return CVNone_( )
-        dim as Tko.Symbol ptr cs = syms->SymbolAt( csid )
-        if cs = nullptr then return CVNone_( )
-        '' An ENUM MEMBER folds to its number directly: Resolve worked the numbering
-        '' out once and put THE VALUE in 'payload', where a plain constant keeps a node
-        '' id. The symbol kind is what says which, and reading one as the other indexes
-        '' the wrong pool.
-        if cs->kind = cast( uint8, Tko.SYM_ENUMCONST ) then
-            '' 64, not 32. An enum is INTEGER-sized -- measured, 'print sizeof( E )'
-            '' is 8 on win64 and fbc prints a member declared 4000000000 back
-            '' unchanged. Folding it at 32 sign-truncated the value here, so the
-            '' member came out -294967296 before anything could print it.
-            return CVW_( cs->payload, 64 )
-        end if
-        if cs->kind <> cast( uint8, Tko.SYM_CONSTANT ) then return CVNone_( )
-
-        '' A PREDECLARED constant -- 'true' and 'false' -- keeps THE VALUE in 'payload'
-        '' where a user constant keeps a node id, which is what SYMF_BUILTIN exists to
-        '' say. Reading one as the other indexed the node arena at -1 and ABORTED THE
-        '' COMPILER: '#assert( X = true )' crashed tiko-lang outright, in two corpus files.
-        '' The same payload-pool mistake this codebase has now made seven times, made
-        '' here by the code that added this case.
-        if (cs->flags and Tko.SYMF_BUILTIN) <> 0 then
-            return CVW_( cast( int64, cs->payload ), 32 )
-        end if
-
-        if cs->payload = 0 then return CVNone_( )
-        dim as Tko.NodeId citem = cast( Tko.NodeId, cs->payload )
-        if ast.Kind( citem ) <> Tko.N_VAR_ITEM then return CVNone_( )
-        dim as Tko.StmtPayload ptr cip = _
-            ast.StmtOf( citem )
-        dim as ConstVal ivv = _
-            ConstOf128( ast, cip->b, src, names, intBits, syms, cs->parent, depth + 1, types, info)
-        '' AT THE CONSTANT'S OWN DECLARED WIDTH AND SIGNEDNESS.
-        ''
-        '' 'const v as ubyte = not u' folded to the INITIALISER's value and stopped
-        '' there, so v was -1 where fbc has 255 -- measured, fbc's C for
-        '' 'dim as integer x = v' is 'X = 255ll'. The declared type is the whole
-        '' point of an unsigned constant and nothing here was reading it.
-        ''
-        '' A POINTER or a proc type is left alone: its value is an address, not a
-        '' number to truncate.
-        return ClampConstToTypeRef( ast, cip->a, ivv, intBits, @names, types, info )
+        return NamedConst( ast, syms->SymbolAt( csid ), src, names, intBits, syms, types, info )     '' constname.tiko
 
     case Tko.N_PAREN
         dim as Tko.ListPayload ptr pp = _

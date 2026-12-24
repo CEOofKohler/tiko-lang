@@ -309,6 +309,20 @@ namespace Tko
     end type
     type SymSlotVec as containers.Array( of uint32 )
 
+    '' WHAT ONE FOLD HAS LEARNT OF THE CONSTANTS IT NAMES (symbols/constname.tiko): each is
+    '' folded once, however often the expression and the constants in it come to its name.
+    '' Emptied when the outermost constant is done, so nothing outlives what it was made from.
+    type ConstFolds
+        as int32 nest                                  '' constants being folded, one inside another
+        as containers.Map( of uint32, int32 ) slotOf   '' a declaration's N_VAR_ITEM -> its place below
+        as containers.Array( of uint8 )   known        '' 0: still being folded, or no constant
+        as containers.Array( of uint8 )   uns          '' the ConstVal (symbols/check.ti), field by field
+        as containers.Array( of int32 )   bits
+        as containers.Array( of int64 )   lo
+        as containers.Array( of int64 )   hi
+        as containers.Array( of float64 ) flt          '' ...or the float
+    end type
+
     type SymbolTable
         '' THE MODULE UNIT BEING COMPILED, if this is one (ADR 0017): its files, and
         '' selfChain, its chain upper-cased, one component each -- what the mangler
@@ -423,6 +437,7 @@ namespace Tko
         '' time, k^2 (LOOKUPS.md M8). A chain only grows at its end, so the walk resumes from
         '' here; CutOverloads, the one place a chain is cut, forgets every one of them.
         as containers.Array( of uint32 ) ovlTail
+        as ConstFolds folds
 
         declare constructor( )
         declare sub Attach( byval it as Interner ptr )
