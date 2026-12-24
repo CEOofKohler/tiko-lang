@@ -394,8 +394,10 @@ function hDecPack( byref mag as DecWide, byval scale as long, byval neg as boole
         m = hDecWAddSmall( m, 1 )
         if( hDecWFits96( m ) = false ) then
             if( s <= 0 ) then return DecimalInvalid( )
+            '' m is 2^96 now, and the digit that goes is its last, a 6: round up once more
             dim as ulong r
             m = hDecWDivSmall( m, 10, r )
+            if( r > 5 ) then m = hDecWAddSmall( m, 1 )
             s -= 1
         end if
     end if
