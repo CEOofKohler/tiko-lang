@@ -131,9 +131,11 @@ end sub
 '' colour was written. Measured. raster/paint.ti takes the tile instead of a
 '' colour in that case, so the forced value is simply not used.
 ''
-'' The tile is read from the FBSTRING's data as 8x8 32-bit pixels -- 256 bytes.
-'' A shorter string is a caller error in fbc too; it is refused here rather than
-'' read past, which is the one place this differs from "whatever the C does".
+'' The tile is 8x8 pixels of the TARGET's depth: 64, 128 or 256 bytes. What a
+'' shorter string leaves out is 0, and what a longer one has over is not read.
+''
+'' THE DESCRIPTOR IS FREED ON EVERY PATH, the early ones included -- see
+'' TkoGfxDraw. It is a temporary even in a PAINT that has no pattern.
 sub TkoGfxPaint alias "fb_GfxPaint" ( _
         byval target as any ptr, _
         byval fx as single, byval fy as single, _
@@ -142,6 +144,18 @@ sub TkoGfxPaint alias "fb_GfxPaint" ( _
         byval pattern as any ptr, _
         byval ispattern as long, _
         byval flags as long )
+
+    dim as ulong tile(0 to 63)
+    dim as TkoAbi.FBSTRING ptr ps = cptr( TkoAbi.FBSTRING ptr, pattern )
+    if (ispattern <> 0) andalso (ps <> nullptr) then
+        '' THE LENGTH CARRIES THE TEMP BIT IN ITS SIGN BIT and must be masked before
+        '' it is compared: an fbc temporary descriptor has a NEGATIVE len.
+        dim as integer n = ps->len
+        if n < 0 then n and= not (cast( integer, 1 ) shl (sizeof( integer ) * 8 - 1))
+        if n > 256 then n = 256
+        if (ps->dat <> nullptr) andalso (n > 0) then memcpy( @tile(0), ps->dat, n )
+    end if
+    RtlStrDelTemp( pattern )
 
     dim as TkoGfx.GfxContext ptr c = TkoGfx.ContextFor( target )
     if c = nullptr then exit sub
@@ -161,19 +175,7 @@ sub TkoGfxPaint alias "fb_GfxPaint" ( _
         exit sub
     end if
 
-    dim as TkoAbi.FBSTRING ptr ps = cptr( TkoAbi.FBSTRING ptr, pattern )
-    if ps = nullptr then exit sub
-
-    '' THE LENGTH CARRIES THE TEMP BIT IN ITS SIGN BIT and must be masked before
-    '' it is compared -- an fbc temporary descriptor has a NEGATIVE len, so a
-    '' bare `< 256` accepts every temporary and reads past a short one.
-    dim as integer n = ps->len
-    if n < 0 then n and= not (cast( integer, 1 ) shl (sizeof( integer ) * 8 - 1))
-
-    dim as ubyte ptr pdata = cptr( ubyte ptr, ps->dat )
-    if (pdata = nullptr) orelse (n < 64 * 4) then exit sub
-
-    TkoGfx.PaintAny( c->surf, x, y, 0, border, cptr( ulong ptr, pdata ) )
+    TkoGfx.PaintAny( c->surf, x, y, 0, border, @tile(0) )
 end sub
 
 '' --------------------------------------------------------------------- POINT
