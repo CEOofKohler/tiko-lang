@@ -1160,6 +1160,21 @@ public sub BufferPass( byref t as Tally, byval sc as single )
     tkTest_PumpFor( h, 100 )
     t.Check( lcase( mw.ActivePath( ) ) = lcase( pathDrop ), P( sc, "a dropped file opens: " & mw.ActivePath( ) ) )
 
+    ' ---- a zero byte is a character like any other: the file opens whole and is saved whole
+    dim as ustring pathZero = fs.PathJoin( dir_, "zero.txt" )
+    dim as string zeroed = "one two" & chr( 10 ) & "three" & chr( 10 )
+    zeroed[3] = 0
+    WriteBytes( pathZero, zeroed )
+    mw.OpenFile( pathZero )
+    t.Check( (lcase( mw.ActivePath( ) ) = lcase( pathZero )) andalso (mw.View( ).Length( ) = len( zeroed )), _
+             P( sc, strings.Format( "a file with a zero byte opens whole ({} of {} bytes)", mw.View( ).Length( ), len( zeroed ) ) ) )
+    dim as ustring zeroLine = mw.View( ).LineTextAt( 0 )
+    t.Check( len( zeroLine ) = 7, P( sc, "and so does the line the zero byte is in" ) )
+    tkTest_PushText( h, "x" )
+    tkTest_PumpFor( h, 40 )
+    Chord( h, SDLK_S, SDL_SCANCODE_S, KMOD_PRIMARY )
+    t.Check( ReadBytes( pathZero ) = "x" & zeroed, P( sc, "edited and saved, it keeps every byte" ) )
+
     mw.Destroy( )
 end sub
 
