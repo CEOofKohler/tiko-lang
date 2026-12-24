@@ -1,0 +1,156 @@
+'' std/http's Server refusing a request that the client is still sending: a body over MaxBodyBytes,
+'' a head over MaxHeadBytes. The AsyncClient, the blocking Client and a client over TLS all get the
+'' server's 413 or 431, not a connection that was reset; and a client that never ends is let go.
+'' -mt.
+
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#import "std/tls"
+#import "std/http"
+#import "std/outcome"
+
+using containers
+using outcome
+
+#include once "../../codegen/src/std-tls-pki.ti"
+
+const BIG = 16777216
+
+dim shared as int32 passed_, failed_
+
+sub Check( byval ok as boolean, byref what as const ustring )
+    if ok then
+        passed_ += 1
+    else
+        failed_ += 1
+        print "FAIL: "; what
+    end if
+end sub
+
+async function Handle( byval req as http.ServerRequest ) as http.Response
+    dim as http.Response r
+    r.StatusCode = 200
+    r.SetBody( "got " & req.Body.Count( ) )
+    return r
+end function
+
+function Upload( byval url as ustring, byval n as int32 ) as http.Request
+    dim as http.Request q = http.Request( "POST", url )
+    dim as Array( of ubyte ) body
+    body.Reserve( n )
+    body.SetCount( n )
+    q.SetBodyBytes( body )
+    return q
+end function
+
+function Told( byref r as http.HttpResultResponse ) as ustring
+    if r.IsOk( ) = false then return "error " & r.Failure( ).Message( )
+    return r.Value( ).StatusCode & " " & r.Value( ).Text( )
+end function
+
+'' The blocking Client, on a pool thread.
+function BlockingUpload( byval url as ustring ) as ustring
+    dim as http.Client c
+    dim as http.HttpResultResponse r = c.Send( Upload( url, BIG ) )
+    return Told( r )
+end function
+
+'' Everything the server sends, until it ends.
+async function ReadToEnd( byval s as aio.TcpStream ) as string
+    dim as string text
+    do
+        dim as Array( of ubyte ) b
+        dim as aio.BufResult r = await s.Read( move( b ) )
+        if r.IsOk( ) = false then return "reset"
+        dim as Array( of ubyte ) got = r.Value( )
+        if got.Count( ) = 0 then return text
+        for i as int32 = 0 to got.Count( ) - 1
+            text &= chr( got[i] )
+        next
+    loop
+end function
+
+async sub Main( )
+    dim as http.Server srv
+    srv.Handler = @Handle
+    srv.MaxBodyBytes = 1000
+    Check( srv.Listen( "127.0.0.1:0" ).IsOk( ), "Listen" )
+    dim as async.Task st = async.StartSub( srv.Serve( ) )
+    dim as ustring url = "http://127.0.0.1:" & srv.Port( ) & "/up"
+
+    dim as http.AsyncClient c
+    dim as http.HttpResultResponse r = await c.Send( Upload( url, 1000 ) )
+    Check( Told( r ) = "200 got 1000", "a body of the largest size: " & Told( r ) )
+    r = await c.Send( Upload( url, BIG ) )
+    Check( left( Told( r ), 4 ) = "413 ", "a body too large: " & Told( r ) )
+    if r.IsOk( ) then Check( r.Value( ).Header.Get( "Connection" ).ValueOr( "" ) = "close", "413 closes" )
+    r = await c.Send( Upload( url, 10 ) )
+    Check( Told( r ) = "200 got 10", "the request after it: " & Told( r ) )
+    Check( c.hOpened = 2, "on a new connection: " & c.hOpened )
+
+    dim as http.Request q = Upload( url, BIG )
+    q.Header.Add( "X-Big", string( 20000, "a" ) )
+    r = await c.Send( q )
+    Check( left( Told( r ), 4 ) = "431 ", "a head too large, with a body: " & Told( r ) )
+
+    dim as ustring b = await async.Offload( of ustring, ustring )( @BlockingUpload, url )
+    Check( left( b, 4 ) = "413 ", "the blocking Client: " & b )
+
+    '' https, verified by name against the test PKI.
+    dim as http.Server ts
+    ts.Handler = @Handle
+    ts.MaxBodyBytes = 1000
+    discard ts.Tls.SetIdentityPem( LEAF_PEM, LEAF_KEY )
+    discard ts.Listen( "127.0.0.1:0" )
+    dim as async.Task tt = async.StartSub( ts.Serve( ) )
+    dim as http.AsyncClient sc
+    discard sc.TlsOptions.AddRootPem( CA_PEM )
+    r = await sc.Send( Upload( "https://localhost:" & ts.Port( ) & "/up", BIG ) )
+    Check( left( Told( r ), 4 ) = "413 ", "over TLS: " & Told( r ) )
+
+    '' A client that is refused, sends no more and does not close: it sees the end after the reply,
+    '' and the server lets go of it after TimeoutMs.
+    dim as http.Server ls
+    ls.Handler = @Handle
+    ls.MaxBodyBytes = 1000
+    ls.TimeoutMs = 200
+    discard ls.Listen( "127.0.0.1:0" )
+    dim as async.Task lt = async.StartSub( ls.Serve( ) )
+    dim as net.NetResultAddr a = net.ParseSocketAddress( "127.0.0.1:" & ls.Port( ) )
+    dim as aio.StreamResult o = await aio.Connect( a.Value( ) )
+    Check( o.IsOk( ), "a raw client" )
+    if o.IsOk( ) then
+        dim as aio.TcpStream raw = o.Value( )
+        dim as string head = !"POST /up HTTP/1.1\r\nHost: a\r\nContent-Length: 2000\r\n\r\n"
+        dim as Array( of ubyte ) hb
+        for i as int32 = 0 to len( head ) - 1
+            hb.Push( head[i] )
+        next
+        discard await raw.WriteAll( move( hb ) )
+        dim as Optional( of string ) got = await async.WithTimeout( 3000, ReadToEnd( raw ) )
+        dim as string text = got.ValueOr( "no end" )
+        Check( left( text, 12 ) = "HTTP/1.1 413", "its reply, then the end: " & left( text, 20 ) )
+        for i as int32 = 1 to 150
+            if ls.ConnectionCount( ) = 0 then exit for
+            await async.Delay( 20 )
+        next
+        Check( ls.ConnectionCount( ) = 0, "the server lets go of it" )
+        raw.Close( )
+    end if
+
+    c.CloseIdle( )
+    sc.CloseIdle( )
+    srv.Close( )
+    ts.Close( )
+    ls.Close( )
+    await st
+    await tt
+    await lt
+    Check( st.IsDone( ) andalso tt.IsDone( ) andalso lt.IsDone( ), "every Serve returned" )
+end sub
+
+async.RunSub( Main( ) )
+print "http-upload: "; passed_; " passed,"; failed_; " failed"
+end iif( failed_ = 0, 0, 1 )

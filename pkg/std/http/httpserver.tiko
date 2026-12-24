@@ -42,6 +42,10 @@
 '' cannot have meant -- no Handler, a status outside 200..999, a header that cannot be sent --
 '' is 500.
 ''
+'' A REFUSAL COMES BEFORE THE REQUEST'S END. A connection closed with bytes unread is reset, and the
+'' client then sees that and not the reply; so what it still sends is read and dropped, until it
+'' ends or SLINGER_MS have passed.
+''
 '' TIMEOUTS. IdleTimeoutMs bounds the wait for a request to begin (the first on a connection
 '' too); TimeoutMs bounds the TLS handshake and each read and write once it has.
 ''
@@ -150,6 +154,8 @@ end function
 
 '' -------------------------------------------------------------- one connection
 
+const SLINGER_MS = 5000                 '' reading on after a refusal; TimeoutMs when that is less
+
 '' A reply with no body the handler made: a refusal, or 500.
 private function SPlain_( byval code as int32 ) as Response
     dim as Response r
@@ -186,6 +192,25 @@ private async function SSend_( byval srv as Server ptr, byval c as AConn_ ptr, b
     if bodyN > 0 then AAppend_( b, res.Body.Data( ), bodyN )
     dim as net.NetResultBool w = await ASendAll_( c, move( b ), srv->TimeoutMs )
     return w.IsOk( )
+end function
+
+'' Reads and drops what the client sends until it ends. On TLS too: nobody looks at it.
+private async function SDrain_( byval c as AConn_ ptr ) as int32
+    do
+        dim as Array( of ubyte ) b              '' empty: Read makes it 64 KiB
+        dim as aio.BufResult r = await c->tcp.Read( move( b ) )
+        if r.IsOk( ) = false orelse r.Value( ).Count( ) = 0 then return 0
+    loop
+end function
+
+'' The refusal of a request that may not have been read to its end; the connection then ends.
+private async function SRefuse_( byval srv as Server ptr, byval c as AConn_ ptr, byval code as int32 ) as int32
+    if await SSend_( srv, c, SPlain_( code ), false, false ) = false then return 0
+    discard c->tcp.Shutdown( net.SHUTDOWN_WRITE )
+    dim as int32 ms = SLINGER_MS
+    if srv->TimeoutMs > 0 andalso srv->TimeoutMs < ms then ms = srv->TimeoutMs
+    discard await async.WithTimeout( ms, SDrain_( c ) )
+    return 0
 end function
 
 '' A request's body onto `body`: 0, or the status to refuse it with (413), or -1 when the
@@ -276,11 +301,11 @@ private async function SConn_( byval srv as Server ptr, byval c as AConn_ ptr ) 
             if g.IsOk( ) = false orelse g.Value( ) = 0 then return 0
         loop
         if st = WIRE_TOO_LARGE then
-            discard await SSend_( srv, c, SPlain_( 431 ), false, false )
+            discard await SRefuse_( srv, c, 431 )
             return 0
         end if
         if st = WIRE_BAD then
-            discard await SSend_( srv, c, SPlain_( 400 ), false, false )
+            discard await SRefuse_( srv, c, 400 )
             return 0
         end if
         c->pos += used
@@ -289,11 +314,11 @@ private async function SConn_( byval srv as Server ptr, byval c as AConn_ ptr ) 
         dim as WireBody wb
         dim as int32 refuse = WireRequestBody( h, wb )
         if refuse <> 0 then
-            discard await SSend_( srv, c, SPlain_( refuse ), false, false )
+            discard await SRefuse_( srv, c, refuse )
             return 0
         end if
         if wb.Mode = WIRE_BODY_LENGTH andalso wb.Length > srv->MaxBodyBytes then
-            discard await SSend_( srv, c, SPlain_( 413 ), false, false )
+            discard await SRefuse_( srv, c, 413 )
             return 0
         end if
         if wb.Mode <> WIRE_BODY_NONE andalso h.Proto = "HTTP/1.1" andalso WireHasToken( h.Header, "Expect", "100-continue" ) then
@@ -307,7 +332,7 @@ private async function SConn_( byval srv as Server ptr, byval c as AConn_ ptr ) 
         refuse = await SBody_( srv, c, wb, @req.Body )
         if refuse < 0 then return 0
         if refuse > 0 then
-            discard await SSend_( srv, c, SPlain_( refuse ), false, false )
+            discard await SRefuse_( srv, c, refuse )
             return 0
         end if
 
