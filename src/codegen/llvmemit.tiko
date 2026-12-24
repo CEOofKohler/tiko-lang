@@ -1286,15 +1286,32 @@ end sub
 '' '@"pow" = internal global' beside the 'declare double @"pow"' that '^' calls was
 '' 'redefinition of function @pow' (rosetta Balanced_ternary). Internal only -- nothing
 '' outside the module can name one -- and only on a clash, so no other name moves.
+''
+'' A FUNCTION THE MODULE DOES NOT DECLARE CLASHES TOO. Where the target has no instruction for
+'' it, LLVM turns 'llvm.floor' into a call of 'floor' and a big copy into one of 'memcpy', and
+'' the object file has one symbol of that name: the variable. 'int( d )' beside 'dim shared
+'' floor' then called the variable's bytes. So the list is every C name LLVM's code generator
+'' may call for an intrinsic or for what the optimiser makes of one; the 'f' forms, a single's,
+'' are matched below. Its other helpers start with '__', which C keeps from programs.
+''
+'' An 'extern "C"' variable or an ALIAS keeps its name, whatever it is: another object file
+'' looks for that spelling.
 private sub RenameClashingGlobals_( byref m as MirModule, byref names as Tko.Interner )
-    dim as string libm( ... ) = { "tan", "asin", "acos", "atan", "tanf", "asinf", "acosf", "atanf" }
+    dim as string libm( ... ) = { _
+        "tan", "asin", "acos", "atan", _
+        "floor", "ceil", "trunc", "rint", "nearbyint", "round", "roundeven", _
+        "sin", "cos", "sincos", "exp", "exp2", "exp10", "log", "log2", "log10", _
+        "sqrt", "pow", "fmod", "ldexp", "fabs", "copysign", "fmin", "fmax", "fma", _
+        "memcpy", "memmove", "memset", "bzero" }
     for gi as int32 = 0 to m.globals.Count - 1
         if (m.globals[gi].isInternal = false) orelse (m.globals[gi].isVar = false) then continue for
         dim as Tko.InternId gn = m.globals[gi].name
         dim as boolean clash = (m.FirstFunctionNamed( gn ) >= 0)
         dim as string sp = names.Spelling( gn )
+        dim as string noF = sp
+        if right( sp, 1 ) = "f" then noF = left( sp, len( sp ) - 1 )
         for k as int32 = lbound( libm ) to ubound( libm )
-            if libm( k ) = sp then clash = true
+            if (libm( k ) = sp) orelse (libm( k ) = noF) then clash = true
         next
         if clash then m.globals[gi].name = names.GetString( sp & "$" )
     next
