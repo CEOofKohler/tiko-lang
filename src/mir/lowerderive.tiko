@@ -344,10 +344,7 @@ private sub EqJump_( byref c as Ctx, byref la as MirValue, byref ra as MirValue,
             dim as Tko.Symbol ptr os = c.syms->SymbolAt( op )
             dim as MirType urt = MT_I64
             if os->type_ <> Tko.TYPE_NONE then urt = LowerType( os->type_, *c.types )
-            dim as containers.Array( of uint32 ) uargs
-            uargs.Push( cast( uint32, la.kind ) ) : uargs.Push( cast( uint32, la.id ) )
-            uargs.Push( cast( uint32, ra.kind ) ) : uargs.Push( cast( uint32, ra.id ) )
-            r = EmitDirectCall_( c, op, urt, uargs )
+            r = CallCmpOpAt_( c, op, urt, t, la, ra )
             rty = urt
         end if
     elseif c.types->Kind( t ) = Tko.TK_ARRAY then
@@ -503,10 +500,7 @@ private sub OrdDecide_( byref c as Ctx, byref la as MirValue, byref ra as MirVal
                     dim as Tko.Symbol ptr os = c.syms->SymbolAt( op )
                     dim as MirType urt = MT_I64
                     if os->type_ <> Tko.TYPE_NONE then urt = LowerType( os->type_, *c.types )
-                    dim as containers.Array( of uint32 ) uargs
-                    uargs.Push( cast( uint32, la.kind ) ) : uargs.Push( cast( uint32, la.id ) )
-                    uargs.Push( cast( uint32, ra.kind ) ) : uargs.Push( cast( uint32, ra.id ) )
-                    dim as MirValue u = EmitDirectCall_( c, op, urt, uargs )
+                    dim as MirValue u = CallCmpOpAt_( c, op, urt, t, la, ra )
                     res = ZextI32_( c, Op2_( c, M_ICMP_NE, MT_I8, u, ZeroOf( c, urt ) ) )
                 end if
                 Terminate( c, MTERM_RET, -1, -1, res )
@@ -1166,9 +1160,9 @@ function LowerDerivedCompare_ _
     if c.types->Kind( lt ) <> Tko.TK_UDT then return false
     dim as Tko.NodeId ln
     if (Tko.Check.DeriveMaskOf( *c.ast, *c.syms, *c.types, lt, ln ) and iif( ordOp <> 0, Tko.DERIVE_ORDER, Tko.DERIVE_EQUAL )) = 0 then return false
-    dim as MirValue la = LowerAddr( c, bp->lhs )
+    dim as MirValue la = InitSourceAddr_( c, bp->lhs )
     if la.kind = cast( uint8, MV_NONE ) then return false
-    dim as MirValue ra = LowerAddr( c, bp->rhs )
+    dim as MirValue ra = InitSourceAddr_( c, bp->rhs )
     if ra.kind = cast( uint8, MV_NONE ) then return false
     dim as MirValue r
     if ordOp <> 0 then
@@ -1207,7 +1201,7 @@ function LowerHashValue_( byref c as Ctx, byval id as Tko.NodeId, byref outv as 
         if EmitStrTerm( c, args, an, hk = Tko.Check.HK_USTRING ) = false then return false
         v = EmitRtl( c, iif( hk = Tko.Check.HK_STRING, RTL_HASH_STR, RTL_HASH_USTR ), args )
     case Tko.Check.HK_ZFIX, Tko.Check.HK_WFIX, Tko.Check.HK_DERIVED, Tko.Check.HK_METHOD
-        dim as MirValue a = LowerAddr( c, an )
+        dim as MirValue a = InitSourceAddr_( c, an )
         if a.kind = cast( uint8, MV_NONE ) then return false
         v = HashAt_( c, a, at, hk )
     case else
@@ -1250,7 +1244,7 @@ function LowerDeriveText_ _
     if c.types->Kind( bt ) <> Tko.TK_UDT then return false
     dim as Tko.NodeId ln
     if (Tko.Check.DeriveMaskOf( *c.ast, *c.syms, *c.types, bt, ln ) and Tko.DERIVE_TEXT) = 0 then return false
-    dim as MirValue a = iif( viaPtr, LowerExpr( c, mp->lhs ), LowerAddr( c, mp->lhs ) )
+    dim as MirValue a = iif( viaPtr, LowerExpr( c, mp->lhs ), InitSourceAddr_( c, mp->lhs ) )
     if a.kind = cast( uint8, MV_NONE ) then return false
     outv = CallDerived_( c, bt, DERIVED_TEXT_KIND, a, nullptr )
     return outv.kind <> cast( uint8, MV_NONE )

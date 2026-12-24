@@ -1,0 +1,88 @@
+'' A query that fails on its third row: the report and the grid that read it say so.
+#import "vendor/tkControls/tkReport"
+#import "vendor/tkControls/tkReportSqlite"
+#import "vendor/tkControls/tkDataGrid"
+#import "vendor/tkControls/tkDataGridSqlite"
+#import "vendor/sqlite3"
+using tkReport
+using tkReportSqlite
+using tkDataGrid
+using tkDataGridSqlite
+using tkPrint
+using tkHost
+using tkPaint
+
+function RF( byval l as single, byval t as single, byval r as single, byval b as single ) as TKRECTF
+    dim as TKRECTF rc
+    tkRectF_Set( rc, l, t, r, b )
+    return rc
+end function
+
+sub ShowReport( byref what as const ustring, byval doc as TK_PRINTDOC ptr )
+    dim as string s = what & ": "
+    for p as long = 0 to tkPrintDoc_GetPageCount( doc ) - 1
+        for i as long = 0 to tkPrintDoc_GetOpCount( doc, p ) - 1
+            dim as TKPRINT_OPINFO oi
+            tkPrintDoc_GetOp( doc, p, i, oi )
+            if oi.op = TKREC_TEXT then s &= oi.text & "|"
+        next
+    next
+    dim as ustring w = tkPrintDoc_Warnings( doc )
+    dim as long k = instr( w, "the report's data" )
+    if k then s &= " " & mid( w, k )
+    print s & "."
+end sub
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+dim as sqlite3 ptr db
+if sqlite3_open( ":memory:", @db ) <> SQLITE_OK then print "no database" : end 1
+sqlite3_exec( db, "create table t( n integer )", nullptr, nullptr, nullptr )
+'' abs( ) of the smallest integer is an error
+sqlite3_exec( db, "insert into t values( 1 ), ( 2 ), ( -9223372036854775807 - 1 ), ( 4 )", nullptr, nullptr, nullptr )
+
+'' ---- the report -----------------------------------------------------------------------------
+dim as TK_REPORT ptr rpt = tkReport_Create( "rows" )
+dim as TK_RBAND ptr b = tkReport_GetBand( rpt, TKRB_DETAIL )
+tkRBand_SetHeight( b, 20 )
+tkRBand_AddField( b, RF( 0, 0, 120, 20 ), 0 )
+if tkReportSqlite_Open( rpt, db, "select abs( n ) from t order by rowid" ) = false then print "no query" : end 1
+dim as TK_PRINTDOC ptr doc = tkReport_Run( rpt )
+ShowReport( "failed", doc )
+'' laid out again, as after a change of the page setup
+tkPrintDoc_Generate( doc )
+ShowReport( "again", doc )
+tkPrintDoc_Destroy( doc )
+tkReportSqlite_Close( rpt )
+tkReportSqlite_Open( rpt, db, "select n from t where n > 0 order by rowid" )
+doc = tkReport_Run( rpt )
+ShowReport( "whole", doc )
+tkPrintDoc_Destroy( doc )
+tkReportSqlite_Close( rpt )
+tkReport_Destroy( rpt )
+
+'' ---- the grid -------------------------------------------------------------------------------
+dim as TK_HOST ptr h = tkHost_Create( "sqlite-read-error", 640, 480, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if h = 0 then print "no window" : end 1
+dim as TK_WIDGET ptr g = tkDataGrid_Create( tkHost_Root( h ), 500 )
+tkWidget_SetPos( g, 10, 10, 400, 300 )
+dim as TKDGSQL ptr q = tkDataGridSqlite_Open( g, db, "select n from t where n > 0" )
+dim as ustring cell = tkDataGrid_GetCellText( g, 2, 0 )
+print "good query: " & tkDataGrid_GetRowCount( g ) & " rows, " & cell & ", [" & tkDataGridSqlite_LastError( q ) & "]"
+tkDataGridSqlite_Close( q )
+'' the count is right, a block of rows fails
+q = tkDataGridSqlite_Open( g, db, "select abs( n ) as a from t" )
+'' the cells first: the calls in a chain of '&' run right to left
+cell = tkDataGrid_GetCellText( g, 1, 0 ) & ", "
+cell &= tkDataGrid_GetCellText( g, 2, 0 )
+print "failed block: " & cell & ", [" & tkDataGridSqlite_LastError( q ) & "]"
+tkDataGridSqlite_Close( q )
+'' the count itself fails
+q = tkDataGridSqlite_Open( g, db, "select n from t where abs( n ) > 0" )
+print "failed count: " & tkDataGrid_GetRowCount( g ) & " rows, [" & tkDataGridSqlite_LastError( q ) & "]"
+tkDataGridSqlite_Close( q )
+
+sqlite3_close( db )
+tkHost_Destroy( h )
+TTF_Quit( )
+SDL_Quit( )

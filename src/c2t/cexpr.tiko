@@ -923,6 +923,9 @@ private function Fold_( byref c as CExpr, byval n as int32, byref v as CxValue )
         case "*" : v.i = a.i * b.i
         case "/", "%"
             if b.i = 0 then return false
+            '' 'MIN / -1' does not fit: C leaves it undefined, and the x86 divide traps on it -- in THIS
+            '' compiler, for '%' as well.
+            if (uns = false) andalso (b.i = -1) andalso (a.i = &h8000000000000000ll) then return false
             if x.op = "/" then
                 if uns then v.i = cast( int64, ua \ ub ) else v.i = a.i \ b.i
             else

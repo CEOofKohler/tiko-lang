@@ -1,0 +1,39 @@
+'' A program that catches Ctrl-C with os.CatchInterrupt still does after a TUI session.
+#import "std/os"
+#import "std/tui"
+using tui
+
+extern "C"
+    declare function t_openpt alias "posix_openpt" ( byval flags as long ) as long
+    declare function t_grant alias "grantpt" ( byval fd as long ) as long
+    declare function t_unlock alias "unlockpt" ( byval fd as long ) as long
+    declare function t_name alias "ptsname" ( byval fd as long ) as zstring ptr
+    declare function t_open alias "open" ( byval p as zstring ptr, byval flags as int32, ... ) as int32
+    declare function t_dup alias "dup" ( byval fd as long ) as long
+    declare function t_dup2 alias "dup2" ( byval a as long, byval b as long ) as long
+    declare function t_kill alias "kill" ( byval pid as long, byval sig as long ) as long
+end extern
+
+print "catch: "; os.CatchInterrupt( ).IsOk( )
+
+'' a terminal for the session
+dim as long m = t_openpt( 2 or 256 )           '' O_RDWR or O_NOCTTY
+if m < 0 then print "no pty" : end 1
+t_grant( m )
+t_unlock( m )
+dim as long s = t_open( t_name( m ), 2 or 256 )
+if s < 0 then print "no pty" : end 1
+dim as long oldIn = t_dup( 0 ), oldOut = t_dup( 1 )
+t_dup2( s, 0 )
+t_dup2( s, 1 )
+dim as TuiTerminal term
+dim as boolean entered = term.Enter( TuiTermOptionsDefault( ) ).IsOk( )
+dim as boolean left_ = term.Leave( ).IsOk( )
+t_dup2( oldIn, 0 )
+t_dup2( oldOut, 1 )
+print "session: "; entered; " "; left_
+
+t_kill( os.ProcessId( ), 2 )                   '' SIGINT
+print "arrives: "; os.WaitInterrupt( 2000 )
+print "count:"; os.InterruptCount( )
+os.ReleaseInterrupt( )

@@ -304,6 +304,14 @@ private function UnwrittenTypedefs_( byref x as CImp, byval t as CXType ) as CXT
     return t
 end function
 
+'' A POINTER'S TARGET THAT IS A PROCEDURE TYPE goes in 'typeof( )': the 'ptr' after a bare
+'' 'function cdecl( byval as long ) as long' would belong to its result, and nothing may follow
+'' a bare 'sub cdecl( )'.
+private function PtrTarget_( byref t as string ) as string
+    if (left( t, 4 ) = "sub ") orelse (left( t, 9 ) = "function ") then return "typeof( " & t & " )"
+    return t
+end function
+
 function TypeText( byref x as CImp, byval t0 as CXType, byref why as string ) as string
     dim as CXType t = Unwrap( x, t0 )
 
@@ -423,7 +431,7 @@ function TypeText( byref x as CImp, byval t0 as CXType, byref why as string ) as
             inner = TypeText( x, pt, why )
         end select
         if len( inner ) = 0 then return ""
-        dim as string r = inner
+        dim as string r = PtrTarget_( inner )
         '' A CONST POINTEE THAT IS ITSELF A POINTER is const on ITS 'ptr', and its text says
         '' so already: 'const char *const *' is 'const zstring const ptr ptr'. A 'const '
         '' in front as well wrote 'const const zstring const ptr ptr' -- sqlite3's xCreate.
@@ -437,8 +445,9 @@ function TypeText( byref x as CImp, byval t0 as CXType, byref why as string ) as
         end if
         if constSelf then r &= " const ptr" else r &= " ptr"
         '' FreeBASIC's pointer indirection stops at eight levels. Deeper never occurs in a
-        '' real header, but truncating silently would be worse than refusing.
-        dim as int32 lv = 0, at = instr( r, " ptr" )
+        '' real header, but truncating silently would be worse than refusing. A procedure type's
+        '' own 'ptr's, before its last ')', are no levels of this one.
+        dim as int32 lv = 0, at = instr( instrrev( r, ")" ) + 1, r, " ptr" )
         while at > 0
             lv += 1
             at = instr( at + 4, r, " ptr" )
@@ -476,7 +485,7 @@ function ParamTypeText( byref x as CImp, byval t as CXType, byref why as string 
     if (u.kind = CXType_ConstantArray) orelse (u.kind = CXType_IncompleteArray) orelse _
        (u.kind = CXType_VariableArray) then
         dim as CXType et = x.api->getElementType( u )
-        dim as string es = TypeText( x, et, why )
+        dim as string es = PtrTarget_( TypeText( x, et, why ) )
         if len( es ) = 0 then return ""
         if x.api->isConstQualifiedType( et ) andalso (left( es, 6 ) <> "const ") then es = "const " & es
         return es & " ptr"

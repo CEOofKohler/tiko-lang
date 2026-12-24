@@ -71,6 +71,7 @@ Good( "[-9223372036854775808, 9223372036854775807, 9223372036854775808, -9223372
 Good( Q( "['\'\\\/\b\f\n\r\t', '\u0041\u00e9\uD834\uDD1E', '\uffff']" ) )
 Good( "[" & wchr( 34 ) & wchr( &hD834 ) & wchr( &hDD1E ) & wchr( &hE9 ) & wchr( 34 ) & "]" )
 Good( Q( "{'':0,' ':1}" ) )
+Good( Q( "{'k':1,'k\u0000':'a\u0000b'}" ) )
 Good( wchr( &hFEFF ) & "[1]" )
 
 '' ------------------------------------------------------------ refused texts, with codes and positions
@@ -224,6 +225,13 @@ scope
     Check( "escapes back", json.Parse( w ).Value( ).StringOr( "" ) = s )
     Check( "Quote", json.Quote( "a" & wchr( 34 ) & "b" ) = Q( "'a\'b'" ) )
     Check( "DEL stays raw", json.Quote( wchr( 127 ) ) = wchr( 34 ) & wchr( 127 ) & wchr( 34 ) )
+    '' an unpaired surrogate goes out as U+FFFD, so that the text can be read back
+    dim as ustring hi = wchr( &hD834 ), lo = wchr( &hDD1E ), rep = wchr( &hFFFD )
+    dim as ustring half = "a" & hi & "b" & lo & hi & hi & lo & lo & hi
+    dim as ustring whole = "a" & rep & "b" & rep & rep & hi & lo & rep & rep
+    Check( "unpaired", json.Quote( half ) = wchr( 34 ) & whole & wchr( 34 ) )
+    Check( "unpaired back", json.Parse( json.Quote( half ) ).ValueOr( json.JsonValue( ) ).StringOr( "" ) = whole )
+    Check( "unpaired escaped", json.Quote( hi & "x" & hi & lo, o ) = Q( "'\ufffdx\ud834\udd1e'" ) )
 end scope
 
 '' ------------------------------------------------------------ writer goldens
@@ -324,6 +332,17 @@ scope
     Check( "ptr /foo/2", d.FindPointer( "/foo/2" ) = 0 )
     Check( "ptr foo", d.FindPointer( "foo" ) = 0 )
     Check( "ptr ~2", d.FindPointer( "/m~2n" ) = 0 )
+end scope
+
+'' ------------------------------------------------------------ \u0000 is a character
+scope
+    dim as json.JsonValue d = json.Parse( Q( "{'k':1,'k\u0000':'a\u0000b'}" ) ).ValueOr( json.JsonValue( ) )
+    Check( "NUL in a name", d.Count( ) = 2 andalso d.Member( "k" ).IntOr( 0 ) = 1 )
+    dim as ustring nm = d.KeyAt( 1 )
+    dim as ustring s = d.Member( nm ).StringOr( "" )
+    Check( "NUL in a string", len( nm ) = 2 andalso len( s ) = 3 andalso s[1] = 0 andalso s[2] = 98 )
+    dim as json.JsonValue ptr p = d.FindPointer( "/" & nm )
+    Check( "NUL in a pointer", ( p <> 0 ) andalso ( p->StringOr( "" ) = s ) )
 end scope
 
 '' ------------------------------------------------------------ files

@@ -1,0 +1,24 @@
+'' inc/win/winioctl.bi: a C enum takes four bytes in a structure. The storage structures declared theirs
+'' as tiko enums, which take eight, so every field after one was in the wrong place.
+'' TEST: cli
+'' HOSTS: windows
+'' ARGS: -target windows-x86_64 tests/codegen/src/win-ioctl-layout.tiko -o tests/codegen/winioctllayout.exe
+'' ENV: TIKO_INCLUDE=inc
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/winioctllayout.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: STORAGE_PROTOCOL_TYPE 4
+'' EXPECT-RUN-OUT: STORAGE_PROTOCOL_SPECIFIC_DATA 40 4
+'' EXPECT-RUN-OUT: STORAGE_PROTOCOL_DATA_DESCRIPTOR 48
+'' EXPECT-RUN-OUT: STORAGE_PROTOCOL_COMMAND 84 80
+'' EXPECT-RUN-OUT: STORAGE_CRYPTO_CAPABILITY 24
+'' EXPECT-RUN-OUT: STORAGE_PHYSICAL_DEVICE_DATA 136
+'' EXPECT-RUN-OUT: STORAGE_PHYSICAL_ADAPTER_DATA 128
+'' EXPECT-RUN-OUT: STORAGE_TIER 1064
+'' EXPECT-RUN-OUT: STORAGE_ZONED_DEVICE_DESCRIPTOR 48 12
+'' EXPECT-RUN-OUT: STORAGE_ZONE_DESCRIPTOR 32 16
+'' EXPECT-RUN-OUT: FILE_DESIRED_STORAGE_CLASS_INFORMATION 8
+'' EXPECT-RUN-OUT: NMSEARCHWEB 40 28
+'' EXPECT-RUN-OUT: values 3 2 127
+'' EXPECT-RUN-OUT: DISK_GEOMETRY 24

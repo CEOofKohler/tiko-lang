@@ -64,7 +64,7 @@ private function ForUdtInit_ _
     if LowerCtorInit( c, slot, ct, e ) then return true
     if LowerConvCtorInit_( c, slot, ct, e, nullptr ) then return true
     '' A COPY. fbc emits '_ZN1TC1ERS_( &DST, &SRC )' for an lvalue of the type.
-    dim as MirValue sv = LowerAddr( c, e )
+    dim as MirValue sv = InitSourceAddr_( c, e )
     if sv.kind = cast( uint8, MV_NONE ) then return false
     dim as Tko.SymbolId cc = CopyCtorOf_( c, ct )
     if cc <> Tko.SYMBOL_NONE then
@@ -429,8 +429,9 @@ sub LowerFor( byref c as Ctx, byval id as Tko.NodeId )
     dim as int32 stepSlot = -1
     dim as MirValue stepAddr
     if haveStep then
+        '' ...with the types, for the step's own: 'step cast( byte, 255 )' is -1 and ran no pass.
         dim as Tko.Check.ConstVal sv = Tko.Check.ConstOf( *c.ast, stepE, *c.srcMgr, *c.names, _
-                                   c.types->target.pointerBits )
+                                   c.types->target.pointerBits, c.syms, Tko.SCOPE_GLOBAL, 0, c.types, c.info )
         stepConst = sv.known
         '' A CONSTANT STEP OF AN UNSIGNED TYPE IS NEVER NEGATIVE either -- the same
         '' question the runtime sign test below asks, and the constant path was

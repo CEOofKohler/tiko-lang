@@ -1,0 +1,28 @@
+'' ABS and SGN of int128 and uint128 variables, past 64 bits and where the low half alone would
+'' say something else. A constant's answer, folded by the compiler, is beside the variable's.
+dim as int128 big = cast( int128, 1 ) shl 100
+dim as int128 neg = -big
+print abs( neg )
+print abs( big )
+print sgn( neg ); sgn( big )
+'' the low half is a negative longint, the whole is not
+dim as int128 low = (cast( int128, 1 ) shl 64) - 1
+print abs( low ); sgn( low )
+dim as int128 small = -7, nul = 0
+print abs( small ); sgn( small ); abs( nul ); sgn( nul )
+'' the minimum has no positive twin, as at every other width
+dim as int128 mn = cast( int128, 1 ) shl 127
+print abs( mn ); sgn( mn )
+'' a uint128 is its own absolute value
+dim as uint128 u = cast( uint128, 1 ) shl 127, u0 = 0
+print abs( u )
+print sgn( u ); sgn( u0 )
+const KN as int128 = -(cast( int128, 1 ) shl 100)
+const KU as uint128 = cast( uint128, 1 ) shl 127
+function Same( byval k as uint128, byval v as uint128 ) as string
+    return iif( k = v, "same ", "DIFFERENT " )
+end function
+print Same( abs( KN ), abs( neg ) ); Same( abs( KU ), abs( u ) ); iif( sgn( KN ) = sgn( neg ), "same ", "DIFFERENT " ); iif( sgn( KU ) = sgn( u ), "same", "DIFFERENT" )
+'' in an expression
+dim as longint r = sgn( neg ) * 5 + sgn( big )
+print r; abs( neg + 1 ) \ 1000000007

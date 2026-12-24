@@ -24,6 +24,7 @@
 #include once "driver/modresolve.ti"
 #include once "symbols/modsym.ti"
 #include once "symbols/check.ti"
+#include once "symbols/constname.ti"
 #include once "ctfe/ctfephase.ti"
 #include once "support/text.ti"
 
@@ -491,15 +492,15 @@ private function ValueText_( byref h as Harvest_, byval s as Tko.Symbol ptr ) as
         select case h.ctx->types.BuiltinOf( t )
         case Tko.TY_SINGLE, Tko.TY_DOUBLE
             dim as float64 d
-            if Tko.Check.ConstFloatOf( *h.ast, init, d, 0, h.syms, s->parent, @h.ctx->names ) then return str( d )
+            if Tko.Check.ConstFloatTyped( *h.ast, init, d, h.ctx->sources, h.ctx->names, h.syms, s->parent, @h.ctx->types, h.info ) then return str( d )
             return ""
         end select
     end if
-    dim as Tko.Check.ConstVal cv = Tko.Check.ConstOf128( *h.ast, init, h.ctx->sources, h.ctx->names, _
-        h.ctx->types.target.pointerBits, h.syms, s->parent, 0, @h.ctx->types, h.info )
+    dim as Tko.Check.ConstVal cv = Tko.Check.NamedConst( *h.ast, s, h.ctx->sources, h.ctx->names, _
+        h.ctx->types.target.pointerBits, h.syms, @h.ctx->types, h.info )
     if cv.known = false then return ""
     if (cv.bits = 128) andalso (cv.hi <> iif( cv.value < 0, -1ll, 0ll )) then return ""
-    if cv.uns then return str( cast( uint64, cv.value ) )
+    if cv.uns then return str( cast( uint64, Tko.Check.ConstTo64( cv ) ) )
     return str( cv.value )
 end function
 

@@ -357,7 +357,9 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
     end if
 
     for attempt as long = 1 to 2
-        dim as HttpConn ptr c = iif( cl.KeepAlive, hTakeIdle( cl, key ), cptr( HttpConn ptr, nullptr ) )
+        '' the retry dials: another idle connection may have been dropped by the server too
+        dim as HttpConn ptr c = nullptr
+        if( cl.KeepAlive andalso ( attempt = 1 ) ) then c = hTakeIdle( cl, key )
         dim as boolean reused = ( c <> nullptr )
         if( c = nullptr ) then
             dim as HttpResultBool d = hDial( cl, u, secure, port, key, op, url, c )
@@ -366,7 +368,10 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
         dim as fs.Stream ptr st = hStream( c )
         dim as fs.FsResultBool w = st->WriteAll( cptr( const ubyte ptr, strptr( head ) ), len( head ) )
         if( w.IsOk( ) andalso ( req.Body.Count( ) > 0 ) ) then w = st->WriteAll( @req.Body.Data( )[ 0 ], req.Body.Count( ) )
-        if( w.IsOk( ) = FALSE ) then
+        '' A FAILED WRITE: the server closed while the request was being sent. It may have answered first -- 413,
+        '' for a body it will not take -- so the reply is looked for, and only without one is it
+        '' the write that failed.
+        if( ( w.IsOk( ) = FALSE ) andalso ( reused orelse ( w.Failure( ).Code( ) = fs.FS_TIMED_OUT ) ) ) then
             hConnFree( c )
             if( reused ) then continue for
             return hIoFail( of boolean )( w.Failure( ), op, url )
@@ -375,6 +380,10 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
         do
             dim as HttpResultBool fail_
             dim as long r = hReadHead( c, rs, op, url, fail_ )
+            if( ( w.IsOk( ) = FALSE ) andalso ( r <= 0 ) ) then
+                hConnFree( c )
+                return hIoFail( of boolean )( w.Failure( ), op, url )
+            end if
             if( r = 0 ) then
                 hConnFree( c )
                 if( reused ) then continue for
@@ -400,7 +409,7 @@ private function hExchange( byref cl as Client, byref req as const Request, byre
             hConnFree( c )
             return fail_
         end if
-        if( WireHasToken( req.Header, "Connection", "close" ) orelse ( cl.KeepAlive = FALSE ) ) then rs.hReuse = FALSE
+        if( ( w.IsOk( ) = FALSE ) orelse WireHasToken( req.Header, "Connection", "close" ) orelse ( cl.KeepAlive = FALSE ) ) then rs.hReuse = FALSE
         rs.hConn = c
         rs.hClient = @cl
         rs.Url = url
@@ -454,6 +463,11 @@ function HttpRedirectNext( byref req as Request, byref u as net.Url, byref url a
         req.Header.Remove( "Proxy-Authorization" )
         req.Header.Remove( "Cookie" )
         noCreds = TRUE
+    elseif( ( len( nxt.User ) = 0 ) andalso ( len( nxt.Password ) = 0 ) ) then
+        '' The same origin: the URL's own user and password go along, as they do when the
+        '' Location is a path (Resolve keeps them then) and as the headers above do.
+        nxt.User = u.User
+        nxt.Password = u.Password
     end if
     dim as ustring m = ucase( req.Method )
     if( ( code = 303 andalso m <> "HEAD" ) orelse ( ( code = 301 orelse code = 302 ) andalso m = "POST" ) ) then

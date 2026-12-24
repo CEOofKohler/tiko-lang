@@ -763,8 +763,53 @@ private function CtorCallRefused_ ( byref c as Ctx, byval id as NodeId, byval t 
     return true
 end function
 
+'' THE CONSTRUCTOR 'T( 5 )', 'new T( 1, 2 )' AND 'type<T>( 5 )' PICK HAS TO BE ACCESSIBLE WHERE THEY
+'' STAND, as for 'dim x as T = T( 5 )': fbc's 205. Chosen first and asked second, as a method is. 'new
+'' T( x )' over a T has been asked (CheckOperatorVisibility_), and a T nobody else holds is no copy.
+sub CheckCtorAccess_ _
+    ( byref c as Ctx, byval id as NodeId, byval t as TypeId, byval first as int32, byval count as int32, _
+      byval here as TypeId )
+    if (count <= 0) orelse (c.inGenText = GTEXT_GENERIC) then return
+    t = ValueType_( c, t )
+    if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_UDT) then return
+    dim as boolean anyHidden = false
+    dim as Symbol ptr s = StructorOf_( c, t, "__ctor" )
+    for guard as int32 = 0 to 4095
+        if (s = nullptr) orelse anyHidden then exit for
+        anyHidden = ((s->flags and (SYMF_MEMB_PRIVATE or SYMF_MEMB_PROTECTED)) <> 0)
+        s = c.syms->SymbolAt( s->nextOverload )
+    next
+    if anyHidden = false then return
+
+    dim as containers.Array( of uint32 ) argT
+    for i as int32 = 0 to count - 1
+        dim as NodeId a = cast( NodeId, c.ast->ChildSlot( first + i ) )
+        dim as uint32 at = Tko.Check.ELIDED_ARG
+        if c.ast->Kind( a ) <> N_ELIDED then at = cast( uint32, ThisValueType_( c, a, c.info->TypeOf_( a ) ) )
+        if at = cast( uint32, TYPE_NONE ) then return
+        argT.Push( at )
+    next
+    dim as NodeId a0 = cast( NodeId, c.ast->ChildSlot( first ) )
+    if (count = 1) andalso (c.ast->Kind( a0 ) <> N_ELIDED) then
+        if ValueType_( c, cast( TypeId, argT[0] ) ) = t then
+            if (c.ast->Kind( id ) = N_NEW) orelse IsTemporaryValue_( c, a0 ) then return
+        end if
+    end if
+    dim as SymbolId pick = c.info->DecisionOf( id )
+    if pick = SYMBOL_NONE then
+        dim as SymbolId head = Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, t, "__ctor" )
+        pick = Tko.Check.PickStructor( *c.ast, *c.syms, *c.types, *c.names, *c.info, head, argT )
+    end if
+    s = c.syms->SymbolAt( pick )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, SYM_PROC )) then return
+    '' A field's initialiser is walked outside its type, and stands in it.
+    if here = TYPE_NONE then here = EnclosingTypeOf_( c, c.info->ScopeOf( id ) )
+    if StructorReachable_( c, s, t, here ) then return
+    GenTextReport_( c, TKO0633, id, c.types->Name( t ) )
+end sub
+
 '' 'T( ... )' naming the type, and 'new T( ... )'.
-sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind )
+sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind, byval here as TypeId )
     dim as ListPayload ptr lp = c.ast->ListOf( id )
     if lp->target = NODE_NONE then return
     if k = N_NEW then
@@ -779,6 +824,7 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
         end if
         CheckCtorArgsOf_( c, c.info->TypeOf_( lp->target ), first, count )
         CtorArgWarns_( c, id, c.info->TypeOf_( lp->target ), first, count )   '' initwarn.tiko
+        CheckCtorAccess_( c, id, c.info->TypeOf_( lp->target ), first, count, here )
         return
     end if
     '' ...OR A QUALIFIED ONE (T87): 'chrono.TimeSpan( 0, 1, 30, 0 )', 'FB.TimeSpan( ... )',
@@ -787,6 +833,14 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
     dim as NodeId tg = lp->target
     NoteBaseCall_( c, id )
     if (c.ast->Kind( tg ) <> N_IDENT) andalso (c.ast->Kind( tg ) <> N_MEMBER) then return
+    '' 'base( 5 )' in a constructor: a derived type reaches a protected one of its base, no private one.
+    if (c.curProc <> NODE_NONE) andalso (c.ast->Kind( tg ) = N_IDENT) then
+        if c.ast->StmtOf( c.curProc )->op = cast( uint16, KW_CONSTRUCTOR ) then
+            if lcase( c.names->Spelling( c.ast->IdentOf( tg )->name ) ) = "base" then
+                CheckCtorAccess_( c, id, BaseOf_( c, here ), lp->first, lp->count, here )
+            end if
+        end if
+    end if
     dim as SymbolId tsid = c.info->RefOf( tg )
     if (tsid = SYMBOL_NONE) andalso (c.ast->Kind( tg ) = N_MEMBER) then
         tsid = c.info->RefOf( c.ast->BinaryOf( tg )->rhs )
@@ -802,4 +856,5 @@ sub CheckCtorCallArgs_ ( byref c as Ctx, byval id as NodeId, byval k as NodeKind
     if CtorCallRefused_( c, id, c.info->TypeOf_( id ), lp->first, lp->count ) then return
     CheckCtorArgsOf_( c, c.info->TypeOf_( id ), lp->first, lp->count )
     CtorArgWarns_( c, id, c.info->TypeOf_( id ), lp->first, lp->count )
+    CheckCtorAccess_( c, id, c.info->TypeOf_( id ), lp->first, lp->count, here )
 end sub

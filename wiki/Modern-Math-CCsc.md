@@ -13,6 +13,7 @@ CCsc( byref z as Complex ) as Complex
 ## Notes
 
 - `CReciprocal( CSin( z ) )`.
+- Zero, not NaN, for an imaginary part beyond about ±745: from ±700 on it is written out as `2·e^-|imaginary part|` times the direction, because `CSin` itself overflows at 710.
 - `CCsc( 0 )` is zero, because `CReciprocal` of zero is zero — see `CReciprocal`. The true value is infinite.
 
 ## Examples

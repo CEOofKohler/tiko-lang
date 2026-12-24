@@ -82,7 +82,8 @@ tkDataGrid_SetRowCommittedCallback( g, @Grid_RowCommitted )
   `"(999) 000-0000"`, `TKMASK_NUMERIC` with `"$#,##0.00"`, `TKMASK_DATE` with `"dd/mm/yyyy"` ...) on a text
   or number column shows each value through the mask, edits it in a tkMaskEdit, and takes typed and
   pasted values through the mask into the column's kind: a phone as raw digits, a price as a float,
-  a date as a date. An incomplete value, one that does not match, or a date that does not exist is
+  a date as a date. A number is rounded to the mask's decimals; one of more than 15 digits does not fit a
+  mask, and its cell shows it plain. An incomplete value, one that does not match, or a date that does not exist is
   refused ("Incomplete", "Does not match the pattern", "Not a real date"). `GetCellDisplayText` is
   what a cell shows before CellFormatting. A REGEX mask needs `tkMaskEditRegex_Enable( )` first.
 - A column with `fillWeight > 0` shares the width the others leave; `minWidth` stops a drag;
@@ -149,7 +150,8 @@ tab-separated text (Ctrl+C), the cells as shown.
 - Keys: arrows, Ctrl+arrows to the edge, Home / End (Ctrl: first / last cell), PgUp / PgDn, Enter /
   Shift+Enter down / up, Tab / Shift+Tab along the row (at the grid's ends the focus moves on,
   unless `SetTabWraps`), Shift extends, Shift+Space a row, Ctrl+Space a column, Ctrl+A, Ctrl+C,
-  Ctrl+V, Delete (whole rows, or empties cells), F2 edits, Esc cancels the row's changes.
+  Ctrl+V, Delete (the selected whole rows, except those a filter hides; or empties cells), F2
+  edits, Esc cancels the row's changes.
 
 ## Editing
 
@@ -158,19 +160,21 @@ tab-separated text (Ctrl+C), the cells as shown.
 content), `TKDG_EDIT_ONKEYSTROKEORF2` (the default), `TKDG_EDIT_PROGRAMMATIC` (`BeginEdit` only).
 
 - Text and number cells edit in a [tkTextBox](tkTextBox), combo cells in a [tkComboBox](tkComboBox)
-  (`SetColumnItems`), date cells in a [tkDatePicker](tkDatePicker). A check cell toggles in place
-  (Space or a click); button and link cells fire ButtonClick.
+  (`SetColumnItems`), date cells in a [tkDatePicker](tkDatePicker): pick the day, or type it as
+  yyyy-mm-dd. A check cell toggles in place (Space or a click); button and link cells fire
+  ButtonClick.
 - **The lifecycle**: `CellBeginEdit` may veto. On commit the text is parsed by the column's value
   kind; `CellParse` may change the value or refuse it, and a refusal keeps the editor open, framed in
-  the error colour, with the reason in `GetEditError`. A changed value is written and fires
+  the error colour, with the reason in `GetEditError`. A masked cell whose text was not touched keeps
+  its value, also when its mask shows it rounded. A changed value is written and fires
   `CellValueChanged`; then `CellEndEdit`. `BeginEdit`, `EndEdit( h, bCommit )`, `IsEditing`,
   `GetEditor`.
 - **The row transaction**: the row of a changed cell is the **dirty row** (`GetDirtyRow`) until it
   is left -- `RowValidating` may keep the current cell in it, then `RowCommitted` -- or Esc puts its
   values back (`CancelRowEdit`). `CommitRow`, `CancelRowEdit`.
 - `SetAllowAddRows( true )` shows a placeholder row after the last; typing in it makes it real
-  (`RowAdded`). `SetAllowDeleteRows`; `RowsDeleting` may keep the rows. `SetReadOnly` for the whole
-  grid, `SetColumnReadOnly` for one column.
+  (`RowAdded`). `SetAllowDeleteRows`; `RowsDeleting` may keep the rows, asked once for each run of
+  neighbouring rows. `SetReadOnly` for the whole grid, `SetColumnReadOnly` for one column.
 - `Paste` / `PasteText` put tab-separated text in from the current cell, rows down and columns
   right (a quoted field may hold tabs and line breaks). Each value is parsed by its column and one
   that will not go in is skipped; they are written at once, outside the row transaction.
@@ -308,7 +312,7 @@ each column's total in the column's place, scrolling sideways with it.
 | --- | --- |
 | `NONE` | nothing (the default) |
 | `SUM` | an integer column's sum stays an integer; 0 over no rows |
-| `COUNT` | the non-empty cells (SQL's `COUNT( col )`) |
+| `COUNT` | the non-empty cells (SQL's `COUNT( col )`), a plain number under a combo or masked column too |
 | `AVG` | a float, over the non-empty numbers; empty over none |
 | `MIN`, `MAX` | in the sort's order: text without case, dates as dates |
 
@@ -394,7 +398,8 @@ Its own module, so a grid that does not read SQLite does not link it.
   not prepare.
 - The row count is `select count(*) from ( query )`; rows are read **a block at a time** (`select *
   from ( query ) … limit ? offset ?`) into an LRU of blocks, so a paint costs one query per block it
-  has not seen, not one per cell.
+  has not seen, not one per cell. When SQLite fails in either (a locked database), rows stay empty or
+  are missing until the next `Refresh`, and `LastError` says why.
 - **Sorting happens in SQL**: the grid's sort keys become the query's `order by` (text columns
   `collate nocase`); clearing the keys goes back to the query's own order. `GetOrderBy`.
 - **Filtering happens in SQL too**: the grid's column filters become a `where` on the wrapped query,

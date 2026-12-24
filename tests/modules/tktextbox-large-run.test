@@ -1,0 +1,35 @@
+'' vendor/tkControls/tkTextBox, tkNumericUpDown, tkSlider: a large value is shown as it is. The nudge
+'' that rounds a half up grew with the value, so 10000000000 read 10000000000.01 and gained more at
+'' each visit.
+'' TEST: cli
+'' HOSTS: windows
+'' NEEDS: pkg/vendor/SDL3/lib/SDL3_ttf.dll
+'' NEEDS: pkg/vendor/tkControls/fonts/Inter-Regular.ttf
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=pkg
+'' ENV: TIKO_MODCACHE=build/.tkcontrols/mc
+'' ENV: SDL_VIDEO_DRIVER=dummy
+'' ENV: SDL_RENDER_DRIVER=software
+'' ARGS: -target windows-x86_64 tests/modules/src/tkcontrols/numeric-large.tiko -o build/.tkcontrols/numeric-large.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.tkcontrols/numeric-large.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: 2 places: 10000000000.00 then 10000000000.00.
+'' EXPECT-RUN-OUT: 8 places: 60000.00000000 then 60000.00000000.
+'' EXPECT-RUN-OUT: 4 places: 50000000.0000 then 50000000.0000.
+'' EXPECT-RUN-OUT: 0 places: 2000000000000 then 2000000000000.
+'' EXPECT-RUN-OUT: 0 places: -4503599627370497 then -4503599627370497.
+'' EXPECT-RUN-OUT: 0 places: 100000000000000000000 then 100000000000000000000.
+'' EXPECT-RUN-OUT: 2 places: 35286921084688.52 then 35286921084688.52.
+'' EXPECT-RUN-OUT: 2 places: -5105105105105101.00 then -5105105105105101.00.
+'' EXPECT-RUN-OUT: 0 places: 123456789012346 then 123456789012346.
+'' EXPECT-RUN-OUT: 2 places: 1.01 then 1.01.
+'' EXPECT-RUN-OUT: 2 places: -1234.57 then -1234.57.
+'' EXPECT-RUN-OUT: 0 places: 8 then 8.
+'' EXPECT-RUN-OUT: 0 places: 0 then 0.
+'' EXPECT-RUN-OUT: typed: 9007199254740993.
+'' EXPECT-RUN-OUT: whole: 5105105105105101.00.
+'' EXPECT-RUN-OUT: stepped: 2000000000005.
+'' EXPECT-RUN-OUT: odd: 4503599627370497.
+'' EXPECT-RUN-OUT: cents: 35286921084688.52.
+'' EXPECT-RUN-OUT: slider: 5000000000.00 1.01 0.00.

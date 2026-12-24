@@ -117,10 +117,15 @@ declare function PtrArithElem_ _
         ( byref c as Ctx, byref base_ as MirValue, byval fi as int32, byref val as MirValue ) as boolean
     declare function LowerBitfieldStore _
         ( byref c as Ctx, byval id as Tko.NodeId, byval value as Tko.NodeId ) as boolean
-    '' 'a andalso b' from its PIECES, so the compound form can reach it too.
+    '' 'a andalso b' from its PIECES, so the compound form can reach it too. lhsV is the left side's
+    '' value where the caller has read it already.
     declare function LowerShortCircuitParts_ _
         ( byref c as Ctx, byval lhsE as Tko.NodeId, byval rhsE as Tko.NodeId, _
-          byval isAnd as boolean, byval mt as MirType ) as MirValue
+          byval isAnd as boolean, byval mt as MirType, byval lhsV as MirValue ptr = nullptr ) as MirValue
+    '' 'x.a andalso= v' and 'x.a orelse= v' over a BITFIELD.
+    declare function BitfieldShortCircuit_ _
+        ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId, _
+          byval isAnd as boolean ) as boolean
     declare function LowerCompoundAssign _
         ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId, _
           byval op as Tko.TokenKind ) as boolean

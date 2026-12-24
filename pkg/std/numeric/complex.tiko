@@ -515,44 +515,67 @@ end function
 '' Trigonometric
 '' ===========================================================================
 
+'' ONE AXIS OF EACH OF CSin, CCos, CSinh AND CCosh is answered on its own: the
+'' part that is zero there would be 0 * infinity, a NaN, once Cosh overflows.
 public function CSin( byref z as Complex ) as Complex
+    if( z.re = 0.0 ) then return CSet( z.re, Sinh( z.im ) )
     function = CSet( sin( z.re ) * Cosh( z.im ), cos( z.re ) * Sinh( z.im ) )
 end function
 
 public function CCos( byref z as Complex ) as Complex
+    if( z.re = 0.0 ) then return CSet( Cosh( z.im ), -( z.re * CopySign( 1.0, z.im ) ) )
     function = CSet( cos( z.re ) * Cosh( z.im ), -( sin( z.re ) * Sinh( z.im ) ) )
 end function
 
 '' THE STABILISED FORM, from .NET.  sin(z)/cos(z) is inf/inf -- that is, NaN --
 '' for an imaginary part above about 710, because cosh overflows there while
-'' the tangent itself is heading calmly for +-i.  This uses the double-angle
-'' identity, and above |im| = 4 divides through by cosh so that neither operand
-'' can overflow.
+'' the tangent itself is heading calmly for +-i.  Above |im| = 4 this uses the
+'' double-angle identity, divided through by cosh so that neither operand can
+'' overflow.  Below, that identity takes sinh from two nearly equal exponentials
+'' and adds a cosine near -1 to a cosh near 1, so there it is sin * conj( cos )
+'' over |cos|^2, a sum of two squares, which cancels nowhere.
 public function CTan( byref z as Complex ) as Complex
-    '' BOTH AXES DIRECTLY.  The double-angle form below is correct there but
-    '' arrives with a rounding error and a positive zero where an exact answer
-    '' and a signed one belong: tan( 1 - 0i ) is tan(1) - 0i, and the general
-    '' path gives the last digit of tan(1) wrong and the zero the wrong sign.
+    '' BOTH AXES DIRECTLY.  The forms below are correct there but arrive with a
+    '' rounding error where an exact answer belongs: tan( 1 - 0i ) is tan(1) - 0i,
+    '' and the general path can give the last digit of tan(1) wrong.
     if( z.im = 0.0 ) then return CSet( tan( z.re ), z.im )
     if( z.re = 0.0 ) then return CSet( z.re, Tanh( z.im ) )
+
+    if( abs( z.im ) <= 4.0 ) then
+        dim as double c = cos( z.re ), sh = Sinh( z.im )
+        dim as double d = c * c + sh * sh
+        return CSet( sin( z.re ) * c / d, sh * Cosh( z.im ) / d )
+    end if
 
     dim as double x2 = 2.0 * z.re
     dim as double y2 = 2.0 * z.im
     dim as double p = exp( y2 )
     dim as double q = 1.0 / p
     dim as double ch = ( p + q ) * 0.5
-    if( abs( z.im ) <= 4.0 ) then
-        dim as double sh = ( p - q ) * 0.5
-        dim as double d = cos( x2 ) + ch
-        function = CSet( sin( x2 ) / d, sh / d )
-    else
-        dim as double d = 1.0 + cos( x2 ) / ch
-        function = CSet( sin( x2 ) / ch / d, Tanh( y2 ) / d )
-    end if
+    dim as double d = 1.0 + cos( x2 ) / ch
+    function = CSet( sin( x2 ) / ch / d, Tanh( y2 ) / d )
 end function
 
-public function CSec( byref z as Complex ) as Complex : function = CReciprocal( CCos( z ) ) : end function
-public function CCsc( byref z as Complex ) as Complex : function = CReciprocal( CSin( z ) ) : end function
+'' CSec, CCsc, CSech AND CCsch ARE THE RECIPROCALS UNTIL Cosh OVERFLOWS, which
+'' is at about 710.  1 / ( inf + inf i ) is NaN, and the answer there is next to
+'' zero.  From 700 on, the smaller of cosh's two exponentials is far too small to
+'' count, and the reciprocal of the larger one is written out.
+public function CSec( byref z as Complex ) as Complex
+    if( abs( z.im ) > 700.0 ) then
+        dim as double m = 2.0 * exp( -abs( z.im ) )
+        return CSet( m * cos( z.re ), CopySign( m, z.im ) * sin( z.re ) )
+    end if
+    function = CReciprocal( CCos( z ) )
+end function
+
+public function CCsc( byref z as Complex ) as Complex
+    if( abs( z.im ) > 700.0 ) then
+        dim as double m = 2.0 * exp( -abs( z.im ) )
+        return CSet( m * sin( z.re ), -( CopySign( m, z.im ) * cos( z.re ) ) )
+    end if
+    function = CReciprocal( CSin( z ) )
+end function
+
 public function CCot( byref z as Complex ) as Complex : function = CReciprocal( CTan( z ) ) : end function
 
 '' ===========================================================================
@@ -565,10 +588,12 @@ public function CCot( byref z as Complex ) as Complex : function = CReciprocal( 
 '' ===========================================================================
 
 public function CSinh( byref z as Complex ) as Complex
+    if( z.im = 0.0 ) then return CSet( Sinh( z.re ), z.im )
     function = CSet( Sinh( z.re ) * cos( z.im ), Cosh( z.re ) * sin( z.im ) )
 end function
 
 public function CCosh( byref z as Complex ) as Complex
+    if( z.im = 0.0 ) then return CSet( Cosh( z.re ), z.im * CopySign( 1.0, z.re ) )
     function = CSet( Cosh( z.re ) * cos( z.im ), Sinh( z.re ) * sin( z.im ) )
 end function
 
@@ -581,8 +606,22 @@ public function CTanh( byref z as Complex ) as Complex
     function = CSet( w.im, -w.re )
 end function
 
-public function CSech( byref z as Complex ) as Complex : function = CReciprocal( CCosh( z ) ) : end function
-public function CCsch( byref z as Complex ) as Complex : function = CReciprocal( CSinh( z ) ) : end function
+public function CSech( byref z as Complex ) as Complex
+    if( abs( z.re ) > 700.0 ) then
+        dim as double m = 2.0 * exp( -abs( z.re ) )
+        return CSet( m * cos( z.im ), -( CopySign( m, z.re ) * sin( z.im ) ) )
+    end if
+    function = CReciprocal( CCosh( z ) )
+end function
+
+public function CCsch( byref z as Complex ) as Complex
+    if( abs( z.re ) > 700.0 ) then
+        dim as double m = 2.0 * exp( -abs( z.re ) )
+        return CSet( CopySign( m, z.re ) * cos( z.im ), -( m * sin( z.im ) ) )
+    end if
+    function = CReciprocal( CSinh( z ) )
+end function
+
 public function CCoth( byref z as Complex ) as Complex : function = CReciprocal( CTanh( z ) ) : end function
 
 '' ===========================================================================
@@ -699,11 +738,13 @@ public function CAcos overload ( byref z as Complex ) as Complex
     function = CSet( u, v )
 end function
 
-'' The log form, which is well conditioned here -- the cancellation that ruins
-'' the naive arcsine does not arise for the arctangent.
+'' The log form, ( i/2 ) * ( Log( 1 - iz ) - Log( 1 + iz ) ), with its two parts
+'' written out.  The real one is a sum of two angles of the same sign.  The
+'' imaginary one is the difference of two logarithms, which CANCELS for a small
+'' operand, so it is taken as one Log1p.
 public function CAtan( byref z as Complex ) as Complex
-    '' BOTH AXES ARE ANSWERED DIRECTLY, and the log form below handles only the
-    '' rest of the plane.  Three separate reasons, all measured:
+    '' BOTH AXES ARE ANSWERED DIRECTLY, and the form below handles only the
+    '' rest of the plane.  Two separate reasons, both measured:
     ''
     ''   THE REAL AXIS, for the sign of a zero.  atan( x +- 0i ) is
     ''   atn( x ) +- 0i -- the function is odd in its imaginary part and owes
@@ -713,10 +754,6 @@ public function CAtan( byref z as Complex ) as Complex
     ''   which side of it an operand is on: forming '1 + iz' adds +0.0 to -0.0,
     ''   IEEE resolves that to +0.0, and the deciding bit is gone before CLog
     ''   is called.  Directly: atan( +-0 + yi ) = +-PI/2 + i*atanh( 1/y ).
-    ''
-    ''   THE IMAGINARY AXIS INSIDE +-i, for accuracy.  The log form CANCELS for
-    ''   a small argument -- atan( 1e-8 i ) came out 9.9999999947e-9 where the
-    ''   answer is 1e-8.
     if( z.im = 0.0 ) then return CSet( atn( z.re ), z.im )
 
     dim as boolean onAxis = ( z.re = 0.0 )
@@ -729,10 +766,25 @@ public function CAtan( byref z as Complex ) as Complex
         return CSet( z.re, Atanh( z.im ) )
     end if
 
-    dim as Complex iz = CSet( -z.im, z.re )
-    dim as Complex t = CLog( COne( ) - iz ) - CLog( COne( ) + iz )
-    '' multiply by i/2
-    function = CSet( -t.im * 0.5, t.re * 0.5 )
+    dim as double u = 0.5 * ( atan2( z.re, 1.0 + z.im ) + atan2( z.re, 1.0 - z.im ) )
+
+    '' v is odd in z.im, and for a positive one, y, it is
+    ''     log( ( x^2 + ( 1 + y )^2 ) / ( x^2 + ( 1 - y )^2 ) ) / 4
+    dim as double v, y = abs( z.im )
+    dim as double gap = 1.0 - y
+    dim as double d = z.re * z.re + gap * gap
+    if( d < 1.0e-200 ) then
+        '' beside +-i itself: y is exactly 1, and 4y / d could overflow
+        v = 0.5 * ( LN2 - log( abs( z.re ) ) )
+    elseif( d > 1.0e200 ) then
+        '' Log1p of so little is its argument, and d itself may have overflowed
+        dim as double h = Hypot( z.re, gap )
+        v = y / h / h
+    else
+        v = 0.25 * Log1p( 4.0 * y / d )
+    end if
+    if( z.im < 0.0 ) then v = -v
+    function = CSet( u, v )
 end function
 
 public function CAsec overload ( byref z as Complex ) as Complex : function = CAcos( CReciprocal( z ) ) : end function

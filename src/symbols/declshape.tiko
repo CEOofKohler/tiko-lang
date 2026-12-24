@@ -522,7 +522,7 @@ function EmptyTypeLitBad_ ( byref c as Ctx, byval t as TypeId, byval n as NodeId
     return true
 end function
 
-sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
+sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId, byval here as TypeId )
     if (c.ast->Flags( id ) and NF_TYPE_LITERAL) = 0 then return
     dim as ListPayload ptr lp = c.ast->ListOf( id )
     dim as TypeId t = TYPE_NONE
@@ -549,6 +549,7 @@ sub CheckTypeLiteral_ ( byref c as Ctx, byval id as NodeId )
     if StructorOf_( c, t, "__ctor" ) <> nullptr then
         '' NONE THAT TAKES NO ARGUMENT -- fbc's error 1. 'dim as T a = type<T>( )' was left unbuilt.
         if lp->count = 0 then CheckCtorArity_( c, t, 0, 0, id )
+        CheckCtorAccess_( c, id, t, lp->first, lp->count, here )
         return
     end if
     '' 'type<T>.x' OVER A T WITH NO CONSTRUCTOR CONVERTS '.x' (resolvetypelit.tiko), and only a T

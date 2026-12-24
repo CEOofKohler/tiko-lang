@@ -1,0 +1,16 @@
+'' RUN: a SELECT CASE range of 2^63 or more values. Their number wrapped to a negative one, which
+'' passed the limit for a switch, and the compiler then wrote one switch arm per value until it ran
+'' out of memory.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/select-range-int64.tiko -o tests/codegen/selectrangeint64.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/selectrangeint64.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: zero positive positive negative
+'' EXPECT-RUN-OUT: non-negative non-negative negative negative
+'' EXPECT-RUN-OUT: negative negative non-negative non-negative
+'' EXPECT-RUN-OUT: seven any any any
+'' EXPECT-RUN-OUT: low low high
+'' EXPECT-RUN-OUT: any any
+'' EXPECT-RUN-OUT: first first between between last last

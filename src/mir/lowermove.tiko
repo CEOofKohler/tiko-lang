@@ -188,6 +188,17 @@ function LowerStrMove_( byref c as Ctx, byval id as Tko.NodeId, byref outv as Mi
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
 
+'' Does cleanup entry i, one with a slot, run A DESTRUCTOR: an object's, written or synthesised,
+'' or those of an array's elements? A string's delete and an erase of anything else do not.
+private function EntryRunsDtor_( byref c as Ctx, byval i as int32 ) as boolean
+    dim as uint32 nd = c.cleanupNode[i]
+    if (nd = 0) orelse (nd = CLEANUP_WSTR_DELETE) orelse (nd = CLEANUP_DESTRUCT_STR_ARRAY) then return false
+    if nd <> CLEANUP_ERASE_ARRAY then return true
+    dim as Tko.TypeId at = c.f->locals[c.cleanupSlot[i]].frontendType
+    if c.types->IsDynArray( at ) = false then return false
+    return TypeNeedsDtor_( c, c.types->Inner( at ) )
+end function
+
 '' 'return r' WHERE r IS A VAR-LENGTH STRING LOCAL OF THIS PROCEDURE, of the result's own width:
 '' its buffer is handed to the caller instead of being copied and then freed. 'outv' is the
 '' temporary that leaves -- fb_StrAllocTempResult( &R ), what 'return move( r )' builds, minus the
@@ -196,7 +207,9 @@ end function
 '' THE PROOF IS THE CLEANUP ENTRY, as for an object (MoveLocalIntoResult_): a slot registered to
 '' be released by fb_StrDelete is a 'dim' of this procedure still in scope. A static, a shared, a
 '' parameter and a captured variable have none and are copied. NOT WHEN A DEFER IS PENDING: the
-'' deferred statement runs after the return and may still read r.
+'' deferred statement runs after the return and may still read r. NOR WHEN AN OBJECT DECLARED
+'' AFTER r HAS A DESTRUCTOR TO RUN, which may read r through a pointer: fbc copies at the return,
+'' so it finds r's text there. One declared before r runs after r is gone and cannot.
 function LowerReturnStrLocal_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
     if IsVariableName_( c, id ) = false then return false
     dim as Tko.TypeId t = c.info->TypeOf_( id )
@@ -212,6 +225,8 @@ function LowerReturnStrLocal_( byref c as Ctx, byval id as Tko.NodeId, byref out
         elseif c.cleanupSlot[i] = src.id then
             if c.cleanupNode[i] <> 0 then return false
             found = true
+        elseif found andalso EntryRunsDtor_( c, i ) then
+            return false
         end if
     next
     if found = false then return false

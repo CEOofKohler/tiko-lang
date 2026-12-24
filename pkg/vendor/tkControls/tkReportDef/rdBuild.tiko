@@ -51,6 +51,7 @@ type RD_JOIN_
     ctx      as TKREXPR_CTX
     params   as TK_VALUE ptr
     started  as boolean
+    childErr as ustring                 ' the first error in reading children, "" = none
 end type
 
 private sub AddErr( byref errs as ustring, byref msg as const ustring )
@@ -84,7 +85,17 @@ private function JRewind( byval p as any ptr ) as boolean
     dim as RD_JOIN_ ptr j = p
     j->masterNo = 0
     j->ci = -1 : j->nBuf = 0 : j->started = false
+    j->childErr = ""
     return j->master.Rewind( j->master.pCtx )
+end function
+private function JReadError( byval p as any ptr ) as ustring
+    dim as RD_JOIN_ ptr j = p
+    if j->master.ReadError then
+        dim as ustring e = j->master.ReadError( j->master.pCtx )
+        if len( e ) then return j->mName & ": " & e
+    end if
+    if len( j->childErr ) then return j->cName & ": " & j->childErr
+    return ""
 end function
 private function JSort( byval p as any ptr, byval keys as TKREPORT_SORTKEY ptr, byval nKeys as long ) as boolean
     dim as RD_JOIN_ ptr j = p
@@ -114,6 +125,9 @@ private sub LoadChildren( byval j as RD_JOIN_ ptr )
         end if
         j->nBuf += 1
     wend
+    if (len( j->childErr ) = 0) andalso (j->child.rows.ReadError <> 0) then
+        j->childErr = j->child.rows.ReadError( j->child.rows.pCtx )
+    end if
     redim j->order( 0 to iif( j->nBuf > 0, j->nBuf - 1, 0 ) )
     for i as int32 = 0 to j->nBuf - 1 : j->order(i) = i : next
     if (j->nCKeys > 0) andalso (j->nBuf > 1) then
@@ -647,6 +661,7 @@ public function tkReportDef_CreateReport( byval def as TK_REPORTDEF ptr, byref e
     js.pCtx = j
     js.FieldCount = @JFieldCount : js.FieldName = @JFieldName : js.FieldKind = @JFieldKind
     js.RowCount = @JRowCount : js.MoveNext = @JNext : js.GetValue = @JGet : js.Rewind = @JRewind : js.Sort = @JSort
+    js.ReadError = @JReadError
     tkReport_SetSource( r, js )
     ' parameters
     for i as int32 = 0 to def->nParams - 1

@@ -1,0 +1,18 @@
+'' RUN: 'x andalso= v' and 'x orelse= v' make the calls in x once, in a subscript or a byref result,
+'' and v is worked out only when x does not decide. 'a( Idx( ) ) andalso= 1' called
+'' Idx for the read and again for the store, so it read one element and wrote another.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/short-circuit-assign.bas -o tests/codegen/scassign.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/scassign.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: and element -1,0,0 calls 1
+'' EXPECT-RUN-OUT: or element 0,-1,0 calls 1
+'' EXPECT-RUN-OUT: byref -1,8 calls 1
+'' EXPECT-RUN-OUT: short 0 sides 0
+'' EXPECT-RUN-OUT: long -1 sides 1
+'' EXPECT-RUN-OUT: moved 0,0
+'' EXPECT-RUN-OUT: bitfield 255,3,0 calls 1
+'' EXPECT-RUN-OUT: bitfield off 0,3,0 calls 1
+'' EXPECT-RUN-OUT: boolean 0 -1

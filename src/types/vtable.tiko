@@ -271,6 +271,17 @@ private function ReturnCompatible_ _
     return types.Layout( a ).size = types.Layout( b ).size
 end function
 
+'' ...AND FOR TWO BYREF RESULTS, constness aside: the same, or a UDT that extends the overridden
+'' one's. A caller through the base reads and writes the original type at the override's address.
+private function ByrefResultCompatible_ _
+    ( byref types as TypeContext, byval a as TypeId, byval b as TypeId ) as boolean
+
+    dim as TypeId ua = types.Unqualify( a )
+    dim as TypeId ub = types.Unqualify( b )
+    if (types.Kind( ua ) = TK_UDT) andalso (types.Kind( ub ) = TK_UDT) then return types.BaseDistance( ub, ua ) >= 0
+    return ReturnCompatible_( types, ua, ub )
+end function
+
 '' Do these two declarations differ in calling convention ON THIS TARGET?
 ''
 '' PASCAL IS THE ONE THAT ALWAYS DIFFERS: it reverses the argument order, so it is a
@@ -322,7 +333,7 @@ private sub CheckOverrideBody_ _
     '' 'byref as integer' overridden by 'as integer', and the reverse, are both refused.
     '' ...AND SO IS THE CONSTNESS OF A BYREF RESULT: 'byref as integer' overridden by
     '' 'byref as const integer' is 225 too, while the covariant 'byref as B' over 'byref
-    '' as A' stays legal -- so with both byref only the qualifier is compared here.
+    '' as A' stays legal.
     '' ...AND ONLY ONE WAY: the override may DROP the const -- 'byref as const integer'
     '' overridden by 'byref as integer' is fine (fbc-modern 1.20, 2026-09-30;
     '' virtual/compatible-override.bas): the caller was promised no more than that.
@@ -336,12 +347,13 @@ private sub CheckOverrideBody_ _
             return
         end if
     end if
-    dim as boolean skipReturn = isOperator orelse bothByref
-    if (skipReturn = false) andalso (ReturnCompatible_( types, ra, rb ) = false) then
+    if isOperator then return
+    dim as boolean sameResult
+    if bothByref then sameResult = ByrefResultCompatible_( types, ra, rb ) else sameResult = ReturnCompatible_( types, ra, rb )
+    if sameResult = false then
         NoteMismatch_( store, newd, VTM_RETURN )
         return
     end if
-    if isOperator then return
     dim as uint16 ca = cast( uint16, osp->extra and PF_CONST )
     dim as uint16 cb = cast( uint16, nsp->extra and PF_CONST )
     if ca <> cb then
