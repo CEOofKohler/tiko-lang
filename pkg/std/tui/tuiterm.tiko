@@ -217,6 +217,8 @@ end function
         declare function tui_read      alias "read"      ( byval fd as long, byval buf as any ptr, byval n as uinteger ) as integer
         declare function tui_write     alias "write"     ( byval fd as long, byval buf as any ptr, byval n as uinteger ) as integer
         declare function tui_signal    alias "signal"    ( byval sig as long, byval h as any ptr ) as any ptr
+        declare function tui_sigaction alias "sigaction" ( byval sig as long, byval act as const struct_sigaction ptr, _
+            byval old as struct_sigaction ptr ) as long
         declare function tui_poll      alias "poll"      ( byval fds as struct_pollfd ptr, byval n as nfds_t, byval ms as long ) as long
         declare function tui_raise     alias "raise"     ( byval sig as long ) as long
     end extern
@@ -246,6 +248,7 @@ type TuiSavedMode
     #elseif defined( __FB_UNIX__ )
         as struct_termios orig
         as boolean haveOrig
+        as struct_sigaction oldSig( 0 to 5 )      '' as TuiSignalAt counts them
     #else
         #error "tui/tuiterm: no backend for this target"
     #endif
@@ -322,6 +325,18 @@ end sub
     sub TuiWinchHandler cdecl ( byval sig as long )
         *TuiResizeFlag( ) = 1
     end sub
+
+    '' The signals Enter takes, and Leave gives back to whoever had them.
+    function TuiSignalAt( byval i as long ) as long
+        select case i
+        case 0 : return SIGINT
+        case 1 : return SIGTERM
+        case 2 : return SIGHUP
+        case 3 : return SIGQUIT
+        case 4 : return SIGSEGV
+        end select
+        return SIGWINCH
+    end function
 #else
     #error "tui/tuiterm: no backend for this target"
 #endif
@@ -507,7 +522,9 @@ public function TuiEnterSeq( byval o as TuiTermOptions ) as string
     return s
 end function
 
-'' Exactly the reverse order of TuiEnterSeq, plus an SGR reset.
+'' Exactly the reverse order of TuiEnterSeq, plus an SGR reset. The cursor is
+'' shown whatever hideCursor said: a frame where no widget asks for the cursor
+'' hides it (TuiScreen.Render), so it can be off without Enter having done it.
 public function TuiLeaveSeq( byval o as TuiTermOptions ) as string
     dim as string s
     dim as string esc = chr( 27 )
@@ -515,7 +532,7 @@ public function TuiLeaveSeq( byval o as TuiTermOptions ) as string
     if( o.focusEvents )    then s &= esc & "[?1004l"
     if( o.bracketedPaste ) then s &= esc & "[?2004l"
     if( o.mouse )          then s &= esc & "[?1006l" & esc & "[?1003l" & esc & "[?1002l" & esc & "[?1000l"
-    if( o.hideCursor )     then s &= esc & "[?25h"
+    s &= esc & "[?25h"
     if( o.altScreen )      then s &= esc & "[?1049l"
     return s
 end function
@@ -626,6 +643,9 @@ function TuiTerminal.Enter( byval opts as TuiTermOptions ) as TuiUnitResult
             end if
         end if
 
+        for i as long = 0 to 5
+            tui_sigaction( TuiSignalAt( i ), nullptr, @sv->oldSig( i ) )
+        next
         tui_signal( SIGINT,  cast( any ptr, @TuiSignalHandler ) )
         tui_signal( SIGTERM, cast( any ptr, @TuiSignalHandler ) )
         tui_signal( SIGHUP,  cast( any ptr, @TuiSignalHandler ) )
@@ -671,12 +691,9 @@ function TuiTerminal.Leave( ) as TuiUnitResult
         SetConsoleCtrlHandler( @TuiCtrlHandler, FALSE )
     #elseif defined( __FB_UNIX__ )
         if( sv->haveOrig ) then tui_tcsetattr( STDIN_FILENO, TCSAFLUSH, @sv->orig )
-        tui_signal( SIGINT,   cast( any ptr, SIG_DFL ) )
-        tui_signal( SIGTERM,  cast( any ptr, SIG_DFL ) )
-        tui_signal( SIGHUP,   cast( any ptr, SIG_DFL ) )
-        tui_signal( SIGQUIT,  cast( any ptr, SIG_DFL ) )
-        tui_signal( SIGSEGV,  cast( any ptr, SIG_DFL ) )
-        tui_signal( SIGWINCH, cast( any ptr, SIG_DFL ) )
+        for i as long = 0 to 5
+            tui_sigaction( TuiSignalAt( i ), @sv->oldSig( i ), nullptr )
+        next
     #else
         #error "tui/tuiterm: no backend for this target"
     #endif
