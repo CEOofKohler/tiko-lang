@@ -134,14 +134,15 @@ function tkort_UStrFsDirOpen alias "fb_UStrFsDirOpen" _
 
 	hUArg( p, @s, @len_ )
 
-	'' pattern = path + "\*", with the separator only if one is needed
+	'' pattern = path + "\*", with the separator only if one is needed. "C:" takes
+	'' none: it is the drive's current folder, and "C:\*" would list its root.
 	pat = malloc( (len_ + 3) * sizeof( FB_UCHAR ) )
 	if( pat = nullptr ) then return FB_FS_UNKNOWN
 
 	if( len_ > 0 ) then memcpy( pat, s, len_ * sizeof( FB_UCHAR ) )
 	n = len_
 
-	if( n > 0 ) then
+	if( (n > 0) andalso ((n <> 2) orelse (pat[1] <> 58)) ) then
 		if( (pat[n - 1] <> 92) andalso (pat[n - 1] <> 47) ) then
 			pat[n] = 92 : n += 1
 		end if

@@ -1,0 +1,39 @@
+'' std/fs: "C:name" is relative to drive C's current folder; "C:\name" is another path.
+#import "std/fs"
+
+dim as long W = fs.FB_PATH_WIN32
+
+print "[1] "; fs.PathNormalize( "C:foo", W )
+print "[2] "; fs.PathNormalize( "C:a/../foo", W )
+print "[3] "; fs.PathNormalize( "C:../foo", W )
+print "[4] "; fs.PathNormalize( "C:a/../../../foo/", W )
+print "[5] "; fs.PathNormalize( "C:.", W )
+print "[6] "; fs.PathNormalize( "C:/../foo", W )
+print "[7] "; fs.PathNormalize( "C:a//b/./c", W )
+
+print "[8] "; fs.PathJoin( "C:", "foo", W )
+print "[9] "; fs.PathJoin( "C:", "foo", "bar", W )
+print "[10] "; fs.PathJoin( "C:\", "foo", W )
+print "[11] "; fs.PathJoin( "ab", "foo", W )
+print "[12] "; fs.PathJoin( "C:", "foo", fs.FB_PATH_POSIX )
+
+print "[13] "; fs.PathEquals( "C:foo", "C:\foo", W ); " "; fs.PathEquals( "C:a\..\foo", "c:FOO", W )
+print "[14] "; fs.PathStartsWith( "C:foo\x", "C:foo", W ); " "; fs.PathStartsWith( "C:foo", "C:", W )
+print "[15] "; fs.PathStartsWith( "C:foo", "C:\", W ); " "; fs.PathStartsWith( "C:..\foo", "C:", W )
+print "[16] "; fs.PathRelativeTo( "C:a\b", "C:a", W ).ValueOr( "?" ); " "; fs.PathRelativeTo( "C:a", "C:\a", W ).ValueOr( "?" )
+
+print "[17] "; fs.GlobRoot( "C:\*.txt", W ); " "; fs.GlobRoot( "C:*.txt", W ); " "; fs.GlobRoot( "C:a\*.txt", W )
+
+#ifdef __FB_WIN32__
+    '' on the disk: the drive alone is its current folder
+    dim as ustring home = fs.CurrentDir( ).ValueOr( "" ), tmp = fs.CreateTempDir( ).ValueOr( "" )
+    if ( len( home ) = 0 ) orelse ( len( tmp ) = 0 ) then print "no temp dir" : end 1
+    dim as ustring drive = left( tmp, 2 )
+    fs.SetCurrentDir( tmp )
+    print "[18] "; fs.CreateDirAll( drive & "made\deep" ).IsOk( ); " "; fs.IsDir( fs.PathJoin( tmp, "made", "deep" ) )
+    for each r in fs.ReadDir( drive )
+        if r.IsOk( ) then print "[19] "; mid( r.Value( ).Path( ), 2 ); " "; fs.IsDir( r.Value( ).Path( ) )
+    next
+    fs.SetCurrentDir( home )
+    fs.RemoveDirAll( tmp )
+#endif
