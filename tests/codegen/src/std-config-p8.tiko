@@ -213,6 +213,8 @@ scope
     Check( "dup key", TomlErr( !"a = 1\na = 2" ) = DK & "@2:1" )
     Check( "dup table", TomlErr( !"[a]\n[a]" ) = DK & "@2:1" )
     Check( "dotted reopened", TomlErr( !"[fruit]\napple.color = 1\n[fruit.apple]" ) = DK & "@3:1" )
+    Check( "dotted reopened, made by a header", TomlErr( !"[a.b.c]\n[a]\nb.d = 1\nb.e = 2\n[a.b]" ) = DK & "@5:1" )
+    Check( "dotted, then a sub-table", TomlErr( !"[a.b.c]\n[a]\nb.d = 1\n[a.b.f]" ) = "ok" )
     Check( "dotted through explicit", TomlErr( !"[a.b]\n[a]\nb.c = 1" ) = DK & "@3:1" )
     Check( "inline reopened", TomlErr( !"a = {}\n[a]" ) = DK & "@2:1" )
     Check( "inline extended", TomlErr( !"a = { b = 1 }\na.c = 2" ) = TR & "@2:1" )

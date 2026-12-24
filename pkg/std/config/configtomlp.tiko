@@ -657,7 +657,6 @@ function TpInsert_( byref p as TomlParser_, byval tbl as TomlValue ptr, byref ke
         dim as TomlValue ptr c = t->Find( keys[k] )
         if( c = 0 ) then
             c = t->AddKid_( keys[k], TomlValue.NewTable( ) )
-            p.pending.Push( c )
         elseif( c->hKind <> TOML_TABLE ) then
             return TpFail_( p, CFG_TYPE_REDEFINED, "'" & TpKeyText_( keys, k ) & "' is not a table", at )
         elseif( ( c->hFlags and TKF_FROZEN ) <> 0 ) then
@@ -665,6 +664,9 @@ function TpInsert_( byref p as TomlParser_, byval tbl as TomlValue ptr, byref ke
         elseif( ( c->hFlags and TKF_EXPLICIT ) <> 0 ) then
             return TpFail_( p, CFG_DUPLICATE_KEY, "table '" & TpKeyText_( keys, k ) & "' already defined", at )
         end if
+        '' A table that was only passed through by an earlier [a.b.c] is defined here too: no
+        '' header may open it again.
+        p.pending.Push( c )
         t = c
     next
     if( t->Find( keys[last] ) <> 0 ) then
