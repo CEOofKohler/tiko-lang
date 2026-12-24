@@ -1,0 +1,16 @@
+'' RUN: __tko_atomic_cas leaves 'expected' alone when it stored, as C11 does. It wrote the value
+'' found back every time, which on success was a store into memory that may be another thread's
+'' by then.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/atomic-cas-expected.tiko -o tests/codegen/atomiccasexpected.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/atomiccasexpected.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: true 9
+'' EXPECT-RUN-OUT: false 5 5
+'' EXPECT-RUN-OUT: true 9 5
+'' EXPECT-RUN-OUT: true 8
+'' EXPECT-RUN-OUT: true 2
+'' EXPECT-RUN-OUT:  1 0
+'' EXPECT-RUN-OUT:  3 2 1
