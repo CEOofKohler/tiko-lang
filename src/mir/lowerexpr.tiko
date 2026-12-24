@@ -1110,6 +1110,9 @@ function LowerExprIn_ _
             opTy = cast( MirType, r.ty )
         end if
         if IsFloatTy( cast( MirType, r.ty ) ) then opTy = cast( MirType, r.ty )
+        '' ...NOR IS A CAST'S FLOAT, whose UDT operand says nothing above: 'd + 1' over 'd.cast( ) as double'
+        '' was worked as integers, 3 where fbc prints 3.5.
+        if lCast andalso IsFloatTy( cast( MirType, l.ty ) ) andalso ((IsFloatTy( opTy ) = false) orelse (TyWidth( cast( MirType, l.ty ) ) > TyWidth( opTy ))) then opTy = cast( MirType, l.ty )
         '' ...BUT A BITWISE OPERATOR HAS NO FLOAT FORM. Measured, in one probe:
         ''
         ''     #print typeof( a ^ b )        DOUBLE

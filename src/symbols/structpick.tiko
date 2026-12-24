@@ -1004,10 +1004,9 @@ end function
 
 '' The pick, fbc's way: the UDT's pointer cast scoring best for the pointer WANT (TYPE_NONE when
 '' none is named: the 'any ptr' cast, else the first). ties = how many share the best score; best =
-'' that score, 0 when nothing matches. A 'byref as' result is the thing itself, not a pointer, and
-'' is skipped when AST is given.
+'' that score, 0 when nothing matches. A 'byref as long ptr' one counts too: it yields that pointer.
 private function PtrCastBest_ _
-    ( byval ast as Tko.AstArena ptr, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+    ( byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
       byref names as Tko.Interner, byval udt as Tko.TypeId, byval want as Tko.TypeId, _
       byref nPtr as int32, byref best as int32, byref ties as int32 ) as Tko.SymbolId
 
@@ -1030,14 +1029,7 @@ private function PtrCastBest_ _
         dim as Tko.Symbol ptr cs = syms.SymbolAt( cur )
         if cs = nullptr then exit while
         dim as Tko.TypeId rt = types.Unqualify( cs->type_ )
-        dim as boolean byrefRes = false
-        if ast <> nullptr then
-            dim as Tko.NodeId pn = cast( Tko.NodeId, cs->payload )
-            if (pn <> Tko.NODE_NONE) andalso (ast->Kind( pn ) = Tko.N_PROC) then
-                byrefRes = ((ast->Flags( pn ) and Tko.NF_BYREF) <> 0)
-            end if
-        end if
-        if (rt <> Tko.TYPE_NONE) andalso (byrefRes = false) then
+        if rt <> Tko.TYPE_NONE then
             if types.Kind( rt ) = Tko.TK_POINTER then
                 nPtr += 1
                 if first = Tko.SYMBOL_NONE then first = cur
@@ -1077,10 +1069,10 @@ function PtrCastPick _
       byval udt as Tko.TypeId, byval want as Tko.TypeId ) as Tko.SymbolId
 
     dim as int32 nPtr, best, ties
-    dim as Tko.SymbolId pick = PtrCastBest_( nullptr, syms, types, names, udt, want, nPtr, best, ties )
+    dim as Tko.SymbolId pick = PtrCastBest_( syms, types, names, udt, want, nPtr, best, ties )
     if pick <> Tko.SYMBOL_NONE then return pick
     if nPtr = 0 then return Tko.SYMBOL_NONE
-    return PtrCastBest_( nullptr, syms, types, names, udt, Tko.TYPE_NONE, nPtr, best, ties )
+    return PtrCastBest_( syms, types, names, udt, Tko.TYPE_NONE, nPtr, best, ties )
 end function
 
 '' DOES A UDT'S POINTER 'operator cast' REACH THE POINTER WANT? -1 when it declares none (not
@@ -1099,7 +1091,7 @@ function PtrCastFit _
     if types.Kind( w ) = Tko.TK_REFERENCE then w = types.Unqualify( types.Inner( w ) )
     if types.Kind( w ) <> Tko.TK_POINTER then return -1
     dim as int32 nPtr, best, ties
-    PtrCastBest_( @ast, syms, types, names, u, w, nPtr, best, ties )
+    PtrCastBest_( syms, types, names, u, w, nPtr, best, ties )
     if nPtr = 0 then return -1
     if best = 0 then return 1
     if ties > 1 then return 2
@@ -1120,7 +1112,7 @@ function PtrCastIsPick _
       byval dst as Tko.TypeId ) as boolean
 
     dim as int32 nPtr, best, ties
-    dim as Tko.SymbolId pick = PtrCastBest_( @ast, syms, types, names, udt, dst, nPtr, best, ties )
+    dim as Tko.SymbolId pick = PtrCastBest_( syms, types, names, udt, dst, nPtr, best, ties )
     return (pick = cast_) andalso (best > 0) andalso (ties = 1)
 end function
 

@@ -145,11 +145,11 @@ private sub WalkAll( byref c as Ctx )
                         dim as Tko.SymbolId ac = c.info->RefOf( asp->a )
                         dim as Tko.Symbol ptr acs = c.syms->SymbolAt( ac )
                         if acs <> nullptr then
-                            '' Only when there is a choice to make: a single candidate
-                            '' is already bound, and re-costing it could only take a
-                            '' binding away.
+                            '' ...A single candidate too, which is bound already: an argument it
+                            '' does not take is reported here, as it is for 'f( x )'
+                            '' (argmismatch.tiko ReportArgMismatch_).
                             if (acs->kind = cast( uint8, Tko.SYM_PROC )) andalso _
-                               (acs->nextOverload <> Tko.SYMBOL_NONE) then
+                               ((acs->nextOverload <> Tko.SYMBOL_NONE) orelse (asp->count > 0)) then
                                 ResolveCall_( c, asp->a, ac, asp->first, asp->count )
                             end if
                         end if

@@ -37,7 +37,7 @@ declare function UdtConvTemp_ _
       byval preferCast as boolean = false ) as boolean
 declare function ArgNeedsUdtConv_ _
     ( byref c as Ctx, byval callee as Tko.SymbolId, byval idx as int32, _
-      byval argNode as Tko.NodeId ) as boolean
+      byval argNode as Tko.NodeId, byval viaT as Tko.TypeId = Tko.TYPE_NONE ) as boolean
 declare function ByvalUdtCopyArg_ _
     ( byref c as Ctx, byval argNode as Tko.NodeId, byval pt as Tko.TypeId, _
       byref outa as MirValue, byref outSlot as int32, byref outType as Tko.TypeId ) as boolean
@@ -597,6 +597,7 @@ private function LowerCallPartsBody_ _
                     wantsWide = true
                 elseif StrSwapKind_( c, prt, pn ) = 1 then
                     wantsZ = true
+                    argNode = UdtTextPlace_( c, argNode )
                 end if
             end if
         end if
@@ -704,6 +705,7 @@ private function LowerCallPartsBody_ _
             '' A WIDE LVALUE IS CONVERTED TOO, not passed: its address is UTF-16, which the callee read as
             '' 'T' (functions/zwstring-params.bas). Left without an address it takes the temporary below.
             dim as boolean zWideArg = IsWideString_( c, c.info->TypeOf_( argNode ) ) andalso (IsUStringType( c, c.info->TypeOf_( argNode ) ) = false)
+            if UdtCastIsUStr_( c, argNode ) then zWideArg = true   '' a UDT casting to USTRING: its text converted, not its UTF-16
             if (zWideArg = false) andalso (FixStrZArgTemp_( c, argNode, a, strTemps, strTempTypes, ustrBackNode, ustrBackSlot ) = false) andalso (ZstrDataOf_( c, argNode, a ) = false) then a = LowerAddr( c, argNode )   '' 'string * N': FixStrZArgTemp_
             '' A WIDE ARGUMENT IS CONVERTED. Measured, for 'byref z as zstring':
             ''
@@ -786,7 +788,8 @@ private function LowerCallPartsBody_ _
             '' did not.
             dim as Tko.TypeId brPt = ArgParamType_( c, callee, calleeSigT, i + pbase )
             dim as MirValue brCast
-            if UserConvToScalar_( c, argNode, brPt, brCast, true ) then
+            a = UdtNumPlace_( c, argNode, brPt )   '' ...or the very variable a 'byref as long' cast names
+            if (a.kind = cast( uint8, MV_NONE )) andalso UserConvToScalar_( c, argNode, brPt, brCast, true ) then
                 a = ByrefTempOf_( c, brCast, brPt )
             end if
             '' A CONVERSION, A PAREN-LESS PROCEDURE, OR THE ADDRESS -- see ByrefUdtArg_.
@@ -868,7 +871,7 @@ private function LowerCallPartsBody_ _
             '' AN ARGUMENT THAT IS NOT THE PARAMETER'S TYPE IS A CONVERSION, and it is
             '' tried before either copy path: neither of those has anything to copy
             '' FROM. See UdtConvTemp_ -- without it the raw operand went to the callee.
-            if ArgNeedsUdtConv_( c, callee, i + pbase, argNode ) then
+            if ArgNeedsUdtConv_( c, callee, i + pbase, argNode, iif( viaPointer, ArgParamType_( c, callee, calleeSigT, i + pbase ), Tko.TYPE_NONE ) ) then
                 dim as Tko.TypeId upt = ArgParamType_( c, callee, calleeSigT, i + pbase )
                 dim as MirValue ca
                 if UdtConvTemp_( c, argNode, upt, ca, tempSlot, tempType ) = false then

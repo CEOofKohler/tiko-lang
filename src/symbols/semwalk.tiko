@@ -623,9 +623,9 @@ end sub
 
 private sub CheckBydescArgs_ _
     ( byref c as Ctx, byval id as NodeId, byval here as TypeId )
-    dim as ListPayload ptr lp = _
-        c.ast->ListOf( id )
-    if lp->target = NODE_NONE then return
+    dim as ListPayload la
+    if Tko.Check.CallView( *c.ast, *c.info, id, la ) = false then return
+    dim as ListPayload ptr lp = @la
     dim as Symbol ptr callee = c.syms->SymbolAt( c.info->RefOf( id ) )
     if callee = nullptr then callee = c.syms->SymbolAt( c.info->RefOf( lp->target ) )
     if callee = nullptr then return
@@ -1250,15 +1250,15 @@ sub Walk_ _
     if (k = N_CALL) orelse (k = N_INDEX) then CheckArraySubscript_( c, id )
     if (k = N_CALL) orelse (k = N_INDEX) then CheckSubscriptCount_( c, id )
     if k = N_PARAM then CheckParamDefault_( c, id )
-    if k = N_CALL then CheckBydescArgs_( c, id, here )
-    if k = N_CALL then
+    if (k = N_CALL) orelse (k = N_AMBIGUOUS) then CheckBydescArgs_( c, id, here )
+    if (k = N_CALL) orelse (k = N_AMBIGUOUS) then
         '' One report per call: the measured rules below overlap two of its own.
         dim as int32 argErr0 = c.diags->ErrorCount( )
         CheckArgConversions_( c, id )
-        if c.diags->ErrorCount( ) = argErr0 then CheckDirectCallArgs_( c, id )
+        if c.diags->ErrorCount( ) = argErr0 then if k = N_CALL then CheckDirectCallArgs_( c, id ) else CheckStmtCallArgs_( c, id )
     end if
     if k = N_CALL then CheckBaseInitCount_( c, id, here )
-    if k = N_AMBIGUOUS then CheckStmtCallArgs_( c, id ) : CheckStmtShape_( c, id )
+    if k = N_AMBIGUOUS then CheckStmtShape_( c, id )
     if k = N_CALL then CheckIifArms_( c, id ) : CheckArrayArgs_( c, id )   '' arrresult.tiko
     if (k = N_IDENT) orelse (k = N_MEMBER) orelse (k = N_AMBIGUOUS) then CheckParenlessArgs_( c, id, k ) : CheckStaticCall_( c, id, k ) : CheckDefaultArgs_( c, id, k )   '' initwarn.tiko
     if k = N_IDENT then CheckArrayResultName_( c, id )
