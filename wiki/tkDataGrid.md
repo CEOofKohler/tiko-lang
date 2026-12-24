@@ -149,7 +149,8 @@ tab-separated text (Ctrl+C), the cells as shown.
 - Keys: arrows, Ctrl+arrows to the edge, Home / End (Ctrl: first / last cell), PgUp / PgDn, Enter /
   Shift+Enter down / up, Tab / Shift+Tab along the row (at the grid's ends the focus moves on,
   unless `SetTabWraps`), Shift extends, Shift+Space a row, Ctrl+Space a column, Ctrl+A, Ctrl+C,
-  Ctrl+V, Delete (whole rows, or empties cells), F2 edits, Esc cancels the row's changes.
+  Ctrl+V, Delete (the selected whole rows, except those a filter hides; or empties cells), F2
+  edits, Esc cancels the row's changes.
 
 ## Editing
 
@@ -158,19 +159,21 @@ tab-separated text (Ctrl+C), the cells as shown.
 content), `TKDG_EDIT_ONKEYSTROKEORF2` (the default), `TKDG_EDIT_PROGRAMMATIC` (`BeginEdit` only).
 
 - Text and number cells edit in a [tkTextBox](tkTextBox), combo cells in a [tkComboBox](tkComboBox)
-  (`SetColumnItems`), date cells in a [tkDatePicker](tkDatePicker). A check cell toggles in place
-  (Space or a click); button and link cells fire ButtonClick.
+  (`SetColumnItems`), date cells in a [tkDatePicker](tkDatePicker): pick the day, or type it as
+  yyyy-mm-dd. A check cell toggles in place (Space or a click); button and link cells fire
+  ButtonClick.
 - **The lifecycle**: `CellBeginEdit` may veto. On commit the text is parsed by the column's value
   kind; `CellParse` may change the value or refuse it, and a refusal keeps the editor open, framed in
-  the error colour, with the reason in `GetEditError`. A changed value is written and fires
+  the error colour, with the reason in `GetEditError`. A masked cell whose text was not touched keeps
+  its value, also when its mask shows it rounded. A changed value is written and fires
   `CellValueChanged`; then `CellEndEdit`. `BeginEdit`, `EndEdit( h, bCommit )`, `IsEditing`,
   `GetEditor`.
 - **The row transaction**: the row of a changed cell is the **dirty row** (`GetDirtyRow`) until it
   is left -- `RowValidating` may keep the current cell in it, then `RowCommitted` -- or Esc puts its
   values back (`CancelRowEdit`). `CommitRow`, `CancelRowEdit`.
 - `SetAllowAddRows( true )` shows a placeholder row after the last; typing in it makes it real
-  (`RowAdded`). `SetAllowDeleteRows`; `RowsDeleting` may keep the rows. `SetReadOnly` for the whole
-  grid, `SetColumnReadOnly` for one column.
+  (`RowAdded`). `SetAllowDeleteRows`; `RowsDeleting` may keep the rows, asked once for each run of
+  neighbouring rows. `SetReadOnly` for the whole grid, `SetColumnReadOnly` for one column.
 - `Paste` / `PasteText` put tab-separated text in from the current cell, rows down and columns
   right (a quoted field may hold tabs and line breaks). Each value is parsed by its column and one
   that will not go in is skipped; they are written at once, outside the row transaction.
@@ -308,7 +311,7 @@ each column's total in the column's place, scrolling sideways with it.
 | --- | --- |
 | `NONE` | nothing (the default) |
 | `SUM` | an integer column's sum stays an integer; 0 over no rows |
-| `COUNT` | the non-empty cells (SQL's `COUNT( col )`) |
+| `COUNT` | the non-empty cells (SQL's `COUNT( col )`), a plain number under a combo or masked column too |
 | `AVG` | a float, over the non-empty numbers; empty over none |
 | `MIN`, `MAX` | in the sort's order: text without case, dates as dates |
 

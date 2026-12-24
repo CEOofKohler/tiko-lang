@@ -1,0 +1,76 @@
+'' A date typed into a grid's date cell is the cell's value when the edit commits.
+#import "vendor/tkControls/tkDataGrid"
+#import "vendor/tkControls/tkTest"
+#import "vendor/tkControls/tkTextBox"
+#import "vendor/tkControls/tkDatePicker"
+using tkDataGrid
+using tkTest
+using tkTextBox
+using tkDatePicker
+using tkCalendar
+using tkHost
+using tkPaint
+
+'' Cell (0, 0) holds 2026-11-22 and its editor is open, all of its text selected. The editor.
+function OpenCell( byval h as TK_HOST ptr, byval g as TK_WIDGET ptr ) as TK_WIDGET ptr
+    tkDataGrid_SetCellText( g, 0, 0, "2026-11-22" )
+    tkHost_SetFocus( h, tkDataGrid_GetSurface( g ) )
+    tkDataGrid_SetCurrentCell( g, 0, 0 )
+    tkTest_PushKey( h, SDLK_F2 )
+    dim as TK_WIDGET ptr ed = tkDataGrid_GetEditor( g )
+    if ed = 0 then print "no editor" : end 1
+    tkTextBox_SelectAll( tkDatePicker_GetTextBoxHandle( ed ) )
+    return ed
+end function
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+dim as TK_HOST ptr h = tkHost_Create( "grid-date", 640, 480, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if h = 0 then print "no window" : end 1
+tkHost_Show( h )
+dim as TK_WIDGET ptr g = tkDataGrid_Create( tkHost_Root( h ), 500 )
+tkWidget_SetPos( g, 10, 10, 400, 300 )
+tkDataGrid_AddColumnEx( g, "Due", TKDG_COL_DATE, 140 )
+tkDataGrid_SetRowCount( g, 2 )
+
+OpenCell( h, g )
+tkTest_PushText( h, "2027-03-04" )
+tkTest_PushKey( h, SDLK_RETURN )
+print "Enter: " & tkDataGrid_GetCellText( g, 0, 0 ) & ", editing " & tkDataGrid_IsEditing( g )
+
+'' the first character typed on the cell opens the editor
+tkDataGrid_SetCurrentCell( g, 0, 0 )
+tkTest_PushText( h, "2" )
+tkTest_PushText( h, "028-02-29" )
+tkTest_PushKey( h, SDLK_RETURN )
+print "typed on the cell: " & tkDataGrid_GetCellText( g, 0, 0 )
+
+OpenCell( h, g )
+tkTest_PushText( h, "2027-02-29" )
+tkTest_PushKey( h, SDLK_RETURN )
+print "no such day: editing " & tkDataGrid_IsEditing( g ) & ", " & tkDataGrid_GetEditError( g )
+tkTest_PushKey( h, SDLK_ESCAPE )
+print "Esc: " & tkDataGrid_GetCellText( g, 0, 0 ) & ", editing " & tkDataGrid_IsEditing( g )
+
+OpenCell( h, g )
+tkTest_PushKey( h, SDLK_DELETE )
+tkTest_PushKey( h, SDLK_RETURN )
+print "cleared: [" & tkDataGrid_GetCellText( g, 0, 0 ) & "]"
+
+'' the focus leaves before the edit ends: the picker takes the text first
+OpenCell( h, g )
+tkTest_PushText( h, "2027-05-06" )
+tkHost_SetFocus( h, 0 )
+tkDataGrid_EndEdit( g, true )
+print "focus left: " & tkDataGrid_GetCellText( g, 0, 0 )
+
+'' a date that was picked, not typed
+dim as TK_WIDGET ptr ed = OpenCell( h, g )
+dim as TKDATE d = tkCalendar_MakeDate( 2027, 7, 8 )
+tkDatePicker_SetDate( ed, d )
+tkTest_PushKey( h, SDLK_RETURN )
+print "picked: " & tkDataGrid_GetCellText( g, 0, 0 )
+
+tkHost_Destroy( h )
+TTF_Quit( )
+SDL_Quit( )

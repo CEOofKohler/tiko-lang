@@ -324,6 +324,12 @@ function DgEdDateMessage( byval m as TKDATEPICKER_MESSAGEINFO ptr ) as boolean
     return false
 end function
 
+' A date typed into the picker's field, by dgStore's rule: the picker takes it when the field loses
+' the focus. Without this it puts its old date back there.
+function DgEdDateParse( byval hCtrl as TK_WIDGET ptr, byval sText as ustring, byval pDate as TKDATE ptr ) as boolean
+    return DgParseIso( sText, *pDate )
+end function
+
 private function DgGridFont( byval p as TKDATAGRID_STATE ptr ) as TTF_Font ptr
     return iif( p->pFont <> 0, p->pFont, p->hWin->pHost->pDefaultFont )
 end function
@@ -347,6 +353,7 @@ private function DgEditorFor( byval p as TKDATAGRID_STATE ptr, byval col as inte
             p->wEdDate = tkDatePicker_Create( p->wSurf, id + 12 )
             tkDatePicker_SetAllowEmpty( p->wEdDate, true )
             tkDatePicker_SetMessageCallback( p->wEdDate, @DgEdDateMessage )
+            tkDatePicker_SetParseCallback( p->wEdDate, @DgEdDateParse )
             tkWidget_Show( p->wEdDate, false )
         end if
         tkDatePicker_SetFont( p->wEdDate, DgGridFont( p ) )
@@ -408,6 +415,20 @@ end function
 
 private sub DgShowEditError( byval p as TKDATAGRID_STATE ptr, byval bOn as boolean )
     if p->wEditor = 0 then exit sub
+    if p->wEditor = p->wEdDate then
+        if bOn then
+            dim as TKDATEPICKER_COLORS dc
+            tkDatePicker_GetColors( p->wEdDate, @dc )
+            dc.BorderColor = p->colors.ErrorColor
+            dc.FocusBorderColor = p->colors.ErrorColor
+            tkDatePicker_SetColors( p->wEdDate, @dc )
+            p->bErrorShown = true
+        elseif p->bErrorShown then
+            tkDatePicker_UnpinColors( p->wEdDate )
+            p->bErrorShown = false
+        end if
+        exit sub
+    end if
     dim as TK_WIDGET ptr tb
     if p->wEditor = p->wEdText then
         tb = p->wEdText
@@ -539,6 +560,7 @@ function DgBeginEdit( byval p as TKDATAGRID_STATE ptr, byval row as integer, byv
     elseif (ed = p->wEdDate) andalso bReplace then
         dim as TK_WIDGET ptr fld = tkDatePicker_GetTextBoxHandle( ed )
         tkTextBox_SetText( fld, initText )
+        tkTextBox_SetModify( fld, true )             ' it is typed: DgEndEdit reads the field
         tkTextBox_SetSel( fld, tkTextBox_GetTextLength( fld ), tkTextBox_GetTextLength( fld ) )
     end if
     DgStartFocusWatch( p )
@@ -569,14 +591,32 @@ function DgEndEdit( byval p as TKDATAGRID_STATE ptr, byval bCommit as boolean ) 
                 v.SetText( text )
             end if
         elseif ed = p->wEdDate then
+            ' the picker's date, or what was typed since: that is not its date before the field
+            ' loses the focus
             dim as TKDATE d
-            text = tkTextBox_GetText( tkDatePicker_GetTextBoxHandle( ed ) )
-            if tkDatePicker_HasDate( ed ) andalso tkDatePicker_GetDate( ed, d ) then v.SetDate( d ) else v.Clear( )
-            if DgConvert( v, p->cols(col).c.valueKind ) = false then ok = false : errText = "Not a valid value"
+            dim as TK_WIDGET ptr fld = tkDatePicker_GetTextBoxHandle( ed )
+            text = tkTextBox_GetText( fld )
+            if tkTextBox_GetModify( fld ) then
+                v.SetText( text )
+                if DgConvert( v, TKDG_DATE ) = false then ok = false : errText = "Not a date (yyyy-mm-dd)"
+            elseif tkDatePicker_HasDate( ed ) andalso tkDatePicker_GetDate( ed, d ) then
+                v.SetDate( d )
+            else
+                v.Clear( )
+            end if
+            if ok andalso (DgConvert( v, p->cols(col).c.valueKind ) = false) then ok = false : errText = "Not a valid value"
         elseif ed = p->wEdMask then
             text = tkMaskEdit_GetText( ed )
+            dim as string held = text
             if tkMaskEdit_IsEmpty( ed ) then text = ""
             ok = DgParseCell( p, col, text, v, errText )
+            if ok then
+                ' still the text the edit began with: the value as it was, not what its mask shows of it
+                dim as TKDG_VALUE was
+                DgRead( p, row, col, was )
+                dim as string s8 = DgDefaultText( was )
+                if held = tkMask_TextOfCanonical( p->cols(col).mspec, s8 ) then v = was
+            end if
         else
             text = tkTextBox_GetText( ed )
             ok = DgParseCell( p, col, text, v, errText )
@@ -669,25 +709,47 @@ function DgClickButton( byval p as TKDATAGRID_STATE ptr, byval row as integer, b
     return false
 end function
 
-' Delete with whole rows selected (and AllowDeleteRows): those rows go, RowsDeleting asked once
-' per run, last run first. Otherwise the selected editable cells become EMPTY. TRUE when the key
-' did something.
+' The rows Delete takes, as runs of model rows, ascending: the whole rows selected that the view
+' shows, as Ctrl+C copies them. A row a filter hides is selected and stays. Returns how many runs.
+private function DgDeleteRuns( byval p as TKDATAGRID_STATE ptr, runs() as TKDG_SPAN ) as integer
+    dim as integer n = 0
+    for k as integer = 0 to iif( p->sel.bAll, 1, p->sel.nSpans ) - 1
+        dim as integer r = 0, last_ = p->rowCount - 1
+        if p->sel.bAll = false then
+            r = p->sel.spans(k).a
+            if p->sel.spans(k).b < last_ then last_ = p->sel.spans(k).b
+        end if
+        while r <= last_
+            if DgViewOf( p, r ) < 0 then
+                r += 1
+                continue while
+            end if
+            dim as integer first_ = r
+            if p->bViewMap then
+                while (r < last_) andalso (DgViewOf( p, r + 1 ) >= 0)
+                    r += 1
+                wend
+            else
+                r = last_                       ' no filter: the span is one run
+            end if
+            if n > ubound( runs ) then redim preserve runs( 0 to n * 2 + 7 )
+            runs(n).a = first_ : runs(n).b = r
+            n += 1
+            r += 1
+        wend
+    next
+    return n
+end function
+
+' Delete with whole rows selected (and AllowDeleteRows): those the view shows go, RowsDeleting
+' asked once per run, last run first. Otherwise the selected editable cells become EMPTY. TRUE when
+' the key did something.
 function DgDeleteKey( byval p as TKDATAGRID_STATE ptr ) as boolean
     if p->bReadOnly then return false
     if (p->sel.bAll orelse (p->sel.nSpans > 0)) andalso p->bAllowDelete then
         if p->bEditing then DgEndEdit( p, false )
         dim as TKDG_SPAN runs( any )
-        dim as integer n = 0
-        if p->sel.bAll then
-            if p->rowCount > 0 then redim runs( 0 to 0 ) : runs(0).a = 0 : runs(0).b = p->rowCount - 1 : n = 1
-        else
-            redim runs( 0 to p->sel.nSpans - 1 )
-            for k as integer = 0 to p->sel.nSpans - 1
-                runs(n) = p->sel.spans(k)
-                if runs(n).b > p->rowCount - 1 then runs(n).b = p->rowCount - 1
-                if runs(n).a <= runs(n).b then n += 1
-            next
-        end if
+        dim as integer n = DgDeleteRuns( p, runs() )
         dim as boolean any_ = false
         for k as integer = n - 1 to 0 step -1
             dim as integer cnt = runs(k).b - runs(k).a + 1
