@@ -842,9 +842,31 @@ end function
 '' Implied rate and APR
 '' ===========================================================================
 
+'' From a rate per payment, 'p' payments a year, back out to the nominal annual rate at the
+'' loan's own compounding.
+function hLoanNominalRate overload _
+    ( byval ip as double, byval p as long, byval c as Compounding ) as FinResultDec
+
+    dim as long m = clng( c )
+    if( c = COMPOUND_SIMPLE ) then return FinOkDec( hFinFromDouble( ip * cdbl( p ) ) )
+    if( c = COMPOUND_CONTINUOUS ) then
+        return FinOkDec( hFinFromDouble( Log1p( ip ) * cdbl( p ) ) )
+    end if
+    if( m < 1 ) then return FinFailDec( FIN_INVALID_BASIS )
+
+    '' ( 1 + i )^(p/m) - 1 is the rate per COMPOUNDING period; times m is nominal.
+    dim as double perComp = Expm1( Log1p( ip ) * cdbl( p ) / cdbl( m ) )
+    dim as Decimal d = hFinFromDouble( perComp * cdbl( m ) )
+    if( d.IsValid( ) = FALSE ) then return FinFailDec( FIN_OVERFLOW )
+    return FinOkDec( d )
+end function
+
 '' DOUBLE KERNEL -- finsolve.tiko, through fintvm.tiko's SolveRatePerPeriod.
 '' Returns the NOMINAL ANNUAL rate at the given compounding, so it is directly
 '' comparable with the rate the loan was quoted at.
+''
+'' For an ACCELERATED frequency 'payment' is the one posted, half or a quarter of the monthly
+'' payment, and the term is the monthly loan's.
 public function LoanImpliedRate overload _
     ( _
         byref principal as Decimal, byref payment as Decimal, byval termMonths as long, _
@@ -864,31 +886,23 @@ public function LoanImpliedRate overload _
     dim as long n = hLoanPeriodCount( t )
     if( n < 1 ) then return FinFailDec( FIN_INVALID_TERM )
 
+    '' The monthly payment an accelerated one was cut from, as LoanPayment cuts it.
+    dim as Decimal whole = payment
+    if( payF = PAY_ACCELERATED_BIWEEKLY ) then whole = payment * DecimalFromInt( 2 )
+    if( payF = PAY_ACCELERATED_WEEKLY ) then whole = payment * DecimalFromInt( 4 )
+
     '' Into cash-flow signs for the solver.
-    dim as AnnuityTerms a = AnnuityTermsMake( DecimalZero( ), n, -payment, principal, _
+    dim as AnnuityTerms a = AnnuityTermsMake( DecimalZero( ), n, -whole, principal, _
                                               DecimalZero( ), PAY_END_OF_PERIOD )
     dim as FinResultDec per = SolveRatePerPeriod( a )
     if( per.IsOk( ) = FALSE ) then return per
-
-    '' Back out to the nominal annual rate at the loan's own compounding.
-    dim as double ip = per.Value( ).ToDouble( )
-    dim as long m = clng( c )
-    if( c = COMPOUND_SIMPLE ) then return FinOkDec( hFinFromDouble( ip * cdbl( p ) ) )
-    if( c = COMPOUND_CONTINUOUS ) then
-        return FinOkDec( hFinFromDouble( Log1p( ip ) * cdbl( p ) ) )
-    end if
-    if( m < 1 ) then return FinFailDec( FIN_INVALID_BASIS )
-
-    '' ( 1 + i )^(p/m) - 1 is the rate per COMPOUNDING period; times m is nominal.
-    dim as double perComp = Expm1( Log1p( ip ) * cdbl( p ) / cdbl( m ) )
-    dim as Decimal d = hFinFromDouble( perComp * cdbl( m ) )
-    if( d.IsValid( ) = FALSE ) then return FinFailDec( FIN_OVERFLOW )
-    return FinOkDec( d )
+    return hLoanNominalRate( per.Value( ).ToDouble( ), p, c )
 end function
 
 '' The rate implied when financed fees are treated as part of the cost of
-'' borrowing: the borrower receives principal MINUS fees but repays the full
-'' scheduled payment.
+'' borrowing: the borrower receives principal MINUS fees but repays all the loan
+'' asks for -- every payment when it falls due, and the balloon.  With no fees
+'' that is the note rate, whatever the shape of the loan.
 ''
 '' THIS IMPLEMENTS THE ARITHMETIC, NOT ANY JURISDICTION'S DISCLOSURE RULE.
 '' Regulation Z and the Canadian Cost of Borrowing regulations each prescribe
@@ -907,9 +921,43 @@ public function LoanAnnualPercentageRate overload _
 
     dim as FinResultDec pmt = LoanPayment( t )
     if( pmt.IsOk( ) = FALSE ) then return pmt
+    if( pmt.Value( ) <= DecimalZero( ) ) then return FinFailDec( FIN_INVALID_TERM )
 
     dim as Decimal advanced = t.Principal_ - financedFees
-    return LoanImpliedRate( advanced, pmt.Value( ), t.TermMonths_, _
-                            t.PaymentFrequency_, t.Compounding_ )
+    dim as AnnuityTerms a = AnnuityTermsMake( DecimalZero( ), hLoanPeriodCount( t ), _
+                                              -pmt.Value( ), advanced, -t.BalloonAmount_, t.Timing_ )
+
+    dim as boolean accelerated = hLoanIsAccelerated( t.PaymentFrequency_ )
+    if( accelerated ) then
+        '' THE PAYMENTS ARE THOSE THE SCHEDULE POSTS, 26 or 52 a year until the balance clears,
+        '' which is years before the term does.  The last one is smaller: written here as a
+        '' full payment, with the difference handed back the same day.
+        dim as FinResultSchedule s = LoanSchedule( t )
+        if( s.IsOk( ) = FALSE ) then return FinFailDec( s.Failure( ).Code( ) )
+
+        dim as AmortizationRow last_
+        for each row in s.Value( )
+            last_ = row
+        next
+        a.Periods_     = last_.Period_
+        a.FutureValue_ = pmt.Value( ) - last_.Payment_ - last_.ClosingBalance_
+
+        if( t.Timing_ = PAY_BEGIN_OF_PERIOD ) then
+            '' The first payment comes straight off the advance; the rest are ordinary ones.
+            a.Periods_     -= 1
+            a.PresentValue_ = advanced - pmt.Value( )
+            a.Timing_       = PAY_END_OF_PERIOD
+        end if
+    end if
+
+    dim as FinResultDec per = SolveRatePerPeriod( a )
+    if( per.IsOk( ) = FALSE ) then return per
+
+    dim as double ip = per.Value( ).ToDouble( )
+    '' The note rate is quoted against the month: hLoanAccrualRate's conversion, undone.
+    if( accelerated ) then
+        ip = Expm1( Log1p( ip ) * cdbl( hLoanPostPeriods( t.PaymentFrequency_ ) ) / 12.0 )
+    end if
+    return hLoanNominalRate( ip, hFinPayPeriods( t.PaymentFrequency_ ), t.Compounding_ )
 end function
 
