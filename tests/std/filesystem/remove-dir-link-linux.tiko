@@ -1,0 +1,17 @@
+'' fs.RemoveDirAll on a symbolic link to a directory: refused, with a trailing '/' too.
+#import "std/fs"
+
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no temp dir" : end 1
+dim as ustring dir_ = fs.PathJoin( tmp, "dir" ), lnk = fs.PathJoin( tmp, "link" ), f = fs.PathJoin( dir_, "keep.txt" )
+fs.CreateDirAll( dir_ )
+fs.WriteAllText( f, "kept" )
+print "linked: "; fs.CreateSymlink( dir_, lnk, true ).IsOk( )
+
+print "link: "; fs.RemoveDirAll( lnk ).IsOk( ); " "; fs.ReadAllText( f ).ValueOr( "gone" )
+print "link/: "; fs.RemoveDirAll( lnk & "/" ).IsOk( ); " "; fs.ReadAllText( f ).ValueOr( "gone" )
+print "link//: "; fs.RemoveDirAll( lnk & "//" ).IsOk( ); " "; fs.ReadAllText( f ).ValueOr( "gone" )
+print "dir/: "; fs.RemoveDirAll( dir_ & "/" ).IsOk( ); " "; fs.ReadAllText( f ).ValueOr( "gone" )
+
+fs.RemoveFile( lnk )
+fs.RemoveDirAll( tmp )
