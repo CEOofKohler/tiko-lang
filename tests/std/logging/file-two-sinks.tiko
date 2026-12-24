@@ -1,0 +1,35 @@
+'' logs.FileSink: two sinks on one file, as two running copies of a program have, lose no record.
+#import "std/fs"
+#import "std/logs"
+
+function Has( byref text as const ustring, byref w as const ustring ) as string
+    if instr( text, w ) > 0 then return "kept"
+    return "lost"
+end function
+
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no temp dir" : end 1
+dim as ustring p = fs.PathJoin( tmp, "app.log" )
+fs.WriteAllText( p, "earlier" & chr( 10 ) )
+
+scope
+    dim as logs.FileSink a = logs.FileSink( p )
+    dim as logs.FileSink b = logs.FileSink( p )
+    dim as logs.Logger la, lb
+    la.AddSink( @a )
+    lb.AddSink( @b )
+    la.Warn( "alpha" )
+    lb.Warn( "bravo" )
+    la.Warn( "gamma" )
+    lb.Warn( "delta" )
+    a.Close( )
+    b.Close( )
+end scope
+
+dim as ustring text = fs.ReadAllText( p ).ValueOr( "" )
+print "earlier "; Has( text, "earlier" )
+print "alpha "; Has( text, "alpha" )
+print "bravo "; Has( text, "bravo" )
+print "gamma "; Has( text, "gamma" )
+print "delta "; Has( text, "delta" )
+fs.RemoveDirAll( tmp )
