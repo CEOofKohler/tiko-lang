@@ -8,8 +8,8 @@
 ''     __auto_type __tko_probe_17 = (MAX_PATH);
 ''
 '' and clang_Cursor_Evaluate reads the initialiser back. An integer becomes 'const
-'' MAX_PATH = 260' -- decimal, with 'ull' when clang says it is unsigned -- a float its
-'' FreeBASIC STR( ), and a string a quoted literal.
+'' MAX_PATH = 260' -- decimal, with 'ull' when clang says it is unsigned -- a float the
+'' shortest spelling that reads back the same, and a string a quoted literal.
 ''
 '' A MACRO THAT IS NOT AN EXPRESSION -- a keyword, a statement, half of one -- breaks the
 '' probe parse. Its line in the unit says which probe it was; that one is dropped and the
@@ -162,7 +162,11 @@ private function FloatText_( byval d as float64 ) as string
         snprintf( @buf, 40, "%.*g", digits, d )
         if strtod( @buf, nullptr ) = d then exit for
     next
-    return buf
+    '' A WHOLE VALUE KEEPS ITS POINT: '%g' writes 10.0 as '10', and 'const SCALE = 10' is an INTEGER,
+    '' whose division, overload and variadic argument are all another type's.
+    dim as string r = buf
+    if (instr( r, "." ) = 0) andalso (instr( r, "e" ) = 0) then r &= ".0"
+    return r
 end function
 
 private function ValueText_( byref x as CImp, byval vd as CXCursor ) as string
@@ -290,9 +294,10 @@ private function ProbeVisit_ cdecl _
         end if
     case PM_FIELD
         '' The field's own type is the target, so an unsigned value needs no 'ull' -- one
-        '' that fits a LONGINT reads back the same without it.
+        '' that fits a LONGINT reads back the same without it -- and a whole float no '.0'.
         dim as string r = ValueText_( *xp, c )
         if (right( r, 3 ) = "ull") andalso (len( r ) - 3 < 19) then r = left( r, len( r ) - 3 )
+        if right( r, 2 ) = ".0" then r = left( r, len( r ) - 2 )
         p->values[i] = r
     case else
         p->values[i] = ValueText_( *xp, c )
