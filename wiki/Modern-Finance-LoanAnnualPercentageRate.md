@@ -10,6 +10,11 @@ Returns the annual rate once financed fees are counted as a cost of borrowing.
 LoanAnnualPercentageRate( loanTerms, financedFees )
 ```
 
+## Notes
+
+- Everything the loan asks for counts: every payment when it falls due, and the balloon at maturity. With no fees the result is the note rate, whatever the shape of the loan.
+- For an accelerated frequency the payments are those the schedule posts, so the fees are spread over the shorter time the loan really runs.
+
 ## Examples
 
 ```freebasic
