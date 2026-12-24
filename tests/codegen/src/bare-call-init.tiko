@@ -1,0 +1,66 @@
+type P
+    a as long
+    b as long
+end type
+type T
+    s as string
+    n as long
+end type
+type W
+    n as long
+    declare constructor( byref v as P )
+    declare constructor( byref v as P, byval k as long )
+end type
+constructor W( byref v as P )
+    n = v.a + v.b
+end constructor
+constructor W( byref v as P, byval k as long )
+    n = v.a * k
+end constructor
+type Taker
+    n as long
+    declare constructor( byref v as P )
+end type
+constructor Taker( byref v as P )
+    v.a += 1
+    n = v.a
+end constructor
+dim shared g as T, gp as P
+function mp( ) as P
+    dim as P x
+    x.a = 3 : x.b = 4
+    return x
+end function
+function f( ) byref as T
+    return g
+end function
+function rp( ) byref as P
+    return gp
+end function
+type HasField
+    q as P = mp
+end type
+
+g.s = "text" : g.n = 7
+dim as P p1 = mp
+print "dim"; p1.a; p1.b
+dim as P ptr p2 = new P( mp )
+print "new"; p2->a; p2->b
+delete p2
+dim as HasField h
+print "field"; h.q.a; h.q.b
+dim as T v1 = f( )
+print v1.s; v1.n
+dim as T v2 = f
+print v2.s; v2.n
+'' A copy: the object f answers keeps its own string.
+v2.s = "other"
+print g.s
+dim as T two( 0 to 1 ) = { f, f }
+print "array "; two( 1 ).s; two( 1 ).n
+dim as W w1 = W( mp ), w2 = W( mp, 10 )
+print "constructor"; w1.n; w2.n
+'' The constructor is given the object rp answers, not a copy of it.
+gp.a = 10
+dim as Taker t1 = Taker( rp( ) ), t2 = Taker( rp )
+print "argument"; t1.n; t2.n; gp.a

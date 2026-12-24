@@ -1,0 +1,15 @@
+'' RUN: -eoverflow -- 'c = clng( clng( a ) + clng( b ) )' over bytes builds, stores a sum that fits
+'' and is runtime error 20 for one that does not. The narrowing pass cut the sum down to a byte
+'' under the check that still compared it as a long, and clang refused the module.
+'' TEST: cli
+'' ARGS: -eoverflow -target windows-x86_64 tests/codegen/src/overflow-narrow-twice.tiko -o tests/codegen/ovfnarrowtwice.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/ovfnarrowtwice.exe
+'' EXPECT-RUN-EXIT: 20
+'' EXPECT-RUN-OUT:  3
+'' EXPECT-RUN-OUT:  600
+'' EXPECT-RUN-OUT: -301
+'' EXPECT-RUN-OUT:  3
+'' EXPECT-RUN-OUT: before
+'' EXPECT-RUN-OUT: Aborting due to runtime error 20 (integer overflow) at line 17 of

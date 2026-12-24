@@ -1,0 +1,12 @@
+'' 'inherits' FINDS A PROFILE WHATEVER THE CASE: [profile.Fast] and inherits = "Fast" are one name,
+'' so [profile.Quick] has Fast's options as well as its own debug; inherits = "Release" is the
+'' built-in one.
+'' TEST: cli
+'' ENV: TIKO_MODCACHE=build/.bpic/cache
+'' CLEAN: build/.bpic
+'' WRITE: build/.bpic/pkg/tiko.toml :: [package]\nname = "quick"\n\n[target.app]\nmain = "app.bas"\n\n[profile.Fast]\noptions = ["-mt"]\n\n[profile.Quick]\ninherits = "Fast"\ndebug = true\n\n[profile.small]\ninherits = "Release"\noptions = ["-mt"]\n
+'' WRITE: build/.bpic/pkg/app.bas :: print 1\n
+'' ARGS: metadata -target windows-x86_64 --manifest build/.bpic/pkg
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: {"name":"quick","flags":["-g","-mt"]}
+'' EXPECT-OUT: {"name":"small","flags":["-O2","-mt"]}

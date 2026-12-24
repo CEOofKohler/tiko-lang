@@ -1,0 +1,20 @@
+'' fs.FileLock: a program started while the lock is held does not keep it.
+#import "std/fs"
+#import "std/process"
+
+dim as ustring tmp = fs.CreateTempDir( ).ValueOr( "" )
+if len( tmp ) = 0 then print "no temp dir" : end 1
+dim as ustring p = fs.PathJoin( tmp, "lock" )
+
+dim as fs.FileLock first, second
+print "first: "; first.Acquire( p, true, 0 ).IsOk( )
+dim as process.Child sleeper
+print "started: "; sleeper.Spawn( process.Command( "sleep" ).Arg( "30" ) ).IsOk( )
+print "while held: "; second.Acquire( p, true, 0 ).IsOk( )
+first.Release( )
+print "after release: "; second.Acquire( p, true, 0 ).IsOk( )
+second.Release( )
+
+sleeper.Kill( )
+sleeper.Wait( )
+fs.RemoveDirAll( tmp )

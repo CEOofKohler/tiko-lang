@@ -1,0 +1,19 @@
+'' RUN: PAINT's pattern is 8 x 8 pixels of the target's depth -- 64 bytes at 8 bits a pixel, 128 at
+'' 16 -- and a shorter string is filled up with 0. Anything under 256 bytes was ignored, so no
+'' pattern of the right size worked at 8 or 16 bits. Nor does a PAINT keep its temporary string:
+'' the pool of 256 ran out.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/gfx-paint-pattern.bas -o tests/codegen/gfxpaintpattern.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_INCLUDE=toolchains/tiko-windows/inc
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/gfxpaintpattern.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: 8 bits 16 61 52 79.
+'' EXPECT-RUN-OUT: half 9 0 9.
+'' EXPECT-RUN-OUT: empty 0 0.
+'' EXPECT-RUN-OUT: long 7 7.
+'' EXPECT-RUN-OUT: 16 bits 2600 6300.
+'' EXPECT-RUN-OUT: 32 bits 26000 63000.
+'' EXPECT-RUN-OUT: many 4.
+'' EXPECT-RUN-NOT: tiko-rt:

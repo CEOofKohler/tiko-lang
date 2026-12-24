@@ -1,0 +1,86 @@
+'' A record in a C '...' tail, by value. The callee reads it back as the scalar C's rules put in the
+'' slot, and the 77 after it shows that the record took one slot and not one per byte.
+type Pair
+    as long a, b
+end type
+type One
+    as long a
+end type
+type Dbl
+    as double d
+end type
+type Tri
+    as ubyte a, b, c
+end type
+type Quad
+    as longint a, b
+end type
+
+sub Eight cdecl( byval n as long, ... )
+    dim as cva_list ap
+    cva_start( ap, n )
+    dim as longint v = cva_arg( ap, longint )
+    dim as long after = cva_arg( ap, long )
+    print hex( v ); after
+    cva_end( ap )
+end sub
+sub Four cdecl( byval n as long, ... )
+    dim as cva_list ap
+    cva_start( ap, n )
+    dim as long v = cva_arg( ap, long )
+    dim as long after = cva_arg( ap, long )
+    print v; after
+    cva_end( ap )
+end sub
+sub Float8 cdecl( byval n as long, ... )
+    dim as cva_list ap
+    cva_start( ap, n )
+    dim as double v = cva_arg( ap, double )
+    dim as long after = cva_arg( ap, long )
+    print v; after
+    cva_end( ap )
+end sub
+function MakePair( byval a as long, byval b as long ) as Pair
+    return type<Pair>( a, b )
+end function
+
+dim as Pair p = ( 1, 2 )
+Eight 1, p, 77
+Eight 1, MakePair( 3, 4 ), 77
+dim as One o
+o.a = -5
+Four 1, o, 77
+dim as Dbl d
+d.d = 2.5
+Float8 1, d, 77
+'' through a procedure pointer
+dim q as sub cdecl( byval n as long, ... ) = @Eight
+q( 1, p, 77 )
+
+#ifdef __FB_WIN32__
+'' Any size but 1, 2, 4 and 8 is the address of a copy.
+sub Three cdecl( byval n as long, ... )
+    dim as cva_list ap
+    cva_start( ap, n )
+    dim as Tri ptr v = cva_arg( ap, Tri ptr )
+    dim as long after = cva_arg( ap, long )
+    print " "; v->a; " "; v->b; " "; v->c; after
+    v->a = 0
+    cva_end( ap )
+end sub
+sub Sixteen cdecl( byval n as long, ... )
+    dim as cva_list ap
+    cva_start( ap, n )
+    dim as Quad ptr v = cva_arg( ap, Quad ptr )
+    dim as long after = cva_arg( ap, long )
+    print v->a; v->b; after
+    v->a = 0
+    cva_end( ap )
+end sub
+dim as Tri t = ( 7, 8, 9 )
+Three 1, t, 77
+Three 1, t, 77
+dim as Quad w = ( 10, 11 )
+Sixteen 1, w, 77
+print w.a; w.b
+#endif

@@ -1,0 +1,16 @@
+'' How tkEdit reads and writes a file. A main.tiko the Form Designer adds lines to keeps its encoding
+'' and its line breaks; it used to become UTF-8 without a BOM, with LF. Saving through a symbolic link
+'' writes the file it leads to, and a read-only file is refused.
+'' TEST: cli
+'' CLEAN: build/.tkencoding
+'' COPY: tkedit/src/core/docencoding => build/.tkencoding/libs/tkc/docencoding
+'' COPY: tkedit/src/core/tests/tally => build/.tkencoding/libs/tkc/tests/tally
+'' COPY: tkedit/src/core/tests/encsuite => build/.tkencoding/libs/tkc/tests/encsuite
+'' COPY: tests/driver/src/tkedit-encoding/main.tiko => build/.tkencoding/libs/tkc/tests/main.tiko
+'' ARGS: -target windows-x86_64 -mt -i build/.tkencoding/libs build/.tkencoding/libs/tkc/tests/main.tiko -o build/.tkencoding/run.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: build/.tkencoding/run.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-NOT: FAIL
+'' EXPECT-RUN-OUT: failed 0
