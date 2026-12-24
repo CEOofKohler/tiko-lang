@@ -1,0 +1,46 @@
+'' numeric: ToString with a NumFormat groups the digits before the point and never an exponent.
+#import "std/numeric"
+using numeric
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+dim as NumFormat f
+Check( ToString( 100000.0, f ), "1e+05", "no grouping asked for" )
+
+f.grouping = true
+Check( ToString( 100000.0, f ), "100,000", "a round number" )
+Check( ToString( -2000000.0, f ), "-2,000,000", "a negative one" )
+Check( ToString( 1234567.0, f ), "1,234,567", "not a round one" )
+Check( ToString( 1234.5, f ), "1,234.5", "with a fraction" )
+Check( ToString( 100000000000000.0, f ), "100,000,000,000,000", "1e14" )
+Check( ToString( 1.0e15, f ), "1e+15", "1e15, too long to write out" )
+Check( ToString( 1.0e-7, f ), "1e-07", "a small one" )
+
+'' the caller's separators, and an exponent after a fraction
+f.groupSep = "."
+f.decimalSep = ","
+Check( ToString( 1.5e300, f ), "1,5e+300", "1.5e300" )
+
+dim as NumFormat g
+g.style = NUM_GENERAL
+g.grouping = true
+Check( ToString( 123456.0, g ), "123,456", "general, six digits" )
+Check( ToString( 1000000.0, g ), "1e+06", "general, a round number" )
+Check( ToString( 1234567.0, g ), "1.23457e+06", "general, seven digits" )
+
+dim as NumFormat s
+s.style = NUM_SCIENTIFIC
+s.digits = 0
+s.grouping = true
+Check( ToString( 100000.0, s ), "1e+05", "scientific, no digits" )
+
+print "text-group: "; nPass; " passed,"; nFail; " failed"

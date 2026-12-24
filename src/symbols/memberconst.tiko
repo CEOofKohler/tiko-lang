@@ -35,4 +35,72 @@ function OfConst _
     return false
 end function
 
+'' An array, or a dynamic one.
+private function IsArray_ ( byref types as TypeContext, byval t as TypeId ) as boolean
+    if t = TYPE_NONE then return false
+    dim as TypeId u = types.Unqualify( t )
+    return (types.Kind( u ) = TK_ARRAY) orelse types.IsDynArray( u )
+end function
+
+function PartOf _
+    ( byref ast as AstArena, byref syms as SymbolTable, byref types as TypeContext, _
+      byref info as SemanticInfo, byval n as NodeId ) as NodeId
+
+    if n = NODE_NONE then return NODE_NONE
+    select case ast.Kind( n )
+    case N_PAREN
+        dim as ListPayload ptr pl = ast.ListOf( n )
+        if pl->count <> 1 then return NODE_NONE
+        return cast( NodeId, ast.ChildSlot( pl->first ) )
+    case N_MEMBER
+        dim as Symbol ptr fs = syms.SymbolAt( info.RefOf( n ) )
+        if (fs = nullptr) orelse (fs->kind <> cast( uint8, SYM_FIELD )) then return NODE_NONE
+        if ((fs->flags and SYMF_STATIC) <> 0) orelse ((ast.Flags( n ) and NF_ARROW) <> 0) then return NODE_NONE
+        dim as NodeId b = ast.BinaryOf( n )->lhs
+        if b = NODE_NONE then return NODE_NONE
+        dim as TypeId bt = info.TypeOf_( b )
+        if bt = TYPE_NONE then return NODE_NONE
+        if types.Kind( types.Unqualify( bt ) ) = TK_REFERENCE then return NODE_NONE
+        return b
+    case N_CALL
+        '' 'k.list( 0 )' -- a subscript. A method's call and an indexed property are no part of 'k'.
+        dim as NodeId a = ast.ListOf( n )->target
+        if a = NODE_NONE then return NODE_NONE
+        dim as Symbol ptr s = syms.SymbolAt( info.RefOf( a ) )
+        if s = nullptr then return NODE_NONE
+        select case cast( SymbolKind, s->kind )
+        case SYM_FIELD, SYM_VARIABLE, SYM_PARAMETER
+            if IsArray_( types, s->type_ ) then return a
+        end select
+        return NODE_NONE
+    case N_INDEX
+        '' 'k.s[0]' -- a character. Over a pointer it is what the pointer points at, over a UDT an operator.
+        dim as NodeId w = ast.ListOf( n )->target
+        if w = NODE_NONE then return NODE_NONE
+        dim as TypeId wt = info.TypeOf_( w )
+        if wt = TYPE_NONE then return NODE_NONE
+        if (types.Kind( types.Unqualify( wt ) ) = TK_BUILTIN) orelse IsArray_( types, wt ) then return w
+        return NODE_NONE
+    end select
+    return NODE_NONE
+end function
+
+function PlaceOfConst _
+    ( byref ast as AstArena, byref syms as SymbolTable, byref types as TypeContext, _
+      byref info as SemanticInfo, byval n as NodeId ) as boolean
+
+    for guard as int32 = 0 to 31
+        if n = NODE_NONE then return false
+        if ast.Kind( n ) = N_IDENT then
+            '' 'k( 0 ).n' over an array of const: the element's type does not say so, the array's does.
+            dim as Symbol ptr s = syms.SymbolAt( info.RefOf( n ) )
+            if (s = nullptr) orelse (IsArray_( types, s->type_ ) = false) then return false
+            return types.IsConst( types.Inner( types.Unqualify( s->type_ ) ) )
+        end if
+        if OfConst( ast, syms, types, info, n ) then return true
+        n = PartOf( ast, syms, types, info, n )
+    next
+    return false
+end function
+
 end namespace

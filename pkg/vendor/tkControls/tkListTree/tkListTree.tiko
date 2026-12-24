@@ -316,6 +316,7 @@ declare sub LtCaptureTopRow( byval p as TKLISTTREE_STATE ptr )
 declare sub LtSyncScrollBar( byval p as TKLISTTREE_STATE ptr )
 declare sub LtPositionWindows( byval p as TKLISTTREE_STATE ptr )
 declare function LtEndEdit( byval p as TKLISTTREE_STATE ptr, byval bCommit as boolean ) as boolean
+declare sub LtFollowEdit( byval p as TKLISTTREE_STATE ptr )
 public declare function tkListTree_SetCellText( byval hList as TK_WIDGET ptr, byval row as integer, byval col as integer, byval Text as ustring ) as boolean
 public declare function tkListTree_GetCellText( byval hList as TK_WIDGET ptr, byval row as integer, byval col as integer ) as ustring
 public declare sub tkListTree_ApplyTheme( byval hList as TK_WIDGET ptr, byref t as TKTHEME_COLORS )
@@ -360,6 +361,12 @@ function TKLISTTREE_STATE.InsertRowAt( byval modelRow as integer ) as TKLISTTREE
     end with
     this.rows(modelRow).TrimCells( 0 )
     this.rowCount += 1
+    ' the caret, the anchor and an edit belong to a row and move down with it
+    if this.focusRow >= modelRow then this.focusRow += 1
+    if this.anchorRow >= modelRow then this.anchorRow += 1
+    if this.lastNotifiedRow >= modelRow then this.lastNotifiedRow += 1
+    if this.editRow >= modelRow then this.editRow += 1
+    this.checkHotRow = -1 : this.checkPressRow = -1
     this.NotifyChange()
     return @this.rows(modelRow)
 end function
@@ -373,6 +380,12 @@ function TKLISTTREE_STATE.DeleteRowAt( byval modelRow as integer ) as boolean
     this.rows(this.rowCount - 1).TrimCells( 0 )
     this.rowCount -= 1
     this.checkHotRow = -1 : this.checkPressRow = -1
+    if this.focusRow > modelRow then this.focusRow -= 1
+    if this.anchorRow > modelRow then this.anchorRow -= 1
+    if this.editRow > modelRow then this.editRow -= 1
+    ' the row SelChange last named is gone: the next one is news, also at the same index
+    if this.lastNotifiedRow = modelRow then this.lastNotifiedRow = -1
+    if this.lastNotifiedRow > modelRow then this.lastNotifiedRow -= 1
     ' a focus / anchor past the end would point at nothing
     if this.focusRow >= this.rowCount then this.focusRow = -1
     if this.anchorRow >= this.rowCount then this.anchorRow = -1
@@ -547,6 +560,11 @@ function TKLISTTREE_STATE.MoveRows( srcRows() as integer, byval insertBefore as 
     for q as integer = 0 to n - 1
         this.rows(q) = tmp(q)
     next
+    if this.editRow >= 0 then
+        for q as integer = 0 to n - 1
+            if newOrder(q) = this.editRow then this.editRow = q : exit for
+        next
+    end if
     this.focusRow = newFirst
     this.anchorRow = newFirst
     this.lastNotifiedRow = newFirst
@@ -577,6 +595,7 @@ sub TKLISTTREE_STATE.Refresh()
     LtCaptureTopRow( @this )
     this.RebuildVisibleMap()
     LtSyncViewFromModel( @this )
+    LtFollowEdit( @this )
 end sub
 
 
@@ -1234,6 +1253,38 @@ private sub LtApplyEditColors( byval p as TKLISTTREE_STATE ptr )
     tkTextBox_SetColors( p->wEdit, @c )
 end sub
 
+' The editor over its cell; FALSE when the row is not on screen.
+private function LtPlaceEditor( byval p as TKLISTTREE_STATE ptr, byval row as integer, byval col as integer ) as boolean
+    dim as TKRECT rcRow
+    if LtVisIndexRect( p, p->ModelToVisible( row ), rcRow ) = false then return false
+    dim as integer nCols = LtColCount( p ), xLeft, xRight
+    if (col > 0) andalso (col < nCols) then
+        dim as TKRECT rcCol
+        tkColumnHeader_GetColumnRect( p->wHeader, col, rcCol )
+        xLeft = rcCol.left : xRight = rcCol.right
+    else
+        xLeft = rcRow.left + LtRowLevelIndentPx( p, row )
+        if p->bShowTwisty then xLeft += LtTwistyPx( p )
+        xLeft += LtCheckBandPx( p, row )          ' C1: column 0 starts after the check box
+        xRight = rcRow.right
+        if nCols > 0 then
+            dim as TKRECT rcCol0
+            tkColumnHeader_GetColumnRect( p->wHeader, 0, rcCol0 )
+            xRight = rcCol0.right
+        end if
+    end if
+    dim as long minW = LtScale( p, 8 )
+    if xRight < xLeft + minW then xRight = xLeft + minW
+    tkWidget_SetPos( p->wEdit, xLeft, rcRow.top, xRight - xLeft, rcRow.bottom - rcRow.top )
+    return true
+end function
+
+' The rows changed under an open editor: it follows its row, and commits when that is out of view.
+sub LtFollowEdit( byval p as TKLISTTREE_STATE ptr )
+    if (p->bEditing = false) orelse p->bEditTearingDown then exit sub
+    if LtPlaceEditor( p, p->editRow, p->editCol ) = false then LtEndEdit( p, true )
+end sub
+
 private function LtBeginEdit( byval p as TKLISTTREE_STATE ptr, byval row as integer, byval col as integer ) as boolean
     if (p->bLabelEdit = false) orelse (p->IsRowSelectable( row ) = false) then return false
     if col < 0 then col = 0
@@ -1259,29 +1310,11 @@ private function LtBeginEdit( byval p as TKLISTTREE_STATE ptr, byval row as inte
         LtApplyEditColors( p )
     end if
     if p->pRowFont then tkTextBox_SetFont( p->wEdit, p->pRowFont )
-    dim as integer nCols = LtColCount( p ), xLeft, xRight
-    if (col > 0) andalso (col < nCols) then
-        dim as TKRECT rcCol
-        tkColumnHeader_GetColumnRect( p->wHeader, col, rcCol )
-        xLeft = rcCol.left : xRight = rcCol.right
-    else
-        xLeft = rcRow.left + LtRowLevelIndentPx( p, row )
-        if p->bShowTwisty then xLeft += LtTwistyPx( p )
-        xLeft += LtCheckBandPx( p, row )          ' C1: column 0 starts after the check box
-        xRight = rcRow.right
-        if nCols > 0 then
-            dim as TKRECT rcCol0
-            tkColumnHeader_GetColumnRect( p->wHeader, 0, rcCol0 )
-            xRight = rcCol0.right
-        end if
-    end if
     if p->nEditTextInset >= 0 then
         dim as integer nMargin = p->nEditTextInset - tkTextBox_GetBorderWidth( p->wEdit )
         tkTextBox_SetMargins( p->wEdit, iif( nMargin < 0, 0, nMargin ), 0 )
     end if
-    dim as long minW = LtScale( p, 8 )
-    if xRight < xLeft + minW then xRight = xLeft + minW
-    tkWidget_SetPos( p->wEdit, xLeft, rcRow.top, xRight - xLeft, rcRow.bottom - rcRow.top )
+    LtPlaceEditor( p, row, col )
     tkWidget_BringToTop( p->wEdit )
     tkWidget_Show( p->wEdit, true )
     dim as ustring sCur = p->rows(row).Text

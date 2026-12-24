@@ -367,6 +367,12 @@ sub Tree( )
     Check( instr( g8, "b.GlyphLeft = wchr( &hE000 )" ) > 0, "at the project's numbering, not the source font's", g8 )
     dim as Array( of ustring ) r9
     Check( formtree.Process( proj, false, r9 ) = 0, "and --check-forms agrees" )
+
+    ' Glyphs whose numbers can't be read are not written at other ones.
+    discard fs.WriteAllText( proj & "/appGlyphs/appGlyphs.tkglyphs", "<<<<<<< HEAD" & LF & "format = 1" & LF )
+    dim as Array( of ustring ) r10
+    Check( formtree.Process( proj, true, r10 ) = 1, "a damaged glyph list is a problem" )
+    Check( fs.ReadAllText( proj & "/frmG/frmG.design.tiko" ).ValueOr( none ) = g8, "and the form's code is left as it was" )
 end sub
 
 function Names( byval a as ustring, byval b as ustring = "", byval c_ as ustring = "" ) as Array( of ustring )
@@ -621,6 +627,11 @@ sub ReconcileSuite( )
     reconcile.FindBody( src, "B_Click", a, b )
     Check( reconcile.IsEmptyBody( src, a, b ) = false, "code isn't" )
     Check( reconcile.FindBody( src, "C_Click", a, b ) = false, "an absent one isn't found" )
+    ' a quote written as """" opens no block string, and a comment may follow `end sub`
+    dim as ustring quoted = "sub Form.A_Click( )" & LF & "    if left( t, 1 ) = """""""" then print t" & LF & "end sub   ' A_Click" & LF & LF _
+        & "sub Form.B_Click( )" & LF & "end sub" & LF
+    Check( reconcile.FindBody( quoted, "A_Click", a, b ) andalso (a = 0) andalso (b = 2), "a comment after its end sub", a & "," & b )
+    Check( reconcile.FindBody( quoted, "B_Click", a, b ) andalso (a = 4) andalso (b = 5), "the handler after a quoted quote", a & "," & b )
 
     reconcile.FindBody( src, "A_Click", a, b )
     dim as ustring cut_ = reconcile.RemoveLines( src, a, b )
@@ -2148,6 +2159,14 @@ sub ResourceSuite( )
     resfile.Check( bad, "", probs )
     Check( probs.Count( ) = 5, "resources: bad name, bad kind, a path for a file, a name taken, an unknown key", strings.Join( probs, " | " ) )
     Check( resfile.Parse( "format = 2" & LF, bad, e ) = false, "resources: a newer format is refused" )
+    const as string damaged = "tests/bin/damaged.tkres"
+    dim as resfile.ResourceDoc onDisk
+    discard fs.CreateDirAll( "tests/bin" )
+    discard fs.WriteAllText( damaged, t )
+    Check( resfile.Load( damaged, onDisk, e ) andalso (onDisk.Items.Count( ) = 2), "resources: read from the disk", e )
+    discard fs.WriteAllText( damaged, "<<<<<<< HEAD" & LF & t )
+    e = ""
+    Check( (resfile.Load( damaged, onDisk, e ) = false) andalso (len( e ) > 0), "resources: a damaged file is refused, with why" )
 
     ' AddFile copies into files/, numbers a clash, names from the stem
     dim as ustring dir_ = fs.PathJoin( fs.TempDir( ).ValueOr( none ), "designall-res" )
@@ -2166,6 +2185,13 @@ sub ResourceSuite( )
     Check( a.Items[0].Kind = "image", "resources: the kind from the extension" )
     Check( resfile.AddFile( a, dir_, fs.PathJoin( dir_, "notes.txt" ), problem ) = -1, "resources: not an image or a font is refused", problem )
     resfile.Check( a, dir_, probs )
+    ' a file already in files/ is shared, and in use until the last resource with it goes
+    dim as long i3 = resfile.AddFile( a, dir_, fs.PathJoin( dir_, "files", "my logo.png" ), problem )
+    Check( (i3 = 2) andalso (a.Items[2].File = "my logo.png"), "resources: a file in files/ is taken as it is", problem )
+    a.Items.Remove( 0 )
+    Check( resfile.UsesFile( a, "my logo.png" ), "resources: its file is in use while another has it" )
+    a.Items.Remove( 1 )
+    Check( (resfile.UsesFile( a, "my logo.png" ) = false) andalso resfile.UsesFile( a, "my logo2.png" ), "resources: and free after the last" )
     discard fs.RemoveDirAll( dir_ )
 
     ' the generated module
@@ -2269,6 +2295,13 @@ sub ThemeSuite( byval bAccept as boolean )
     dim as themefile.ThemeDoc d
     dim as ustring e
     Check( themefile.Parse( golden, d, e ), "the golden theme parses", e )
+    dim as themefile.ThemeDoc onDisk
+    const as string damaged = "tests/bin/damaged.tktheme"
+    discard fs.CreateDirAll( "tests/bin" )
+    discard fs.WriteAllText( damaged, "<<<<<<< HEAD" & LF & golden )
+    Check( themefile.Load( "tests/bin/none.tktheme", onDisk, e ), "a theme not made yet is no fault", e )
+    Check( (themefile.Load( damaged, onDisk, e ) = false) andalso (len( e ) > 0), "a damaged theme is refused, with why" )
+    e = ""
     dim as Array( of ustring ) p
     themefile.Check( d, p )
     dim as ustring first_
@@ -2521,6 +2554,19 @@ sub GlyphFileSuite( )
     dim as long i = glyphfile.AddFont( d, dir_ & "/appGlyphs", src, problem )
     Check( (i = 5) andalso (d.Fonts[i].Key = "MyIcons") andalso (d.Fonts[i].File = "fonts/My Icons.ttf") _
            andalso (len( glyphfile.FontPath( d.Fonts[i], dir_ & "/appGlyphs", "" ) ) > 0), "glyphs: Add copies it in under a key", problem )
+
+    ' a list on the disk: none is the defaults, a damaged or newer one is refused, not taken for empty
+    dim as ustring list = dir_ & "/appGlyphs.tkglyphs"
+    dim as glyphfile.GlyphDoc d3 = d2
+    e = ""
+    Check( glyphfile.Load( list, d3, e ) andalso (d3.Fonts.Count( ) = 5) andalso (d3.Codes.Count( ) = 0), "glyphs: no file is the defaults, no number kept", e )
+    discard fs.WriteAllText( list, t )
+    Check( glyphfile.Load( list, d3, e ) andalso (glyphfile.Render( d3 ) = t), "glyphs: a file is what it says", e )
+    discard fs.WriteAllText( list, "<<<<<<< HEAD" & LF & t )
+    Check( (glyphfile.Load( list, d3, e ) = false) andalso (len( e ) > 0) andalso (d3.Fonts.Count( ) = 5), "glyphs: a damaged file is refused, with why" )
+    e = ""
+    discard fs.WriteAllText( list, "format = 2" & LF )
+    Check( (glyphfile.Load( list, d3, e ) = false) andalso (instr( e, "format 2" ) > 0), "glyphs: so is a newer format", e )
 end sub
 
 ' GLYPHS.md V4: one font of glyphs from five, each at its new code (the tree's fonts: vendorfetch.sh)

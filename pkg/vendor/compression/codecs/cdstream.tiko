@@ -24,7 +24,8 @@ public type CompressWriter extends Stream
     declare const function CanWrite( ) as boolean override
     declare function Write( byval buf as const ubyte ptr, byval n as longint ) as FsResultI64 override
     '' Everything written so far, out to inner and inner flushed: a reader of what inner holds can
-    '' decode it all. Costs a little ratio each time.
+    '' decode it all. Costs a little ratio each time. Not so for bzip2, whose blocks do not end on a
+    '' whole byte: the last bits of the block stay behind until more is written or Finish( ).
     declare function Flush( ) as FsResultBool override
     '' The end of the compressed stream; later writes fail with FS_CLOSED. Calling it twice is
     '' harmless.

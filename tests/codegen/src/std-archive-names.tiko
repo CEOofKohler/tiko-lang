@@ -1,0 +1,70 @@
+'' std/archive: the Windows device names CheckPath refuses, and ExtractTar's clash of two names
+'' that differ in the case of a letter outside A to Z. The tar is made here, in memory.
+#import "std/archive"
+#import "std/containers"
+#import "std/fs"
+using containers
+
+function Verdict( byref p as const ustring ) as string
+    dim as ustring why = archive.CheckPath( p )
+    return iif( len( why ) = 0, "ok", "refused" )
+end function
+
+sub AddBytes( tar as Array( of ubyte ), byref s as string )
+    for i as long = 0 to len( s ) - 1
+        dim as ubyte b = s[i]
+        tar.Push( b )
+    next
+end sub
+
+'' One ustar member: a file of one block or less.
+sub AddFile( tar as Array( of ubyte ), byref nm as string, byref body as string )
+    dim as string nul = chr( 0 )
+    dim as string h = nm & string( 100 - len( nm ), 0 )
+    h &= "0000644" & nul & "0000000" & nul & "0000000" & nul
+    h &= oct( len( body ), 11 ) & nul & "00000000000" & nul
+    h &= "        " & "0" & string( 100, 0 ) & "ustar" & nul & "00"
+    h &= string( 512 - len( h ), 0 )
+    dim as long sum = 0
+    for i as long = 0 to 511
+        sum += h[i]
+    next
+    mid( h, 149, 8 ) = oct( sum, 6 ) & nul & " "
+    AddBytes( tar, h )
+    AddBytes( tar, body & string( 512 - len( body ), 0 ) )
+end sub
+
+sub Extract( byref what as string, byref first as string, byref second as string )
+    dim as Array( of ubyte ) tar
+    AddFile( tar, first, "1" )
+    AddFile( tar, second, "2" )
+    AddBytes( tar, string( 1024, 0 ) )
+    dim as ustring dir_ = fs.CreateTempDir( ).ValueOr( "" )
+    if len( dir_ ) = 0 then print "no temp dir" : end 1
+    dim as archive.ExtractOptions opts
+    dim as Array( of ustring ) files
+    var r = archive.ExtractTar( tar, dir_, opts, files )
+    print what; ": ";
+    if r.IsOk( ) then
+        print "extracted"; r.Value( )
+    else
+        print iif( r.Failure( ).Code( ) = archive.ARC_UNSAFE_PATH, "refused", "another error" )
+    end if
+    fs.RemoveDirAll( dir_ )
+end sub
+
+print "nul .txt "; Verdict( "nul .txt" )
+print "a/CON  .x.y "; Verdict( "a/CON  .x.y" )
+print "CONIN$ "; Verdict( "CONIN$" )
+print "conout$.log "; Verdict( "conout$.log" )
+print "com superscript 1 "; Verdict( "com" & wchr( &hB9 ) )
+print "LPT superscript 3 .txt "; Verdict( "LPT" & wchr( &hB3 ) & ".txt" )
+print "null.txt "; Verdict( "null.txt" )
+print "conin.txt "; Verdict( "conin.txt" )
+print "nul x.txt "; Verdict( "nul x.txt" )
+print "com superscript 4 "; Verdict( "com" & wchr( &h2074 ) )
+
+dim as string upperA = chr( &hC3, &h84 ), lowerA = chr( &hC3, &hA4 ), lowerO = chr( &hC3, &hB6 )
+Extract( "two letters", "src/" & upperA & ".txt", "src/" & lowerO & ".txt" )
+Extract( "one letter, two cases", "src/" & upperA & ".txt", "src/" & lowerA & ".txt" )
+Extract( "a file and a folder", upperA, lowerA & "/x.txt" )

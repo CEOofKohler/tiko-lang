@@ -25,7 +25,7 @@ using numeric
 
 dim as Complex z = CSet( 3, 4 )
 
-print CToString( CTanh( z ) )               '' 1.000709536067233+0.00490825806749606i
+print CToString( CTanh( z ) )               '' 1.0007095360672329+0.00490825806749606i
 print CToString( CTanh( CSet( 750, 1 ) ) )  '' 1+0i   -- heading for 1, not inf/inf
 print CToString( CTanh( CSet( 1, 0 ) ) )    '' 0.7615941559557649+0i   -- exactly the real tanh
 ```

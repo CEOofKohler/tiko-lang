@@ -1,0 +1,16 @@
+'' vendor/compression/codecs: bzip2 data that fills the writer's 64 KB buffer to the last byte is
+'' compressed. It failed with "error -2", every time for the same bytes.
+'' TEST: cli
+'' HOSTS: windows
+'' NEEDS: pkg/vendor/compression/lib/compression.dll
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=pkg
+'' ENV: TIKO_MODCACHE=build/.compression/mc
+'' ARGS: -target windows-x86_64 tests/modules/src/compression/bzip2-full-buffer.tiko -o build/.compression/bzip2-full-buffer.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.compression/bzip2-full-buffer.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: found a block of 65536 bytes: true
+'' EXPECT-RUN-OUT: written: true
+'' EXPECT-RUN-OUT: compressed: true
+'' EXPECT-RUN-OUT: bytes that came back: 130000

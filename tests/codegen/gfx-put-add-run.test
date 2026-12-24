@@ -1,0 +1,14 @@
+'' RUN: a graphics PUT with ADD adds the image to what is under it, capped at 255 a channel; a
+'' missing multiplier is 255. It drew nothing and reported an illegal function call.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/gfx-put-add.bas -o tests/codegen/gfxputadd.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_INCLUDE=toolchains/tiko-windows/inc
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/gfxputadd.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: add FF0A1520 FF010203 FF010203
+'' EXPECT-RUN-OUT: half FF060C12
+'' EXPECT-RUN-OUT: capped FFFFFFFF
+'' EXPECT-RUN-OUT: 16 bits 7800 0000 F800
+'' EXPECT-RUN-OUT: 8 bits 0E 0C

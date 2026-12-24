@@ -816,8 +816,9 @@ private sub ScanString _
             closed = true
             exit while
         end if
-        '' In an escaped literal a backslash protects the next byte, including a quote.
-        if (kind = Tko.STRK_ESCAPED) andalso (c = 92) andalso (s.i + 1 < s.n) then
+        '' In an escaped literal a backslash protects the next byte, including a quote -- but not the
+        '' end of the line, where an unclosed literal ends as any other does.
+        if (kind = Tko.STRK_ESCAPED) andalso (c = 92) andalso (s.i + 1 < s.n) andalso (s.p[s.i + 1] <> 10) then
             '' ...and a '<backslash>u' or '<backslash>U' makes the literal WIDE (Literal.strWide).
             if (s.p[s.i + 1] = 117) orelse (s.p[s.i + 1] = 85) then wide = true
             s.i += 2

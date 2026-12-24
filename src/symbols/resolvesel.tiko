@@ -240,7 +240,8 @@ private sub SelectConstCheck_ _
                 if b > hi then hi = b
             end if
 
-            if (hi - lo + 1) > SELCONST_SPAN_MAX then
+            '' Unsigned: 'case 0 to 9223372036854775807' spans 2^63 values, past what int64 counts to.
+            if (cast( uint64, hi ) - cast( uint64, lo )) >= cast( uint64, SELCONST_SPAN_MAX ) then
                 c.diags->Report( Tko.TKO0616, Tko.PointRange( c.ast->Loc( loc ) ), _
                                  str( SELCONST_SPAN_MAX ) )
                 return

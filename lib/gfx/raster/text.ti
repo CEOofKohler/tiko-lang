@@ -36,14 +36,19 @@ namespace TkoGfx
 
 const FONT_WIDTH = 8
 
-'' Font index for a mode's font height. -1 if the mode has no font.
-private function FontIndexForMode( byval mode as long ) as long
-    select case ModeFontHeight( mode )
+'' The font of a height, or -1 where there is none.
+private function FontIndexForHeight( byval fh as long ) as long
+    select case fh
     case 8  : return 0
     case 14 : return 1
     case 16 : return 2
     end select
     return -1
+end function
+
+'' Font index for a mode's font height. -1 if the mode has no font.
+private function FontIndexForMode( byval mode as long ) as long
+    return FontIndexForHeight( ModeFontHeight( mode ) )
 end function
 
 '' Draw one character at a PIXEL position. Opaque: clear bits get `bg`.

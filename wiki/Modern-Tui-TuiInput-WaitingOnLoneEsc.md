@@ -12,7 +12,7 @@ TuiInput.WaitingOnLoneEsc( ) as boolean
 
 ## Description
 
-True when the parser is holding an ESC it cannot yet classify. This is what a loop watches to decide when to poll with a short timeout instead of blocking -- and why an Esc keypress is marginally slower than any other.
+True when the parser is holding an ESC it cannot yet classify. That is a lone ESC, or ESC with `[` or `O` after it, which is the start of a sequence or Alt+[ and Alt+O. This is what a loop watches to decide when to poll with a short timeout instead of blocking -- and why an Esc keypress is marginally slower than any other.
 
 ## Example
 

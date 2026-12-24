@@ -1,0 +1,56 @@
+'' 'case timeout' of more than 2147483647 ms waits in an async procedure, as it does in a plain one:
+'' the value sent 30 ms later is received. It was cut to 32 bits, a negative number, and fired at
+'' once. -mt.
+#import "std/async"
+#import "std/tasks"
+using tasks
+
+dim shared as int32 nPass, nFail
+
+sub Check( byval got as int32, byval want as int32, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got"; got; " want"; want
+    end if
+end sub
+
+sub Late( byval ch as Channel( of int32 ) )
+    sleep 30, 1
+    ch.Send( 7 )
+end sub
+
+'' What comes from ch, or -1 for a timeout.
+function InPlain( byval ch as Channel( of int32 ), byval ms as uint32 ) as int32
+    dim as int32 v = 0
+    select channel
+    case receive v from ch
+    case timeout ms
+        v = -1
+    end select
+    return v
+end function
+
+async function InTask( byval ch as Channel( of int32 ), byval ms as uint32 ) as int32
+    dim as int32 v = 0
+    select channel
+    case receive v from ch
+    case timeout ms
+        v = -1
+    end select
+    return v
+end function
+
+dim as Channel( of int32 ) a = Channel( of int32 )( 1 )
+spawn Late( a )
+Check( InPlain( a, 3000000000 ), 7, "plain, 3000000000 ms" )
+
+dim as Channel( of int32 ) b = Channel( of int32 )( 1 )
+spawn Late( b )
+Check( async.Run( InTask( b, 3000000000 ) ), 7, "async, 3000000000 ms" )
+
+dim as Channel( of int32 ) c = Channel( of int32 )( 1 )
+Check( async.Run( InTask( c, 20 ) ), -1, "async, 20 ms and nothing sent" )
+
+print "select-longtimeout: "; nPass; " passed,"; nFail; " failed"

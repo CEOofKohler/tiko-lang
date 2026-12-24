@@ -116,6 +116,18 @@ private function ReadOnce_( byref x as NarrowCtx_, byref v as MirValue ) as bool
     return x.uses[i] = 1
 end function
 
+'' ONE READ OF 'ext' BECOMES A READ OF 'src', what it extends: the counts follow, or ReadOnce_
+'' finds a temp read once that two instructions read, and narrows it under the second one. An
+'' extension nobody reads any more is deleted later and no longer reads its own source.
+private sub MoveRead_( byref x as NarrowCtx_, byref ext as MirValue, byref src as MirValue )
+    dim as int32 e = cast( int32, ext.id )
+    x.uses[e] = x.uses[e] - 1
+    if x.uses[e] = 0 then return     '' its read of 'src' goes as this one comes
+    if src.kind <> cast( uint8, MV_TEMP ) then return
+    dim as int32 s = cast( int32, src.id )
+    if (s >= 0) andalso (s <= x.nt) then x.uses[s] = x.uses[s] + 1
+end sub
+
 '' v is a sext (signed) or zext from exactly n bits, or a constant n holds that way.
 private function Exact_( byref x as NarrowCtx_, byref v as MirValue, byval n as int32, _
                          byval signed_ as boolean ) as boolean
@@ -136,7 +148,9 @@ private function ExactVal_( byref x as NarrowCtx_, byref v as MirValue, byval n 
                             byval nty as uint8 ) as MirValue
     dim as int64 cv
     if ConstOf_( x, v, cv ) then return MakeConst_( Norm_( cv, n ), nty )
-    return DefOf_( x, v.id )->a
+    dim as MirValue src = DefOf_( x, v.id )->a
+    MoveRead_( x, v, src )
+    return src
 end function
 
 '' Can v's low n bits be had without the wide computation? (No change is made.)
@@ -180,6 +194,7 @@ private function DoLow_( byref x as NarrowCtx_, byval v as MirValue, byval n as 
     dim as MirOp op = cast( MirOp, d->op )
     select case op
     case M_SEXT, M_ZEXT
+        MoveRead_( x, v, d->a )
         return d->a
     case M_ADD, M_SUB, M_MUL, M_AND, M_OR, M_XOR
         dim as MirValue na = DoLow_( x, d->a, n, nty )
@@ -288,7 +303,15 @@ private sub NarrowConv_( byref x as NarrowCtx_, byval ins as MirInst ptr )
         if (d = nullptr) orelse (cast( MirOp, d->op ) = M_SEXT) orelse _
            (cast( MirOp, d->op ) = M_ZEXT) then return
     end if
-    x.repl[r] = DoLow_( x, ins->a, dn, ins->ty )
+    dim as MirValue nv = DoLow_( x, ins->a, dn, ins->ty )
+    '' This instruction read 'nv' once; now everything that read its result does. '-eoverflow'
+    '' reads a truncated result three times to check it, once in a truncation of its own.
+    if nv.kind = cast( uint8, MV_TEMP ) then
+        dim as int32 t = cast( int32, nv.id )
+        x.uses[t] = x.uses[t] + x.uses[r] - 1
+        if x.argUse[r] <> 0 then x.argUse[t] = 1
+    end if
+    x.repl[r] = nv
     ins->op = cast( uint16, M_NONE )
     x.st->redirected += 1
 end sub

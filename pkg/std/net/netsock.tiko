@@ -15,6 +15,18 @@ using outcome
 '' what is Linux-only (errno's accessor, SOCK_CLOEXEC, accept4, MSG_NOSIGNAL, MSG_TRUNC
 '' as a receive flag) is netlinux.tiko's.
 
+'' std/chrono's C kernel, which is the runtime's and not chrono's API.
+extern "C"
+    declare function tkn_MonoTimestamp alias "fb_DtMonoTimestamp" ( ) as longint
+    declare function tkn_MonoFrequency alias "fb_DtMonoFrequency" ( ) as longint
+end extern
+
+'' Seconds on the monotonic clock, for a deadline. Not timer: on Linux and macOS that is the time of
+'' day, and somebody may set it meanwhile.
+function hMonoSeconds( ) as double
+    return cdbl( tkn_MonoTimestamp( ) ) / cdbl( tkn_MonoFrequency( ) )
+end function
+
 #ifdef __FB_WIN32__
 
 #include once "fbatomic.bi"
@@ -273,7 +285,7 @@ private function hSetBlocking( byval fd as integer, byval on_ as boolean ) as bo
 end function
 
 function hWait( byval fd as integer, byval forWrite as boolean, byval ms as long ) as long
-    dim as double deadline = timer + ms / 1000
+    dim as double deadline = hMonoSeconds( ) + ms / 1000
     do
         dim as struct_pollfd p
         p.fd = fd
@@ -281,7 +293,7 @@ function hWait( byval fd as integer, byval forWrite as boolean, byval ms as long
         p.revents = 0
         dim as long left_ = ms
         if( ms >= 0 ) then
-            left_ = clng( fix( ( deadline - timer ) * 1000 ) )
+            left_ = clng( fix( ( deadline - hMonoSeconds( ) ) * 1000 ) )
             if( left_ < 0 ) then left_ = 0
         end if
         dim as long rc = tkn_poll( @p, 1, left_ )
@@ -704,12 +716,12 @@ function TcpStream.ConnectHost( byref host as const ustring, byval port as ushor
         if( i < v6.Count( ) ) then order.Push( v6.Data( )[ i ] )
         if( i < v4.Count( ) ) then order.Push( v4.Data( )[ i ] )
     next
-    dim as double deadline = timer + timeoutMs / 1000
+    dim as double deadline = hMonoSeconds( ) + timeoutMs / 1000
     dim as NetResultBool last
     for i as long = 0 to order.Count( ) - 1
         dim as long ms = -1
         if( timeoutMs >= 0 ) then
-            ms = clng( fix( ( deadline - timer ) * 1000 ) )
+            ms = clng( fix( ( deadline - hMonoSeconds( ) ) * 1000 ) )
             if( ms <= 0 ) then return NetFail( of boolean )( NET_TIMED_OUT, 0, "ConnectHost", host )
         end if
         last = this.Connect( order.Data( )[ i ], ms )

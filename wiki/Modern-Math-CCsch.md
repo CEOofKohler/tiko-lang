@@ -13,6 +13,7 @@ CCsch( byref z as Complex ) as Complex
 ## Notes
 
 - `CReciprocal( CSinh( z ) )`.
+- Zero, not NaN, for a real part beyond about ±745: from ±700 on it is written out as `2·e^-|real part|` times the direction, because `CSinh` itself overflows at 710.
 - `CCsch( 0 )` is zero, following `CReciprocal`'s rule; the true value is infinite.
 
 ## Examples

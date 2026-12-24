@@ -111,9 +111,12 @@ end function
 
 '' ...AND ITS ADDRESS AS A SOURCE OBJECT: for 'this', the POINTER'S VALUE, not the slot
 '' holding it -- the idiom every other receiver site uses. Handed '@this', the copy
-'' constructor read the slot as the object and faulted.
+'' constructor read the slot as the object and faulted. For a function named without parentheses,
+'' what it answers -- see BareCallObject_.
 function InitSourceAddr_( byref c as Ctx, byval n as Tko.NodeId ) as MirValue
-    dim as MirValue a = LowerAddr( c, n )
+    dim as MirValue a
+    if BareCallObject_( c, n, a ) then return a
+    a = LowerAddr( c, n )
     if IsThisPointerIdent_( c, n ) andalso (a.kind <> cast( uint8, MV_NONE )) then
         return LowerExprLoad( c, a, MT_PTR )
     end if
@@ -174,6 +177,22 @@ function LowerAddr _
     if id = Tko.NODE_NONE then return v
     if (c.lates.Count > 0) andalso LateAddr_( c, id, v ) then return v   '' taken when it is used: lowerlate.tiko
     if (c.pinNode.Count > 0) andalso PinnedAddr_( c, id, v ) then return v
+    '' THE OPEN 'with' SUBJECT WAS ALREADY EVALUATED. Resolve points every baseless
+    '' '.field' at the subject's own node, so the node is reached once per member --
+    '' and lowering it each time would call 'with( status( hFindSlot( @this ) ) )' once
+    '' per field. fbc evaluates the subject ONCE; its address is on the stack, so this
+    '' hands the same one back. BEFORE the arms below, which make a temporary or call a byref
+    '' property: 'with h.Inner' over one called it again for every member.
+    for wi as int32 = c.withNode.Count - 1 to 0 step -1
+        if cast( Tko.NodeId, c.withNode[wi] ) = id then
+            dim as MirValue wslotv
+            wslotv.kind = cast( uint8, c.withKind[wi] )
+            wslotv.ty = cast( uint8, MT_PTR )
+            wslotv.id = cast( int32, c.withId[wi] )
+            '' The SLOT holds the address; the address IS its contents.
+            return LowerExprLoad( c, wslotv, MT_PTR )
+        end if
+    next
     '' 'move( x )' IS A TEMPORARY holding x's object, x reset (RFC 0018 V3, lowermove.tiko).
     if IsMoveCall_( c, id ) then return LowerMoveTemp_( c, id )
     '' A BARE TYPE NAME AS A VALUE -- 'cast( P, C )', 'f( foo )', '= foo' with C and foo TYPES -- is a
@@ -215,22 +234,6 @@ function LowerAddr _
             if pta.id >= 0 then StoreThrough( c, pta, pgv ) : return pta
         end if
     end if
-
-    '' THE OPEN 'with' SUBJECT WAS ALREADY EVALUATED. Resolve points every baseless
-    '' '.field' at the subject's own node, so the node is reached once per member --
-    '' and lowering it each time would call 'with( status( hFindSlot( @this ) ) )' once
-    '' per field. fbc evaluates the subject ONCE; its address is on the stack, so this
-    '' hands the same one back.
-    for wi as int32 = c.withNode.Count - 1 to 0 step -1
-        if cast( Tko.NodeId, c.withNode[wi] ) = id then
-            dim as MirValue wslotv
-            wslotv.kind = cast( uint8, c.withKind[wi] )
-            wslotv.ty = cast( uint8, MT_PTR )
-            wslotv.id = cast( int32, c.withId[wi] )
-            '' The SLOT holds the address; the address IS its contents.
-            return LowerExprLoad( c, wslotv, MT_PTR )
-        end if
-    next
 
     '' PARENTHESES ARE TRANSPARENT TO AN ADDRESS. '( ( d + s ) - s ).Ticks' wraps the
     '' inner operator in a paren, and with no case for one here the address fell
@@ -548,7 +551,7 @@ function LowerAddr _
             if aop <> Tko.SYMBOL_NONE then
                 dim as Tko.TypeId art = Tko.Check.ArrowResultType( *c.types, *c.syms, aop )
                 if art <> Tko.TYPE_NONE then
-                    dim as MirValue self_ = LowerAddr( c, mp->lhs )
+                    dim as MirValue self_ = InitSourceAddr_( c, mp->lhs )
                     if self_.kind = cast( uint8, MV_NONE ) then return v
                     dim as containers.Array( of uint32 ) aargs
                     aargs.Push( cast( uint32, self_.kind ) )
@@ -619,6 +622,7 @@ function LowerAddr _
         '' chrono/core.bas writes 'DateTime.MaxValue.Day' eleven times.
         dim as boolean calledBase = false
         dim as Tko.Symbol ptr bsy = c.syms->SymbolAt( c.info->RefOf( mp->lhs ) )
+        if IsWithSubject_( c, mp->lhs ) then bsy = nullptr     '' called when the WITH opened
         '' ...UNLESS IT RETURNS A POINTER. 'Free_->m' and 'TS.Ptr_->m' reach THROUGH the
         '' result, which the pointer arm below does; called as an aggregate here it was
         '' 'call agg FREE_( )' into an eight-byte slot, clang refused the module, and the

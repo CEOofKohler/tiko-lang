@@ -900,26 +900,10 @@ private sub CheckConstThisWrite_ _
     '' only "is the target a field" refused it, and with it the whole iterator-protocol
     '' corpus file. Two things are demanded now: the reference is reached through THIS
     '' (bare, written out, or the shorthand inside 'with this'), and the field belongs to
-    '' the type the method is a member of.
-    dim as boolean throughThis = false
-    select case c.ast->Kind( sp->a )
-    case N_IDENT
-        throughThis = true
-    case N_MEMBER
-        dim as BinaryPayload ptr amp = _
-            c.ast->BinaryOf( sp->a )
-        if amp->lhs = NODE_NONE then
-            throughThis = withThis
-        else
-            throughThis = IsThisBase_( c, amp->lhs )
-        end if
-    end select
-    if throughThis = false then return
-
-    dim as Symbol ptr fs = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
+    '' the type the method is a member of. What lies inside such a field is this object's
+    '' as well: 'this.p.n = 5' and 'list( 0 ) = 6' are fbc's 119 too (constcall.tiko).
+    dim as Symbol ptr fs = ThisFieldOf_( c, sp->a, here, withThis )
     if fs = nullptr then return
-    if fs->kind <> cast( uint8, SYM_FIELD ) then return
-    if OwningType_( c, fs ) <> here then return
     c.diags->Report( TKO0664, PointRange( c.ast->Loc( sp->a ) ), _
                      c.names->Spelling( fs->name ) )
 end sub
@@ -1183,27 +1167,7 @@ sub Walk_ _
     end if
     if k = N_PROC then
         inner = ProcOwner_( c, id )
-        '' THE 'const' IS ON THE DECLARATION, NOT ON THE BODY. 'declare const sub proc3( )'
-        '' inside the type, then 'sub T.proc3( )' outside it -- the definition does not
-        '' repeat the word, so reading the body's own node found nothing and every const
-        '' method looked ordinary. Resolve bound the definition to its declaration; that
-        '' symbol's declaration node is the one that carries the modifier.
-        dim as StmtPayload ptr cpp = _
-            c.ast->StmtOf( id )
-        innerConst = ((cpp->extra and PF_CONST) <> 0)
-        if innerConst = false then
-            dim as Symbol ptr dsym = c.syms->SymbolAt( c.info->RefOf( id ) )
-            if dsym <> nullptr then
-                dim as NodeId ddecl = cast( NodeId, dsym->payload )
-                if (ddecl <> NODE_NONE) andalso (ddecl <> id) then
-                    if c.ast->Kind( ddecl ) = N_PROC then
-                        dim as StmtPayload ptr dpp = _
-                            c.ast->StmtOf( ddecl )
-                        innerConst = ((dpp->extra and PF_CONST) <> 0)
-                    end if
-                end if
-            end if
-        end if
+        innerConst = ConstMethodBody_( c, id )      '' constcall.tiko
         '' A BYREF RESULT changes what its body may return, and the flag is on the
         '' PROCEDURE node -- so it is carried down rather than looked up at each return.
         innerByref = ((c.ast->Flags( id ) and NF_BYREF) <> 0)
