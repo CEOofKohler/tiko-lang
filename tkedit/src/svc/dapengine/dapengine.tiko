@@ -894,15 +894,6 @@ private function Launch_( ) as boolean
     return true
 end function
 #else
-' Single quotes for sh, a quote inside closed, escaped and reopened.
-private function ShQ_( byref s as const ustring ) as ustring
-    dim as ustring r = "'"
-    for i as long = 1 to len( s )
-        dim as ustring c = mid( s, i, 1 )
-        if c = "'" then r &= "'\''" else r &= c
-    next
-    return r & "'"
-end function
 
 ' LINUX / macOS, a console program: a terminal running the holder script, which writes its tty's
 ' name and waits for the done file. The tty's name, or "" (and lastError) when none came.
@@ -914,16 +905,16 @@ private function OpenTerminal_( ) as string
     discard fs.RemoveFile( ttyFile ) : discard fs.RemoveFile( ttyFile & ".tmp" ) : discard fs.RemoveFile( doneFile )
     dim as ustring nl = chr( 10 )
     dim as ustring body = "#!/bin/sh" & nl & _
-        "tty > " & ShQ_( ttyFile & ".tmp" ) & " && mv " & ShQ_( ttyFile & ".tmp" ) & " " & ShQ_( ttyFile ) & nl & _
-        "while [ ! -e " & ShQ_( doneFile ) & " ]; do sleep 0.2; done" & nl & _
-        "printf '\n[exit %s] press Enter ' " & chr( 34 ) & "$(cat " & ShQ_( doneFile ) & ")" & chr( 34 ) & nl & _
+        "tty > " & platform.ShQuote( ttyFile & ".tmp" ) & " && mv " & platform.ShQuote( ttyFile & ".tmp" ) & " " & platform.ShQuote( ttyFile ) & nl & _
+        "while [ ! -e " & platform.ShQuote( doneFile ) & " ]; do sleep 0.2; done" & nl & _
+        "printf '\n[exit %s] press Enter ' " & chr( 34 ) & "$(cat " & platform.ShQuote( doneFile ) & ")" & chr( 34 ) & nl & _
         "read _" & nl
     dim as Array( of ustring ) argv
     if platform.CurrentOs( ) = platform.Os.MacOS then
         dim as ustring script = fs.PathJoin( dir_, "tkEdit-debug.command" )
         if fs.WriteAllText( script, body ).IsOk( ) = false then gDbgE.lastError = "could not write " & script : return ""
         argv.Push( "/bin/sh" ) : argv.Push( "-c" )
-        argv.Push( "chmod +x " & ShQ_( script ) & " && exec /usr/bin/open -a Terminal " & ShQ_( script ) )
+        argv.Push( "chmod +x " & platform.ShQuote( script ) & " && exec /usr/bin/open -a Terminal " & platform.ShQuote( script ) )
     else
         dim as ustring script = fs.PathJoin( dir_, "tkEdit-debug.sh" )
         if fs.WriteAllText( script, body ).IsOk( ) = false then gDbgE.lastError = "could not write " & script : return ""
