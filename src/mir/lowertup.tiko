@@ -248,12 +248,9 @@ function TupleElemCmp_ _
         if ucs = nullptr then return none_
         dim as MirType urt = MT_I64
         if ucs->type_ <> Tko.TYPE_NONE then urt = LowerType( ucs->type_, *c.types )
-        dim as containers.Array( of uint32 ) uargs
-        uargs.Push( cast( uint32, laddr.kind ) ) : uargs.Push( cast( uint32, laddr.id ) )
-        uargs.Push( cast( uint32, raddr.kind ) ) : uargs.Push( cast( uint32, raddr.id ) )
         '' RAW, AS EVERY ELEMENT IS: the chain above negates a 1/0 into FreeBASIC's -1/0, and the
         '' operator already answers -1 -- negated, 't1 = t2' printed 1 where fbc-modern prints -1.
-        dim as MirValue ures = EmitDirectCall_( c, ucmp, urt, uargs )
+        dim as MirValue ures = CallCmpOpAt_( c, ucmp, urt, et, laddr, raddr )
         if (ures.kind = cast( uint8, MV_NONE )) orelse (urt = MT_VOID) orelse (urt = MT_AGG) then return ures
         dim as MirInst unz
         unz.op = cast( uint16, BinOpFor( Tko.TK_NE, urt, false ) )
