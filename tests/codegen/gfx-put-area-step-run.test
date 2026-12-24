@@ -1,0 +1,15 @@
+'' RUN: STEP in the source area of a graphics PUT makes the second corner relative to the first, as
+'' it does in GET. The offset was read as a corner: '(2,2)-step(3,3)' drew the 2 x 2 pixels from
+'' (2,2) to (3,3).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/gfx-put-area-step.bas -o tests/codegen/gfxputareastep.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_INCLUDE=toolchains/tiko-windows/inc
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/gfxputareastep.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: step FF020200 FF050500 FF090909
+'' EXPECT-RUN-OUT: corners FF020200 FF050500 FF090909
+'' EXPECT-RUN-OUT: backwards FF020200 FF050500 FF090909
+'' EXPECT-RUN-OUT: past the end FF040400 FF070700 FF090909
+'' EXPECT-RUN-OUT: whole FF000000 FF030300 FF040400
