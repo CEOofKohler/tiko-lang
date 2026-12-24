@@ -33,6 +33,9 @@
 '' in the task's frame: a task cancelled during a read is destroyed at once, and the record and
 '' its buffer are freed when the kernel reports the read aborted.
 ''
+'' A CANCELLED READ LOSES NOTHING: bytes that had arrived before the cancel are kept by the socket
+'' (Keep_) and are the first the next Read gives.
+''
 '' THE HANDLES ARE SHARED: a copy of a TcpStream, TcpListener or UdpSocket is the same socket, so
 '' one can be passed to the task that serves it. The last copy closes it. A socket belongs to the
 '' loop of its first operation.
@@ -61,7 +64,7 @@ const READ_DEFAULT = 65536
 
 '' THE SOCKET, shared by its handles and by the operations running on it. On POSIX 'rop' is the
 '' fd's registration with the reactor, and rd / wr the operations waiting for it to be readable /
-'' writable.
+'' writable. On Windows 'rd' is a read that waits behind 'gone'.
 type AioSock
     as async.ReactorOp rop
     as integer fd
@@ -72,6 +75,9 @@ type AioSock
     as boolean attached
     as any ptr rd
     as any ptr wr
+    as any ptr gone                      '' Windows: a cancelled read the kernel has not given back
+    as Array( of ubyte ) kept            '' what cancelled reads had received, for the next one
+    as int32 keptAt                      '' where in 'kept' that starts
 end type
 
 '' ONE OPERATION: heap, and owned by the kernel on Windows until its completion arrives.
@@ -151,6 +157,40 @@ sub OpFree_( byval op as AioOp ptr )
     delete op
 end sub
 
+'' WHAT A READ RECEIVED FOR A TASK THAT IS GONE stays with the socket, before anything kept there
+'' already: that is what an earlier read left over, and it came later in the stream.
+sub Keep_( byval op as AioOp ptr )
+    if (op->kind <> OP_READ) orelse (op->err_ <> 0) orelse (op->done_ <= 0) then return
+    dim as AioSock ptr s = op->s
+    op->buf.SetCount( op->done_ )
+    for i as int32 = s->keptAt to s->kept.Count( ) - 1
+        op->buf.Push( s->kept[i] )
+    next
+    s->kept = move( op->buf )
+    s->keptAt = 0
+end sub
+
+'' A read is served from what was kept, as much of it as its buffer holds. False: nothing was.
+function TakeKept_( byval op as AioOp ptr ) as boolean
+    dim as AioSock ptr s = op->s
+    dim as int32 n = s->kept.Count( ) - s->keptAt
+    if n = 0 then return false
+    if n > op->buf.Capacity( ) then n = op->buf.Capacity( )
+    dim as ubyte ptr src = s->kept.Data( ) + s->keptAt
+    dim as ubyte ptr dst = op->buf.Data( )
+    for i as int32 = 0 to n - 1
+        dst[i] = src[i]
+    next
+    op->done_ = n
+    s->keptAt += n
+    if s->keptAt = s->kept.Count( ) then
+        s->kept.Clear( )
+        s->kept.Shrink( )
+        s->keptAt = 0
+    end if
+    return true
+end function
+
 '' THE END OF AN OPERATION, on the loop's thread: its task goes on, or -- its awaiter gone -- the
 '' record is freed now that nothing else will touch it.
 sub OpFinish_( byval op as AioOp ptr )
@@ -167,6 +207,7 @@ end sub
 '' The awaiter's Suspend: the operation runs, or is finished already. True: the task waits.
 function OpSuspend_( byval op as AioOp ptr, byref k as async.Resumer ) as boolean
     SockBind_( op->s, async.LoopOf( k ) )
+    if (op->kind = OP_READ) andalso TakeKept_( op ) then return false
     if OpIssue_( op ) = false then return false
     op->pending = true
     k.Hold( )
@@ -175,13 +216,15 @@ function OpSuspend_( byval op as AioOp ptr, byref k as async.Resumer ) as boolea
 end function
 
 '' The awaiter's end. A pending operation's task was cancelled (or the loop ended): its hold is
-'' let go and the operation cancelled -- freed now, or on Windows when the kernel is done.
+'' let go and the operation cancelled -- freed now, or on Windows when the kernel is done. One that
+'' is not pending finished, and its task was cancelled before it could take the result.
 sub OpDrop_( byval op as AioOp ptr )
     if op = 0 then return
     if op->pending then
         if op->k.h <> 0 then op->k.Unhold( ) : op->k.h = 0
         OpCancel_( op )
     else
+        Keep_( op )
         OpFree_( op )
     end if
 end sub
