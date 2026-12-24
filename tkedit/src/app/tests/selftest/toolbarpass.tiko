@@ -6,7 +6,7 @@
 '    file, You can obtain one at https://mozilla.org/MPL/2.0/.
 '
 ' toolbarpass -- the toolbar ([ui] toolbar) in the real window: its buttons in order, where it sits,
-' each button's glyph drawn, the tooltips with their keys, clicks on New, Undo, Redo, Cut, Paste and
+' each button's glyph drawn, the tooltips with their keys, shown over a greyed button too, clicks on New, Undo, Redo, Cut, Paste and
 ' Find, what is greyed, and Settings > Appearance > Toolbar turning it off and on.
 #module "selftest"
 
@@ -20,6 +20,7 @@
 #import "vendor/tkControls/tkCheckBox"
 #import "vendor/tkControls/tkTest"
 #import "vendor/tkControls/tkToolbar"
+#import "vendor/tkControls/tkTooltip"
 using containers
 using cmdids
 using tkApp
@@ -28,6 +29,7 @@ using tkCheckBox
 using tkPaint
 using tkTest
 using tkToolbar
+using tkTooltip
 
 private function TbIdx_( byref mw as mainwin.Window, byval id as Cmd ) as long
     return tkToolbar_FindItemByID( mw.toolBar, clng( id ) )
@@ -43,6 +45,24 @@ private sub TbClick_( byref mw as mainwin.Window, byval id as Cmd )
     tkTest_Click( tkForm_Host( mw.form ), mw.toolBar->x + (rc.left + rc.right) \ 2, mw.toolBar->y + (rc.top + rc.bottom) \ 2 )
     tkTest_PumpFor( tkForm_Host( mw.form ), 60 )
 end sub
+
+' The mouse rests on the button long enough for a tooltip (500 ms); TRUE when it shows this button's.
+' Three tries: someone using the real mouse meanwhile takes the pointer off the button.
+private function TbTipShows_( byref mw as mainwin.Window, byval id as Cmd ) as boolean
+    dim as TK_HOST ptr h = tkForm_Host( mw.form )
+    dim as TKRECT rc
+    tkToolbar_GetItemRect( mw.toolBar, TbIdx_( mw, id ), rc )
+    dim as single x = mw.toolBar->x + (rc.left + rc.right) \ 2, y = mw.toolBar->y + (rc.top + rc.bottom) \ 2
+    dim as TK_TIP ptr tip = tkToolbar_GetTooltipHandle( mw.toolBar )
+    for try_ as long = 1 to 3
+        tkTest_PushMotion( h, x - 3, y )
+        tkTest_PumpFor( h, 30 )
+        tkTest_PushMotion( h, x, y )
+        tkTest_PumpFor( h, 900 )
+        if tkTooltip_IsVisible( tip ) andalso (tkTooltip_GetToolIndex( tip ) = TbIdx_( mw, id )) then return true
+    next
+    return false
+end function
 
 ' Settings > Appearance > Toolbar set to onOff, then OK.
 private sub TbSetting_( byref mw as mainwin.Window, byval onOff as boolean )
@@ -100,6 +120,8 @@ public sub ToolbarPass( byref t as Tally, byval sc as single )
     t.Check( TbOn_( mw, Cmd.FileNew ) andalso TbOn_( mw, Cmd.FileOpen ) andalso (TbOn_( mw, Cmd.FileSave ) = false) andalso _
              (TbOn_( mw, Cmd.Paste ) = false) andalso (TbOn_( mw, Cmd.Compile ) = false) andalso (TbOn_( mw, Cmd.StartDebugging ) = false), _
              P( sc, "toolbar: on the start panel only New and Open" ) )
+    t.Check( TbTipShows_( mw, Cmd.FileNew ), P( sc, "toolbar: the mouse resting on New shows its tooltip" ) )
+    t.Check( TbTipShows_( mw, Cmd.FileSave ), P( sc, "toolbar: and on Save, greyed" ) )
     TbClick_( mw, Cmd.FileNew )
     t.Check( mw.Chooser.IsOpen( ) andalso (mw.Choosing = mainwin.PickKind.NewItem), P( sc, "toolbar: New opens the New list" ) )
     mw.Chooser.Close( )
