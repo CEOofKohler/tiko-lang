@@ -138,6 +138,75 @@ function IniValueText_( byref v as const ustring ) as ustring
     return v
 end function
 
+declare function IniUnquote_( byref s as const ustring, byref ky as ustring ) as long
+
+'' A key that would not read back as itself: empty, edge whitespace, a separator in it, a start
+'' that makes the line a comment or a section, quotes that IniUnquote_ would take off, or an
+'' opening quote that a quote in the value would close.
+function IniKeyNeedsQuotes_( byref k as const ustring ) as boolean
+    dim as long n = len( k )
+    if( n = 0 ) then return TRUE
+    dim as long a = k[0], z = k[n - 1]
+    if( ( a = 32 ) orelse ( a = 9 ) orelse ( z = 32 ) orelse ( z = 9 ) ) then return TRUE
+    if( ( a = 59 ) orelse ( a = 35 ) orelse ( a = 91 ) ) then return TRUE
+    for i as long = 0 to n - 1
+        if( ( k[i] = 61 ) orelse ( k[i] = 58 ) ) then return TRUE
+    next
+    dim as ustring inner
+    dim as long q = IniUnquote_( k, inner )
+    return ( q = n ) orelse ( q < 0 )
+end function
+
+'' At a key in quotes: the key without them, "" in it being one quote, and the length read.  0
+'' when s does not start with one, or with one that needs no quotes: those are part of the key.
+'' -1 when the quote is not closed.
+function IniUnquote_( byref s as const ustring, byref ky as ustring ) as long
+    dim as long n = len( s )
+    ky = ""
+    if( n = 0 ) then return 0
+    if( s[0] <> 34 ) then return 0
+    dim as long i = 1, run_ = 1
+    while( i < n )
+        if( s[i] <> 34 ) then
+            i += 1
+        elseif( ( i + 1 < n ) andalso ( s[i + 1] = 34 ) ) then
+            ky &= mid( s, run_ + 1, i - run_ + 1 )
+            i += 2
+            run_ = i
+        else
+            ky &= mid( s, run_ + 1, i - run_ )
+            if( IniKeyNeedsQuotes_( ky ) ) then return i + 1
+            return 0
+        end if
+    wend
+    return -1
+end function
+
+function IniKeyText_( byref k as const ustring ) as ustring
+    if( IniKeyNeedsQuotes_( k ) = FALSE ) then return k
+    dim as ustring o = wchr( 34 )
+    dim as long run_ = 0
+    for i as long = 0 to len( k ) - 1
+        if( k[i] = 34 ) then
+            o &= mid( k, run_ + 1, i - run_ + 1 ) & wchr( 34 )
+            run_ = i + 1
+        end if
+    next
+    return o & mid( k, run_ + 1 ) & wchr( 34 )
+end function
+
+'' The separator's place, from 1, in a line that starts with a key in quotes.  0 when it does not.
+function IniQuotedKey_( byref s as const ustring, byref ky as ustring ) as long
+    dim as long i = IniUnquote_( s, ky )
+    if( i <= 0 ) then return 0
+    while( i < len( s ) )
+        if( ( s[i] = 61 ) orelse ( s[i] = 58 ) ) then return i + 1
+        if( ( s[i] <> 32 ) andalso ( s[i] <> 9 ) ) then return 0
+        i += 1
+    wend
+    return 0
+end function
+
 function IniFile.ToText( ) as ustring
     dim as ustring o
     for i as long = 0 to this.hSecs.Count( ) - 1
@@ -147,7 +216,7 @@ function IniFile.ToText( ) as ustring
             o &= "[" & this.hSecs[i].name_ & "]" & wchr( 10 )
         end if
         for k as long = 0 to this.hSecs[i].keys.Count( ) - 1
-            o &= this.hSecs[i].keys[k] & " = " & IniValueText_( this.hSecs[i].vals[k] ) & wchr( 10 )
+            o &= IniKeyText_( this.hSecs[i].keys[k] ) & " = " & IniValueText_( this.hSecs[i].vals[k] ) & wchr( 10 )
         next
     next
     return o
@@ -211,17 +280,20 @@ public function ParseIni( byref text as const ustring, byval opts as IniOptions 
             end if
             continue while
         end if
-        dim as long eq = 0
-        for k as long = 0 to len( s ) - 1
-            if( ( s[k] = 61 ) orelse ( s[k] = 58 ) ) then
-                eq = k + 1
-                exit for
-            end if
-        next
-        if( eq = 0 ) then return IniFail_( CFG_SYNTAX, ln, col, "expected '=' or ':'" )
-        dim as ustring ky = IniTrim_( left( s, eq - 1 ) )
+        dim as ustring ky
+        dim as long eq = IniQuotedKey_( s, ky )
+        if( eq = 0 ) then
+            for k as long = 0 to len( s ) - 1
+                if( ( s[k] = 61 ) orelse ( s[k] = 58 ) ) then
+                    eq = k + 1
+                    exit for
+                end if
+            next
+            if( eq = 0 ) then return IniFail_( CFG_SYNTAX, ln, col, "expected '=' or ':'" )
+            ky = IniTrim_( left( s, eq - 1 ) )
+            if( len( ky ) = 0 ) then return IniFail_( CFG_SYNTAX, ln, col, "empty key" )
+        end if
         dim as ustring v = IniTrim_( mid( s, eq + 1 ) )
-        if( len( ky ) = 0 ) then return IniFail_( CFG_SYNTAX, ln, col, "empty key" )
         dim as long vn = len( v )
         dim as boolean quoted = ( vn >= 2 ) andalso ( v[0] = 34 ) andalso ( v[vn - 1] = 34 )
         if( quoted ) then v = mid( v, 2, vn - 2 )
