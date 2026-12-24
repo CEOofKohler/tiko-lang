@@ -1,0 +1,48 @@
+'' A character typed with AltGr: Windows reports Left Ctrl and Right Alt with it.
+#import "std/tui"
+using tui
+
+dim shared as INPUT_RECORD rec
+dim shared as ulong pending
+
+function Press( byval vk as long, byval ch as long, byval state as DWORD ) as TuiEvent
+    dim as TuiEvent ev
+    rec.EventType = TUI_REC_KEY
+    rec.Event.KeyEvent.bKeyDown = 1
+    rec.Event.KeyEvent.wVirtualKeyCode = vk
+    rec.Event.KeyEvent.uChar.UnicodeChar = ch
+    rec.Event.KeyEvent.dwControlKeyState = state
+    if TuiFromRecord( rec, ev, pending ) = false then ev.kind = TUIEVENT_NONE
+    return ev
+end function
+
+const ALT_GR = LEFT_CTRL_PRESSED or RIGHT_ALT_PRESSED
+
+'' '@' on a German keyboard, into a text box
+dim as TuiTextInputState st
+TuiTextInputStateInit( st )
+dim as TuiTextInput box
+box.state = @st
+box.SetFocused( TRUE )
+dim as TuiEvent ev = Press( &h51, asc( "@" ), ALT_GR )
+box.HandleEvent( ev )
+ev = Press( &h45, &h20AC, ALT_GR )
+box.HandleEvent( ev )
+print "typed:"; len( st.text ); " "; cbool( st.text = "@" & wchr( &h20AC ) )
+
+'' with Shift the Shift stays
+ev = Press( &h51, asc( "@" ), ALT_GR or SHIFT_PRESSED )
+print "shift: "; ev.key.HasMod( TUIMOD_SHIFT ); " "; ev.key.HasMod( TUIMOD_CTRL ); " "; ev.key.HasMod( TUIMOD_ALT )
+
+'' a character of two halves
+ev = Press( 0, &hD83D, ALT_GR )
+ev = Press( 0, &hDE00, ALT_GR )
+print "pair: "; cbool( ev.key.ch = &h1F600 ); " "; ev.key.HasMod( TUIMOD_CTRL )
+
+'' these are still shortcuts
+ev = Press( &h41, asc( "a" ), RIGHT_ALT_PRESSED )
+print "right alt: "; ev.key.HasMod( TUIMOD_ALT ); " "; ev.key.HasMod( TUIMOD_CTRL )
+ev = Press( &h41, 1, LEFT_CTRL_PRESSED )
+print "ctrl+a: "; cbool( ev.key.ch = asc( "a" ) ); " "; ev.key.HasMod( TUIMOD_CTRL )
+ev = Press( VK_LEFT, 0, ALT_GR )
+print "altgr+left: "; cbool( ev.key.code = TUIKEY_LEFT ); " "; ev.key.HasMod( TUIMOD_CTRL ); " "; ev.key.HasMod( TUIMOD_ALT )
