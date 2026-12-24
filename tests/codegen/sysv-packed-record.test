@@ -1,0 +1,15 @@
+'' linux-x86_64: a record with a field off its natural alignment is class MEMORY however small it
+'' is, so it goes on the stack and comes back through a pointer. 'field = 1 : ubyte : long' went
+'' in a register, where a C function does not look. A packed record whose fields are aligned all
+'' the same, or whose unaligned one is a bit-field, stays in registers.
+'' TEST: cli
+'' ARGS: -target linux-x86_64 --emit-ir tests/codegen/src/sysv-packed-record.bas
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: declare i64 @"takeMsg"(ptr byval([5 x i8]) align 4, i64)
+'' EXPECT-OUT: declare void @"makeMsg"(ptr sret([5 x i8]) align 4, i64)
+'' EXPECT-OUT: declare i64 @"takeLoose"(ptr byval([12 x i8]) align 8, i64)
+'' EXPECT-OUT: declare i64 @"takeAround"(ptr byval([5 x i8]) align 4, i64)
+'' EXPECT-OUT: declare i64 @"takeRow"(ptr byval([7 x i8]) align 4, i64)
+'' EXPECT-OUT: declare i64 @"takeTight"(i64, i64)
+'' EXPECT-OUT: declare i64 @"takeBits"(i64, i64)
+'' EXPECT-OUT: define i64 @"MYMSG"(ptr byval([5 x i8]) align 4 %p0, i64 %p1)

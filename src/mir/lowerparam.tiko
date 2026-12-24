@@ -7,6 +7,7 @@
 #import "std/containers"
 #include once "mir/lowerctx.ti"
 #include once "mir/lowercall.ti"
+#include once "mir/lowerstruct.ti"
 
 namespace Tko.Mir
 
@@ -145,6 +146,15 @@ function ParamIsArray _
 end function
 
 
+'' THE SUBJECT OF AN OPEN 'with', whose address LowerAddr hands back: evaluated when the WITH opened,
+'' and not again for a '.member'.
+function IsWithSubject_( byref c as Ctx, byval n as Tko.NodeId ) as boolean
+    for wi as int32 = 0 to c.withNode.Count - 1
+        if cast( Tko.NodeId, c.withNode[wi] ) = n then return true
+    next
+    return false
+end function
+
 '' A BARE TYPE NAME AS AN ARGUMENT -- 'byref param as foo = foo', the default written as the type --
 '' is a DEFAULT-CONSTRUCTED TEMPORARY of that type, destroyed with the statement's others. Lowered as
 '' an expression the name became a fresh variable called 'foo', never constructed, and the callee read
@@ -154,9 +164,7 @@ function BareTypeNameTemp_( byref c as Ctx, byval e as Tko.NodeId, byref outa as
     e = Unparen_( c, e )
     if (e = Tko.NODE_NONE) orelse (c.ast->Kind( e ) <> Tko.N_IDENT) then return false
     '' The subject of an open 'with T' was constructed when it opened, and '.f' is that object's.
-    for wi as int32 = 0 to c.withNode.Count - 1
-        if cast( Tko.NodeId, c.withNode[wi] ) = e then return false
-    next
+    if IsWithSubject_( c, e ) then return false
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( e ) )
     if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_UDT )) then return false
     dim as Tko.TypeId t = c.types->Unqualify( s->type_ )
@@ -208,6 +216,71 @@ function BareCallTemp_( byref c as Ctx, byval e as Tko.NodeId, byref outa as Mir
     if outa.id < 0 then return false
     StoreThrough( c, outa, rv )
     return true
+end function
+
+'' A PAREN-LESS FUNCTION'S RESULT AS A SOURCE ADDRESS, for an 'operator let'. Through the
+'' hidden pointer the call answers its temporary's address; a small UDT comes back BY VALUE,
+'' and asking for a pointer there handed emission an aggregate call typed 'ptr' -- TKO0993
+'' for 'y = MakeOne' over a type with a same-type 'let' (fbc calls the let: 'let 103'). The
+'' value is spilled to a temporary instead, as 'y = MakeOne( )' gets one. A BYREF function's result
+'' is an address whatever the size: spilled, 'with f : .a = 3' wrote the copy.
+function BareCallSourceAddr_ _
+    ( byref c as Ctx, byval value as Tko.NodeId, byref outv as MirValue ) as boolean
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( value ) )
+    if s <> nullptr then
+        dim as Tko.TypeId rt = s->type_
+        if (s->kind = cast( uint8, Tko.SYM_PROC )) andalso (rt <> Tko.TYPE_NONE) then
+            rt = c.types->Unqualify( rt )
+            dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+            dim as boolean isRef = (pn <> Tko.NODE_NONE) andalso (c.ast->Kind( pn ) = Tko.N_PROC)
+            if isRef then isRef = ((c.ast->Flags( pn ) and Tko.NF_BYREF) <> 0)
+            if (isRef = false) andalso (c.types->Kind( rt ) = Tko.TK_UDT) andalso (UsesSretReturn( c, rt ) = false) andalso _
+               (LowerType( rt, *c.types ) = MT_AGG) then
+                dim as MirValue v
+                if LowerBareProcCall_( c, value, MT_AGG, v ) = false then return false
+                dim as int32 sz = SizeOfType( c, rt )
+                if sz <= 0 then return false
+                dim as int32 tslot = NewTempLocal( c, MT_AGG, sz )
+                if tslot < 0 then return false
+                dim as MirValue ta
+                ta.kind = cast( uint8, MV_LOCAL ) : ta.ty = cast( uint8, MT_PTR ) : ta.id = tslot
+                dim as MirInst st
+                st.op = cast( uint16, M_STORE ) : st.ty = cast( uint8, MT_VOID )
+                st.a = ta : st.b = v
+                Emit( c, st )
+                if TypeNeedsDtor_( c, rt ) then
+                    c.udtTemps.Push( cast( uint32, tslot ) )
+                    c.udtTempTypes.Push( cast( uint32, rt ) )
+                end if
+                outv = ta
+                return true
+            end if
+        end if
+    end if
+    return LowerBareProcCall_( c, value, MT_PTR, outv )
+end function
+
+'' THE OBJECT A FUNCTION NAMED WITHOUT PARENTHESES ANSWERS, by address: 'dim as T v = f', 'new T( f )',
+'' 'f.b1 = 3' over a bit field, 'cur->n' through an 'operator ->'. LowerAddr gives the name's CODE, as
+'' '@f' wants, and the object was read out of the function's instructions. A byref function's is the
+'' address it returns, so a store lands in the object itself; a by-value one's is its temporary. Not a
+'' property or a byref method, 'o.R', which LowerAddr calls. False, emitting nothing, for anything else.
+function BareCallObject_( byref c as Ctx, byval e as Tko.NodeId, byref outa as MirValue ) as boolean
+    if IsWithSubject_( c, e ) then return false     '' called when the WITH opened
+    e = Unparen_( c, e )
+    if (e = Tko.NODE_NONE) orelse IsWithSubject_( c, e ) then return false
+    if (c.ast->Kind( e ) <> Tko.N_IDENT) andalso (c.ast->Kind( e ) <> Tko.N_MEMBER) then return false
+    dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( e ) )
+    if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) then return false
+    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( e ) )
+    if (c.types->Kind( t ) <> Tko.TK_UDT) orelse (c.types->Unqualify( s->type_ ) <> t) then return false
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if (pn = Tko.NODE_NONE) orelse (c.ast->Kind( pn ) <> Tko.N_PROC) then return false
+    if c.ast->Kind( e ) = Tko.N_MEMBER then
+        if (c.ast->Flags( pn ) and Tko.NF_BYREF) <> 0 then return false
+        if c.ast->StmtOf( pn )->op = cast( uint16, Tko.KW_PROPERTY ) then return false
+    end if
+    return BareCallSourceAddr_( c, e, outa )
 end function
 
 end namespace

@@ -394,10 +394,11 @@ public function LastInterrupt( ) as InterruptKind
     return cast( InterruptKind, __tko_atomic_load( @tkos_intKind, TKOS_AO_RELAXED ) )
 end function
 
-'' -1 waits for ever.  Without CatchInterrupt nothing can arrive, so it reports at once.
+'' -1 waits for ever.  Before CatchInterrupt and after ReleaseInterrupt nothing can arrive, so it
+'' reports at once.
 public function WaitInterrupt( byval timeoutMs as long = -1 ) as boolean
     if( Interrupted( ) ) then return TRUE
-    if( tkos_intEvent = nullptr ) then return FALSE
+    if( tkos_intOn = 0 ) then return FALSE
     dim as ulong ms = iif( timeoutMs < 0, &hFFFFFFFFul, cast( ulong, timeoutMs ) )
     tkos_WaitForSingleObject( tkos_intEvent, ms )
     return Interrupted( )

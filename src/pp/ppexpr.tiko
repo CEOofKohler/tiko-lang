@@ -1114,6 +1114,10 @@ private function PxIntDiv( byref x as PpExprState ) as PpValue
             l = PxNum( 0 )
         elseif l.isUns orelse r.isUns then
             l = PxNumU( cast( int64, cast( uint64, PxI( l ) ) \ cast( uint64, PxI( r ) ) ), true )
+        elseif (PxI( r ) = -1) andalso (PxI( l ) = &h8000000000000000ll) then
+            '' THE ONE QUOTIENT THAT DOES NOT FIT: 'MIN \ -1' traps the x86 divide -- in THIS compiler,
+            '' reading the '#if' -- and fbc folds it to 0, as constfold.tiko does for code.
+            l = PxNum( 0 )
         else
             l = PxNum( PxI( l ) \ PxI( r ) )
         end if
@@ -1131,6 +1135,8 @@ private function PxMod( byref x as PpExprState ) as PpValue
             l = PxNum( 0 )
         elseif l.isUns orelse r.isUns then
             l = PxNumU( cast( int64, cast( uint64, PxI( l ) ) mod cast( uint64, PxI( r ) ) ), true )
+        elseif PxI( r ) = -1 then
+            l = PxNum( 0 )                       '' 'MIN mod -1' traps as the divide does
         else
             l = PxNum( PxI( l ) mod PxI( r ) )
         end if
@@ -1301,10 +1307,12 @@ private function PxLog( byref x as PpExprState ) as PpValue
         if (k <> KW_XOR) andalso (k <> KW_EQV) andalso (k <> KW_IMP) then exit do
         PxNext( x )
         dim as PpValue r = PxOr( x )
+        '' SIGNEDNESS KEPT, as AND and OR keep it: '(18446744073709551615ull xor 0ull) > 0' is true.
+        dim as boolean uns = l.isUns orelse r.isUns
         select case k
-        case KW_XOR : l = PxNum( PxI( l ) xor PxI( r ) )
-        case KW_EQV : l = PxNum( not (PxI( l ) xor PxI( r )) )
-        case else   : l = PxNum( (not PxI( l )) or PxI( r ) )
+        case KW_XOR : l = PxNumU( PxI( l ) xor PxI( r ), uns )
+        case KW_EQV : l = PxNumU( not (PxI( l ) xor PxI( r )), uns )
+        case else   : l = PxNumU( (not PxI( l )) or PxI( r ), uns )
         end select
     loop
     return l

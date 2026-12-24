@@ -360,7 +360,7 @@ private function RefAddr_( byref c as Ctx, byval n as Tko.NodeId ) as MirValue
     '' A CALL IS NO STORED REFERENCE: 'cast( IShape, t )' has an "address", t's own, and
     '' 'trycast( IScalable, cast( IShape, t ) )' read t's first field as the object.
     dim as MirValue addr
-    if c.ast->Kind( n ) <> Tko.N_CALL then addr = LowerAddr( c, n )
+    if c.ast->Kind( n ) <> Tko.N_CALL then addr = InitSourceAddr_( c, n )
     if addr.kind <> cast( uint8, MV_NONE ) then return addr
     dim as MirValue v = LowerExpr( c, n )
     if v.kind = cast( uint8, MV_NONE ) then return v
@@ -427,7 +427,7 @@ function LowerIfaceConv_ _
             itab = ConstInt( c, 0, MT_PTR )                  '' nullptr: { null, null }
         end if
     elseif c.types->Kind( st ) = Tko.TK_UDT then
-        obj = LowerAddr( c, arg )
+        obj = InitSourceAddr_( c, arg )
         itab = ItabValue_( c, st, it )
     else
         return false
@@ -472,7 +472,7 @@ private function ObjOf_( byref c as Ctx, byval x as Tko.NodeId, byref itab as Mi
         return LowerExprLoad( c, a, MT_PTR )
     end if
     if c.types->Kind( xt ) = Tko.TK_POINTER then return LowerExpr( c, x )
-    return LowerAddr( c, x )
+    return InitSourceAddr_( c, x )
 end function
 
 '' 'trycast( T, x )' (§5.5, §8.6): T an interface -- the search from x's object -- or a type

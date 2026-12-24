@@ -1,0 +1,80 @@
+'' money: the schedule of a loan paid at the START of each period. The first payment is made the
+'' day the money is lent, so it carries no interest. The amounts were computed apart from this
+'' library, in exact fractions.
+#import "std/money"
+#import "std/containers"
+using money, containers
+
+dim shared as long nPass, nFail
+
+sub Check( byref got as const ustring, byref want as const ustring, byref what as const ustring )
+    if got = want then
+        nPass += 1
+    else
+        nFail += 1
+        print "FAIL "; what; ": got ["; got; "] want ["; want; "]"
+    end if
+end sub
+
+'' "payments first-interest second-interest last-payment last-balance total-interest", after checking
+'' that every row adds up.
+function Walk( byref t as LoanTerms ) as ustring
+    dim as ustring r = "", tail = ""
+    dim as long n = 0
+    dim as Decimal total = DecimalZero( ), balance = t.Principal_
+    dim as FinResultSchedule sc = LoanSchedule( t )
+    if sc.IsOk( ) = false then return sc.Failure( ).Message( )
+    for each row in sc.Value( )
+        n += 1
+        if row.OpeningBalance_ <> balance then return "opening balance, row " & n
+        if row.Payment_ <> ( row.Interest_ + row.Principal_ ) then return "payment, row " & n
+        balance = balance - row.Principal_ - row.ExtraPrincipal_
+        if row.ClosingBalance_ <> balance then return "closing balance, row " & n
+        total = total + row.Interest_
+        if n <= 2 then r &= " " & row.Interest_.ToStringFixed( 2 )
+        tail = row.Payment_.ToStringFixed( 2 ) & " " & row.ClosingBalance_.ToStringFixed( 2 )
+    next
+    return n & r & " " & tail & " " & total.ToStringFixed( 2 )
+end function
+
+'' How far the closed form is from the schedule after 'period', to a tenth.
+function Apart( byref t as LoanTerms, byval period as long ) as ustring
+    dim as Decimal gap = LoanBalanceAt( t, period ).Value( ) - LoanRowAt( t, period ).Value( ).ClosingBalance_
+    return gap.AbsValue( ).ToStringFixed( 1 )
+end function
+
+dim as LoanTerms t = LoanTermsMake( DecimalFromInt( 1200 ), DecimalParse( "0.12" ).Value( ), 12, _
+                                    PAY_MONTHLY, COMPOUND_MONTHLY )
+Check( Walk( t ), "12 12.00 11.05 106.60 0.00 79.42", "paid at the end" )
+Check( Apart( t, 6 ), "0.0", "closed form, paid at the end" )
+
+t.Timing_ = PAY_BEGIN_OF_PERIOD
+Check( LoanPayment( t ).Value( ).ToStringFixed( 2 ), "105.56", "payment" )
+Check( Walk( t ), "12 0.00 10.94 105.59 0.00 66.75", "paid at the start" )
+Check( Apart( t, 1 ), "0.0", "closed form after the first payment" )
+Check( Apart( t, 11 ), "0.0", "closed form after the last but one" )
+
+'' a balloon of 500 falls due a month after the last payment, which leaves 500 / 1.01
+t.BalloonAmount_ = DecimalFromInt( 500 )
+Check( Walk( t ), "12 0.00 11.33 66.50 495.05 93.38", "balloon" )
+
+'' interest only: the first payment is the interest of the month to come, and the loan runs its term
+dim as LoanTerms b = LoanTermsMake( DecimalFromInt( 100000 ), DecimalParse( "0.06" ).Value( ), 60, _
+                                    PAY_MONTHLY, COMPOUND_MONTHLY )
+b.Timing_ = PAY_BEGIN_OF_PERIOD
+b.BalloonAmount_ = b.Principal_
+Check( Walk( b ), "60 0.00 497.51 497.51 99502.49 29353.09", "interest only" )
+b.Principal_ = DecimalParse( "100501.01" ).Value( )
+b.BalloonAmount_ = b.Principal_
+Check( Walk( b ), "60 0.00 500.00 499.42 100001.00 29500.00", "interest only, a cent over every month" )
+
+'' an extra payment on the first day counts at once
+dim as LoanTerms d = LoanTermsMake( DecimalFromInt( 1200 ), DecimalParse( "0.12" ).Value( ), 12, _
+                                    PAY_MONTHLY, COMPOUND_MONTHLY )
+d.Timing_ = PAY_BEGIN_OF_PERIOD
+dim as Array( of ExtraPayment ) extras
+extras.Push( ExtraPaymentOnce( 1, DecimalFromInt( 300 ) ) )
+dim as FinResultSummary s = LoanSummarize( d, extras )
+Check( s.Value( ).PaymentCount_ & " " & s.Value( ).TotalInterest_.ToStringFixed( 2 ), "9 35.66", "extra on the first day" )
+
+print "loan-begin: "; nPass; " passed,"; nFail; " failed"

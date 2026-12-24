@@ -631,6 +631,8 @@ end function
 public function NextPow2 overload ( byval x as T ) as T
     dim as ulongint v = culngint( x ) and MASKALL
     if( v <= 1 ) then return cast( T, 1 )
+    '' above the type's top power of two: its largest value, not the 0 of a bit shifted out
+    if( v > ( MASKALL shr 1 ) + 1 ) then return cast( T, MASKALL )
     function = cast( T, ( 1ull shl ( WIDTH - LeadingZeros( cast( T, v - 1 ) ) ) ) and MASKALL )
 end function
 #endmacro
@@ -655,7 +657,12 @@ public function RotateRight overload ( byval x as T, byval n as long ) as T : fu
 public function ByteSwap overload ( byval x as T ) as T    : function = cast( T, ByteSwap( cast( U, x ) ) )   : end function
 public function BitReverse overload ( byval x as T ) as T    : function = cast( T, BitReverse( cast( U, x ) ) ) : end function
 public function IsPow2 overload ( byval x as T ) as boolean : function = IsPow2( cast( U, x ) )     : end function
-public function NextPow2 overload ( byval x as T ) as T    : function = cast( T, NextPow2( cast( U, x ) ) )   : end function
+public function NextPow2 overload ( byval x as T ) as T
+    dim as U p = NextPow2( cast( U, x ) )
+    '' the unsigned type's top power of two is a negative number here
+    if( x > 0 andalso cast( T, p ) < 0 ) then p -= 1
+    function = cast( T, p )
+end function
 #endmacro
 
 __FB_MI_BITS_SIGNED( byte,    ubyte )

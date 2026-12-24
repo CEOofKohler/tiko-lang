@@ -101,22 +101,31 @@ A transaction makes several statements one: `begin`, then `commit` to keep all o
 
 dim shared as PGconn ptr c
 
-'' Run one statement with parameters; return its SQLSTATE, "" for success.
+'' How a statement ended: its SQLSTATE, "" for success. A failure that is
+'' not the server's own, such as a lost connection, has no SQLSTATE.
+function StateOf( byval r as PGresult ptr ) as string
+    if PQresultStatus( r ) = PGRES_COMMAND_OK then return ""
+    dim as const zstring ptr z = PQresultErrorField( r, PG_DIAG_SQLSTATE )
+    if z = nullptr then return "none"
+    return *z
+end function
+
+'' Run one statement that must change one row; return its SQLSTATE, ""
+'' for success. 02000 is SQL's "no data": here, no such account.
 function Run1( byval sql as string, byval a as string, _
                byval b as string = "" ) as string
     dim as const zstring ptr vals( 0 to 1 ) = { strptr( a ), strptr( b ) }
     dim as int32 n = iif( len( b ), 2, 1 )
     dim as PGresult ptr r = PQexecParams( c, sql, n, nullptr, _
                                           @vals( 0 ), nullptr, nullptr, 0 )
-    dim as string state
-    if PQresultStatus( r ) = PGRES_FATAL_ERROR then
-        state = *PQresultErrorField( r, PG_DIAG_SQLSTATE )
-    end if
+    dim as string state = StateOf( r )
+    if state = "" andalso *PQcmdTuples( r ) <> "1" then state = "02000"
     PQclear( r )
     return state
 end function
 
 '' Move an amount from one account to another: both updates or neither.
+'' A commit can fail too, and then nothing was kept.
 function Transfer( byval src as string, byval dst as string, _
                    byval amount as string ) as string
     PQclear( PQexec( c, "begin" ) )
@@ -126,7 +135,9 @@ function Transfer( byval src as string, byval dst as string, _
         state = Run1( _
             "update account set balance = balance + $2 where name = $1", dst, amount )
     end if
-    PQclear( PQexec( c, iif( state = "", "commit", "rollback" ) ) )
+    dim as PGresult ptr r = PQexec( c, iif( state = "", "commit", "rollback" ) )
+    if state = "" then state = StateOf( r )
+    PQclear( r )
     return state
 end function
 
@@ -155,6 +166,10 @@ dim as string state = Transfer( "alice", "bob", "500" )
 print "alice pays bob 500: SQLSTATE "; state; _
       iif( state = "23514", " (a check refused it)", "" )
 Show( )
+state = Transfer( "alice", "carol", "30" )
+print "alice pays carol 30: SQLSTATE "; state; _
+      iif( state = "02000", " (no such account)", "" )
+Show( )
 PQfinish( c )
 ```
 
@@ -165,9 +180,14 @@ alice pays bob 30: done
 alice pays bob 500: SQLSTATE 23514 (a check refused it)
   alice 70.00
   bob 50.00
+alice pays carol 30: SQLSTATE 02000 (no such account)
+  alice 70.00
+  bob 50.00
 ```
 
-The second transfer's first `update` breaks the check, so nothing of it stays. **Test the SQLSTATE**, not the message: `PQresultErrorField( r, PG_DIAG_SQLSTATE )` is a five-character code that every PostgreSQL version and language gives the same (`23514` a check violation, `23505` a duplicate key, `42P01` an unknown table), while the message is translated into the server's language. `PG_DIAG_MESSAGE_PRIMARY`, `PG_DIAG_DETAIL` and `PG_DIAG_HINT` give the parts of the message.
+The second transfer's first `update` breaks the check, so nothing of it stays. **An `update` that finds no row is not an error**: without the look at `PQcmdTuples`, the number of rows a statement changed, the third transfer would take 30 from alice and give it to nobody. **Look at the `commit`'s result too**: a constraint deferred to the end of the transaction, or a lost connection, fails there.
+
+**Test the SQLSTATE**, not the message: `PQresultErrorField( r, PG_DIAG_SQLSTATE )` is a five-character code that every PostgreSQL version and language gives the same (`23514` a check violation, `23505` a duplicate key, `42P01` an unknown table), while the message is translated into the server's language. `PG_DIAG_MESSAGE_PRIMARY`, `PG_DIAG_DETAIL` and `PG_DIAG_HINT` give the parts of the message.
 
 ## 3. Loading many rows: COPY
 

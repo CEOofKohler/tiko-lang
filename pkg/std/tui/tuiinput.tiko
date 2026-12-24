@@ -300,11 +300,17 @@ function TuiInput.Queued( ) as long
     return m_queue.Count( ) - m_head
 end function
 
-'' TRUE when the buffer holds exactly a lone ESC and the parser cannot decide
-'' without the timeout. PollEvent uses this to know it must wait rather than
+'' TRUE when the parser cannot decide without the timeout: the buffer holds
+'' exactly a lone ESC, or ESC [ or ESC O, which are Alt+[ and Alt+O when nothing
+'' follows. PollEvent uses this to know it must wait rather than
 '' block forever.
 function TuiInput.WaitingOnLoneEsc( ) as boolean
-    return ( len( m_buf ) = 1 ) andalso ( asc( m_buf, 1 ) = 27 )
+    dim as long n = len( m_buf )
+    if( ( n < 1 ) orelse ( n > 2 ) ) then return FALSE
+    if( asc( m_buf, 1 ) <> 27 ) then return FALSE
+    if( n = 1 ) then return TRUE
+    dim as ulong b1 = asc( m_buf, 2 )
+    return ( b1 = asc( "[" ) ) orelse ( b1 = asc( "O" ) )
 end function
 
 sub TuiInput.PushEvent( byval e as TuiEvent )
@@ -611,8 +617,12 @@ function TuiInput.NextEvent( byval escExpired as boolean ) as TuiEventOpt
 
     dim as ulong b1 = asc( m_buf, 2 )
 
-    if( b1 = asc( "[" ) ) then return hParseCsi( )
-    if( b1 = asc( "O" ) ) then return hParseSs3( )
+    '' ESC [ and ESC O alone are as ambiguous as ESC: once the timeout has fired
+    '' they are Alt+that key, below.
+    if( ( escExpired = FALSE ) orelse ( n > 2 ) ) then
+        if( b1 = asc( "[" ) ) then return hParseCsi( )
+        if( b1 = asc( "O" ) ) then return hParseSs3( )
+    end if
 
     if( b1 = 27 ) then
         '' ESC ESC -- the first is the Escape key
@@ -680,6 +690,12 @@ public function TuiFromRecord( byref rec as INPUT_RECORD, byref outEv as TuiEven
         if( ( cks and ( LEFT_CTRL_PRESSED or RIGHT_CTRL_PRESSED ) ) <> 0 ) then mods or= TUIMOD_CTRL
         if( ( cks and ( LEFT_ALT_PRESSED or RIGHT_ALT_PRESSED ) ) <> 0 )   then mods or= TUIMOD_ALT
         if( ( cks and SHIFT_PRESSED ) <> 0 )                               then mods or= TUIMOD_SHIFT
+
+        '' AltGr is Right Alt, and Windows holds Left Ctrl down with it. When the
+        '' layout made a character of it -- an '@' on a German keyboard -- that
+        '' character was typed; it is not the shortcut Ctrl+Alt+@.
+        dim as DWORD altGr = LEFT_CTRL_PRESSED or RIGHT_ALT_PRESSED
+        if( ( ( cks and altGr ) = altGr ) andalso ( ch >= 32 ) ) then mods = mods and TUIMOD_SHIFT
 
         '' surrogate pairing
         if( ( ch >= &hD800 ) andalso ( ch <= &hDBFF ) ) then
@@ -857,7 +873,13 @@ public function PollEvent( byref t as TuiTerminal, byref src as TuiInput, _
         pf.fd = STDIN_FILENO
         pf.events = POLLIN
 
-        dim as long rc = tui_poll( @pf, 1, timeoutMs )
+        '' an ESC left over from the last read waits no longer than its own timeout
+        dim as long wait_ = timeoutMs
+        if( src.WaitingOnLoneEsc( ) ) then
+            if( ( wait_ < 0 ) orelse ( wait_ > TUI_ESC_TIMEOUT_MS ) ) then wait_ = TUI_ESC_TIMEOUT_MS
+        end if
+
+        dim as long rc = tui_poll( @pf, 1, wait_ )
         if( rc < 0 ) then return None( of TuiEvent )( )
 
         if( rc = 0 ) then
@@ -887,21 +909,20 @@ public function PollEvent( byref t as TuiTerminal, byref src as TuiInput, _
         '' emits a whole sequence in one write, so any continuation is here in
         '' microseconds, while a human cannot press Escape and another key
         '' inside 50 ms.
-        if( src.WaitingOnLoneEsc( ) ) then
-            dim as long rc2 = tui_poll( @pf, 1, TUI_ESC_TIMEOUT_MS )
-            if( rc2 > 0 ) then
-                dim as integer n2 = tui_read( STDIN_FILENO, @buf[0], 1024 )
-                if( n2 > 0 ) then
-                    dim as string c2 = space( n2 )
-                    for i as long = 0 to n2 - 1
-                        c2[i] = buf[i]
-                    next
-                    src.Feed( c2 )
-                end if
-                return src.NextEvent( TRUE )
-            end if
-            return src.NextEvent( TRUE )
-        end if
+        while( src.WaitingOnLoneEsc( ) )
+            if( tui_poll( @pf, 1, TUI_ESC_TIMEOUT_MS ) <= 0 ) then return src.NextEvent( TRUE )
+            n = tui_read( STDIN_FILENO, @buf[0], 1024 )
+            if( n <= 0 ) then return src.NextEvent( TRUE )
+
+            chunk = space( n )
+            for i as long = 0 to n - 1
+                chunk[i] = buf[i]
+            next
+            src.Feed( chunk )
+
+            r = src.NextEvent( FALSE )
+            if( r.HasValue( ) ) then return r
+        wend
 
         return None( of TuiEvent )( )
     #else
