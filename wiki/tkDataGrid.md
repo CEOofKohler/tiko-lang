@@ -82,7 +82,8 @@ tkDataGrid_SetRowCommittedCallback( g, @Grid_RowCommitted )
   `"(999) 000-0000"`, `TKMASK_NUMERIC` with `"$#,##0.00"`, `TKMASK_DATE` with `"dd/mm/yyyy"` ...) on a text
   or number column shows each value through the mask, edits it in a tkMaskEdit, and takes typed and
   pasted values through the mask into the column's kind: a phone as raw digits, a price as a float,
-  a date as a date. An incomplete value, one that does not match, or a date that does not exist is
+  a date as a date. A number is rounded to the mask's decimals; one of more than 15 digits does not fit a
+  mask, and its cell shows it plain. An incomplete value, one that does not match, or a date that does not exist is
   refused ("Incomplete", "Does not match the pattern", "Not a real date"). `GetCellDisplayText` is
   what a cell shows before CellFormatting. A REGEX mask needs `tkMaskEditRegex_Enable( )` first.
 - A column with `fillWeight > 0` shares the width the others leave; `minWidth` stops a drag;

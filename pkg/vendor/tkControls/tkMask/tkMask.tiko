@@ -553,8 +553,30 @@ private function MskIsoTime( byref s as const string, byval i as int32, byref dt
     return (dt.h >= 0) andalso (dt.mi >= 0) andalso (dt.s >= 0)
 end function
 
+' A plain number as str( ) writes one: an optional "-", digits with at most one point, "e+20".
+private function MskIsPlainNumber( byref s as const string ) as boolean
+    dim as int32 nDig = 0, nDot = 0, eAt = -1
+    for i as int32 = 0 to len( s ) - 1
+        dim as int32 c = s[i]
+        if (c >= 48) andalso (c <= 57) then
+            nDig += 1
+        elseif (c = 46) andalso (nDot = 0) andalso (eAt < 0) then
+            nDot = 1
+        elseif ((c = 101) orelse (c = 69)) andalso (nDig > 0) andalso (eAt < 0) then
+            eAt = i
+            nDig = 0                                        ' the exponent needs its own
+        elseif (c = 45) andalso ((i = 0) orelse (eAt = i - 1)) then
+        elseif (c = 43) andalso (eAt >= 0) andalso (eAt = i - 1) then
+        else
+            return false
+        end if
+    next
+    return nDig > 0
+end function
+
 ' The text for a canonical value (or for any form of one TextOfValue maps: a pasted "5551234567", a
-' formatted "$1,234.50", "25/12/2026" in a dd/mm/yyyy mask). The template when nothing fits.
+' formatted "$1,234.50", "25/12/2026" in a dd/mm/yyyy mask). A plain number is rounded to the mask's
+' decimals; one with more than TKMASK_MAXDIGITS digits does not fit. The template when nothing fits.
 public function tkMask_TextOfCanonical( byref m as TKMASK_SPEC, byref s as const string ) as string
     dim as string t = trim( s )
     if len( t ) = 0 then return tkMask_Template( m )
@@ -571,11 +593,13 @@ public function tkMask_TextOfCanonical( byref m as TKMASK_SPEC, byref s as const
             return tkMask_TextOfDT( m, dt )
         end if
     case TKMASK_NUMERIC
-        dim as string r = tkMask_TextOfValue( m, t )
-        if len( r ) then return r
-        ' str( ) of a float64 may be "1e+20": not a mask's text, but a number
-        if (instr( t, "e" ) > 0) orelse (instr( t, "E" ) > 0) then return tkMask_TextOfNumber( m, val( t ) )
-        return r
+        if MskIsPlainNumber( t ) then
+            dim as float64 v = val( t )
+            if (v < 0) andalso (m.allowNeg = false) then return tkMask_Template( m )
+            if abs( v ) * (10 ^ m.fmt.dec) + 0.5 >= 10 ^ TKMASK_MAXDIGITS then return tkMask_Template( m )
+            ' the number as shown, also by a percent mask: no x 100
+            return m.fmt.pre & tkFormat_Fixed( v, m.fmt.dec, m.fmt.grouped ) & m.fmt.post
+        end if
     end select
     return tkMask_TextOfValue( m, t )
 end function
