@@ -749,10 +749,13 @@ private function LowerCallPartsBody_ _
             ''   _Z5ApplyI25L...IiEEiRS1_( 4, &TMP$3$0 );
             ''
             '' -- which is exactly the object LowerClosureAddr_ already builds for a
-            '' declaration.
+            '' declaration. It dies with the statement's other temporaries: what it captured by
+            '' value was never destroyed.
             if c.ast->Kind( argNode ) = Tko.N_CLOSURE then
                 dim as MirValue cla
                 if LowerClosureAddr_( c, argNode, cla ) then
+                    dim as Tko.TypeId clt = c.types->Unqualify( c.info->TypeOf_( argNode ) )
+                    if TypeNeedsDtor_( c, clt ) then c.udtTemps.Push( cast( uint32, cla.id ) ) : c.udtTempTypes.Push( cast( uint32, clt ) )
                     slotKind[i] = cast( uint32, cla.kind )
                     slotId[i] = cast( uint32, cla.id )
                     continue for
