@@ -90,11 +90,12 @@ end sub
 ''
 '' Defaults: aspect 0 (auto), start 0, end 2pi, fill 0, F -> -1.
 ''
-'' ASPECT 0 MEANS "SCREEN ASPECT". For an image target gfxlib2 uses
-'' __fb_gfx->aspect, which is 1.0 for a square-pixel mode -- which is every mode
-'' this library opens, since the framebuffer is 32bpp at the mode's own
-'' geometry. So 0 becomes 1.0 here, and that is the same substitution
-'' tools/abtest-circle.bas makes on the libtkogfx side.
+'' ASPECT 0 MEANS THE SCREEN'S, for an image target too: 1.0 after SCREENRES,
+'' and for a SCREEN mode what makes a circle round on a 4:3 monitor. See
+'' ModeAspect in core/mode.ti.
+''
+'' UNDER A WINDOW THE RADIUS IS IN ITS X UNITS, and is scaled by view_w / win_w.
+'' Not (view_w - 1), which is what places the centre -- see core/viewport.ti.
 sub TkoGfxEllipse alias "fb_GfxEllipse" ( _
         byval target as any ptr, _
         byval fx as single, byval fy as single, _
@@ -113,7 +114,11 @@ sub TkoGfxEllipse alias "fb_GfxEllipse" ( _
     dim as ulong col = TkoGfx.ResolveColor( *c, colour, flags )
 
     dim as single asp = aspect
-    if asp <= 0.0 then asp = 1.0
+    if asp <= 0.0 then asp = TkoGfx.ModeAspect( TkoGfx.TheScreen.mode )
+
+    if (c->vp.flags and TkoGfx.CTX_WINDOW_ACTIVE) <> 0 then
+        radius *= csng( c->vp.view_w / c->vp.win_w )
+    end if
 
     TkoGfx.CircleAny( c->surf, x, y, radius, col, asp, _
                      iif( fill <> 0, 1, 0 ), start_, end_ )
