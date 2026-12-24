@@ -1,0 +1,16 @@
+'' With no fees the annual percentage rate is the note rate, whatever the shape of the loan.
+#import "std/money"
+using money
+
+'' interest only: the whole principal is due at maturity
+dim as LoanTerms t = LoanTermsMake( DecimalFromInt( 100000 ), DecimalParse( "0.06" ).Value( ), 60, _
+                                    PAY_MONTHLY, COMPOUND_MONTHLY )
+t.BalloonAmount_ = DecimalFromInt( 100000 )
+print "payment: "; LoanPayment( t ).Value( ).ToStringFixed( 2 )
+print "balloon: "; LoanAnnualPercentageRate( t, DecimalZero( ) ).Value( ).ToStringFixed( 3 )
+
+'' payments at the start of each month
+dim as LoanTerms u = LoanTermsMake( DecimalFromInt( 1200000 ), DecimalParse( "0.12" ).Value( ), 12, _
+                                    PAY_MONTHLY, COMPOUND_MONTHLY )
+u.Timing_ = PAY_BEGIN_OF_PERIOD
+print "begin:   "; LoanAnnualPercentageRate( u, DecimalZero( ) ).Value( ).ToStringFixed( 3 )

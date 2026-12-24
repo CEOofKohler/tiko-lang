@@ -1,0 +1,38 @@
+'' 'case timeout' with more than 2147483647 ms waits, in a plain procedure and in an async one.
+#import "std/async"
+#import "std/tasks"
+using tasks
+
+sub Late( byval ch as Channel( of int32 ) )
+    sleep 50, 1
+    ch.Send( 7 )
+end sub
+
+function InPlain( byval ch as Channel( of int32 ) ) as int32
+    dim as int32 v = 0
+    select channel
+    case receive v from ch
+        print "plain: value"; v
+    case timeout 3000000000ul
+        print "plain: timeout"
+    end select
+    return v
+end function
+
+async function InTask( byval ch as Channel( of int32 ) ) as int32
+    dim as int32 v = 0
+    select channel
+    case receive v from ch
+        print "async: value"; v
+    case timeout 3000000000ul
+        print "async: timeout"
+    end select
+    return v
+end function
+
+dim as Channel( of int32 ) a = Channel( of int32 )( 1 )
+spawn Late( a )
+discard InPlain( a )
+dim as Channel( of int32 ) b = Channel( of int32 )( 1 )
+spawn Late( b )
+discard async.Run( InTask( b ) )
