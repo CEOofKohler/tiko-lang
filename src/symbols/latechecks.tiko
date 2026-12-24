@@ -1198,7 +1198,20 @@ private function CtorChosenBy_ _
     ( byref c as Ctx, byval udt as TypeId, byval callNode as NodeId ) as SymbolId
 
     if callNode = NODE_NONE then return SYMBOL_NONE
-    if c.ast->Kind( callNode ) <> N_CALL then return SYMBOL_NONE
+    '' A VALUE OF ANOTHER TYPE IS THE ONE ARGUMENT ITSELF: 'dim as T x = 5' runs 'T( integer )', and
+    '' 'dim as T x = f( 1 )' the constructor for what f returns, never the one for f's argument.
+    dim as TypeId vt = c.info->TypeOf_( callNode )
+    dim as boolean converts = (vt <> TYPE_NONE) andalso (ValueType_( c, vt ) <> udt)
+    if converts = false then
+        select case c.ast->Kind( callNode )
+        case N_CALL
+        case N_TUPLE
+            if (c.ast->Flags( callNode ) and NF_TYPE_LITERAL) = 0 then return SYMBOL_NONE
+            if c.ast->ListOf( callNode )->count = 0 then return SYMBOL_NONE
+        case else
+            return SYMBOL_NONE
+        end select
+    end if
     '' The chain HEAD's own id, which StructorOf_ does not hand back -- it returns a
     '' pointer. Re-done here by the same lookup so the walk can carry ids.
     dim as InternId tn = c.types->NameOf( udt )
@@ -1213,18 +1226,21 @@ private function CtorChosenBy_ _
         c.names->Fold( c.names->GetString( "__ctor" ) ) )
     if headId = SYMBOL_NONE then return SYMBOL_NONE
 
-    dim as ListPayload ptr cp = _
-        c.ast->ListOf( callNode )
-
     '' Argument types. An untyped one makes the whole pick undecidable, which is the
     '' same rule ResolveCall_ follows.
     dim as NodeIdVec argT
-    for i as int32 = 0 to cp->count - 1
-        dim as NodeId a = c.ast->ChildAt( cp->first, i )
-        dim as TypeId at = c.info->TypeOf_( a )
-        if at = TYPE_NONE then return SYMBOL_NONE
-        argT.Push( cast( uint32, at ) )
-    next
+    if converts then
+        argT.Push( cast( uint32, vt ) )
+    else
+        dim as ListPayload ptr cp = _
+            c.ast->ListOf( callNode )
+        for i as int32 = 0 to cp->count - 1
+            dim as NodeId a = c.ast->ChildAt( cp->first, i )
+            dim as TypeId at = c.info->TypeOf_( a )
+            if at = TYPE_NONE then return SYMBOL_NONE
+            argT.Push( cast( uint32, at ) )
+        next
+    end if
 
     '' THE SHARED RESOLVER (symbols/structpick.tiko), the one lowering's PickCtor calls -- so
     '' the constructor checked for access is the one that runs. This kept a narrower copy,
@@ -1300,12 +1316,15 @@ sub CheckImplicitStructors_( byref c as Ctx )
         '' See CtorChosenBy_ for the three measured cases and why the pick is done there
         '' rather than read off the node.
         dim as SymbolId chosenCtor = SYMBOL_NONE
+        dim as boolean ctorRefused = false
         if s->payload <> 0 then
             dim as NodeId it3 = cast( NodeId, s->payload )
             if c.ast->Kind( it3 ) = N_VAR_ITEM then
                 dim as StmtPayload ptr ip3 = _
                     c.ast->StmtOf( it3 )
                 if copies = false then chosenCtor = CtorChosenBy_( c, u, ip3->b )
+                '' 'dim f as foo = foo( 1 )' has its report at the 'foo( 1 )' (CheckCtorAccess_).
+                if chosenCtor <> SYMBOL_NONE then ctorRefused = Reported_( c, c.ast->Loc( ip3->b ), TKO0633 )
             end if
         end if
 
@@ -1313,7 +1332,7 @@ sub CheckImplicitStructors_( byref c as Ctx )
             '' nothing constructs the variable -- see above
         elseif chosenCtor <> SYMBOL_NONE then
             dim as Symbol ptr ccs = c.syms->SymbolAt( chosenCtor )
-            if ccs <> nullptr then
+            if (ccs <> nullptr) andalso (ctorRefused = false) then
                 if StructorReachable_( c, ccs, u, here ) = false then
                     c.diags->Report( TKO0633, PointRange( s->loc ), _
                                      c.names->Spelling( s->name ) )
