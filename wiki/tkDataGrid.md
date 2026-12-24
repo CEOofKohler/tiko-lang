@@ -310,7 +310,7 @@ each column's total in the column's place, scrolling sideways with it.
 | --- | --- |
 | `NONE` | nothing (the default) |
 | `SUM` | an integer column's sum stays an integer; 0 over no rows |
-| `COUNT` | the non-empty cells (SQL's `COUNT( col )`) |
+| `COUNT` | the non-empty cells (SQL's `COUNT( col )`), a plain number under a combo or masked column too |
 | `AVG` | a float, over the non-empty numbers; empty over none |
 | `MIN`, `MAX` | in the sort's order: text without case, dates as dates |
 
