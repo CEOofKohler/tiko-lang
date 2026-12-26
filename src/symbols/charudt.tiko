@@ -266,13 +266,17 @@ end function
 
 '' 'static byref r as T = n', n A PARAMETER, A FIELD OF 'this' OR A LOCAL ARRAY'S ELEMENT: the next call's
 '' is another place, and fbc's 11 (1.10.1 and 1.20, 2026-12-26). A local variable is TKO0730's.
-'' 'fixedAddr' false: no name of a fixed place, and only '*p' over a constant address is one yet.
+'' 'fixedAddr' false: no name of a fixed place, and only one at a constant address is one yet.
 function RefPlaceMoves_( byref c as Ctx, byval n as NodeId, byval fixedAddr as boolean, byval scope_ as ScopeId ) as boolean
     if fixedAddr = false then
-        if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_DEREF) then return true
+        if n = NODE_NONE then return true
+        select case c.ast->Kind( n )
+        case N_DEREF, N_MEMBER, N_CALL, N_INDEX
+        case else : return true
+        end select
         dim as Tko.Check.StaticAddr a
         Tko.Check.StaticPlaceOf( *c.ast, *c.syms, *c.types, *c.names, *c.srcMgr, *c.info, n, scope_, a )
-        return (a.state <> Tko.Check.SA_ADDR) andalso (a.state <> Tko.Check.SA_NUMBER)
+        return (a.state <> Tko.Check.SA_NUMBER) andalso ((a.state <> Tko.Check.SA_ADDR) orelse ((c.ast->Kind( n ) <> N_DEREF) andalso (c.ast->Kind( n ) <> N_INDEX)))
     end if
     dim as boolean elem = (c.ast->Kind( n ) = N_CALL)
     if elem then n = c.ast->ListOf( n )->target

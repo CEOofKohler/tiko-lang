@@ -83,13 +83,16 @@ end sub
 '' 'sub Box.Get( )' OVER TWO OR MORE GENERICS OF THE NAME AND NO PLAIN ONE: the bare owner names
 '' none of them (RFC 0023 R4) -- TKO0815, as a bare reference to them is. Unjudged, the body
 '' resolved with no owner at all: 'v' and 'T' undeclared, the real fault never said.
+'' A CONSTRUCTOR OR DESTRUCTOR over a single one too (fbc's error 160): 'sub Box.Put( )' is that
+'' generic's Put, but no instance took the body of 'constructor Box( )', and nothing said so.
 private sub AmbiguousOwner_ ( byref c as Ctx, byval id as Tko.NodeId, byval here as Tko.ScopeId )
     if c.ast->Kind( id ) <> Tko.N_PROC then return
     dim as Tko.StmtPayload ptr sp = StmtOf( c, id )
     dim as Tko.InternId own = sp->ownerName
+    dim as int32 enough = 2
     select case cast( Tko.TokenKind, sp->op )
     case Tko.KW_CONSTRUCTOR, Tko.KW_DESTRUCTOR
-        if own = 0 then own = sp->name
+        if own = 0 then own = sp->name : enough = 1
     end select
     if (own = 0) orelse ((sp->extra and Tko.PF_GENERIC_PROC) <> 0) then return
     dim as string os = c.names->Spelling( own )
@@ -99,7 +102,7 @@ private sub AmbiguousOwner_ ( byref c as Ctx, byval id as Tko.NodeId, byval here
     for n as int32 = 1 to TKO_MAX_TYPE_ARITY
         if c.syms->LookupTyped( here, c.names->ArityKey( own, n ), true ) <> Tko.SYMBOL_NONE then found += 1
     next
-    if found < 2 then return
+    if found < enough then return
     dim as uint32 at = cast( uint32, c.ast->Loc( id ) )
     if c.genArgSeen.Contains( at ) then return
     c.genArgSeen.Put( at, 1 )

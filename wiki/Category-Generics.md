@@ -131,7 +131,7 @@ The list must match the declaration in arity and in NAME. Renaming a parameter i
 sub Stack( of U ).Push( byval x as U )      '' TKO0817
 ```
 
-The owner's count picks the type, as a reference's does. `sub Box( of T ).Put( )` is a member of `Box( of T )`, and `sub Box.Put( )` a member of the plain `Box`: written for a Put only the generic declares, it is TKO0669. A bare owner reaches a generic only when no plain type of the name exists and there is one generic. Over two generics and no plain type it is TKO0815.
+The owner's count picks the type, as a reference's does. `sub Box( of T ).Put( )` is a member of `Box( of T )`, and `sub Box.Put( )` a member of the plain `Box`: written for a Put only the generic declares, it is TKO0669. A bare owner reaches a generic only when no plain type of the name exists and there is one generic. Over two generics and no plain type it is TKO0815. A constructor or destructor body always needs its `( of T )`: `constructor Box( )` with no plain Box is TKO0815.
 
 Constructors, destructors, copy constructors and LET all work, and run for fields of a generic exactly as for a plain UDT -- a Box( of string ) constructs and destroys its string.
 

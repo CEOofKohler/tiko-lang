@@ -26,7 +26,7 @@ private function CompoundBinOp_( byval op as Tko.TokenKind, byref selfNm as stri
     case Tko.TK_CARETEQ  : selfNm = "^=" : return Tko.TK_CARET
     case Tko.TK_AMPEQ    : selfNm = "&=" : return Tko.TK_AMP
     case Tko.KW_AND, Tko.KW_OR, Tko.KW_XOR, Tko.KW_IMP, Tko.KW_EQV, _
-         Tko.KW_MOD, Tko.KW_SHL, Tko.KW_SHR
+         Tko.KW_MOD, Tko.KW_SHL, Tko.KW_SHR, Tko.KW_ANDALSO, Tko.KW_ORELSE
         selfNm = lcase( Tko.TokenKindText( op ) ) & "="
         return op
     end select
@@ -85,6 +85,41 @@ private function SelfOpTakes_( byref c as Ctx, byval cur as Tko.SymbolId, byval 
     return true
 end function
 
+'' 'x + i' AS A NODE, for LowerCompoundSum_ (mir/lowerassign.tiko) to assign to x, whose place it takes once.
+'' Not for a property, which is read and written through its accessors.
+private function SumNode_( byref c as Ctx, byval n as Tko.NodeId, byval bop as Tko.TokenKind ) as Tko.NodeId
+    dim as Tko.StmtPayload ptr sp = c.ast->StmtOf( n )
+    dim as Tko.Symbol ptr ts = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
+    if (ts <> nullptr) andalso (ts->kind = cast( uint8, Tko.SYM_PROC )) andalso (ts->payload <> 0) then
+        if c.ast->StmtOf( cast( Tko.NodeId, ts->payload ) )->op = cast( uint16, Tko.KW_PROPERTY ) then return Tko.NODE_NONE
+    end if
+    dim as Tko.BinaryPayload bp
+    bp.op = cast( uint16, bop )
+    bp.lhs = sp->a
+    bp.rhs = sp->b
+    c.ast->PushBinary( bp )
+    dim as Tko.AstNode nn
+    nn.kind = cast( uint16, Tko.N_BINARY )
+    nn.loc = c.ast->Loc( n )
+    nn.data = c.ast->BinaryPoolCount( ) - 1
+    c.ast->PushNode( nn )
+    c.info->Resize( c.ast->NodePoolCount( ) )
+    dim as Tko.NodeId sum = cast( Tko.NodeId, c.ast->NodePoolCount( ) - 1 )
+    c.info->SetScope( sum, c.info->ScopeOf( n ) )
+    c.info->SetDecision( n, cast( Tko.SymbolId, sum ) )
+    return sum
+end function
+
+'' 'x += v' OVER A STRUCTURE WITH A CAST AND A 'let', and no operator: 'x = x + v' in fbc, the cast's number or
+'' text joined to v and handed to the 'let' whatever its parameter is (1.10.1 and 1.20, 2026-12-26). Whether the
+'' operands join and the 'let' takes the sum is CompoundSumBad_'s to say (castuse.tiko).
+private sub CastSum_( byref c as Ctx, byval n as Tko.NodeId, byval bop as Tko.TokenKind, byval lt as Tko.TypeId )
+    if IsUdtOperand_( c, lt ) = false then return
+    if (UdtMemberSym_( c, lt, "cast" ) = Tko.SYMBOL_NONE) orelse (UdtMemberSym_( c, lt, "let" ) = Tko.SYMBOL_NONE) then return
+    dim as Tko.NodeId sum = SumNode_( c, n, bop )
+    if sum <> Tko.NODE_NONE then TypeOf_( c, sum )
+end sub
+
 sub CompoundUserOp_( byref c as Ctx, byval n as Tko.NodeId )
     dim as Tko.StmtPayload ptr sp = c.ast->StmtOf( n )
     if (sp->a = Tko.NODE_NONE) orelse (sp->b = Tko.NODE_NONE) then return
@@ -93,8 +128,12 @@ sub CompoundUserOp_( byref c as Ctx, byval n as Tko.NodeId )
     if bop = Tko.TK_EOF then return
     dim as Tko.TypeId lt = c.types->Unqualify( c.info->TypeOf_( sp->a ) )
     dim as Tko.TypeId rt = c.types->Unqualify( c.info->TypeOf_( sp->b ) )
-    if (lt = Tko.TYPE_NONE) orelse (rt = Tko.TYPE_NONE) then return
+    if lt = Tko.TYPE_NONE then return
     if c.types->Kind( lt ) = Tko.TK_REFERENCE then lt = c.types->Unqualify( c.types->Inner( lt ) )
+    if rt = Tko.TYPE_NONE then
+        if UdtOperatorNamed_( c, lt, selfNm ) = Tko.SYMBOL_NONE then CastSum_( c, n, bop, lt )      '' 't += "a" & s'
+        return
+    end if
     if c.types->Kind( rt ) = Tko.TK_REFERENCE then rt = c.types->Unqualify( c.types->Inner( rt ) )
     if (c.types->Kind( lt ) = Tko.TK_TUPLE) orelse (c.types->Kind( rt ) = Tko.TK_TUPLE) then return
     dim as boolean lUdt = IsUdtOperand_( c, lt )
@@ -105,7 +144,7 @@ sub CompoundUserOp_( byref c as Ctx, byval n as Tko.NodeId )
     dim as int32 uopSeen
     dim as Tko.SymbolId uop = UserBinaryOp_( c, bop, lt, rt, uopSeen )
     dim as Tko.Symbol ptr us = c.syms->SymbolAt( uop )
-    if us = nullptr then return
+    if us = nullptr then CastSum_( c, n, bop, lt ) : return
     dim as Tko.TypeId ot = c.types->Unqualify( us->type_ )
     if ot = Tko.TYPE_NONE then return
     if c.types->Kind( ot ) = Tko.TK_REFERENCE then ot = c.types->Unqualify( c.types->Inner( ot ) )
@@ -126,27 +165,11 @@ sub CompoundUserOp_( byref c as Ctx, byval n as Tko.NodeId )
     elseif IsStrType_( c, lt ) <> IsStrType_( c, ot ) then
         return
     end if
-    dim as Tko.Symbol ptr ts = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
-    if (ts <> nullptr) andalso (ts->kind = cast( uint8, Tko.SYM_PROC )) andalso (ts->payload <> 0) then
-        if c.ast->StmtOf( cast( Tko.NodeId, ts->payload ) )->op = cast( uint16, Tko.KW_PROPERTY ) then return
-    end if
-    dim as Tko.BinaryPayload bp
-    bp.op = cast( uint16, bop )
-    bp.lhs = sp->a
-    bp.rhs = sp->b
-    c.ast->PushBinary( bp )
-    dim as Tko.AstNode nn
-    nn.kind = cast( uint16, Tko.N_BINARY )
-    nn.loc = c.ast->Loc( n )
-    nn.data = c.ast->BinaryPoolCount( ) - 1
-    c.ast->PushNode( nn )
-    c.info->Resize( c.ast->NodePoolCount( ) )
-    dim as Tko.NodeId sum = cast( Tko.NodeId, c.ast->NodePoolCount( ) - 1 )
+    dim as Tko.NodeId sum = SumNode_( c, n, bop )
+    if sum = Tko.NODE_NONE then return
     c.info->SetType( sum, us->type_ )
     c.info->SetRef( sum, uop )
-    c.info->SetScope( sum, c.info->ScopeOf( n ) )
     c.info->SetRef( n, uop )
-    c.info->SetDecision( n, cast( Tko.SymbolId, sum ) )
 end sub
 
 '' A PROPERTY STORE NO SETTER TAKES, 't.q = u' and 't.r( u ) = 1': fbc's 58, or 99 beside a getter.

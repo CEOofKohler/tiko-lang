@@ -68,6 +68,27 @@ function UdtHasNumber_ ( byref c as Ctx, byval u as TypeId ) as boolean
     return (c.types->Kind( n ) = TK_ENUM) orelse ((c.types->Kind( n ) = TK_BUILTIN) andalso (IsStringyType_( c, n ) = false))
 end function
 
+'' 't op= v' OVER A STRUCTURE WITH A CAST AND A 'let', whose 't op v' Check made a node (opstore.tiko CastSum_): do the
+'' operands not join, or does no 'let' take the result? 't += 1' over a cast to a text, 't orelse= 1' and 't += 1' over
+'' one to a number whose only 'let' takes a string: error 20 (1.10.1 and 1.20, 2026-12-26), and TKO0994 here.
+function CompoundSumBad_ ( byref c as Ctx, byval id as NodeId, byval lt as TypeId, byval rt as TypeId ) as boolean
+    dim as NodeId sum = cast( NodeId, c.info->DecisionOf( id ) )
+    if sum = NODE_NONE then return false
+    dim as int32 before = c.diags->ErrorCount( )
+    CheckUdtCompare_( c, sum )
+    if c.diags->ErrorCount( ) <> before then return false        '' said
+    dim as TypeId t = c.info->TypeOf_( sum )
+    if t = TYPE_NONE then return true
+    if c.info->RefOf( sum ) = SYMBOL_NONE then
+        '' A number and a pointer take '+', 'andalso' and 'orelse' alone.
+        select case cast( TokenKind, c.ast->BinaryOf( sum )->op )
+        case TK_PLUS, KW_ANDALSO, KW_ORELSE
+        case else : if (c.types->Kind( rt ) = TK_POINTER) andalso UdtHasNumber_( c, lt ) then return true
+        end select
+    end if
+    return (OperatorTakesArg_( c, lt, "let", t ) = 0)
+end function
+
 private function CuIsFloat_ ( byref c as Ctx, byval t as TypeId ) as boolean
     if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_BUILTIN) then return false
     return (c.types->BuiltinOf( t ) = TY_SINGLE) orelse (c.types->BuiltinOf( t ) = TY_DOUBLE)

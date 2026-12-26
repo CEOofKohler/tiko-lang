@@ -20,6 +20,8 @@
 
 #import "std/containers"
 #include once "symbols/staticaddr.ti"
+#include once "symbols/constsize.ti"
+#include once "types/udtlayout.ti"
 
 namespace Tko.Check
 
@@ -120,6 +122,24 @@ private function SaByrefFn_( byref c as SaCtx, byval n as Tko.NodeId ) as boolea
     return ((c.ast->Flags( cast( Tko.NodeId, s->payload ) ) and Tko.NF_BYREF) <> 0)
 end function
 
+'' WHICH ELEMENT 'a( 1, 2 )' IS of the fixed array 'at', counted from its first, and the element's type.
+private function SaElement_( byref c as SaCtx, byval n as Tko.NodeId, byval at as Tko.TypeId, byref et as Tko.TypeId, byref flat as int64 ) as boolean
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+    if (at = Tko.TYPE_NONE) orelse (c.types->Kind( at ) <> Tko.TK_ARRAY) orelse c.types->IsDynArray( at ) then return false
+    dim as int32 dims = c.types->types[cast( int32, at )].dims
+    if lp->count <> dims then return false
+    flat = 0
+    for d as int32 = 0 to dims - 1
+        dim as int64 ix
+        dim as boolean loOk, hiOk
+        dim as int64 lo = c.types->ArrayBound( at, d, false, loOk ), hi = c.types->ArrayBound( at, d, true, hiOk )
+        if (loOk = false) orelse (hiOk = false) orelse (SaConst_( c, c.ast->ChildAt( lp->first, d ), ix ) = false) then return false
+        flat = flat * (hi - lo + 1) + (ix - lo)
+    next
+    et = c.types->Inner( at )
+    return true
+end function
+
 '' THE OPERAND OF '@' AND, 'called' then, OF 'varptr'.
 private sub SaOperand_( byref c as SaCtx, byval n as Tko.NodeId, byref a as StaticAddr, byval called as boolean = false )
     dim as Tko.NodeId written = n
@@ -148,18 +168,11 @@ private sub SaOperand_( byref c as SaCtx, byval n as Tko.NodeId, byref a as Stat
         if c.types->IsDynArray( at ) then a.state = SA_BAD : return
         SaNamed_( c, tg, a )
         if a.state <> SA_ADDR then return
-        dim as int32 dims = c.types->types[cast( int32, at )].dims
-        dim as int64 flat = 0
-        for d as int32 = 0 to dims - 1
-            dim as int64 ix
-            dim as boolean loOk, hiOk
-            dim as int64 lo = c.types->ArrayBound( at, d, false, loOk ), hi = c.types->ArrayBound( at, d, true, hiOk )
-            if (lp->count <> dims) orelse (loOk = false) orelse (hiOk = false) orelse _
-               (SaConst_( c, c.ast->ChildAt( lp->first, d ), ix ) = false) then a.state = SA_BAD : return
-            flat = flat * (hi - lo + 1) + (ix - lo)
-        next
+        dim as int64 flat
+        dim as Tko.TypeId et
+        if SaElement_( c, n, at, et, flat ) = false then a.state = SA_BAD : return
         a.counts.Push( flat )
-        a.elems.Push( cast( uint32, c.types->Inner( at ) ) )
+        a.elems.Push( cast( uint32, et ) )
     case Tko.N_INDEX
         '' '@zs[ 2 ]' over a fixed-length text; through a pointer or a STRING it is read at run time.
         dim as Tko.ListPayload ptr xp = c.ast->ListOf( n )
@@ -301,21 +314,104 @@ sub StaticAddrOf _
     if (a.state = SA_BAD) andalso SaConst_( c, e, v ) then a.state = SA_NONE
 end sub
 
-'' 'cptr( T ptr, 16 )', the operand no pointer: pointer arithmetic does not fold by its size.
-private sub SaNumber_( byref c as SaCtx, byval n as Tko.NodeId, byref a as StaticAddr )
-    if (n = Tko.NODE_NONE) orelse (c.ast->Kind( n ) <> Tko.N_CALL) then return
-    dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
-    if (lp->count <> 2) orelse (lp->target = Tko.NODE_NONE) orelse (c.ast->Kind( lp->target ) <> Tko.N_IDENT) then return
-    if c.info->RefOf( lp->target ) <> Tko.SYMBOL_NONE then return
-    select case Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
-    case "cast", "cptr"
-    case else : return
+'' THE PLACES AT A CONSTANT ADDRESS: '*cptr( T ptr, 0 )', 'cptr( T ptr, 0 )->f.g', 'cptr( T ptr, 0 )[ 1 ].a( 2 )',
+'' '*( cptr( T ptr, 16 ) + 2 )'. Pointer arithmetic does not fold by itself (constfold.tiko), so the walk is here.
+declare function SaPlaceAt_( byref c as SaCtx, byval n as Tko.NodeId, byref at as int64, byval depth as int32 ) as boolean
+
+private function SaBytes_( byref c as SaCtx, byval t as Tko.TypeId, byref sz as int64 ) as boolean
+    dim as SizeCtx zc
+    zc.ast = c.ast : zc.src = c.src : zc.names = c.names : zc.syms = c.syms : zc.types = c.types : zc.info = c.info
+    zc.intBits = c.types->target.pointerBits : zc.scope_ = c.scope_
+    sz = ConstBytesOf( zc, t )
+    return (sz > 0)
+end function
+
+'' The pointer 'n', a constant.
+private function SaPointerAt_( byref c as SaCtx, byval n as Tko.NodeId, byref at as int64, byval depth as int32 ) as boolean
+    n = SaUnparen_( c, n )
+    if (n = Tko.NODE_NONE) orelse (depth > 64) then return false
+    dim as Tko.TypeId t = SaType_( c, n )
+    if (t = Tko.TYPE_NONE) orelse (c.types->Kind( t ) <> Tko.TK_POINTER) orelse (c.info->RefOf( n ) <> Tko.SYMBOL_NONE) then return false
+    select case c.ast->Kind( n )
+    case Tko.N_ADDROF
+        return SaPlaceAt_( c, c.ast->UnaryOf( n )->operand, at, depth + 1 )
+    case Tko.N_CALL
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+        if (lp->count <> 2) orelse (lp->target = Tko.NODE_NONE) orelse (c.ast->Kind( lp->target ) <> Tko.N_IDENT) then return false
+        if c.info->RefOf( lp->target ) <> Tko.SYMBOL_NONE then return false
+        select case Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
+        case "cast", "cptr"
+        case else : return false
+        end select
+        dim as Tko.NodeId op = c.ast->ChildAt( lp->first, 1 )
+        dim as Tko.TypeId ot = SaType_( c, op )
+        if ot = Tko.TYPE_NONE then return false
+        if c.types->Kind( ot ) = Tko.TK_POINTER then return SaPointerAt_( c, op, at, depth + 1 )
+        return (c.types->Kind( ot ) = Tko.TK_BUILTIN) andalso SaConst_( c, op, at )
+    case Tko.N_BINARY
+        dim as Tko.BinaryPayload ptr bp = c.ast->BinaryOf( n )
+        dim as Tko.NodeId pe = bp->lhs, ne = bp->rhs
+        if (bp->op <> cast( uint16, Tko.TK_PLUS )) andalso (bp->op <> cast( uint16, Tko.TK_MINUS )) then return false
+        if (bp->op = cast( uint16, Tko.TK_PLUS )) andalso (SaPointerAt_( c, pe, at, depth + 1 ) = false) then swap pe, ne
+        dim as int64 ix, sz
+        if (SaPointerAt_( c, pe, at, depth + 1 ) = false) orelse (SaConst_( c, ne, ix ) = false) then return false
+        if SaBytes_( c, c.types->Inner( t ), sz ) = false then return false
+        at += iif( bp->op = cast( uint16, Tko.TK_MINUS ), -ix, ix ) * sz
+        return true
     end select
-    dim as Tko.NodeId op = c.ast->ChildAt( lp->first, 1 )
-    dim as Tko.TypeId ot = SaType_( c, op )
-    if (ot = Tko.TYPE_NONE) orelse (c.types->Kind( ot ) <> Tko.TK_BUILTIN) then return
-    if SaConst_( c, op, a.number ) then a.state = SA_NUMBER
-end sub
+    return false
+end function
+
+private function SaPlaceAt_( byref c as SaCtx, byval n as Tko.NodeId, byref at as int64, byval depth as int32 ) as boolean
+    n = SaUnparen_( c, n )
+    if (n = Tko.NODE_NONE) orelse (depth > 64) then return false
+    select case c.ast->Kind( n )
+    case Tko.N_DEREF
+        return (c.info->RefOf( n ) = Tko.SYMBOL_NONE) andalso SaPointerAt_( c, c.ast->UnaryOf( n )->operand, at, depth + 1 )
+    case Tko.N_INDEX
+        dim as Tko.ListPayload ptr xp = c.ast->ListOf( n )
+        dim as int64 ix, sz
+        if (xp->target = Tko.NODE_NONE) orelse (xp->count <> 1) orelse (c.info->RefOf( n ) <> Tko.SYMBOL_NONE) then return false
+        if (SaPointerAt_( c, xp->target, at, depth + 1 ) = false) orelse (SaConst_( c, c.ast->ChildAt( xp->first, 0 ), ix ) = false) then return false
+        if SaBytes_( c, c.types->Inner( SaType_( c, xp->target ) ), sz ) = false then return false
+        at += ix * sz
+        return true
+    case Tko.N_MEMBER
+        dim as Tko.BinaryPayload ptr mp = c.ast->BinaryOf( n )
+        dim as Tko.TypeId bt = SaType_( c, mp->lhs )
+        if (bt = Tko.TYPE_NONE) orelse (c.ast->Kind( mp->rhs ) <> Tko.N_IDENT) then return false
+        if c.types->Kind( bt ) = Tko.TK_POINTER then
+            if SaPointerAt_( c, mp->lhs, at, depth + 1 ) = false then return false
+            bt = c.types->Unqualify( c.types->Inner( bt ) )
+        elseif SaPlaceAt_( c, mp->lhs, at, depth + 1 ) = false then
+            return false
+        end if
+        if c.types->Kind( bt ) <> Tko.TK_UDT then return false
+        dim as Tko.UdtLayouts ls
+        Tko.ComputeUdtLayouts( *c.syms, *c.types, ls )
+        dim as int32 baseOff
+        dim as int32 fi = ls.FieldIndexUp( bt, c.ast->IdentOf( mp->rhs )->name, baseOff )
+        '' A reference field's place is where it points, and a bitfield has none.
+        if (fi < 0) orelse (ls.fields[fi].bitWidth <> 0) then return false
+        dim as Tko.TypeId ft
+        dim as boolean found
+        dim as int32 fo = ls.FieldOffsetType( bt, c.ast->IdentOf( mp->rhs )->name, found, ft )
+        if (found = false) orelse (ft = Tko.TYPE_NONE) orelse (c.types->Kind( c.types->Unqualify( ft ) ) = Tko.TK_REFERENCE) then return false
+        at += fo
+        return true
+    case Tko.N_CALL
+        '' An element of a fixed array in it.
+        dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+        if (lp->target = Tko.NODE_NONE) orelse (c.ast->Kind( lp->target ) <> Tko.N_MEMBER) then return false
+        dim as Tko.TypeId et
+        dim as int64 flat, sz
+        if (SaElement_( c, n, SaType_( c, lp->target ), et, flat ) = false) orelse (SaPlaceAt_( c, lp->target, at, depth + 1 ) = false) then return false
+        if SaBytes_( c, et, sz ) = false then return false
+        at += flat * sz
+        return true
+    end select
+    return false
+end function
 
 sub StaticPlaceOf _
     ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
@@ -332,9 +428,10 @@ sub StaticPlaceOf _
     if (n <> Tko.NODE_NONE) andalso (c.ast->Kind( n ) = Tko.N_DEREF) andalso (c.info->RefOf( n ) = Tko.SYMBOL_NONE) then
         n = SaUnparen_( c, c.ast->UnaryOf( n )->operand )
         Walk_( c, n, a, 0 )
-        if a.state = SA_NONE then SaNumber_( c, n, a )
+        if (a.state <> SA_ADDR) andalso SaPlaceAt_( c, e, a.number, 0 ) then a.state = SA_NUMBER
         return
     end if
+    if SaPlaceAt_( c, e, a.number, 0 ) then a.state = SA_NUMBER : return
     SaOperand_( c, e, a )
 end sub
 
