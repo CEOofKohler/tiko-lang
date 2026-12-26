@@ -210,7 +210,15 @@ function LowerForEachIter _
     if vs2 = nullptr then return false
     dim as Tko.TypeId elT = vs2->type_
     dim as MirType emt = LowerType( elT, *c.types )
-    if emt = MT_VOID then return false
+    '' 'Value( ) byref as zstring', or wstring, has no size to load: a byref variable binds its address,
+    '' and any other is built from the text there.
+    dim as boolean bareText = false
+    if c.types->Kind( c.types->Unqualify( elT ) ) = Tko.TK_BUILTIN then
+        select case c.types->BuiltinOf( c.types->Unqualify( elT ) )
+        case Tko.TY_ZSTRING, Tko.TY_WSTRING : bareText = true
+        end select
+    end if
+    if (emt = MT_VOID) andalso (bareText = false) then return false
 
     '' The LOOP VARIABLE takes the element type when its own was not written.
     dim as Tko.SymbolId vsid = c.info->RefOf( sp->a )
@@ -439,11 +447,15 @@ function LowerForEachIter _
         '' POINTER in a temp, and a temp has no storage for the emitter to size an
         '' aggregate from. Without it, 'for each v in c' over a collection of a
         '' 24-byte element loaded '[0 x i8]' and clang refused the module.
-        ev = LowerExprLoad( c, evp, emt, SizeOfType( c, elT ) )
+        if bareText = false then ev = LowerExprLoad( c, evp, emt, SizeOfType( c, elT ) )
     else
         ev = EmitMemberCall( c, valueOf, iaddr, emt )
     end if
-    if ev.kind = cast( uint8, MV_NONE ) then return false
+    if bareText then
+        if (vByref = false) orelse (EachConvKind_( c, lvt, elT ) = 0) then return false
+    elseif ev.kind = cast( uint8, MV_NONE ) then
+        return false
+    end if
 
     '' 'as D' OVER ANOTHER ELEMENT TYPE builds D from the element (EachConvBind_), from its
     '' address: what a byref Value( ) handed back, the sret temporary of a byval aggregate, or a

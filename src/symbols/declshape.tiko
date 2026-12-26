@@ -126,6 +126,19 @@ sub CheckDeclShape_ ( byref c as Ctx, byval id as NodeId )
                 end if
             end if
         end if
+        '' 'var u = *p', p A 'wstring ptr', and any other wide value: fbc's error 24. The variable was a
+        '' wstring of no length, TKO0994 where it was used or a print of whatever lay there.
+        if (op = KW_VAR) andalso (((c.ast->Flags( item ) or c.ast->Flags( id )) and NF_BYREF) = 0) then
+            dim as Symbol ptr vs = c.syms->SymbolAt( c.syms->LookupTyped( c.info->ScopeOf( id ), ip->name, false ) )
+            if (vs <> nullptr) andalso (vs->payload = cast( uint32, item )) andalso (vs->type_ <> TYPE_NONE) then
+                dim as TypeId vt = c.types->Unqualify( vs->type_ )
+                if c.types->Kind( vt ) = TK_ARRAY then vt = c.types->Unqualify( c.types->Inner( vt ) )
+                if vt = c.types->Builtin( TY_WSTRING ) then
+                    c.diags->Report( TKO0996, PointRange( c.ast->Loc( item ) ), nm, "wstring" )
+                    continue for
+                end if
+            end if
+        end if
         '' 'redim shared' INSIDE A SCOPE OR A PROCEDURE over an array declared elsewhere --
         '' 'common array( )' above it, say -- is fbc's 96 (61 in a procedure), as a new one
         '' is (dim/redim-shared-in-a-scope-with-a-common-above). CheckSharedInBlock_ judges

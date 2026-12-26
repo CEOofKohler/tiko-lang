@@ -724,8 +724,9 @@ function LowerStrNumCallB_ _
         if stv.kind = cast( uint8, MV_NONE ) then return false
     end if
     if isWide then
-        if WideOperand_( c, tE, td ) = false then return false
-        if WideOperand_( c, sE, sd ) = false then return false
+        '' ...and a NARROW operand beside a wide one is widened: 'instr( w, s )' over a string was TKO0994.
+        if (WideOperand_( c, tE, td ) = false) andalso (NarrowToWideTemp_( c, tE, td ) = false) then return false
+        if (WideOperand_( c, sE, sd ) = false) andalso (NarrowToWideTemp_( c, sE, sd ) = false) then return false
     else
         '' A NARROW OPERAND BESIDE A USTRING IS CONVERTED -- UStrParamArgTemp_. Measured,
         '' fbc passes 'instr( u, "cd" )' a UTF-16 literal and 'instr( u, nar )' a converted

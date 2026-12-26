@@ -18,7 +18,8 @@ declare function CopyIntoFromRef_ _
     ( byref c as Ctx, byval pt as Tko.TypeId, byref dst as MirValue, byref src as MirValue ) as boolean
 
 '' A string's flavour: var-len narrow or UTF-16, or fixed 'zstring * N', 'wstring * N',
-'' 'string * N', 'ustring * N'. EF_NONE for anything else, an unsized zstring included.
+'' 'string * N', 'ustring * N'; a 'zstring' or 'wstring' with no N, a 'byref as zstring' Value( )'s, is
+'' the fixed one of length 0. EF_NONE for anything else.
 const EF_NONE = 0, EF_VARN = 1, EF_VARU = 2, EF_FIXZ = 3, EF_FIXW = 4, EF_FIXF = 5, EF_FIXX = 6
 
 '' The flavour of 't', and in 'n' the length argument every runtime call takes for it: -1 for
@@ -29,8 +30,8 @@ function EachStrFlav_( byref c as Ctx, byval t as Tko.TypeId, byref n as int64 )
     dim as Tko.TypeId u = c.types->Unqualify( t )
     select case StrSwapKind_( c, u, n )
     case 0 : return iif( IsUStringType( c, u ), EF_VARU, EF_VARN )
-    case 1 : return iif( n > 0, EF_FIXZ, EF_NONE )
-    case 2 : return iif( n > 0, EF_FIXW, EF_NONE )
+    case 1 : return EF_FIXZ
+    case 2 : return EF_FIXW
     case 3 : return EF_FIXF
     case 4 : return EF_FIXX
     end select
@@ -70,7 +71,7 @@ function EachStrXfer_ _
     dim as int64 dn, sn
     dim as int32 df = EachStrFlav_( c, dT, dn )
     dim as int32 sf = EachStrFlav_( c, sT, sn )
-    if (df = EF_NONE) orelse (sf = EF_NONE) then return false
+    if (df = EF_NONE) orelse (sf = EF_NONE) orelse (dn = 0) then return false     '' no room is known for a bare zstring
     dim as boolean sNar = (sf = EF_VARN) orelse (sf = EF_FIXZ) orelse (sf = EF_FIXF)
     dim as boolean sU16 = (sf = EF_VARU) orelse (sf = EF_FIXX)
     dim as containers.Array( of uint32 ) args
