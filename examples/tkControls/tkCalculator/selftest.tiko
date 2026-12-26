@@ -1,0 +1,71 @@
+' tkCalculator self-test: the program's own form, clicked with the mouse.
+#import "vendor/tkControls/tkTest"
+#import "vendor/tkControls/tkApp"
+#import "vendor/tkControls/tkForms"
+#import "vendor/tkControls/tkLabel"
+#import "vendor/tkControls/tkButton"
+#import "./frmCalc"
+using tkApp
+using tkForms
+using tkHost
+using tkTest
+using tkLabel
+using tkButton
+
+sub Press( byval h as TK_HOST ptr, byval w as TK_WIDGET ptr )
+    tkTest_Click( h, tkTest_CX( w ), tkTest_CY( w ) )
+    tkTest_PumpFor( h, 20 )
+end sub
+
+' keys: digits, . = and / * - +
+sub Keys( byval h as TK_HOST ptr, byref f as frmCalc.Form, byref keys_ as const ustring )
+    for i as int32 = 1 to len( keys_ )
+        dim as ustring k = mid( keys_, i, 1 )
+        select case k
+        case "." : Press( h, f.btnDot.Handle )
+        case "=" : Press( h, f.btnEquals.Handle )
+        case "0" to "9" : Press( h, f.btnDigit[valint( k )].Handle )
+        case else : Press( h, f.btnOp[instr( "/*-+", k ) - 1].Handle )
+        end select
+    next
+end sub
+
+sub Calc( byval owner as TK_FORM ptr )
+    tkTest_Begin( "calculator" )
+    dim as frmCalc.Form f
+    f.Build( owner )
+    dim as TK_HOST ptr h = tkForm_Host( f.Handle )
+    f.Show( )
+    tkTest_PumpFor( h, 60 )
+    Keys( h, f, "12+30=" )
+    tkTest_Check( "one handler tells ten digits and four operators apart", f.lblDisplay.Text = "42", f.lblDisplay.Text )
+    tkTest_Check( "a result is a button loaded at run time", (f.btnPast.Count( ) = 2) andalso (f.btnPast[1].Text = "42") andalso f.btnPast[1].Visible )
+    Keys( h, f, "1.5*4-1=" )
+    tkTest_Check( "operators run on", f.lblDisplay.Text = "5", f.lblDisplay.Text )
+    tkTest_Check( "the newest result is above the older one", f.btnPast[2].Handle->y < f.btnPast[1].Handle->y )
+    Press( h, f.btnPast[1].Handle )
+    tkTest_Check( "a result clicked goes back in the display and unloads itself", (f.lblDisplay.Text = "42") andalso (f.btnPast.Exists( 1 ) = false) andalso f.btnPast.Exists( 2 ) )
+    Keys( h, f, "/0=" )
+    tkTest_Check( "dividing by 0 says so", f.lblDisplay.Text = "Can't divide by 0", f.lblDisplay.Text )
+    for i as int32 = 1 to 8
+        Keys( h, f, "1+" & i & "=" )
+    next
+    tkTest_Check( "six results at most, the oldest gone first", (f.btnPast.Count( ) = 7) andalso (f.btnPast[f.btnPast.HighIndex( )].Text = "9"), str( f.btnPast.Count( ) ) )
+    Press( h, f.btnClear.Handle )
+    tkTest_Check( "Clear leaves only the drawn one", (f.btnPast.Count( ) = 1) andalso (f.btnPast.LowIndex( ) = 0) )
+    f.Close( )
+    tkTest_PumpFor( h, 40 )
+end sub
+
+dim as TKAPP_OPTIONS opts
+if tkApp_Init( opts ) = false then
+    print "tkApp_Init failed"
+    end 98
+end if
+dim as TK_FORM ptr mainForm = tkApp_NewForm( "owner", 200, 120, 0, 1.0 )
+tkForm_Show( mainForm )
+tkTest_PumpFor( tkForm_Host( mainForm ), 50 )
+Calc( mainForm )
+dim as long nFail = tkTest_Report( "tkCalculator" )
+tkApp_Shutdown( )
+end nFail

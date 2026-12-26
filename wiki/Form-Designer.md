@@ -154,9 +154,65 @@ Handlers follow what you do on the form:
 |---|---|
 | Place or paste a control | Its module's `#import` and `using` lines are added, if they aren't there |
 | Rename a control | Its name and handlers are renamed, as one undo step |
+| Make a [control array](#control-arrays), or turn one back | The handler gains or loses its `Index`, and `btnOK.` becomes `btnOK[0].`, as one undo step |
 | Delete a control whose handler is empty | The handler goes too |
 | Delete a control whose handler has code | The code stays, and still compiles, until you delete it |
 | Delete a handler's body by hand | Its event is unbound when you next save the form |
+
+## Control arrays
+
+Several controls of one type can share a name and one set of handlers, told apart by an index, as in
+Visual Basic 6. Ten digit buttons then need one handler:
+
+```freebasic
+sub Form.btnDigit_Click( byval Index as int32 )
+    lblDisplay.Text = lblDisplay.Text & Index
+end sub
+```
+
+`btnDigit[3]` is one of them, with all of a Button's properties. There are four ways to make an array:
+
+| Do this | And |
+|---|---|
+| Select one or more controls of one type, then **Design > Make Control Array** (also on the right-click menu) | They're numbered from 0, top to bottom, then left to right |
+| Type a number in a control's **Index** row, under **Name** | That control becomes that element |
+| Give a control the name of another of its type | tkEdit asks whether to create an array |
+| Copy an element and paste it into the same form | The copy takes the next index, with the array's handlers |
+
+- The **Name** row of an element renames the whole array. Its event rows set every element's handlers, and
+  double-clicking any element opens the one they share.
+- When several controls become one array, the handlers of the active one are kept. An empty handler of the
+  others goes; one with code stays in your file until you delete it.
+- Indexes can have gaps. Deleting an element leaves the others' indexes alone.
+- To turn an array back into an ordinary control, delete all elements but one and clear its **Index**.
+- `Index` is always the first parameter. An event that already has an `index` of its own, such as an
+  AutoComplete's **ItemSelected**, calls the array's `ArrayIndex`.
+- tkEdit changes the form's own file. Your own calls to a handler, and other files that use the control,
+  are for you to change: the compiler reports them.
+
+A MenuBar, Toolbar, StatusBar, IconPanel, PopupMenu or Navigator can't be in an array, nor can a list or a
+report viewer bound to data. A form with an array needs this version of tkEdit or later to open.
+
+### Adding and removing controls while the program runs
+
+```freebasic
+dim as int32 n = btnPast.NextIndex( )
+if btnPast.Load( n ) then                    ' a hidden copy of the lowest element
+    btnPast[n].Text = "42"
+    btnPast.Place( n, 8, 38, 132, 28 )       ' where, in design units
+    btnPast[n].Visible = true
+end if
+
+btnPast.Unload( n )
+```
+
+`Load` copies the lowest element as you drew it, not as the program has changed it since. A panel or group
+box loads empty: load what goes in it with the new panel as parent, `btnRow.Load( n, pnlRow[n].Handle )`,
+after placing the panel. `Unload` is safe inside the element's own handler. It removes only what
+`Load` added: hide a control you drew instead. [ControlArray](tkForms#controlarray) lists every member.
+
+The calculator in the toolchain's `examples/tkControls/tkCalculator` has two arrays that were drawn and one
+that grows as it runs.
 
 ## Menus, toolbars and lists
 
@@ -562,5 +618,6 @@ lists any that are stale and exits with the count, which suits a build check.
 - [partial type](Partial)
 - [Contacts Tutorial](Contacts-Tutorial): an address book built step by step, finished in the
   toolchain's `examples/tkControls/tkContacts`
+- [ControlArray](tkForms#controlarray): control arrays in code
 - [Orders Tutorial](Orders-Tutorial): data binding and designed reports over SQLite, finished in the
   toolchain's `examples/tkControls/tkOrders`
