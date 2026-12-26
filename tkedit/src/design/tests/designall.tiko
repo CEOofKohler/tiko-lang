@@ -159,8 +159,8 @@ sub RoundTrip( byref golden as const ustring )
 
     dim as FormDoc d7
     dim as ustring e
-    Check( formfile.Parse( "format = 2", d7, e ) = false, "a newer format is refused" )
-    Check( instr( e, "format 2" ) > 0, "and says so", e )
+    Check( formfile.Parse( "format = 3", d7, e ) = false, "a newer format is refused" )
+    Check( instr( e, "format 3" ) > 0, "and says so", e )
     dim as FormDoc d8
     Check( formfile.Parse( "not toml [", d8, e ) = false, "malformed text is refused" )
     Check( instr( e, "line 1" ) > 0, "with a position", e )
@@ -382,6 +382,108 @@ function Names( byval a as ustring, byval b as ustring = "", byval c_ as ustring
     if len( c_ ) then r.Push( c_ )
     return r
 end function
+
+' Array edits and the code that follows them (docs/tkDesigner/CONTROL-ARRAYS.md section 7).
+sub ArrayEditsSuite( )
+    dim as FormDoc d
+    d.ClientW = 300 : d.ClientH = 200
+    edits.AddControl( d, "Button", "", -1, 10, 90, 40, 20 )      ' Button1, the lowest
+    edits.AddControl( d, "Button", "", -1, 60, 10, 40, 20 )      ' Button2, top right
+    edits.AddControl( d, "Button", "", -1, 10, 10, 40, 20 )      ' Button3, top left
+    edits.AddControl( d, "Label", "", -1, 10, 150, 40, 20 )
+    PutSetting( d.Controls[0].Events, "Click", "Button1_Click" )
+    PutSetting( d.Controls[1].Events, "Click", "Button2_Click" )
+    PutSetting( d.Controls[2].Events, "Click", "Button3_Click" )
+    dim as ustring code = "sub Form.Button1_Click( )" & LF & "    Button1.Text = ""Button1""" & LF & "    this.Button3.Enabled = Button1.Enabled" & LF & "end sub" & LF _
+        & "sub Form.Button2_Click( )" & LF & "    print 1" & LF & "end sub" & LF & "sub Form.Button3_Click( )" & LF & "end sub" & LF
+
+    ' several at once: the active one leads, numbered as they read
+    dim as FormDoc a = d
+    dim as Array( of ustring ) sel = Names( "Button1", "Button2", "Button3" )
+    dim as ustring fault = edits.MakeArray( a, sel )
+    Check( len( fault ) = 0, "arrays: three buttons become one", fault )
+    Check( (a.Controls[2].Name = "Button1[0]") andalso (a.Controls[1].Name = "Button1[1]") andalso (a.Controls[0].Name = "Button1[2]"), _
+           "arrays: numbered top to bottom, then left to right", a.Controls[0].Name & " " & a.Controls[1].Name & " " & a.Controls[2].Name )
+    Check( SettingOr( a.Controls[1].Events, "Click" ) = "Button1_Click", "arrays: the active one's handler is everyone's" )
+    dim as ustring got = reconcile.FollowForm( code, d, a )
+    Check( instr( got, "sub Form.Button1_Click( byval Index as int32 )" ) > 0, "arrays: its header takes Index", got )
+    Check( instr( got, "    Button1[2].Text = ""Button1""" ) > 0, "arrays: a use gets its index, a string doesn't", got )
+    Check( instr( got, "this.Button1[0].Enabled = Button1[2].Enabled" ) > 0, "arrays: each to its own element", got )
+    Check( (instr( got, "Button3_Click" ) = 0) andalso (instr( got, "sub Form.Button2_Click( )" ) > 0), "arrays: an empty body goes, one with code stays", got )
+    Check( (a.Orphans.Count( ) = 1) andalso (a.Orphans[0].Handler = "Button2_Click") andalso (len( a.Orphans[0].Params ) = 0), "arrays: and is an orphan, so it compiles" )
+    dim as Array( of ustring ) problems
+    validate.Check( a, "frmA", problems )
+    fault = ""
+    if problems.Count( ) then fault = problems[0]
+    Check( problems.Count( ) = 0, "arrays: the form validates", fault )
+
+    sel = Names( "Button1", "Label1" )
+    a = d
+    Check( len( edits.MakeArray( a, sel ) ) > 0, "arrays: not of two types" )
+
+    ' one, there and back: the code comes back byte for byte
+    sel = Names( "Button1" )
+    a = d
+    edits.MakeArray( a, sel )
+    Check( a.Controls[0].Name = "Button1[0]", "arrays: one alone is [0]", a.Controls[0].Name )
+    got = reconcile.FollowForm( code, d, a )
+    dim as FormDoc back = a
+    fault = edits.SetIndex( back, "Button1[0]", -1 )
+    Check( (len( fault ) = 0) andalso (back.Controls[0].Name = "Button1"), "arrays: no index: an ordinary control again", fault )
+    Check( reconcile.FollowForm( got, a, back ) = code, "arrays: and its code as it was", reconcile.FollowForm( got, a, back ) )
+
+    ' the Index row
+    Check( (len( edits.SetIndex( a, "Button2", 4 ) ) = 0) andalso (a.Controls[1].Name = "Button2[4]"), "arrays: an index typed starts an array" )
+    fault = edits.JoinArray( a, "Button3", "Button1" )
+    Check( (len( fault ) = 0) andalso (a.Controls[2].Name = "Button1[1]"), "arrays: a control named like it joins", a.Controls[2].Name & fault )
+    Check( len( edits.SetIndex( a, "Button1[1]", 0 ) ) > 0, "arrays: not an index in use" )
+    Check( len( edits.SetIndex( a, "Button1[1]", -1 ) ) > 0, "arrays: not back while there are others" )
+    edits.SetHandler( a, 0, "Click", "" )
+    Check( a.Controls[2].Events.Count( ) = 0, "arrays: an event cleared on one is cleared on all" )
+    edits.SetHandler( a, 2, "Click", "OnAny" )
+    Check( SettingOr( a.Controls[0].Events, "Click" ) = "OnAny", "arrays: and set on all" )
+
+    ' renamed: the array itself too
+    dim as FormDoc ren = a
+    edits.SetHandler( a, 0, "Click", "Button1_Click" )
+    ren = a
+    edits.RenameField( ren, "Button1[1]", "btnNum" )
+    Check( (ren.Controls[0].Name = "btnNum[0]") andalso (ren.Controls[2].Name = "btnNum[1]") andalso (SettingOr( ren.Controls[0].Events, "Click" ) = "btnNum_Click"), "arrays: the whole array is renamed" )
+    got = reconcile.FollowForm( "sub Form.Button1_Click( byval Index as int32 )" & LF & "    Button1[Index].Text = ""x""" & LF & "    Button1[1].Text = """"" & LF & "    Button1.Load( 7 )" & LF & "end sub" & LF, a, ren )
+    Check( got = "sub Form.btnNum_Click( byval Index as int32 )" & LF & "    btnNum[Index].Text = ""x""" & LF & "    btnNum[1].Text = """"" & LF & "    btnNum.Load( 7 )" & LF & "end sub" & LF, "arrays: every use follows", got )
+
+    ' an event with parameters keeps them after Index
+    dim as FormDoc t0, t1
+    edits.AddControl( t0, "TextBox", "", -1, 0, 0, 50, 20 )
+    dim as TKMETA_CONTROL ptr m = catalog.Find( "TextBox" )
+    dim as ustring ev, params
+    for i as long = 0 to m->NumEvents - 1
+        if (len( ev ) = 0) andalso (instr( m->Events( i ).Params, "," ) > 0) then
+            ev = m->Events( i ).Name
+            params = m->Events( i ).Params
+        end if
+    next
+    if len( ev ) then
+        PutSetting( t0.Controls[0].Events, ev, "OnIt" )
+        t1 = t0
+        edits.SetIndex( t1, "TextBox1", 0 )
+        dim as ustring two = "sub Form.OnIt( " & params & " )" & LF & "end sub" & LF
+        got = reconcile.FollowForm( two, t0, t1 )
+        Check( got = "sub Form.OnIt( " & catalog.ElementParams( params ) & " )" & LF & "end sub" & LF, "arrays: Index goes before an event's own parameters", got )
+        Check( reconcile.FollowForm( got, t1, t0 ) = two, "arrays: and comes off again" )
+    end if
+
+    ' paste: the next index, with the handlers
+    dim as ustring clip = edits.CopyText( ren, Names( "btnNum[1]" ) )
+    dim as Array( of ustring ) added
+    dim as int32 at_
+    Check( edits.PasteText( ren, clip, "", -1, 8, 8, added ) andalso (added[0] = "btnNum[2]"), "arrays: a pasted element is the next one" )
+    at_ = FindControl( ren, "btnNum[2]" )
+    Check( SettingOr( ren.Controls[at_].Events, "Click" ) = "btnNum_Click", "arrays: with the array's handlers" )
+    dim as FormDoc other
+    dim as Array( of ustring ) a2
+    Check( edits.PasteText( other, clip, "", -1, 0, 0, a2 ) andalso (IsElement( a2[0] ) = false), "arrays: in a form without that array it's an ordinary control" )
+end sub
 
 function Order( byref d as FormDoc ) as ustring
     dim as ustring s
@@ -3451,6 +3553,60 @@ sub DataGridSuite( byval bAccept as boolean )
     HasLine( tn, "if tkDataGrid_IsEditing( grdLines.Handle ) then return true", "datagrid: IsDirty counts a grid's open edit" )
 end sub
 
+' Control arrays (docs/tkDesigner/CONTROL-ARRAYS.md): the names, the file's version, the checks, and the
+' generated code of tkDesigned's frmArray, which its self-test runs.
+sub ControlArraySuite( byval bAccept as boolean )
+    Check( (ElementIndex( "a[0]" ) = 0) andalso (ElementIndex( "btnNum[32767]" ) = 32767), "array: an element's index" )
+    for each s as ustring in strings.Split( "a|a[|a[]|[1]|a[-1]|a[01]|a[ 1]|a[32768]|a[1]b|a[x]", "|" )
+        Check( ElementIndex( s ) = -1, "array: not an element: " & s )
+    next
+    Check( (FieldName( "btnNum[12]" ) = "btnNum") andalso (FieldName( "btnNum" ) = "btnNum") andalso (ElementName( "b", 4 ) = "b[4]"), "array: names" )
+
+    dim as ustring clk = LF & "[control.events]" & LF & "Click = ""b_Click""" & LF
+    dim as ustring h2 = strings.Replace( Header( ), "format = 1", "format = 2" )
+    Accepted( h2 & Ctl( "b[0]", "Button" ) & clk & Ctl( "b[5]", "Button" ) & clk, "array: two with one handler" )
+    Refused( h2 & Ctl( "b[01]", "Button" ), "is not an array element's name" )
+    Refused( h2 & Ctl( "b[0]", "Button" ) & Ctl( "B[0]", "Button" ), "duplicate name" )
+    Refused( h2 & Ctl( "end[0]", "Button" ), "is a reserved word" )
+    Refused( h2 & Ctl( "b[0]", "Button" ) & Ctl( "b", "Button" ), "b: is also the name of a control array" )
+    Refused( h2 & Ctl( "b[0]", "Button" ) & Ctl( "b[1]", "CheckBox" ), "b[1]: is a different type of control than b[0]" )
+    Refused( h2 & Ctl( "b[0]", "Button" ) & clk & Ctl( "b[1]", "Button" ), "b[1]: has other handlers than b[0]" )
+    Refused( h2 & Ctl( "b[0]", "Button" ) & clk & Ctl( "c", "Button" ) & clk, "different parameters" )
+    Refused( h2 & Ctl( "b_Click[0]", "Button" ) & clk, "has the same name as a control" )
+    for each s as ustring in strings.Split( "MenuBar|PopupMenu|Toolbar|StatusBar|IconPanel|Navigator", "|" )
+        Refused( h2 & Ctl( "b[0]", s ), "can't be in a control array" )
+    next
+    Refused( h2 & Ctl( "b[0]", "ComboBox", "items_source = ""People""" & LF ), "ItemsField or ItemsSource can't be in a control array" )
+    dim as FormDoc d3
+    Check( ReadForm( strings.Replace( Header( ), "format = 1", "format = 3" ), d3 ) = false, "array: a later format is refused" )
+
+    const as string dirA = "../../../examples/tkControls/tkDesigned/frmArray/"
+    dim as ustring none
+    dim as ustring src = fs.ReadAllText( dirA & "frmArray.tkform" ).ValueOr( none )
+    dim as FormDoc d
+    Check( (len( src ) > 0) andalso ReadForm( src, d ), "array: frmArray parses" )
+    dim as ustring back = formfile.Render( d )
+    Check( back = src, "array: and comes back byte for byte, as format 2", back )
+    dim as Array( of ustring ) p
+    validate.Check( d, "frmArray", p )
+    dim as ustring first_
+    if p.Count( ) then first_ = p[0]
+    Check( p.Count( ) = 0, "array: frmArray validates", first_ )
+    dim as ustring g = codegen.Generate( d, "frmArray", "frmArray.tkform", src )
+    if bAccept then discard fs.WriteAllText( dirA & "frmArray.design.tiko", g )
+    Check( fs.ReadAllText( dirA & "frmArray.design.tiko" ).ValueOr( none ) = g, "array: tkDesigned's form is current" )
+    HasLine( g, "btnNum as ControlArray( of Button )", "array: one member" )
+    HasLine( g, "declare sub btnNum_Click( byval Index as int32 )", "array: the handler is told which" )
+    HasLine( g, "declare sub acName_ItemSelected( byval ArrayIndex as int32, byval index as int32, byval id as int64 )", "array: beside an event's own index" )
+    d.Controls[1].Name = "btnOne" : d.Controls[1].Events.Clear( )
+    while HasArrays( d )
+        for i as int32 = d.Controls.Count( ) - 1 to 0 step -1
+            if IsElement( d.Controls[i].Name ) then d.Controls.Remove( i )
+        next
+    wend
+    Check( left( formfile.Render( d ), 11 ) = "format = 1" & LF, "array: with the last element gone the file is format 1 again" )
+end sub
+
 #include once "designrpt.tiko"
 
 dim as boolean bAccept = (command( 1 ) = "--accept")
@@ -3462,6 +3618,7 @@ Validation( )
 Generator( source, bAccept )
 Tree( )
 EditsSuite( )
+ArrayEditsSuite( )
 ReconcileSuite( )
 ItemsSuite( )
 TranslateSuite( )
@@ -3528,6 +3685,7 @@ AutoCompleteSuite( )
 RbacSuite( )
 NavSuite( )
 DataGridSuite( bAccept )
+ControlArraySuite( bAccept )
 ReportCodegenSuite( bAccept )
 ReportEditsSuite( )
 ReportPalettesSuite( )

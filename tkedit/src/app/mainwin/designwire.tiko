@@ -200,10 +200,10 @@ sub Window.WireHandler( byval c as canvas.FormCanvas ptr, byref name_ as const u
         end if
         dim as TKMETA_EVENT ptr e = tkMeta_FindEvent( m, ev )
         if e = 0 then exit sub
-        params = e->Params
+        params = catalog.HandlerParams( c->Doc.Controls[i], e )
         moduleName = m->Module_
         handler = SettingOr( c->Doc.Controls[i].Events, ev )
-        if len( handler ) = 0 then handler = c->Doc.Controls[i].Name & "_" & ev
+        if len( handler ) = 0 then handler = FieldName( c->Doc.Controls[i].Name ) & "_" & ev
     else
         if len( ev ) = 0 then ev = "Load"
         params = catalog.FormEventParams( ev )
@@ -221,7 +221,7 @@ sub Window.WireHandler( byval c as canvas.FormCanvas ptr, byref name_ as const u
     if isBound = false then
         dim as FormDoc trial = c->Doc
         if i >= 0 then
-            PutSetting( trial.Controls[i].Events, ev, handler )
+            edits.SetHandler( trial, i, ev, handler )
         else
             PutSetting( trial.Events, ev, handler )
         end if
@@ -509,6 +509,17 @@ function Window.AskParent( byref what as const ustring, byval n as long, byref p
         q = strings.Format( i18n.Tr( "designer.parent_one", "Make {} a child of {}?" ), what, into )
     else
         q = strings.Format( i18n.Tr( "designer.parent_many", "Make the {} controls children of {}?" ), n, into )
+    end if
+    return Ask( form, q, MBX_BTN_YESNO ) = MBX_IDYES
+end function
+
+' A control given the name of another of its kind, as VB6 asks.
+function Window.AskArray( byref field_ as const ustring, byval isArray as boolean ) as boolean
+    dim as ustring q
+    if isArray then
+        q = strings.Format( i18n.Tr( "designer.array_join", "{} is a control array. Add this control to it?" ), field_ )
+    else
+        q = strings.Format( i18n.Tr( "designer.array_create", "There is already a control named {}. Create a control array?" ), field_ )
     end if
     return Ask( form, q, MBX_BTN_YESNO ) = MBX_IDYES
 end function
@@ -1518,6 +1529,23 @@ sub Window.ControlRenamed( byval c as canvas.FormCanvas ptr, byref oldName as co
     if (this.FindOpen( path ) = 0) andalso (fs.IsFile( path ) = false) then exit sub
     dim as DocRef code = this.OpenQuietly( path )
     if code then this.PutCodeText( code, reconcile.RenameInCode( code->Text( ), oldName, newName, c->Doc ) )
+end sub
+
+' A control array made, grown, renamed or ended: the code and the translations follow, the code in one
+' undoable edit.
+sub Window.ControlsConverted( byval c as canvas.FormCanvas ptr, byref before as FormDoc, byref after as FormDoc )
+    dim as DocRef d = this.DocOfCanvas( c )
+    if d = 0 then exit sub
+    for i as long = 0 to before.Controls.Count( ) - 1
+        if before.Controls[i].Name <> after.Controls[i].Name then this.RenameLanguageKeys( c, before.Controls[i].Name, after.Controls[i].Name )
+    next
+    dim as ustring path = CodePathOf_( d->Path )
+    if (this.FindOpen( path ) = 0) andalso (fs.IsFile( path ) = false) then exit sub
+    dim as DocRef code = this.OpenQuietly( path )
+    if code = 0 then exit sub
+    dim as ustring was = code->Text( )
+    dim as ustring now_ = reconcile.FollowForm( was, before, after )
+    if now_ <> was then this.PutCodeText( code, now_ )
 end sub
 
 ' Handlers whose bodies were deleted by hand come off the form, and the person is told.

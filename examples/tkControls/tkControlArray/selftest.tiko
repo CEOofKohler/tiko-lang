@@ -1,0 +1,317 @@
+' ControlArray self-test (tkForms): a form as the designer will generate one, with arrays of buttons,
+' panels, option buttons and timers, and elements added and removed while it runs.
+#import "vendor/tkControls/tkForms"
+#import "vendor/tkControls/tkButton"
+#import "vendor/tkControls/tkPanel"
+#import "vendor/tkControls/tkOptionButton"
+#import "vendor/tkControls/tkTextBox"
+#import "vendor/tkControls/tkTimer"
+#import "vendor/tkControls/tkContextMenu"
+#import "vendor/tkControls/tkPopupMenu"
+#import "vendor/tkControls/tkTest"
+using tkForms
+using tkApp
+using tkLayout
+using tkButton
+using tkPanel
+using tkOptionButton
+using tkTextBox
+using tkTimer
+using tkContextMenu
+using tkPopupMenu
+using tkTheme
+using tkTest
+using tkHost
+using tkPaint
+
+' ---- what the designer will generate ---------------------------------------------------------
+partial type Form extends FormBase
+    btnNum as ControlArray( of Button )
+    pnlRow as ControlArray( of Panel )
+    optPick as ControlArray( of OptionButton )
+    txtLine as ControlArray( of TextBox )
+    tmrTick as ControlArray( of Timer )
+    declare sub Build( byval owner as TK_FORM ptr = nullptr ) override
+    declare sub btnNum_Click( byval Index as int32 )
+    declare sub txtLine_LostFocus( byval Index as int32 )
+    declare sub tmrTick_Tick( byval Index as int32 )
+end type
+
+private sub Thunk_btnNum_Click( byval h as TK_WIDGET ptr, byval id as int32 )
+    dim as Form ptr f = tkForms_ObjectOf( h )
+    if f = 0 then exit sub
+    dim as int32 i = f->btnNum.IndexOf( h )
+    if i >= 0 then f->btnNum_Click( i )
+end sub
+
+private sub Thunk_txtLine_Focus( byval h as TK_WIDGET ptr, byval bGotFocus as boolean )
+    dim as Form ptr f = tkForms_ObjectOf( h )
+    if (f = 0) orelse bGotFocus then exit sub
+    dim as int32 i = f->txtLine.IndexOf( h )
+    if i >= 0 then f->txtLine_LostFocus( i )
+end sub
+
+private sub Thunk_tmrTick_Tick( byval h as TK_WIDGET ptr )
+    dim as Form ptr f = tkForms_ObjectOf( h )
+    if f = 0 then exit sub
+    dim as int32 i = f->tmrTick.IndexOf( h )
+    if i >= 0 then f->tmrTick_Tick( i )
+end sub
+
+private function ParentOr_( byval p as any ptr, byval hParent as TK_WIDGET ptr ) as TK_WIDGET ptr
+    if hParent then return hParent
+    return tkForm_Widget( cast( Form ptr, p )->Handle )
+end function
+
+private sub Make_btnNum( byval p as any ptr, byref c as Button, byval hParent as TK_WIDGET ptr, byval Index as int32 )
+    c.Create( ParentOr_( p, hParent ), 1 )
+    c.Text = "Zero"
+    tkButton_SetClickCallback( c.Handle, @Thunk_btnNum_Click )
+    tkLayout_Add( cast( Form ptr, p )->Layout, c.Handle, 10, 10, 60, 30, TK_ANCHOR_RIGHT or TK_ANCHOR_TOP )
+end sub
+
+private sub Make_pnlRow( byval p as any ptr, byref c as Panel, byval hParent as TK_WIDGET ptr, byval Index as int32 )
+    c.Create( ParentOr_( p, hParent ), 2 )
+    tkLayout_Add( cast( Form ptr, p )->Layout, c.Handle, 10, 100, 200, 60 )
+end sub
+
+private sub Make_optPick( byval p as any ptr, byref c as OptionButton, byval hParent as TK_WIDGET ptr, byval Index as int32 )
+    c.Create( ParentOr_( p, hParent ), 3 )
+    c.Text = "Pick"
+    tkLayout_Add( cast( Form ptr, p )->Layout, c.Handle, 10, 180, 80, 24 )
+end sub
+
+private sub Make_txtLine( byval p as any ptr, byref c as TextBox, byval hParent as TK_WIDGET ptr, byval Index as int32 )
+    c.Create( ParentOr_( p, hParent ), 5 )
+    tkTextBox_SetFocusCallback( c.Handle, @Thunk_txtLine_Focus )
+    tkLayout_Add( cast( Form ptr, p )->Layout, c.Handle, 210, 100, 100, 28 )
+end sub
+
+private sub Make_tmrTick( byval p as any ptr, byref c as Timer, byval hParent as TK_WIDGET ptr, byval Index as int32 )
+    c.Create( ParentOr_( p, hParent ), 4 )
+    tkTimer_SetTickCallback( c.Handle, @Thunk_tmrTick_Tick )
+end sub
+
+sub Form.Build( byval owner as TK_FORM ptr = nullptr )
+    btnNum.Init_( this, @Make_btnNum )
+    pnlRow.Init_( this, @Make_pnlRow )
+    optPick.Init_( this, @Make_optPick )
+    txtLine.Init_( this, @Make_txtLine )
+    tmrTick.Init_( this, @Make_tmrTick )
+    OpenWindow( "Arrays", 400, 300, owner )
+    dim as TK_WIDGET ptr root_ = tkForm_Widget( Handle )
+    tkLayout_AddContainer( Layout, root_, 400, 300 )
+    Make_btnNum( @this, btnNum.AddDesigned_( 0 ), root_, 0 )
+    scope
+        dim byref c as Button = btnNum.AddDesigned_( 1 )
+        c.Create( root_, 1 )
+        c.Text = "One"
+        tkButton_SetClickCallback( c.Handle, @Thunk_btnNum_Click )
+        tkLayout_Add( Layout, c.Handle, 80, 10, 60, 30 )
+    end scope
+    Make_pnlRow( @this, pnlRow.AddDesigned_( 0 ), root_, 0 )
+    Make_optPick( @this, optPick.AddDesigned_( 0 ), root_, 0 )
+    Make_txtLine( @this, txtLine.AddDesigned_( 0 ), root_, 0 )
+    Make_tmrTick( @this, tmrTick.AddDesigned_( 0 ), root_, 0 )
+end sub
+
+' ---- what you write --------------------------------------------------------------------------
+partial type Form
+    Clicked as int32
+    Clicks as int32
+    UnloadOnClick as int32
+    Unloaded as boolean
+    Ticks as int32
+    Left_ as int32
+end type
+
+sub Form.txtLine_LostFocus( byval Index as int32 )
+    Left_ += 1
+    txtLine.Unload( Index )
+end sub
+
+sub Form.btnNum_Click( byval Index as int32 )
+    Clicked = Index
+    Clicks += 1
+    if UnloadOnClick = Index then Unloaded = btnNum.Unload( Index )
+end sub
+
+sub Form.tmrTick_Tick( byval Index as int32 )
+    Ticks += 1
+    tmrTick.Unload( Index )
+end sub
+
+' ------------------------------------------------------------------------------------------------
+' How often a watched widget was destroyed: a button hovered once has a tooltip child of its own.
+dim shared as int32 gGone
+dim shared as TK_WIDGET ptr gWatch, gWatch2
+sub CountGone( byval w as TK_WIDGET ptr )
+    if (w = gWatch) orelse (w = gWatch2) then gGone += 1
+end sub
+
+sub ClickOn( byval h as TK_HOST ptr, byval w as TK_WIDGET ptr )
+    tkTest_PushMotion( h, tkTest_CX( w ), tkTest_CY( w ) )
+    tkTest_PumpFor( h, 20 )
+    tkTest_Click( h, tkTest_CX( w ), tkTest_CY( w ) )
+    tkTest_PumpFor( h, 30 )
+end sub
+
+sub Elements( byref f as Form, byval h as TK_HOST ptr )
+    tkTest_Begin( "elements" )
+    tkTest_Check( "the drawn elements", (f.btnNum.Count( ) = 2) andalso (f.btnNum[0].Text = "Zero") andalso (f.btnNum[1].Text = "One") )
+    dim byref first as Button = f.btnNum[0]
+    tkTest_Check( "Load adds an element, gaps allowed", f.btnNum.Load( 7 ) andalso f.btnNum.Load( 4 ) andalso (f.btnNum.Count( ) = 4) )
+    tkTest_Check( "Load refuses an index in use, and a negative one", (f.btnNum.Load( 7 ) = false) andalso (f.btnNum.Load( -1 ) = false) andalso (f.btnNum.Count( ) = 4) )
+    tkTest_Check( "it is hidden, and has the design's text", (f.btnNum[7].Visible = false) andalso (f.btnNum[7].Text = "Zero") )
+    tkTest_Check( "low, high, next", (f.btnNum.LowIndex( ) = 0) andalso (f.btnNum.HighIndex( ) = 7) andalso (f.btnNum.NextIndex( ) = 8) )
+    tkTest_Check( "Exists", f.btnNum.Exists( 4 ) andalso (f.btnNum.Exists( 5 ) = false) )
+    tkTest_Check( "a reference outlives the array growing", @first = @f.btnNum[0] )
+    dim as ustring order
+    for each byref b in f.btnNum
+        order &= f.btnNum.IndexOf( b.Handle ) & " "
+    next
+    tkTest_Check( "for each goes in index order", order = "0 1 4 7 ", order )
+    tkTest_Check( "a handle of no element has no index", f.btnNum.IndexOf( f.pnlRow[0].Handle ) = -1 )
+
+    tkTest_Check( "Place", f.btnNum.Place( 7, 200, 60, 60, 30 ) )
+    f.btnNum[7].Visible = true
+    dim as int32 x0 = f.btnNum[7].Handle->x
+    if tkTest_Virtual( h ) then
+        tkTest_Skip( "where it was placed", "a page fills its base window, not its designed size (D-A5-2)" )
+    else
+        tkTest_Check( "where it was placed", (x0 = tkForm_Scale( f.Handle, 200 )) andalso (f.btnNum[7].Handle->y = tkForm_Scale( f.Handle, 60 )), str( x0 ) )
+        dim as int32 grow = tkForm_Scale( f.Handle, 100 )
+        dim as int32 cw0 = h->root->cw
+        SDL_SetWindowSize( h->win, h->root->cw + grow, h->root->ch )
+        SDL_SyncWindow( h->win )
+        tkTest_PumpFor( h, 200 )
+        tkTest_Check( "its design's right anchor carries it", f.btnNum[7].Handle->x - x0 = h->root->cw - cw0, f.btnNum[7].Handle->x & " from " & x0 )
+    end if
+    ' the same at 175 %, the scale most rounding goes wrong at
+    dim as single s0 = h->fScale
+    h->fScale = 1.75
+    tkLayout_Apply( f.Layout )
+    tkTest_Check( "its size at 1.75", (f.btnNum[7].Handle->cw = 105) andalso (f.btnNum[7].Handle->y = 105), f.btnNum[7].Handle->cw & " " & f.btnNum[7].Handle->y )
+    h->fScale = s0
+    tkLayout_Apply( f.Layout )
+    ClickOn( h, f.btnNum[7].Handle )
+    tkTest_Check( "one handler, told which", (f.Clicks = 1) andalso (f.Clicked = 7), f.Clicks & " " & f.Clicked )
+    ClickOn( h, f.btnNum[1].Handle )
+    tkTest_Check( "a drawn one too", (f.Clicks = 2) andalso (f.Clicked = 1), f.Clicks & " " & f.Clicked )
+end sub
+
+sub Unloading( byref f as Form, byval h as TK_HOST ptr )
+    tkTest_Begin( "unloading" )
+    tkTest_Check( "a drawn element stays", (f.btnNum.Unload( 1 ) = false) andalso f.btnNum.Exists( 1 ) )
+    tkTest_Check( "no such element", f.btnNum.Unload( 5 ) = false )
+    dim as int32 entries = f.Layout->nEntries
+    gGone = 0
+    gWatch = f.btnNum[7].Handle
+    f.UnloadOnClick = 7
+    ClickOn( h, f.btnNum[7].Handle )
+    tkTest_Check( "an element unloads itself in its own Click", f.Unloaded andalso (f.btnNum.Exists( 7 ) = false) )
+    tkTest_Check( "its widget is freed, once, and leaves the layout", (gGone = 1) andalso (f.Layout->nEntries = entries - 1), gGone & " " & f.Layout->nEntries )
+    tkTest_Check( "the index is free again", f.btnNum.Load( 7 ) )
+    gGone = 0
+    gWatch = f.btnNum[7].Handle
+    f.btnNum.Unload( 7 )
+    tkTest_PumpFor( h, 20 )
+    tkTest_Check( "from outside a handler it goes at the next pump", gGone = 1, str( gGone ) )
+
+    dim as TK_WIDGET ptr cm = tkContextMenu_Create( tkForm_Widget( f.Handle ), 50 )
+    tkPopupMenu_AddItem( tkContextMenu_GetMenu( cm ), 1, "Item" )
+    f.btnNum.Load( 9 )
+    tkContextMenu_ShowFor( cm, f.btnNum[9].Handle )
+    f.btnNum.Unload( 9 )
+    tkPopupMenu_CloseChain( tkContextMenu_GetMenu( cm ) )
+    tkTest_PumpFor( h, 20 )
+    tkTest_Check( "a context menu forgets the control it opened for", tkContextMenu_GetSource( cm ) = 0 )
+
+    f.txtLine.Load( 1 )
+    f.txtLine[1].Visible = true
+    f.txtLine[1].SetFocus( )
+    gGone = 0
+    gWatch = f.txtLine[1].Handle
+    f.txtLine[0].SetFocus( )
+    tkTest_PumpFor( h, 20 )
+    tkTest_Check( "a text box unloads itself as it loses the focus", (f.Left_ = 1) andalso (gGone = 1) andalso (tkHost_GetFocus( h ) = f.txtLine[0].Handle), f.Left_ & " " & gGone )
+
+    f.tmrTick.Load( 1 )
+    tkTimer_SetInterval( f.tmrTick[1].Handle, 10 )
+    f.tmrTick[1].Enabled = true
+    tkTest_PumpFor( h, 150 )
+    tkTest_Check( "a timer unloads itself in its first Tick", (f.Ticks = 1) andalso (f.tmrTick.Exists( 1 ) = false), str( f.Ticks ) )
+    tkTest_Check( "a timer has no place", f.tmrTick.Place( 0, 1, 1, 1, 1 ) = false )
+end sub
+
+sub Containers( byref f as Form, byval h as TK_HOST ptr )
+    tkTest_Begin( "containers" )
+    f.pnlRow.Load( 1 )
+    tkTest_Check( "a loaded panel is empty", f.pnlRow[1].Handle->pFirst = 0 )
+    f.pnlRow.Place( 1, 10, 210, 200, 60 )
+    f.pnlRow[1].Visible = true
+    f.btnNum.Load( 20, f.pnlRow[1].Handle )
+    f.btnNum.Place( 20, 5, 5, 60, 30 )
+    f.btnNum[20].Visible = true
+    tkTest_Check( "a control loads onto it", f.btnNum[20].Handle->pParent = f.pnlRow[1].Handle )
+    if tkTest_Virtual( h ) then
+        tkTest_Skip( "and is placed in it", "a page fills its base window, not its designed size (D-A5-2)" )
+    else
+        tkTest_Check( "and is placed in it", f.btnNum[20].Handle->x = tkForm_Scale( f.Handle, 5 ), str( f.btnNum[20].Handle->x ) )
+    end if
+    dim as int32 before = f.Layout->nContainers
+    gGone = 0
+    gWatch = f.pnlRow[1].Handle
+    gWatch2 = f.btnNum[20].Handle
+    f.pnlRow.Unload( 1 )
+    tkTest_Check( "unloading it takes what is inside out of its array", f.btnNum.Exists( 20 ) = false )
+    tkTest_PumpFor( h, 20 )
+    tkTest_Check( "both are freed, the layout's container too", (gGone = 2) andalso (f.Layout->nContainers = before - 1), gGone & " " & f.Layout->nContainers )
+    tkLayout_Apply( f.Layout )
+
+    f.optPick[0].Checked = true
+    f.optPick.Load( 1 )
+    tkTest_Check( "a loaded option button leaves the choice alone", f.optPick[0].Checked andalso (f.optPick[1].Checked = false) )
+end sub
+
+sub Closing( byval owner as TK_FORM ptr )
+    tkTest_Begin( "closing" )
+    dim as Form f
+    f.Show( owner )
+    f.btnNum.Load( 3 )
+    f.btnNum.Load( 5 )
+    f.btnNum.Unload( 5 )
+    f.Close( )
+    tkApp_Pump( )
+    tkTest_Check( "a closed form's arrays are empty, a queued element gone with it", (f.IsOpen( ) = false) andalso (f.btnNum.Count( ) = 0) )
+    tkTest_Check( "Load needs a window", f.btnNum.Load( 3 ) = false )
+    f.Show( owner )
+    tkTest_Check( "built again, only the drawn ones", (f.btnNum.Count( ) = 2) andalso (f.btnNum[0].Text = "Zero"), str( f.btnNum.Count( ) ) )
+    f.btnNum.Load( 3 )
+    f.btnNum.Unload( 3 )
+end sub
+
+dim as TKAPP_OPTIONS opts
+if tkApp_Init( opts ) = false then
+    print "tkApp_Init failed"
+    end 98
+end if
+tkHost_AddDestroyedHook( @CountGone )
+dim as TK_FORM ptr mainForm = tkApp_NewForm( "owner", 200, 120, 0, 1.0 )
+tkForm_Show( mainForm )
+tkTest_PumpFor( tkForm_Host( mainForm ), 50 )
+scope
+    dim as Form f
+    f.UnloadOnClick = -1
+    f.Show( mainForm )
+    dim as TK_HOST ptr h = tkForm_Host( f.Handle )
+    tkTest_PumpFor( h, 60 )
+    Elements( f, h )
+    Unloading( f, h )
+    Containers( f, h )
+end scope
+Closing( mainForm )
+tkTest_PumpFor( tkForm_Host( mainForm ), 30 )      ' its last element was still queued as it went
+dim as int32 nFail = tkTest_Report( "tkControlArray" )
+tkApp_Shutdown( )
+end nFail

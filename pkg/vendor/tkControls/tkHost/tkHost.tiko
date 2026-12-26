@@ -467,6 +467,24 @@ public sub tkHost_SetShowChangedHook( byval f as tkShowChangedSub )
     gOnShowChanged = f
 end sub
 
+' Called as a widget is destroyed, after its TKM_DESTROY and its children's: still a valid pointer,
+' about to be freed. For a module that keeps another widget's pointer without being told it goes
+' (tkLayout's entries, a context menu's source). A list, as several modules need it; adding the same
+' procedure again does nothing.
+public type tkDestroyedSub as sub( byval w as TK_WIDGET ptr )
+dim shared as tkDestroyedSub gOnDestroyed( any )
+dim shared as int32 gnOnDestroyed
+
+public sub tkHost_AddDestroyedHook( byval f as tkDestroyedSub )
+    if f = 0 then exit sub
+    for i as int32 = 0 to gnOnDestroyed - 1
+        if gOnDestroyed(i) = f then exit sub
+    next
+    redim preserve gOnDestroyed( 0 to gnOnDestroyed )
+    gOnDestroyed(gnOnDestroyed) = f
+    gnOnDestroyed += 1
+end sub
+
 ' Offered every event tkHost_Dispatch sees, before anything else -- in tkHost_Run, in
 ' tkHost_Pump AND inside tkHost_RunModal's loop -- so an application layer (tkApp) can run its
 ' own user events and watch system events wherever the pump happens to be. TRUE consumes the
@@ -1820,8 +1838,25 @@ end function
 
 
 ' ---- destruction -------------------------------------------------------------------------
+' Widgets tkWidget_DestroyLater hid, waiting for tkHost_Reap.
+dim shared as TK_WIDGET ptr gDoomed( any )
+dim shared as int32 gnDoomed
+
+private sub Undoom_( byval w as TK_WIDGET ptr )
+    for i as int32 = 0 to gnDoomed - 1
+        if gDoomed(i) = w then
+            gnDoomed -= 1
+            gDoomed(i) = gDoomed(gnDoomed)
+            exit sub
+        end if
+    next
+end sub
+
+' Frees w and everything inside it NOW. Never from one of its own callbacks: the control's code is
+' still running and would go on in freed memory. tkWidget_DestroyLater is for there.
 public sub tkWidget_Destroy( byval w as TK_WIDGET ptr )
     if w = 0 then exit sub
+    if gnDoomed then Undoom_( w )
     ' children first, so a container's proc can still see its own state while they go
     while w->pLast
         tkWidget_Destroy( w->pLast )
@@ -1838,10 +1873,45 @@ public sub tkWidget_Destroy( byval w as TK_WIDGET ptr )
         h->bDirty = true
     end if
     SendSimple( w, TKM_DESTROY )
+    for i as int32 = 0 to gnOnDestroyed - 1
+        gOnDestroyed(i)( w )
+    next
     Unlink( w )
     if w->pThemeScope then deallocate( w->pThemeScope )
     if w->pColorRecipe then deallocate( w->pColorRecipe )
     delete w
+end sub
+
+private sub KillTimersIn_( byval w as TK_WIDGET ptr )
+    for i as long = 0 to ubound( gTimers )
+        if gTimers(i).active andalso (gTimers(i).pW = w) then tkWidget_KillTimer( w, gTimers(i).id )
+    next
+    dim as TK_WIDGET ptr k = w->pFirst
+    while k
+        KillTimersIn_( k )
+        k = k->pNext
+    wend
+end sub
+
+' Destroys w and everything inside it, safely from anywhere, its own callbacks included. At once it
+' is hidden and disabled, gives up focus, capture and the mouse, and its timers stop; the memory is
+' freed by the first tkHost_Reap with no event being delivered. Until then the pointer is valid.
+' ALWAYS queued, even when nothing seems to be being delivered: not every callback runs inside a
+' counted delivery. A window destroyed first takes its queued widgets with it.
+public sub tkWidget_DestroyLater( byval w as TK_WIDGET ptr )
+    if (w = 0) orelse (w->pParent = 0) then exit sub            ' a surface's root goes with its surface
+    for i as int32 = 0 to gnDoomed - 1
+        if gDoomed(i) = w then exit sub
+    next
+    redim preserve gDoomed( 0 to gnDoomed )
+    gDoomed(gnDoomed) = w
+    gnDoomed += 1
+    KillTimersIn_( w )
+    w->pOnMouseMove = 0
+    tkWidget_Show( w, false )
+    tkWidget_Enable( w, false )
+    dim as TK_HOST ptr h = w->pHost
+    if (h <> 0) andalso (h->pLastDown <> 0) andalso IsWithin( w, h->pLastDown ) then h->pLastDown = 0
 end sub
 
 private sub DestroyNow( byval h as TK_HOST ptr )
@@ -1918,11 +1988,16 @@ public function tkHost_IsOpen( byval h as TK_HOST ptr ) as boolean
     return false
 end function
 
-' Destroy every surface that was closed. Called by the pump between events. A pump nested inside a
+' Destroy every surface that was closed and every widget tkWidget_DestroyLater queued. Called by the
+' pump between events. A pump nested inside a
 ' delivery (a menu command waiting on a file dialog) leaves them to the outermost one: the surface
 ' that delivery came through is still in use when the handler returns.
 public sub tkHost_Reap()
     if gDispatching > 0 then exit sub
+    ' from the end, one at a time: destroying one takes it, and any queued inside it, off the list
+    while gnDoomed > 0
+        tkWidget_Destroy( gDoomed(gnDoomed - 1) )
+    wend
     dim as long i = 0
     while i < gnHosts
         if gHosts(i)->bClosed then
@@ -2983,7 +3058,13 @@ public sub tkHost_Dispatch( byval h as TK_HOST ptr, byval e as SDL_Event ptr )
         if tp then target = tp
     end select
 
-    if (gEvFocusCheck <> 0) andalso (e->type = gEvFocusCheck) then FocusCheck() : exit sub
+    if (gEvFocusCheck <> 0) andalso (e->type = gEvFocusCheck) then
+        ' closing a popup tells its control, whose handler may pump: counted, as any delivery
+        gDispatching += 1
+        FocusCheck()
+        gDispatching -= 1
+        exit sub
+    end if
     if (gEvTimer <> 0) andalso (e->type = gEvTimer) then
         dim as TK_TIMER ptr t = cast( TK_TIMER ptr, e->user.data1 )
         ' drop a tick that was already queued when its timer was killed
@@ -3062,8 +3143,9 @@ public sub tkHost_Pump( byval h as TK_HOST ptr )
         wend
         if SDL_HasEvents( SDL_EVENT_FIRST, SDL_EVENT_LAST ) = false then exit for
     next
-    ' a virtual surface closes without a window event to pump, so nothing above reaped it
-    if Virtual_() then tkHost_Reap()
+    ' a virtual surface closes without a window event to pump, and tkWidget_DestroyLater queues
+    ' without one, so nothing above reaped them
+    if Virtual_() orelse (gnDoomed > 0) then tkHost_Reap()
     RenderDirty()
 end sub
 

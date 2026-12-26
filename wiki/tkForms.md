@@ -10,6 +10,8 @@ A form is an object you declare, build and keep. `OpenWindow` creates the window
 
 When the window goes, whoever closed it (the close button, `Close`, or the object's destructor), `Handle` and `Layout` are set to 0 and the layout is destroyed. Nothing in the form is valid to touch after that. `IsOpen` tells you which side of that line you are on.
 
+`ControlArray( of T )` holds several controls of one type under one name, and adds and removes them while the form is open.
+
 `tkForms_SetTranslator` and `tkForms_Tr` let generated code show captions in another language.
 
 ## Importing
@@ -157,6 +159,39 @@ end type
 
 The destructor destroys the window if it is still there, so a form that goes out of scope takes its window with it.
 
+## ControlArray
+
+Several controls of one type under one name, each with an index. The [Form Designer](Form-Designer#control-arrays) declares one for each array you draw, and its generated code fills it.
+
+```freebasic
+sub Form.btnClose_Click( byval Index as int32 )
+    btnClose.Unload( Index )                 ' safe in its own handler
+end sub
+
+for each byref b in btnNum
+    b.Enabled = false
+next
+```
+
+| Member | What it does |
+|---|---|
+| `[Index]` | The element, as a reference: `btnNum[2].Text = "Two"`. An index that isn't there is runtime error 6. An element keeps its address while it exists. |
+| `Count( ) as int32` | How many elements there are. With gaps, that is less than `HighIndex( ) + 1`. |
+| `Exists( Index ) as boolean` | Whether there is an element `Index`. |
+| `LowIndex( )`, `HighIndex( ) as int32` | The lowest and highest index in use, -1 when the array is empty. |
+| `NextIndex( ) as int32` | One past the highest. |
+| `IndexOf( h ) as int32` | The index of the control whose `Handle` is `h`, or -1. |
+| `Load( Index [, hParent] ) as boolean` | Adds an element: a hidden copy of the lowest one as it was designed, with its handlers. It goes on `hParent`, or on the parent the lowest one was designed on. A container comes empty. False, changing nothing, when `Index` is negative or in use, or the form has no window. |
+| `Unload( Index ) as boolean` | Removes an element `Load` added, and everything inside it. The control hides at once and is destroyed when the event it is in has finished. False when there is no such element or it was drawn in the designer. |
+| `Place( Index, x, y, w, h ) as boolean` | Puts the element there in its parent, in design units, and keeps it there when the form is resized. Its anchors apply. Setting the position through `Handle` instead lasts only until the next resize. False when there is no such element, or it has no place (a Timer). |
+| `for each` | Every element in index order. Don't `Load` or `Unload` inside the loop. |
+
+`Place` a loaded panel before loading controls onto it: they are laid out against the size it has then.
+
+An array belongs to its form and can't be copied. Its elements go when the form's window does; opening the form again brings back only those that were drawn.
+
+Members whose names end in `_` are for the generated code.
+
 ## Procedures
 
 - `tkForms_ObjectOf( w )` returns the form object a control belongs to, as an `any ptr` that you cast to your form type. It returns 0 when the control's window is gone or is not a designed form, so a thunk can check before it calls in.
@@ -186,6 +221,24 @@ type FormBase extends object
     declare sub EndModal( byval code as long )
     declare sub Close( )
     declare function IsOpen( ) as boolean
+end type
+```
+
+The members of `ControlArray` that a program uses:
+
+```freebasic
+type ControlArray( of T ) extends ControlArrayBase
+    declare operator [] ( byval Index as int32 ) byref as T
+    declare function Count( ) as int32
+    declare function Exists( byval Index as int32 ) as boolean
+    declare function LowIndex( ) as int32
+    declare function HighIndex( ) as int32
+    declare function NextIndex( ) as int32
+    declare function IndexOf( byval h as TK_WIDGET ptr ) as int32
+    declare function Load( byval Index as int32, byval hParent as TK_WIDGET ptr = 0 ) as boolean
+    declare function Unload( byval Index as int32 ) as boolean
+    declare function Place( byval Index as int32, byval x as int32, byval y as int32, byval w as int32, byval h as int32 ) as boolean
+    declare function GetIterator( ) as ControlArrayIterator( of T )
 end type
 ```
 
