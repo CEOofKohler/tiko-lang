@@ -545,6 +545,18 @@ function EachCastPick _
     return pick
 end function
 
+'' A 'let' GIVEN ITS OWN TYPE, or one that extends it, is a COPY: no cast of the value's reaches it (fbc 1.10.1 and
+'' 1.20, 2026-12-26). A constructor is not so: over a T of plain fields fbc runs the cast for 'T( t )'.
+private function CopiesOwn_( byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, byref names as Tko.Interner, byval first_ as Tko.SymbolId, byval at as Tko.TypeId ) as boolean
+    if first_ = Tko.SYMBOL_NONE then return false
+    at = types.Unqualify( at )
+    if types.Kind( at ) = Tko.TK_REFERENCE then at = types.Unqualify( types.Inner( at ) )
+    while (at <> Tko.TYPE_NONE) andalso (types.Kind( at ) = Tko.TK_UDT)
+        if StructorNamed( syms, types, names, at, "let" ) = first_ then return true
+        at = types.Unqualify( types.BaseOf( at ) )
+    wend
+end function
+
 '' THE CONSTRUCTOR (or 'let') OVERLOAD FOR A SET OF ARGUMENT TYPES, from the chain at
 '' 'first_'; NONE for no viable one, and NONE for a tie -- an ambiguous construction, not
 '' a silent pick. 'tiesOut', when given, receives how many other candidates tied the winner
@@ -561,6 +573,7 @@ private function PickStructorBy_ _
     dim as int32 ties = 0
     dim as Tko.SymbolId cur = SkipGenericProcs( ast, syms, first_ )
     dim as boolean isSet = (syms.SymbolAt( first_ ) <> nullptr) andalso (syms.SymbolAt( first_ )->nextOverload <> Tko.SYMBOL_NONE)
+    dim as boolean own = (argT.Count = 1) andalso (argT[0] <> ELIDED_ARG) andalso CopiesOwn_( syms, types, names, first_, cast( Tko.TypeId, argT[0] ) )
     while cur <> Tko.SYMBOL_NONE
         dim as Tko.Symbol ptr s = syms.SymbolAt( cur )
         if s = nullptr then exit while
@@ -635,9 +648,9 @@ private function PickStructorBy_ _
                         cost = ConversionCost( ae, pt2, types )
                     else
                         cost = iif( isSet, SetConvCost( at2, pt2, types ), ConversionCost( at2, pt2, types ) )
-                        if cost >= CONV_NONE then cost = StructorUserConvCost( ast, syms, types, names, info, at2, pt2 )
-                        if cost >= CONV_NONE then cost = StructorCastCost( ast, syms, types, names, at2, pt2 )
-                        if cost >= CONV_NONE then cost = UdtCastCtorCost( syms, types, names, at2, pt2 )
+                        if (cost >= CONV_NONE) andalso (own = false) then cost = StructorUserConvCost( ast, syms, types, names, info, at2, pt2 )
+                        if (cost >= CONV_NONE) andalso (own = false) then cost = StructorCastCost( ast, syms, types, names, at2, pt2 )
+                        if (cost >= CONV_NONE) andalso (own = false) then cost = UdtCastCtorCost( syms, types, names, at2, pt2 )
                     end if
                     ai += 1
                     if constRule andalso (at2 <> Tko.TYPE_NONE) andalso (pt2 <> Tko.TYPE_NONE) then
