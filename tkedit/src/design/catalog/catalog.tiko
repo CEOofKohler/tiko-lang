@@ -482,3 +482,30 @@ public function NavList( byref doc as FormDoc ) as long
     next
     return -1
 end function
+
+' ---- control arrays ---------------------------------------------------------------------------
+' What a handler of this event takes: an array element's is first told which element. The name gives
+' way when the event has an index of its own (an AutoComplete's).
+public function ElementParams( byref params as const ustring ) as ustring
+    dim as ustring first_ = "byval Index as int32"
+    if instr( lcase( params ), " index as " ) then first_ = "byval ArrayIndex as int32"
+    if len( params ) = 0 then return first_
+    return first_ & ", " & params
+end function
+
+public function HandlerParams( byref c as FormControl, byval e as TKMETA_EVENT ptr ) as ustring
+    if IsElement( c.Name ) then return ElementParams( e->Params )
+    return e->Params
+end function
+
+' Why this control can't be an element of an array, or "" when it can: its generated code is one of a
+' kind on the form (a menu's commands, a list's members, a report's).
+public function ArrayFault( byref c as FormControl ) as ustring
+    dim as ItemsKind k = ItemsKindOf( c.TypeName )
+    if IsMenuKind( k ) orelse (k = ItemsKind.ItemsToolbar) orelse (k = ItemsKind.ItemsStatus) orelse (k = ItemsKind.ItemsIcons) orelse IsNavigator( c ) then
+        return "a " & c.TypeName & " can't be in a control array"
+    end if
+    if len( c.Report ) then return "a " & c.TypeName & " that shows a report can't be in a control array"
+    if HasListSource( c ) then return "a control filled from ItemsField or ItemsSource can't be in a control array"
+    return ""
+end function

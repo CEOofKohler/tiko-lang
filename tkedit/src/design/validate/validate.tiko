@@ -251,7 +251,7 @@ private sub CheckList_( byref doc as FormDoc, byref c as FormControl, byval m as
     ' the members the generated code adds for it
     if src then
         for each o as FormControl in doc.Controls
-            dim as ustring ln = lcase( o.Name )
+            dim as ustring ln = lcase( FieldName( o.Name ) )
             if (ln = lcase( c.Name & "_Fill" )) orelse (ln = lcase( c.Name & "_Item" )) orelse (ln = lcase( c.Name & "_Values_" )) then
                 out_.Push( o.Name & ": the name is taken by " & c.Name & "'s list" )
             end if
@@ -297,7 +297,7 @@ private sub CheckNav_( byref doc as FormDoc, byref c as FormControl, byval m as 
     dim as long nNav = 0
     for each o as FormControl in doc.Controls
         if catalog.IsNavigator( o ) then nNav += 1
-        dim as ustring ln = lcase( o.Name )
+        dim as ustring ln = lcase( FieldName( o.Name ) )
         if (ln <> lcase( c.Name )) andalso ((ln = lcase( c.Name & "_MoveTo" )) orelse (ln = lcase( c.Name & "_Refresh" )) orelse (ln = lcase( c.Name & "_Current" ))) then
             out_.Push( o.Name & ": the name is taken by " & c.Name & "'s records" )
         end if
@@ -415,12 +415,56 @@ private sub CheckProps_( byref c as FormControl, byval m as TKMETA_CONTROL ptr, 
     next
 end sub
 
+' Is s a control's member of the form, an array's included?
+private function FieldTaken_( byref doc as FormDoc, byref s as const ustring ) as boolean
+    dim as ustring want = lcase( s )
+    for each c as FormControl in doc.Controls
+        if lcase( FieldName( c.Name ) ) = want then return true
+    next
+    return false
+end function
+
+' Two elements have the same handlers: one set of generated procedures serves the array.
+private function SameEvents_( byref a as FormControl, byref b as FormControl ) as boolean
+    if a.Events.Count( ) <> b.Events.Count( ) then return false
+    for each s as Setting in a.Events
+        dim as int32 i = FindSetting( b.Events, s.Key )
+        if i < 0 then return false
+        if lcase( b.Events[i].Value ) <> lcase( s.Value ) then return false
+    next
+    return true
+end function
+
+' Control i as an element of an array: a kind that can be one, and like the array's first in the list.
+private sub CheckElement_( byref doc as FormDoc, byval i as int32, byref out_ as Array( of ustring ) )
+    dim byref as FormControl c = doc.Controls[i]
+    dim as ustring fault = catalog.ArrayFault( c )
+    if len( fault ) then out_.Push( c.Name & ": " & fault )
+    dim as ustring array_ = lcase( FieldName( c.Name ) )
+    for j as int32 = 0 to i - 1
+        dim byref as FormControl o = doc.Controls[j]
+        if lcase( FieldName( o.Name ) ) <> array_ then continue for
+        if IsElement( o.Name ) = false then continue for       ' reported below, for every order
+        if (o.TypeName <> c.TypeName) orelse (lcase( o.CustomType ) <> lcase( c.CustomType )) orelse (o.CustomModule <> c.CustomModule) then
+            out_.Push( c.Name & ": is a different type of control than " & o.Name )
+        elseif SameEvents_( o, c ) = false then
+            out_.Push( c.Name & ": has other handlers than " & o.Name & "; an array shares them" )
+        end if
+        exit for                                               ' alike the first is alike them all
+    next
+    for each o as FormControl in doc.Controls
+        dim as ustring ln = lcase( o.Name )
+        if ln = array_ then out_.Push( o.Name & ": is also the name of a control array" )
+        if ln = array_ & "_make_" then out_.Push( o.Name & ": the name is taken by the control array " & FieldName( c.Name ) )
+    next
+end sub
+
 private sub AddHandler_( byref handlers as Array( of Setting ), byref owner as const ustring, byref handler as const ustring, _
                          byref params as const ustring, byref doc as FormDoc, byref out_ as Array( of ustring ) )
     dim as ustring fault = NameFault_( handler )
     if len( fault ) then
         out_.Push( owner & ": handler '" & handler & "' " & fault )
-    elseif FindControl( doc, handler ) >= 0 then
+    elseif FieldTaken_( doc, handler ) then
         out_.Push( owner & ": handler '" & handler & "' has the same name as a control" )
     end if
     ' One handler may serve several events, when they all pass it the same things.
@@ -503,9 +547,11 @@ public sub Check( byref doc as FormDoc, byref moduleName as const ustring, byref
 
     for i as long = 0 to doc.Controls.Count( ) - 1
         dim as FormControl c = doc.Controls[i]
-        dim as ustring fault = NameFault_( c.Name )
+        dim as ustring field_ = FieldName( c.Name )
+        dim as ustring fault = NameFault_( field_ )
+        if instr( field_, "[" ) then fault = "is not an array element's name (btnNum[0], up to [" & ELEMENT_INDEX_MAX & "])"
         if len( fault ) then out_.Push( "control '" & c.Name & "' " & fault )
-        if lcase( c.Name ) = lcase( moduleName ) then out_.Push( "control '" & c.Name & "' has the same name as its form" )
+        if lcase( field_ ) = lcase( moduleName ) then out_.Push( "control '" & c.Name & "' has the same name as its form" )
         if FindControl( doc, c.Name ) <> i then out_.Push( "control '" & c.Name & "' is a duplicate name (case doesn't count)" )
         if (c.W < 0) orelse (c.H < 0) then out_.Push( c.Name & ": width and height can't be negative" )
 
@@ -514,6 +560,7 @@ public sub Check( byref doc as FormDoc, byref moduleName as const ustring, byref
             out_.Push( c.Name & ": unknown control type '" & c.TypeName & "'" )
             continue for
         end if
+        if IsElement( c.Name ) then CheckElement_( doc, i, out_ )
 
         ' a ContextMenu names a PopupMenu of this form; a component has none
         if len( c.ContextMenu ) then
@@ -602,7 +649,7 @@ public sub Check( byref doc as FormDoc, byref moduleName as const ustring, byref
                 out_.Push( c.Name & ": a ReportViewer shows a designed report or its own list, not both" )
             else
                 for k as long = 0 to doc.Controls.Count( ) - 1
-                    if lcase( doc.Controls[k].Name ) = lcase( c.Name & "Report" ) then out_.Push( c.Name & ": its report member " & c.Name & "Report is the name of a control" )
+                    if lcase( FieldName( doc.Controls[k].Name ) ) = lcase( c.Name & "Report" ) then out_.Push( c.Name & ": its report member " & c.Name & "Report is the name of a control" )
                 next
             end if
         end if
@@ -638,7 +685,7 @@ public sub Check( byref doc as FormDoc, byref moduleName as const ustring, byref
             if e = 0 then
                 out_.Push( c.Name & ": " & m->Name & " has no event '" & s.Key & "'" )
             else
-                AddHandler_( handlers, c.Name, s.Value, e->Params, doc, out_ )
+                AddHandler_( handlers, c.Name, s.Value, catalog.HandlerParams( c, e ), doc, out_ )
             end if
         next
     next

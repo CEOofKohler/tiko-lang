@@ -254,6 +254,15 @@ public sub tkLayout_AddContainer( byval l as TK_LAYOUT ptr, byval w as TK_WIDGET
     l->containers(i).clientFn = clientFn
 end sub
 
+' A declared parent's design size, its client rectangle kept: what is on it was designed against this.
+public sub tkLayout_SetContainerSize( byval l as TK_LAYOUT ptr, byval w as TK_WIDGET ptr, byval designW as int32, byval designH as int32 )
+    if (l = 0) orelse (w = 0) then exit sub
+    dim as int32 i = FindContainer_( l, w )
+    if i < 0 then exit sub
+    l->containers(i).designW = designW
+    l->containers(i).designH = designH
+end sub
+
 ' Is w a declared parent of this layout?
 public function tkLayout_HasContainer( byval l as TK_LAYOUT ptr, byval w as TK_WIDGET ptr ) as boolean
     if (l = 0) orelse (w = 0) then return false

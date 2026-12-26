@@ -15,6 +15,9 @@ using containers
 using tkLayout
 
 public const as long FORM_FORMAT = 1
+' A form with a control array: an editor from before arrays says it can't read the version, rather
+' than list its elements' names as faults.
+public const as long FORM_FORMAT_ARRAYS = 2
 
 ' How a value is spelled in the file. The text form is what every other part of the designer uses.
 public enum
@@ -153,6 +156,64 @@ public type FormDoc
     Orphans as Array( of FormOrphan )
     Problems as Array( of ustring )     ' what reading the file could not accept
 end type
+
+' ---- control arrays (docs/tkDesigner/CONTROL-ARRAYS.md) -----------------------------------------
+' An element is an ordinary control whose name is "btnNum[2]": unique like any other, and what tiko
+' itself calls it. The array has no record of its own.
+
+public const as int32 ELEMENT_INDEX_MAX = 32767         ' as Visual Basic 6
+
+' "btnNum[2]" to 2; -1 for any other name, "btnNum[02]" and "btnNum[ 2 ]" too: one spelling each.
+public function ElementIndex( byref name_ as const ustring ) as int32
+    dim as int32 b = instr( name_, "[" ), n = len( name_ )
+    if (b < 2) orelse (right( name_, 1 ) <> "]") then return -1
+    dim as ustring d = mid( name_, b + 1, n - b - 1 )
+    if (len( d ) = 0) orelse (len( d ) > 5) then return -1
+    for i as int32 = 1 to len( d )
+        if (asc( d, i ) < 48) orelse (asc( d, i ) > 57) then return -1
+    next
+    if (len( d ) > 1) andalso (left( d, 1 ) = "0") then return -1
+    if valint( d ) > ELEMENT_INDEX_MAX then return -1
+    return valint( d )
+end function
+
+public function IsElement( byref name_ as const ustring ) as boolean
+    return ElementIndex( name_ ) >= 0
+end function
+
+public function ElementName( byref array_ as const ustring, byval index_ as int32 ) as ustring
+    return array_ & "[" & index_ & "]"
+end function
+
+' The form's member a control lives in: its array's name for an element, else its own.
+public function FieldName( byref name_ as const ustring ) as ustring
+    if ElementIndex( name_ ) < 0 then return name_
+    return left( name_, instr( name_, "[" ) - 1 )
+end function
+
+' The controls of the array this member name is, as places in the list, by index; none when it isn't one.
+public function ArrayElements( byref doc as FormDoc, byref array_ as const ustring ) as Array( of int32 )
+    dim as Array( of int32 ) out_
+    dim as ustring want = lcase( array_ )
+    for i as int32 = 0 to doc.Controls.Count( ) - 1
+        dim as int32 x = ElementIndex( doc.Controls[i].Name )
+        if (x < 0) orelse (lcase( FieldName( doc.Controls[i].Name ) ) <> want) then continue for
+        dim as int32 at_ = out_.Count( )
+        while at_ > 0
+            if ElementIndex( doc.Controls[out_[at_ - 1]].Name ) <= x then exit while
+            at_ -= 1
+        wend
+        out_.Insert( at_, i )
+    next
+    return out_
+end function
+
+public function HasArrays( byref doc as FormDoc ) as boolean
+    for each c as FormControl in doc.Controls
+        if IsElement( c.Name ) then return true
+    next
+    return false
+end function
 
 ' -1 when there is no such control. Names differ in more than case, as tiko's own names do.
 public function FindControl( byref doc as FormDoc, byref name_ as const ustring ) as long

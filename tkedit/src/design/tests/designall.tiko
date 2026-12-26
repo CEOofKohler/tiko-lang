@@ -159,8 +159,8 @@ sub RoundTrip( byref golden as const ustring )
 
     dim as FormDoc d7
     dim as ustring e
-    Check( formfile.Parse( "format = 2", d7, e ) = false, "a newer format is refused" )
-    Check( instr( e, "format 2" ) > 0, "and says so", e )
+    Check( formfile.Parse( "format = 3", d7, e ) = false, "a newer format is refused" )
+    Check( instr( e, "format 3" ) > 0, "and says so", e )
     dim as FormDoc d8
     Check( formfile.Parse( "not toml [", d8, e ) = false, "malformed text is refused" )
     Check( instr( e, "line 1" ) > 0, "with a position", e )
@@ -3451,6 +3451,60 @@ sub DataGridSuite( byval bAccept as boolean )
     HasLine( tn, "if tkDataGrid_IsEditing( grdLines.Handle ) then return true", "datagrid: IsDirty counts a grid's open edit" )
 end sub
 
+' Control arrays (docs/tkDesigner/CONTROL-ARRAYS.md): the names, the file's version, the checks, and the
+' generated code of tkDesigned's frmArray, which its self-test runs.
+sub ControlArraySuite( byval bAccept as boolean )
+    Check( (ElementIndex( "a[0]" ) = 0) andalso (ElementIndex( "btnNum[32767]" ) = 32767), "array: an element's index" )
+    for each s as ustring in strings.Split( "a|a[|a[]|[1]|a[-1]|a[01]|a[ 1]|a[32768]|a[1]b|a[x]", "|" )
+        Check( ElementIndex( s ) = -1, "array: not an element: " & s )
+    next
+    Check( (FieldName( "btnNum[12]" ) = "btnNum") andalso (FieldName( "btnNum" ) = "btnNum") andalso (ElementName( "b", 4 ) = "b[4]"), "array: names" )
+
+    dim as ustring clk = LF & "[control.events]" & LF & "Click = ""b_Click""" & LF
+    dim as ustring h2 = strings.Replace( Header( ), "format = 1", "format = 2" )
+    Accepted( h2 & Ctl( "b[0]", "Button" ) & clk & Ctl( "b[5]", "Button" ) & clk, "array: two with one handler" )
+    Refused( h2 & Ctl( "b[01]", "Button" ), "is not an array element's name" )
+    Refused( h2 & Ctl( "b[0]", "Button" ) & Ctl( "B[0]", "Button" ), "duplicate name" )
+    Refused( h2 & Ctl( "end[0]", "Button" ), "is a reserved word" )
+    Refused( h2 & Ctl( "b[0]", "Button" ) & Ctl( "b", "Button" ), "b: is also the name of a control array" )
+    Refused( h2 & Ctl( "b[0]", "Button" ) & Ctl( "b[1]", "CheckBox" ), "b[1]: is a different type of control than b[0]" )
+    Refused( h2 & Ctl( "b[0]", "Button" ) & clk & Ctl( "b[1]", "Button" ), "b[1]: has other handlers than b[0]" )
+    Refused( h2 & Ctl( "b[0]", "Button" ) & clk & Ctl( "c", "Button" ) & clk, "different parameters" )
+    Refused( h2 & Ctl( "b_Click[0]", "Button" ) & clk, "has the same name as a control" )
+    for each s as ustring in strings.Split( "MenuBar|PopupMenu|Toolbar|StatusBar|IconPanel|Navigator", "|" )
+        Refused( h2 & Ctl( "b[0]", s ), "can't be in a control array" )
+    next
+    Refused( h2 & Ctl( "b[0]", "ComboBox", "items_source = ""People""" & LF ), "ItemsField or ItemsSource can't be in a control array" )
+    dim as FormDoc d3
+    Check( ReadForm( strings.Replace( Header( ), "format = 1", "format = 3" ), d3 ) = false, "array: a later format is refused" )
+
+    const as string dirA = "../../../examples/tkControls/tkDesigned/frmArray/"
+    dim as ustring none
+    dim as ustring src = fs.ReadAllText( dirA & "frmArray.tkform" ).ValueOr( none )
+    dim as FormDoc d
+    Check( (len( src ) > 0) andalso ReadForm( src, d ), "array: frmArray parses" )
+    dim as ustring back = formfile.Render( d )
+    Check( back = src, "array: and comes back byte for byte, as format 2", back )
+    dim as Array( of ustring ) p
+    validate.Check( d, "frmArray", p )
+    dim as ustring first_
+    if p.Count( ) then first_ = p[0]
+    Check( p.Count( ) = 0, "array: frmArray validates", first_ )
+    dim as ustring g = codegen.Generate( d, "frmArray", "frmArray.tkform", src )
+    if bAccept then discard fs.WriteAllText( dirA & "frmArray.design.tiko", g )
+    Check( fs.ReadAllText( dirA & "frmArray.design.tiko" ).ValueOr( none ) = g, "array: tkDesigned's form is current" )
+    HasLine( g, "btnNum as ControlArray( of Button )", "array: one member" )
+    HasLine( g, "declare sub btnNum_Click( byval Index as int32 )", "array: the handler is told which" )
+    HasLine( g, "declare sub acName_ItemSelected( byval ArrayIndex as int32, byval index as int32, byval id as int64 )", "array: beside an event's own index" )
+    d.Controls[1].Name = "btnOne" : d.Controls[1].Events.Clear( )
+    while HasArrays( d )
+        for i as int32 = d.Controls.Count( ) - 1 to 0 step -1
+            if IsElement( d.Controls[i].Name ) then d.Controls.Remove( i )
+        next
+    wend
+    Check( left( formfile.Render( d ), 11 ) = "format = 1" & LF, "array: with the last element gone the file is format 1 again" )
+end sub
+
 #include once "designrpt.tiko"
 
 dim as boolean bAccept = (command( 1 ) = "--accept")
@@ -3528,6 +3582,7 @@ AutoCompleteSuite( )
 RbacSuite( )
 NavSuite( )
 DataGridSuite( bAccept )
+ControlArraySuite( bAccept )
 ReportCodegenSuite( bAccept )
 ReportEditsSuite( )
 ReportPalettesSuite( )

@@ -15,6 +15,7 @@
 #import "./appTheme"
 #import "./frmSample"
 #import "./frmItems"
+#import "./frmArray"
 using tkApp
 using tkButton
 using tkTabControl
@@ -229,6 +230,49 @@ sub Items( byval owner as TK_FORM ptr )
     tkTest_Check( "its shortcut does too", f.Opened = 2, str( f.Opened ) )
 end sub
 
+sub Arrays( byval owner as TK_FORM ptr )
+    tkTest_Begin( "control arrays" )
+    dim as frmArray.Form f
+    f.Build( owner )
+    dim as TK_HOST ptr h = tkForm_Host( f.Handle )
+    f.Show( )
+    tkTest_PumpFor( h, 80 )
+
+    tkTest_Check( "the drawn elements, gap and all", (f.btnNum.Count( ) = 3) andalso (f.btnNum.HighIndex( ) = 3) andalso (f.btnNum.Exists( 2 ) = false) )
+    tkTest_Check( "each has its own properties", (f.btnNum[1].Text = "One") andalso (f.btnNum[1].Handle->cw > f.btnNum[0].Handle->cw) )
+    ClickOn( h, f.btnNum[1].Handle )
+    tkTest_Check( "a click says which", (f.Clicks = 1) andalso (f.Last = 1), str( f.Last ) )
+    ClickOn( h, f.btnNum[3].Handle )
+    tkTest_Check( "one on a panel too", (f.Clicks = 2) andalso (f.Last = 3), str( f.Last ) )
+
+    tkTest_Check( "Load", f.btnNum.Load( 7 ) )
+    tkTest_Check( "is like the lowest element, hidden", (f.btnNum[7].Text = "Zero") andalso (f.btnNum[7].Visible = false) )
+    f.btnNum.Place( 7, 220, 10, 60, 28 )
+    f.btnNum[7].Visible = true
+    tkTest_PumpFor( h, 60 )
+    ClickOn( h, f.btnNum[7].Handle )
+    tkTest_Check( "and reaches the same handler", (f.Clicks = 3) andalso (f.Last = 7), str( f.Last ) )
+
+    ' onto a loaded panel, itself placed at another size than it was drawn
+    f.pnlRow.Load( 1 )
+    f.pnlRow.Place( 1, 200, 120, 100, 80 )
+    f.pnlRow[1].Visible = true
+    f.btnNum.Load( 8, f.pnlRow[1].Handle )
+    f.btnNum.Place( 8, 5, 6, 50, 24 )
+    f.btnNum[8].Visible = true
+    tkTest_PumpFor( h, 60 )
+    dim as TK_WIDGET ptr b = f.btnNum[8].Handle
+    tkTest_Check( "a control on a loaded panel is where it was placed", (b->x = 5) andalso (b->y = 6) andalso (b->cw = 50), str( b->x ) & "," & str( b->y ) & "," & str( b->cw ) )
+    ClickOn( h, b )
+    tkTest_Check( "and is clicked there", f.Last = 8, str( f.Last ) )
+
+    f.optPick.Load( 2 )
+    tkTest_Check( "a loaded option button leaves the choice alone", f.optPick[0].Checked andalso (f.optPick[2].Checked = false) )
+
+    tkTest_Check( "Unload takes a loaded one", f.btnNum.Unload( 7 ) andalso (f.btnNum.Exists( 7 ) = false) )
+    tkTest_Check( "not a drawn one", f.btnNum.Unload( 1 ) = false )
+end sub
+
 dim as TKAPP_OPTIONS opts
 appTheme.ApplyOptions( opts )
 if tkApp_Init( opts ) = false then
@@ -241,6 +285,7 @@ tkForm_Show( mainForm )
 tkTest_PumpFor( tkForm_Host( mainForm ), 50 )
 Designed( mainForm )
 Items( mainForm )
+Arrays( mainForm )
 Themed( mainForm )
 dim as long nFail = tkTest_Report( "tkDesigned" )
 tkApp_Shutdown( )
