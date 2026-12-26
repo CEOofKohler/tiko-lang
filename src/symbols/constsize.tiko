@@ -737,6 +737,30 @@ private function ReadsOneChar_( byref c as SizeCtx, byval a as Tko.NodeId, byref
     return true
 end function
 
+'' A 'ustring * N' READ THROUGH A REFERENCE OR A POINTER is one unit, 2, as a wstring is there: 'byref r as U8',
+'' a byref result, '*p' and 'p[ i ]' (1.10.1 and 1.20, 2026-12-26). The variable, a field and '*@u' are all 2 * N.
+private function ReadsOneUnit_( byref c as SizeCtx, byval a as Tko.NodeId ) as boolean
+    dim as Tko.NodeId p = Tko.NODE_NONE
+    select case c.ast->Kind( a )
+    case Tko.N_DEREF : p = SzUnparen_( c, c.ast->UnaryOf( a )->operand )
+    case Tko.N_INDEX : p = SzUnparen_( c, c.ast->ListOf( a )->target )
+    case Tko.N_CALL  : a = c.ast->ListOf( a )->target
+    end select
+    if p <> Tko.NODE_NONE then
+        if c.ast->Kind( p ) = Tko.N_ADDROF then return false
+        return (c.ast->Kind( p ) <> Tko.N_CALL) orelse (SzBuiltinName_( c, p ) <> "varptr")
+    end if
+    if a = Tko.NODE_NONE then return false
+    dim as Tko.Symbol ptr s = SzSym_( c, a )
+    if s = nullptr then return false
+    if s->kind = cast( uint8, Tko.SYM_PROC ) then
+        return (s->payload <> 0) andalso ((c.ast->Flags( cast( Tko.NodeId, s->payload ) ) and Tko.NF_BYREF) <> 0)
+    end if
+    if (s->kind <> cast( uint8, Tko.SYM_VARIABLE )) andalso (s->kind <> cast( uint8, Tko.SYM_PARAMETER )) then return false
+    if (s->flags and Tko.SYMF_BYREF) <> 0 then return true
+    return (s->type_ <> Tko.TYPE_NONE) andalso (c.types->Kind( s->type_ ) = Tko.TK_REFERENCE)
+end function
+
 '' '*@"abc"', '*varptr( K )' AND '( @K )[0]' ARE THE TEXT to a 'sizeof', 4 for "abc", and '( @K )[1]' one
 '' character (1.10.1 and 1.20, 2026-12-26). Anything else is itself.
 private function TextThrough_( byref c as SizeCtx, byval a as Tko.NodeId ) as Tko.NodeId
@@ -793,6 +817,9 @@ function ConstOperandSize( byref c as SizeCtx, byval callE as Tko.NodeId, byval 
         dim as Tko.NodeId at
         if ReadsOneChar_( c, a, at ) then return iif( se = Tko.TY_WSTRING, c.types->target.wcharBytes, 1 )
         if at <> Tko.NODE_NONE then t = SzValueType_( c, OperandType_( c, at, 0 ) ) : se = StringElem_( c, t )
+    end if
+    if isSizeof andalso (c.types->Kind( t ) = Tko.TK_ARRAY) andalso ((se = Tko.TY_USTRING) orelse (se = Tko.TY_FIXUSTR)) then
+        if ReadsOneUnit_( c, a ) then return 2
     end if
     if se <> Tko.TY_ANY then
         if (se = Tko.TY_FIXSTR) andalso (c.types->Kind( t ) = Tko.TK_ARRAY) then return c.types->ElemCount( t )

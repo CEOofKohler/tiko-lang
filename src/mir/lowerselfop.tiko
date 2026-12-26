@@ -325,11 +325,12 @@ function LowerCompoundViaCast_ _
     case Tko.TK_BSLASHEQ : bop = Tko.TK_BACKSLASH
     case Tko.TK_CARETEQ  : bop = Tko.TK_CARET
     case Tko.KW_AND, Tko.KW_OR, Tko.KW_XOR, Tko.KW_IMP, Tko.KW_EQV, _
-         Tko.KW_MOD, Tko.KW_SHL, Tko.KW_SHR
+         Tko.KW_MOD, Tko.KW_SHL, Tko.KW_SHR, Tko.KW_ANDALSO, Tko.KW_ORELSE
         bop = op
     case else
         return false
     end select
+    dim as boolean lazy = (op = Tko.KW_ANDALSO) orelse (op = Tko.KW_ORELSE)   '' 't andalso= n': lowercompound.tiko
 
     '' EVERY QUESTION BEFORE THE FIRST INSTRUCTION.
     dim as Tko.TypeId vt = c.types->Unqualify( c.info->TypeOf_( value ) )
@@ -337,8 +338,13 @@ function LowerCompoundViaCast_ _
     dim as Tko.SymbolId cs = UserCastNumOverload_( c, ut, vt )   '' the cast closest to the value
     if cs = Tko.SYMBOL_NONE then return false
     dim as Tko.TypeId ct = c.types->Unqualify( c.syms->SymbolAt( cs )->type_ )
-    if (vt = Tko.TYPE_NONE) orelse (c.types->Kind( vt ) = Tko.TK_UDT) then return false
-    dim as Tko.TypeId rt = Tko.Check.BinaryResult( bop, ct, vt, *c.types )
+    if (vt = Tko.TYPE_NONE) orelse ((lazy = false) andalso (c.types->Kind( vt ) = Tko.TK_UDT)) then return false
+    dim as Tko.TypeId rt
+    if lazy then
+        rt = c.types->Builtin( iif( IsBooleanType( c, ct ) andalso IsBooleanType( c, vt ), Tko.TY_BOOLEAN, Tko.TY_INTEGER ) )
+    else
+        rt = Tko.Check.BinaryResult( bop, ct, vt, *c.types )
+    end if
     if rt = Tko.TYPE_NONE then return false
     dim as MirType wt = LowerType( rt, *c.types )
     if (wt = MT_VOID) orelse (wt = MT_AGG) orelse (wt = MT_PTR) then return false
@@ -356,13 +362,19 @@ function LowerCompoundViaCast_ _
     dim as MirValue cur = EmitMemberCall( c, cs, self_, LowerType( ct, *c.types ) )
     if cur.kind = cast( uint8, MV_NONE ) then return false
     if IsBooleanType( c, ct ) then MarkBoolByte_( c, cur )
-    cur = CoerceTy( c, cur, wt, ct )
-    dim as MirValue rhs = LowerExpr( c, value )
-    if rhs.kind = cast( uint8, MV_NONE ) then return false
-    rhs = CoerceTy( c, rhs, wt, vt )
+    dim as MirValue rhs
+    if lazy = false then
+        cur = CoerceTy( c, cur, wt, ct )
+        rhs = LowerExpr( c, value )
+        if rhs.kind = cast( uint8, MV_NONE ) then return false
+        rhs = CoerceTy( c, rhs, wt, vt )
+    end if
 
     dim as MirValue res
-    if IsBooleanType( c, ct ) andalso IsBooleanType( c, vt ) andalso BoolOp_( c, bop, cur, rhs, res, true ) then
+    if lazy then
+        rt = c.types->Builtin( Tko.TY_INTEGER )        '' 0 or -1, which the 'let' takes as its own type
+        res = LowerShortCircuitParts_( c, target, value, (op = Tko.KW_ANDALSO), LowerType( rt, *c.types ), @cur )
+    elseif IsBooleanType( c, ct ) andalso IsBooleanType( c, vt ) andalso BoolOp_( c, bop, cur, rhs, res, true ) then
         '' the bytes themselves: lowerutil.tiko
     elseif bop = Tko.TK_CARET then
         dim as containers.Array( of uint32 ) pa

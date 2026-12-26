@@ -301,6 +301,22 @@ sub StaticAddrOf _
     if (a.state = SA_BAD) andalso SaConst_( c, e, v ) then a.state = SA_NONE
 end sub
 
+'' 'cptr( T ptr, 16 )', the operand no pointer: pointer arithmetic does not fold by its size.
+private sub SaNumber_( byref c as SaCtx, byval n as Tko.NodeId, byref a as StaticAddr )
+    if (n = Tko.NODE_NONE) orelse (c.ast->Kind( n ) <> Tko.N_CALL) then return
+    dim as Tko.ListPayload ptr lp = c.ast->ListOf( n )
+    if (lp->count <> 2) orelse (lp->target = Tko.NODE_NONE) orelse (c.ast->Kind( lp->target ) <> Tko.N_IDENT) then return
+    if c.info->RefOf( lp->target ) <> Tko.SYMBOL_NONE then return
+    select case Tko.Text.LowerAscii( c.names->Spelling( c.ast->IdentOf( lp->target )->name ) )
+    case "cast", "cptr"
+    case else : return
+    end select
+    dim as Tko.NodeId op = c.ast->ChildAt( lp->first, 1 )
+    dim as Tko.TypeId ot = SaType_( c, op )
+    if (ot = Tko.TYPE_NONE) orelse (c.types->Kind( ot ) <> Tko.TK_BUILTIN) then return
+    if SaConst_( c, op, a.number ) then a.state = SA_NUMBER
+end sub
+
 sub StaticPlaceOf _
     ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
       byref names as Tko.Interner, byref src as Tko.SourceManager, byref info as Tko.SemanticInfo, _
@@ -310,6 +326,15 @@ sub StaticPlaceOf _
     c.scope_ = iif( scope_ = Tko.SCOPE_NONE, Tko.SCOPE_GLOBAL, scope_ )
     a.state = SA_NONE : a.base = Tko.NODE_NONE : a.converted = false
     a.counts.Clear( ) : a.elems.Clear( )
+    '' '*p' IS THE PLACE AT p: '*@v', '*( @a( 1 ) + 1 )', '*cptr( T ptr, @v )', and '*cptr( T ptr, 0 )', the null
+    '' reference that '@r = p' gives a place later (fbc 1.10.1 and 1.20, 2026-12-26).
+    dim as Tko.NodeId n = SaUnparen_( c, e )
+    if (n <> Tko.NODE_NONE) andalso (c.ast->Kind( n ) = Tko.N_DEREF) andalso (c.info->RefOf( n ) = Tko.SYMBOL_NONE) then
+        n = SaUnparen_( c, c.ast->UnaryOf( n )->operand )
+        Walk_( c, n, a, 0 )
+        if a.state = SA_NONE then SaNumber_( c, n, a )
+        return
+    end if
     SaOperand_( c, e, a )
 end sub
 

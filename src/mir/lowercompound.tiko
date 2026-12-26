@@ -28,6 +28,15 @@ end function
 '' '^=' is absent on purpose: power needs a runtime call tiko-lang's inventory does not carry
 '' yet, and declining is the honest answer where inventing a shift would not be.
 
+declare function LowerCompoundViaCast_ _
+    ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId, _
+      byval op as Tko.TokenKind, byval ut as Tko.TypeId ) as boolean
+
+private function ByValueType_( byref c as Ctx, byval t as Tko.TypeId ) as Tko.TypeId
+    t = c.types->Unqualify( t )
+    return iif( c.types->Kind( t ) = Tko.TK_REFERENCE, c.types->Inner( t ), t )
+end function
+
 function LowerCompoundAssign _
     ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId, _
       byval op as Tko.TokenKind ) as boolean
@@ -54,7 +63,8 @@ function LowerCompoundAssign _
         if isChar = false then stt = c.info->TypeOf_( target )
         if stt = Tko.TYPE_NONE then return false
         dim as MirType smt = LowerType( stt, *c.types )
-        if (smt = MT_VOID) orelse (smt = MT_AGG) then return false
+        if smt = MT_AGG then return LowerCompoundViaCast_( c, target, value, op, c.types->Unqualify( ByValueType_( c, stt ) ) )
+        if smt = MT_VOID then return false
         '' THE TARGET IS READ AND THEN STORED TO, AND ITS CALLS ARE MADE ONCE. 'a( F( ) ) andalso= v'
         '' called F for each, so it read one element and wrote another. A call in a subscript is made
         '' ahead of both; past any other, 'F( )->x', the address is taken first and serves both.

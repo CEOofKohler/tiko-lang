@@ -180,6 +180,7 @@ end function
 '' WHAT n'S ADDRESS DEPENDS ON: 0 a fixed place (a variable, a field of one), 1 memory or an
 '' index a call may change, -1 a shape not known to have an address -- which is then lowered
 '' where it always was.
+declare function ValueType_( byref c as Ctx, byval n as Tko.NodeId ) as Tko.TypeId
 private function AddrShape_( byref c as Ctx, byval n as Tko.NodeId ) as int32
     if n = Tko.NODE_NONE then return -1
     '' The open 'with' subject's address was taken when the block was entered.
@@ -235,6 +236,13 @@ private function AddrShape_( byref c as Ctx, byval n as Tko.NodeId ) as int32
         dim as Tko.ListPayload ptr cp = c.ast->ListOf( n )
         if IsArrayIndex( c, n ) = false then
             if s = nullptr then s = SymOf_( c, cp->target )
+            if (cp->target <> Tko.NODE_NONE) andalso (IsProcSym_( s ) = false) then
+                '' Through a procedure pointer, 'pf( ) = "a" & n': its type says it returns BYREF.
+                dim as Tko.TypeId pt = c.types->Unqualify( ValueType_( c, cp->target ) )
+                if c.types->Kind( pt ) = Tko.TK_POINTER then pt = c.types->Unqualify( c.types->Inner( pt ) )
+                if c.types->Kind( pt ) <> Tko.TK_PROC then return -1
+                return iif( c.types->Kind( c.types->Inner( pt ) ) = Tko.TK_REFERENCE, 1, -1 )
+            end if
             return iif( IsByrefProc_( c, s ), 1, -1 )
         end if
         dim as Tko.TypeId at = c.info->TypeOf_( cp->target )
@@ -1076,12 +1084,28 @@ function ValueFirst_( byref c as Ctx, byval target as Tko.NodeId, byval value as
     return true
 end function
 
+declare function StrSwapKind_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byref n as int64 ) as int32
+
+'' A TEXT THE RUNTIME PUTS TOGETHER IS PUT TOGETHER FIRST, before the target's calls: 'f( ) = "a" & n' reads
+'' the n that f has not changed yet, and so do '*f( ) = str( n )', 'f( ).z = ...' and 'a( f( ) ) = ...' (fbc
+'' 1.10.1 and 1.20, 2026-12-26). 'f( ) = s' reads s after f, and a number follows the target too.
+private function TextFirst_( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId ) as boolean
+    if HasCall_( c, target ) = false then return false
+    dim as Tko.NodeId v = Unparen_( c, value )
+    if v = Tko.NODE_NONE then return false
+    if (c.ast->Kind( v ) <> Tko.N_BINARY) andalso ((c.ast->Kind( v ) <> Tko.N_CALL) orelse IsArrayIndex( c, v )) then return false
+    dim as Tko.TypeId vt = ValueType_( c, v )
+    dim as int64 n
+    return IsStringType( c, vt ) orelse (CharType_( c, v ) <> Tko.TYPE_NONE) orelse (StrSwapKind_( c, vt, n ) <> 0)
+end function
+
 sub ArmAssign_ _
     ( byref c as Ctx, byval target as Tko.NodeId, byval value as Tko.NodeId, byval op as Tko.TokenKind )
 
     c.lateOpTarget = iif( op = Tko.TK_EQ, Tko.NODE_NONE, target )
     c.lateOpOther = Tko.NODE_NONE
-    if ValueCalls_( c, target, value ) = false then return
+    if (ValueCalls_( c, target, value ) = false) andalso ((op <> Tko.TK_EQ) orelse (TextFirst_( c, target, value ) = false)) then return
     '' A COPY OF A BARE 'object' IS NO INSTRUCTION AT ALL, so a late address would never be taken, nor
     '' the calls in it made: 'o( F( ) ) = o( G( ) )' lost F (virtual/byval-copy.bas). fbc makes F, then G.
     if IsObjectT_( c, c.types->Unqualify( c.info->TypeOf_( target ) ) ) then return

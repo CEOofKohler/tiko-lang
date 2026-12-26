@@ -969,19 +969,30 @@ function CompoundSelfName_( byval op as TokenKind ) as string
     return ""
 end function
 
+'' WHAT A POINTER POINTS AT, its CONSTs and a text's '* N' taken off: two pointers subtract when it is one type.
+private function PointeeKey_ ( byref c as Ctx, byval t as TypeId ) as TypeId
+    dim as int32 depth = 0
+    while (t <> TYPE_NONE) andalso (c.types->Kind( t ) = TK_POINTER)
+        t = c.types->Unqualify( c.types->Inner( t ) ) : depth += 1
+    wend
+    if (t <> TYPE_NONE) andalso (Tko.Check.FixedStringElem( t, *c.types ) <> TYPE_NONE) then t = c.types->Unqualify( Tko.Check.FixedStringElem( t, *c.types ) )
+    for i as int32 = 1 to depth : t = c.types->Pointer_( t ) : next
+    return t
+end function
+
 '' A POINTER IN A COMPOUND ASSIGNMENT OTHER THAN '+=' AND '-=' -- fbc's error 20, as the
 '' binary operator is (TKO0820 here). Measured on fbc-modern 1.20, 2026-10-13: 'n *= p', '/=',
 '' '\=', 'mod=', 'and=', 'or=', 'xor=', 'shl=', 'shr=' and '^=' over an integer target, and
 '' 'p *= 2', 'p and= 2', 'p shl= 1' over a pointer one; tiko compiled every one. So are, on 1.10.1
 '' and 1.20, 2026-12-26, 'imp=' and 'eqv=' with a pointer on either side, 'p += p2', and over a pointer
 '' target 'p &= x', 'p andalso= x' and 'p orelse= x' for any x ('n andalso= p' runs), which stopped on
-'' TKO0994 or in clang. 'p -= p2' runs. A UDT side is CheckUdtCompound_'s.
+'' TKO0994 or in clang. 'p -= p2' runs when both point at one type, a CONST aside. A UDT side is CheckUdtCompound_'s.
 sub CheckPtrCompound_ ( byref c as Ctx, byval id as NodeId )
     if c.info->AmbiguousOf( id ) <> AMB_ASSIGN then return
     dim as StmtPayload ptr sp = c.ast->StmtOf( id )
     select case cast( TokenKind, sp->op )
     case TK_STAREQ, TK_SLASHEQ, TK_BSLASHEQ, TK_CARETEQ, KW_AND, KW_OR, KW_XOR, KW_MOD, KW_SHL, KW_SHR, KW_IMP, KW_EQV
-    case TK_PLUSEQ, TK_AMPEQ, KW_ANDALSO, KW_ORELSE
+    case TK_PLUSEQ, TK_MINUSEQ, TK_AMPEQ, KW_ANDALSO, KW_ORELSE
     case else
         return
     end select
@@ -995,6 +1006,9 @@ sub CheckPtrCompound_ ( byref c as Ctx, byval id as NodeId )
     select case cast( TokenKind, sp->op )
     case TK_PLUSEQ
         if (lk = TK_POINTER) andalso (rk = TK_POINTER) then Report0820_( c, id, "+" )
+        return
+    case TK_MINUSEQ
+        if (lk = TK_POINTER) andalso (rk = TK_POINTER) andalso (PointeeKey_( c, lt ) <> PointeeKey_( c, rt )) then Report0820_( c, id, "-" )
         return
     case TK_AMPEQ, KW_ANDALSO, KW_ORELSE
         if ((lk = TK_POINTER) andalso (rk <> TK_UDT)) orelse ((sp->op = cast( uint16, TK_AMPEQ )) andalso (lk = TK_ENUM) andalso (rk = TK_POINTER)) then Report0820_( c, id, lcase( TokenKindText( iif( sp->op = cast( uint16, TK_AMPEQ ), TK_AMP, cast( TokenKind, sp->op ) ) ) ) )
@@ -1035,11 +1049,28 @@ sub CheckStrCompound_ ( byref c as Ctx, byval id as NodeId )
     Report0820_( c, id, left( selfNm, len( selfNm ) - 1 ) )
 end sub
 
+'' 's andalso= t' AND 't orelse= n', t A UDT, are 't and n' is: a cast to a number on t, a number or a
+'' boolean on the other side; and no text or pointer target takes any but '&=' and '+=' ('p -= t' too).
+'' Error 20 for the rest, on 1.10.1 and 1.20, 2026-12-26; they stopped on TKO0994 or in clang.
+private function UdtCompoundBad_ _
+    ( byref c as Ctx, byref selfNm as string, byval n as NodeId, byval t as TypeId, byval u as TypeId, _
+      byval v as NodeId, byval vt as TypeId ) as boolean
+    if (selfNm = "&=") orelse (selfNm = "+=") then return false
+    if c.types->Kind( t ) = TK_POINTER then return (selfNm <> "-=")
+    if CuIsText_( c, n, t ) then return true
+    if (selfNm = "andalso=") orelse (selfNm = "orelse=") then
+        if (u = t) andalso (c.types->Kind( vt ) <> TK_UDT) then return (UdtHasNumber_( c, u ) = false) orelse CuIsText_( c, v, vt )   '' 't orelse= "a"'
+        return (UdtHasNumber_( c, u ) = false) orelse ((c.types->Kind( vt ) = TK_UDT) andalso (UdtHasNumber_( c, vt ) = false))
+    end if
+    return (u = t) andalso (selfNm <> "-=") andalso (UdtHasNumber_( c, u ) = false)
+end function
+
 sub CheckUdtCompound_ ( byref c as Ctx, byval id as NodeId )
     if c.info->AmbiguousOf( id ) <> AMB_ASSIGN then return
     if c.info->RefOf( id ) <> SYMBOL_NONE then return
     dim as StmtPayload ptr sp = c.ast->StmtOf( id )
     dim as string selfNm = CompoundSelfName_( cast( TokenKind, sp->op ) )
+    if (sp->op = cast( uint16, KW_ANDALSO )) orelse (sp->op = cast( uint16, KW_ORELSE )) then selfNm = lcase( TokenKindText( cast( TokenKind, sp->op ) ) ) & "="
     if len( selfNm ) = 0 then return
     if (sp->a = NODE_NONE) orelse (sp->b = NODE_NONE) then return
     dim as Symbol ptr ls = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
@@ -1060,10 +1091,10 @@ sub CheckUdtCompound_ ( byref c as Ctx, byval id as NodeId )
             if OperatorTakesArg_( c, lt, selfNm, rt ) <> 0 then return
         end if
         if Tko.Check.SkipGenericProcs( *c.ast, *c.syms, Tko.Check.StructorNamed( *c.syms, *c.types, *c.names, lt, "let" ) ) <> SYMBOL_NONE then
-            if StructorOf_( c, lt, "cast" ) <> nullptr then return
+            if (StructorOf_( c, lt, "cast" ) <> nullptr) andalso (UdtCompoundBad_( c, selfNm, sp->a, lt, lt, sp->b, rt ) = false) then return
         end if
     elseif rUdt then
-        if (StructorOf_( c, rt, "cast" ) <> nullptr) andalso ((selfNm <> "&=") orelse (WideAmpBad_( c, sp->a, rt ) = false)) then return
+        if (StructorOf_( c, rt, "cast" ) <> nullptr) andalso ((selfNm <> "&=") orelse (WideAmpBad_( c, sp->a, rt ) = false)) andalso (UdtCompoundBad_( c, selfNm, sp->a, lt, rt, sp->b, rt ) = false) then return
     else
         return
     end if
