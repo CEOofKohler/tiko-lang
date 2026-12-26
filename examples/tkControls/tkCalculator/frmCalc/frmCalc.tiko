@@ -1,0 +1,113 @@
+' The calculator's code. Three control arrays (wiki: Form-Designer, "Control arrays"): btnDigit and btnOp
+' were drawn, one handler each; btnPast grows and shrinks while the program runs, a button per result.
+#module "frmCalc"
+
+#import "vendor/tkControls/tkLabel"
+#import "vendor/tkControls/tkButton"
+#import "vendor/tkControls/tkPanel"
+using tkLabel
+using tkButton
+using tkPanel
+
+const as int32 PAST_ROWS = 6                    ' results that fit in the panel
+
+public partial type Form
+    Total as float64
+    Op as int32 = -1                            ' the operator waiting for its second number, -1 none
+    Fresh as boolean = true                     ' the next digit starts a new number
+    declare sub Compute( )
+    declare sub Remember( )
+    declare sub Arrange( )
+end type
+
+' btnDigit[0] to btnDigit[9]: the index is the digit
+sub Form.btnDigit_Click( byval Index as int32 )
+    if Fresh orelse (lblDisplay.Text = "0") then lblDisplay.Text = ""
+    Fresh = false
+    lblDisplay.Text = lblDisplay.Text & Index
+end sub
+
+sub Form.btnDot_Click( )
+    if Fresh then lblDisplay.Text = "0"
+    Fresh = false
+    if instr( lblDisplay.Text, "." ) = 0 then lblDisplay.Text = lblDisplay.Text & "."
+end sub
+
+' btnOp[0] to btnOp[3]: / * - +
+sub Form.btnOp_Click( byval Index as int32 )
+    this.Compute( )
+    Op = Index
+end sub
+
+sub Form.btnEquals_Click( )
+    dim as boolean had = (Op >= 0) andalso (Fresh = false)
+    this.Compute( )
+    Op = -1
+    if had then this.Remember( )
+end sub
+
+' The waiting operator applied to Total and the number shown. An operator pressed twice changes the
+' operator and computes nothing.
+sub Form.Compute( )
+    dim as float64 v = val( lblDisplay.Text )
+    if Op < 0 then
+        Total = v
+    elseif Fresh = false then
+        select case Op
+        case 0
+            if v = 0 then
+                Total = 0
+                Op = -1
+                Fresh = true
+                lblDisplay.Text = "Can't divide by 0"
+                exit sub
+            end if
+            Total /= v
+        case 1 : Total *= v
+        case 2 : Total -= v
+        case 3 : Total += v
+        end select
+    end if
+    lblDisplay.Text = str( Total )
+    Fresh = true
+end sub
+
+' A button for the result, on top of the others. btnPast[0] was drawn hidden: it is what every
+' button loaded here is a copy of.
+sub Form.Remember( )
+    if btnPast.Count( ) > PAST_ROWS then
+        ' the oldest goes: the lowest index after 0
+        dim as int32 i = 1
+        while btnPast.Exists( i ) = false
+            i += 1
+        wend
+        btnPast.Unload( i )
+    end if
+    dim as int32 n = btnPast.NextIndex( )
+    if btnPast.Load( n ) = false then exit sub
+    btnPast[n].Text = lblDisplay.Text
+    this.Arrange( )
+    btnPast[n].Visible = true
+end sub
+
+' A result clicked: back in the display, and its button goes -- from inside its own Click.
+sub Form.btnPast_Click( byval Index as int32 )
+    lblDisplay.Text = btnPast[Index].Text
+    Fresh = false
+    btnPast.Unload( Index )
+    this.Arrange( )
+end sub
+
+sub Form.btnClear_Click( )
+    for i as int32 = btnPast.HighIndex( ) to 1 step -1
+        btnPast.Unload( i )                     ' false for an index that is not there
+    next
+end sub
+
+' The newest at the top, no gaps.
+sub Form.Arrange( )
+    dim as int32 y = 38
+    for i as int32 = btnPast.HighIndex( ) to 1 step -1
+        if btnPast.Place( i, 8, y, 132, 28 ) then y += 32
+    next
+end sub

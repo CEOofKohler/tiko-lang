@@ -1305,6 +1305,8 @@ sub DesignPanels.BuildRows( )
         next
         if n = 1 then
             this.AddRow( "@Name", i18n.Tr( "designer.name", "Name" ), RowKind.RowText )
+            ' its place in a control array; blank for an ordinary control
+            if len( catalog.ArrayFault( C->Doc.Controls[i0] ) ) = 0 then this.AddRow( "@Index", i18n.Tr( "designer.index", "Index" ), RowKind.RowText )
             if catalog.ItemsKindOf( m0->Name ) <> catalog.ItemsKind.ItemsNone then
                 this.AddRow( "@Items", i18n.Tr( "designer.edit_items", "Edit items" ), RowKind.RowButton )
             end if
@@ -1442,7 +1444,10 @@ function DesignPanels.ControlValue( byval i as long, byref key_ as const ustring
     dim as FormControl c_ = C->Doc.Controls[i]
     dim as TKMETA_CONTROL ptr m = catalog.Find( c_.TypeName )
     select case key_
-    case "@Name" : return c_.Name
+    case "@Name" : return FieldName( c_.Name )       ' an element's array; its index is the next row
+    case "@Index"
+        if IsElement( c_.Name ) then return str( ElementIndex( c_.Name ) )
+        return ""
     case "@X"    : return str( c_.X )
     case "@Y"    : return str( c_.Y )
     case "@W"    : return str( c_.W )
@@ -1802,7 +1807,37 @@ function DesignPanels.Apply( byref key_ as const ustring, byref text as const us
             edits.ResizeForm( trial, trial.ClientW, v )
         end if
     case "@Name"
-        edits.RenameControl( trial, C->Selected[0], text )
+        dim as ustring me_ = C->Selected[0]
+        if IsElement( me_ ) then
+            ' the whole array
+            edits.RenameField( trial, me_, text )
+            return C->ApplyNames( trial )
+        end if
+        ' the name of another control of its kind, or of an array of them: one array of both?
+        dim as Array( of int32 ) els = ArrayElements( trial, text )
+        dim as long other = FindControl( trial, text )
+        if els.Count( ) then other = els[0]
+        if (other >= 0) andalso (other <> i) andalso (C->OnAskArray <> 0) andalso edits.SameKind( trial.Controls[i], trial.Controls[other] ) then
+            ' the question takes the keyboard from the row, which mustn't commit it a second time
+            dim as boolean was_ = Updating
+            Updating = true
+            dim as boolean yes = C->OnAskArray( C->Host, C, FieldName( trial.Controls[other].Name ), els.Count( ) > 0 )
+            Updating = was_
+            if yes then
+                dim as ustring why = edits.JoinArray( trial, me_, text )
+                if len( why ) then return why
+                return C->ApplyNames( trial )
+            end if
+        end if
+        edits.RenameControl( trial, me_, text )
+    case "@Index"
+        v = -1
+        if len( trim( text ) ) then
+            if (ParseLong_( text, v ) = false) orelse (v < 0) then return badNumber
+        end if
+        dim as ustring why = edits.SetIndex( trial, C->Selected[0], v )
+        if len( why ) then return why
+        return C->ApplyNames( trial )
     case "@CType"
         trial.Controls[i].CustomType = text
     case "@CModule"
@@ -1834,12 +1869,8 @@ function DesignPanels.Apply( byref key_ as const ustring, byref text as const us
                 dim as long at_ = FindSetting( trial.Controls[i].Events, ev )
                 if at_ >= 0 then oldHandler = trial.Controls[i].Events[at_].Value
                 dim as TKMETA_EVENT ptr e = tkMeta_FindEvent( catalog.Find( trial.Controls[i].TypeName ), ev )
-                if e then evParams = e->Params
-                if len( text ) then
-                    PutSetting( trial.Controls[i].Events, ev, text )
-                elseif at_ >= 0 then
-                    trial.Controls[i].Events.Remove( at_ )
-                end if
+                if e then evParams = catalog.HandlerParams( trial.Controls[i], e )
+                edits.SetHandler( trial, i, ev, text )       ' an array's elements share it
             else
                 dim as long at_ = FindSetting( trial.Events, ev )
                 if at_ >= 0 then oldHandler = trial.Events[at_].Value

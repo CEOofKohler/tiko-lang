@@ -228,13 +228,29 @@ public function DroppedItemHandlers( byref olds as Array( of FormItem ), byref n
     return out_
 end function
 
-' A control was renamed: its name and its handlers change in the code, wherever they're real tokens.
-' Not in strings or comments, and not after a dot naming something else (another form's field of
-' the same name is the compiler's to report). doc is the form after the rename.
-public function RenameInCode( byref text as const ustring, byref oldName as const ustring, byref newName as const ustring, byref doc as FormDoc ) as ustring
+' "btnnum[2]" when what starts at `past` is an index written as a number, `past` then just after it;
+' else "".
+private function ElementAt_( byref t as const ustring, byref low as const ustring, byref past as int32 ) as ustring
+    dim as int32 k = past
+    while mid( t, k, 1 ) = " "
+        k += 1
+    wend
+    if mid( t, k, 1 ) <> "[" then return ""
+    dim as int32 e = instr( k, t, "]" )
+    if e = 0 then return ""
+    dim as ustring el = low & "[" & trim( mid( t, k + 1, e - k - 1 ) ) & "]"
+    if IsElement( el ) = false then return ""
+    past = e + 1
+    return el
+end function
+
+' text with each word of `words` (Key, lower case) replaced by its Value, wherever it's a real token: not
+' in strings or comments, and not after a dot naming something else (another form's field of the same
+' name is the compiler's to report). elements: "btnnum[2]" likewise, an array's name with that index
+' written out after it.
+private function Reword_( byref text as const ustring, byref words as Array( of Setting ), byref elements as Array( of Setting ) ) as ustring
     dim as ustring t = codegen.WithoutCr( text )
     dim as ustring o
-    dim as ustring old_ = lcase( oldName ), prefix = lcase( oldName ) & "_"
     dim as long i = 1, n = len( t )
     dim as ustring prevIdent
     dim as boolean afterDot = false
@@ -276,10 +292,14 @@ public function RenameInCode( byref text as const ustring, byref oldName as cons
             wend
             dim as ustring word = mid( t, i, k - i ), low = lcase( word )
             dim as boolean mayRename = (afterDot = false) orelse (lcase( prevIdent ) = "this") orelse (lcase( prevIdent ) = "form")
-            if mayRename andalso (low = old_) then
-                o &= newName
-            elseif mayRename andalso (left( low, len( prefix ) ) = prefix) andalso IsBound_( doc, newName & mid( word, len( prefix ) ) ) then
-                o &= newName & mid( word, len( prefix ) )
+            dim as int32 past = k
+            dim as ustring el
+            if mayRename andalso (elements.Count( ) > 0) then el = ElementAt_( t, low, past )
+            if (len( el ) > 0) andalso (FindSetting( elements, el ) >= 0) then
+                o &= SettingOr( elements, el )
+                k = past
+            elseif mayRename then
+                o &= SettingOr( words, low, word )
             else
                 o &= word
             end if
@@ -300,6 +320,117 @@ public function RenameInCode( byref text as const ustring, byref oldName as cons
     return o
 end function
 
+' A control was renamed: its name and its handlers change in the code. doc is the form after it.
+public function RenameInCode( byref text as const ustring, byref oldName as const ustring, byref newName as const ustring, byref doc as FormDoc ) as ustring
+    dim as Array( of Setting ) words, none
+    PutSetting( words, lcase( oldName ), newName )
+    dim as ustring prefix = lcase( newName ) & "_"
+    for each c as FormControl in doc.Controls
+        for each s as Setting in c.Events
+            if left( lcase( s.Value ), len( prefix ) ) = prefix then PutSetting( words, lcase( oldName ) & mid( lcase( s.Value ), len( prefix ) ), s.Value )
+        next
+        for each it as FormItem in c.Items
+            if left( lcase( it.Handler ), len( prefix ) ) = prefix then PutSetting( words, lcase( oldName ) & mid( lcase( it.Handler ), len( prefix ) ), it.Handler )
+        next
+    next
+    return Reword_( text, words, none )
+end function
+
+' A handler's header in the code takes (add_) or loses its first parameter, "byval Index as int32". One
+' that doesn't have it, or has it already, is left alone.
+private function IndexParam_( byref text as const ustring, byref handler as const ustring, byref param as const ustring, byval add_ as boolean ) as ustring
+    dim as long first_, last_
+    if FindBody( text, handler, first_, last_ ) = false then return text
+    dim as Array( of ustring ) lines = SplitLines_( text )
+    dim as ustring l = lines[first_]
+    dim as int32 op = instr( instr( lcase( l ), lcase( handler ) ), l, "(" )
+    dim as ustring nm = lcase( trim( left( mid( param, 7 ), instr( mid( param, 7 ), " " ) - 1 ) ) )   ' after "byval "
+    if op = 0 then
+        if add_ = false then return text
+        l = rtrim( l ) & "( " & param & " )"
+    else
+        dim as int32 e = op + 1, cl = instrrev( l, ")" )
+        while (e <= len( l )) andalso (mid( l, e, 1 ) <> ",") andalso (e <> cl)
+            e += 1
+        wend
+        dim as ustring p = " " & lcase( trim( mid( l, op + 1, e - op - 1 ) ) ) & " "
+        dim as boolean has_ = instr( p, " " & nm & " as " ) > 0
+        if has_ = add_ then return text
+        if add_ then
+            dim as boolean empty_ = (len( trim( p ) ) = 0) andalso (mid( l, e, 1 ) <> ",")
+            if empty_ then
+                l = left( l, op ) & " " & param & " " & mid( l, e )
+            else
+                l = left( l, op ) & " " & param & ", " & ltrim( mid( l, op + 1 ) )
+            end if
+        else
+            dim as ustring rest = mid( l, e )
+            if left( rest, 1 ) = "," then rest = mid( rest, 2 )
+            l = left( l, op ) & " " & ltrim( rest )
+        end if
+    end if
+    lines[first_] = l
+    return strings.Join( lines, NL )
+end function
+
+' The form went from before to after by an edit that made, grew, renamed or ended control arrays: the
+' same controls in the same order, some under other names or handlers. What the code says follows, in
+' one text: names, handlers and their Index parameter; a handler nothing calls any more goes when its
+' body is empty, else it is kept as an orphan of after, so the code still compiles.
+public function FollowForm( byref text as const ustring, byref before as FormDoc, byref after as FormDoc ) as ustring
+    dim as ustring t = text
+    dim as Array( of Setting ) words, elements, adds, removes
+    for i as long = 0 to before.Controls.Count( ) - 1
+        dim byref as FormControl b = before.Controls[i]
+        dim byref as FormControl a = after.Controls[i]
+        if a.Name <> b.Name then
+            if IsElement( b.Name ) then
+                PutSetting( elements, lcase( b.Name ), a.Name )
+                ' the array itself (btnNum.Load, btnNum[i]) under its new name
+                if IsElement( a.Name ) andalso (FieldName( a.Name ) <> FieldName( b.Name )) then PutSetting( words, lcase( FieldName( b.Name ) ), FieldName( a.Name ) )
+            else
+                PutSetting( words, lcase( b.Name ), a.Name )
+            end if
+        end if
+        dim as TKMETA_CONTROL ptr m = catalog.Find( b.TypeName )
+        for each s as Setting in b.Events
+            dim as TKMETA_EVENT ptr e = tkMeta_FindEvent( m, s.Key )
+            if e = 0 then continue for
+            dim as ustring to_ = SettingOr( a.Events, s.Key )
+            if IsBound_( after, s.Value ) = false then
+                if (len( to_ ) = 0) orelse IsBound_( before, to_ ) then
+                    ' dropped
+                    dim as long first_, last_
+                    if FindBody( t, s.Value, first_, last_ ) then
+                        if IsEmptyBody( t, first_, last_ ) then
+                            t = RemoveLines( t, first_, last_ )
+                        else
+                            dim as FormOrphan o
+                            o.Handler = s.Value
+                            o.Params = catalog.HandlerParams( b, e )
+                            after.Orphans.Push( o )
+                        end if
+                    end if
+                    continue for
+                end if
+                PutSetting( words, lcase( s.Value ), to_ )
+            end if
+            if (len( to_ ) = 0) orelse (IsElement( a.Name ) = IsElement( b.Name )) then continue for
+            dim as ustring p = catalog.ElementParams( e->Params )
+            if instr( p, "," ) then p = left( p, instr( p, "," ) - 1 )
+            if IsElement( a.Name ) then PutSetting( adds, to_, p ) else PutSetting( removes, to_, p )
+        next
+    next
+    if words.Count( ) orelse elements.Count( ) then t = Reword_( t, words, elements )
+    for each s as Setting in adds
+        t = IndexParam_( t, s.Key, s.Value, true )
+    next
+    for each s as Setting in removes
+        t = IndexParam_( t, s.Key, s.Value, false )
+    next
+    return t
+end function
+
 ' What the code says now, brought into the form: a handler whose body was deleted is unbound, and an
 ' orphan whose body is gone is forgotten. True if doc changed; unbound gets each name it dropped.
 public function ReconcileForm( byref doc as FormDoc, byref codeText as const ustring, byref unbound as Array( of ustring ) ) as boolean
@@ -318,7 +449,12 @@ public function ReconcileForm( byref doc as FormDoc, byref codeText as const ust
         i = doc.Controls[c].Events.Count( ) - 1
         while i >= 0
             if FindBody( codeText, doc.Controls[c].Events[i].Value, a, b ) = false then
-                unbound.Push( doc.Controls[c].Events[i].Value )
+                ' an array's elements share it: named once
+                dim as boolean told = false
+                for each u as ustring in unbound
+                    if lcase( u ) = lcase( doc.Controls[c].Events[i].Value ) then told = true
+                next
+                if told = false then unbound.Push( doc.Controls[c].Events[i].Value )
                 doc.Controls[c].Events.Remove( i )
                 changed = true
             end if

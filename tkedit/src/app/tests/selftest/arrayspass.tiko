@@ -1,0 +1,215 @@
+'    tkEdit - a minimalist keyboard-driven editor for the tiko compiler
+'    Copyright (C) 2026 Paul Squires, PlanetSquires Software
+'
+'    This Source Code Form is subject to the terms of the Mozilla Public
+'    License, v. 2.0. If a copy of the MPL was not distributed with this
+'    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+'
+' arrayspass -- control arrays in the Form Designer, through the real window: drawn, made an array,
+' wired, pasted, renamed, turned back, each undone; then the program built.
+#module "selftest"
+
+#import "std/containers"
+#import "std/fs"
+#import "std/process"
+#import "std/strings"
+#import "tkp/platform"
+#import "tkc/cmdids"
+#import "tkc/build"
+#import "tkc/symboldb"
+#import "tka/documents"
+#import "tka/mainwin"
+#import "tkd/canvas"
+#import "tkd/model"
+#import "tkd/panels"
+#import "tkd/reconcile"
+#import "vendor/tkControls/tkApp"
+#import "vendor/tkControls/tkTest"
+#import "vendor/tkControls/tkPaint"
+#import "vendor/tkControls/tkListTree"
+#import "vendor/tkControls/tkTextBox"
+#import "vendor/tkControls/tkMessageBox"
+#import "vendor/tkControls/tkScrollPanel"
+using containers
+using cmdids
+using tkApp
+using tkHost
+using tkTest
+using tkPaint
+using tkListTree
+using tkTextBox
+using tkMessageBox
+using tkScrollPanel
+using model
+
+private function CodeAfterUndo_( byref mw as mainwin.Window, byval h as TK_HOST ptr, byval form_ as DocRef, byval code as DocRef ) as ustring
+    mw.Execute( Cmd.Undo )
+    code->Main.Undo( )
+    tkTest_PumpFor( h, 40 )
+    return form_->Text( ) & "|" & code->Text( )
+end function
+
+public sub ArraysPass( byref t as Tally, byval sc as single )
+    dim as mainwin.Window mw
+    mw.ConfigDir = FreshConfig( )
+    mw.Ask = @ScriptedAsk
+    mw.Pick = @ScriptedPick
+    mw.Launch = @ScriptedLaunch
+    gAnswerCount = 0
+    t.Check( mw.Create( sc ), P( sc, "arrays: main window created" ) )
+    if mw.form = 0 then exit sub
+    mw.Show( )
+    dim as TK_HOST ptr h = tkForm_Host( mw.form )
+    tkTest_PumpFor( h, 150 )
+    dim as ustring tk = TestCompiler( )
+    mw.Prefs.Tiko = tk
+    dim as ustring ldPath = environ( "LD_LIBRARY_PATH" )
+    if len( ldPath ) = 0 then ldPath = LinkPathForBuilds( )
+    if (platform.CurrentOs( ) = platform.Os.Linux) andalso (len( ldPath ) > 0) then
+        for i as long = 0 to mw.Prefs.Builds.Count( ) - 1
+            mw.Prefs.Builds[i].Options &= " -p " & ldPath
+        next
+    end if
+    dim as ustring dir_ = fs.PathJoin( Files( ), "arrays" & cint( sc * 100 ) ), nl = wchr( 10 )
+    discard fs.RemoveDirAll( dir_ )
+    dim as ustring formDir = fs.PathJoin( dir_, "frmMain" )
+    discard fs.CreateDirAll( formDir )
+    dim as ustring formPath = fs.PathJoin( formDir, "frmMain.tkform" ), codePath = fs.PathJoin( formDir, "frmMain.tiko" )
+    dim as ustring mainPath = fs.PathJoin( dir_, "main.tiko" )
+    discard fs.WriteAllText( formPath, "format = 1" & nl & nl & "[form]" & nl & "caption = ""A""" & nl & "width = 320" & nl & "height = 240" & nl )
+    discard fs.WriteAllText( mainPath, "#import ""vendor/tkControls/tkApp""" & nl & "#import ""./frmMain""" & nl & "using tkApp" & nl _
+        & "dim as TKAPP_OPTIONS o" & nl & "if tkApp_Init( o ) = false then end 98" & nl & "dim as frmMain.Form f" & nl & "f.Build( )" & nl & "end 0" & nl )
+    mw.OpenFile( mainPath )
+    t.Check( mw.OpenFile( formPath ), P( sc, "arrays: the form opens" ) )
+    tkTest_PumpFor( h, 100 )
+    dim as DocRef d = mw.FindOpen( formPath )
+    dim as canvas.FormCanvas ptr c = d->Designer
+    dim as panels.DesignPanels ptr ps = @mw.Palettes
+
+    ' ---- two buttons drawn, the second above the first; a handler for the first
+    dim as TKRECT rs = c->SurfaceRect( ), rg
+    tkWidget_AbsRect( c->Glass, rg )
+    dim as long ox = rg.left + rs.left, oy = rg.top + rs.top
+    c->Tool = "Button"
+    ClickPx( h, ox + tkHost_Scale( h, 40 ), oy + tkHost_Scale( h, 100 ) )
+    tkTest_PumpFor( h, 50 )
+    c->Tool = "Button"
+    ClickPx( h, ox + tkHost_Scale( h, 40 ), oy + tkHost_Scale( h, 30 ) )
+    tkTest_PumpFor( h, 50 )
+    dim as TK_WIDGET ptr w1 = c->WidgetOf( "Button1" )
+    DoubleClick( h, tkTest_CX( w1 ), tkTest_CY( w1 ) )
+    dim as DocRef code = mw.FindOpen( codePath )
+    t.Check( (code <> 0) andalso (c->Doc.Controls.Count( ) = 2), P( sc, "arrays: two buttons and a code file" ) )
+    if code = 0 then
+        mw.Destroy( )
+        exit sub
+    end if
+    code->Main.ReplaceAllText( strings.Replace( code->Text( ), "sub Form.Button1_Click( )" & nl & "    ", "sub Form.Button1_Click( )" & nl & "    Button1.Enabled = false" & nl & "    Button2.Enabled = true" ) )
+    mw.ShowDoc( d )
+    tkTest_PumpFor( h, 60 )
+
+    ' ---- the Index row: one control, there and back
+    c->SelectOnly( "Button1" )
+    tkTest_PumpFor( h, 40 )
+    dim as ustring was = d->Text( ) & "|" & code->Text( ), v = "0"
+    Type_( h, *ps, "@Index", v )
+    t.Check( (FindControl( c->Doc, "Button1[0]" ) >= 0) andalso (c->Selected[0] = "Button1[0]"), P( sc, "arrays: an index typed makes it an array, still selected" ) )
+    t.Check( (instr( code->Text( ), "sub Form.Button1_Click( byval Index as int32 )" ) > 0) andalso (instr( code->Text( ), "Button1[0].Enabled = false" ) > 0), _
+             P( sc, "arrays: its code follows: " & code->Text( ) ) )
+    v = ""
+    Type_( h, *ps, "@Index", v )
+    t.Check( d->Text( ) & "|" & code->Text( ) = was, P( sc, "arrays: the index cleared, form and code are as they were" ) )
+
+    ' ---- the prompt: Button2 named Button1. No, then Yes
+    c->SelectOnly( "Button2" )
+    tkTest_PumpFor( h, 40 )
+    gAsked = 0
+    Answer( MBX_IDNO )
+    v = "Button1"
+    Type_( h, *ps, "@Name", v )
+    t.Check( (gAsked = 1) andalso (d->Text( ) & "|" & code->Text( ) = was), P( sc, "arrays: No to ""Create a control array?"" changes nothing" ) )
+    Answer( MBX_IDYES )
+    Type_( h, *ps, "@Name", v )
+    t.Check( (gAsked = 2) andalso (FindControl( c->Doc, "Button1[0]" ) = 0) andalso (FindControl( c->Doc, "Button1[1]" ) = 1), P( sc, "arrays: Yes makes one of both" ) )
+    t.Check( instr( code->Text( ), "Button1[1].Enabled = true" ) > 0, P( sc, "arrays: the second one's uses too" ) )
+    t.Check( CodeAfterUndo_( mw, h, d, code ) = was, P( sc, "arrays: one undo each puts form and code back" ) )
+
+    ' ---- Design > Make Control Array on both: the upper is [0]
+    c->SelectAll( )
+    t.Check( mw.CanRun( Cmd.FormMakeArray ), P( sc, "arrays: the command is on for a form" ) )
+    mw.Execute( Cmd.FormMakeArray )
+    tkTest_PumpFor( h, 40 )
+    t.Check( (FindControl( c->Doc, "Button1[1]" ) = 0) andalso (FindControl( c->Doc, "Button1[0]" ) = 1), P( sc, "arrays: numbered from the top" ) )
+    t.Check( tkListTree_GetText( ps->Tree, 1 ) = "Button1[1]", P( sc, "arrays: the Object Tree names the element: " & tkListTree_GetText( ps->Tree, 1 ) ) )
+    t.Check( CodeAfterUndo_( mw, h, d, code ) = was, P( sc, "arrays: undone" ) )
+    c->SelectAll( )
+    mw.Execute( Cmd.FormMakeArray )
+    tkTest_PumpFor( h, 40 )
+
+    ' ---- a double click on either goes to the one handler
+    dim as TK_WIDGET ptr w0 = c->WidgetOf( "Button1[0]" )
+    DoubleClick( h, tkTest_CX( w0 ), tkTest_CY( w0 ) )
+    t.Check( (mw.Active( ) = code) andalso (CountOf( code->Text( ), "sub Form.Button1_Click" ) = 1), P( sc, "arrays: a double click on another element opens the shared handler" ) )
+    mw.ShowDoc( d )
+    tkTest_PumpFor( h, 60 )
+
+    ' ---- a second event from one element: a stub with Index, bound on both
+    c->SelectOnly( "Button1[0]" )
+    tkTest_PumpFor( h, 40 )
+    v = "Button1_MouseEnter"
+    dim as ustring evKey
+    for each r as panels.PanelRow in ps->Rows
+        if (len( evKey ) = 0) andalso (left( r.Key, 2 ) = "E:") andalso (r.Key <> "E:Click") then evKey = r.Key
+    next
+    v = "OnSecond"
+    Type_( h, *ps, evKey, v )
+    t.Check( (instr( code->Text( ), "sub Form.OnSecond( byval Index as int32" ) > 0) andalso (SettingOr( c->Doc.Controls[0].Events, mid( evKey, 3 ) ) = "OnSecond"), _
+             P( sc, "arrays: a handler named on one is every element's, with Index: " & evKey ) )
+
+    ' ---- paste: the next index, wired already
+    was = d->Text( ) & "|" & code->Text( )
+    c->Copy( )
+    c->PasteBeside( )
+    tkTest_PumpFor( h, 40 )
+    dim as long k = FindControl( c->Doc, "Button1[2]" )
+    t.Check( (k >= 0) andalso (c->Selected[0] = "Button1[2]"), P( sc, "arrays: a pasted element is the next one" ) )
+    if k >= 0 then t.Check( SettingOr( c->Doc.Controls[k].Events, "Click" ) = "Button1_Click", P( sc, "arrays: with the handlers" ) )
+    mw.Execute( Cmd.Undo )
+    t.Check( d->Text( ) & "|" & code->Text( ) = was, P( sc, "arrays: undone, the code untouched" ) )
+    mw.Execute( Cmd.Redo )
+
+    ' ---- the Name row: the whole array
+    c->SelectOnly( "Button1[1]" )
+    tkTest_PumpFor( h, 40 )
+    was = d->Text( ) & "|" & code->Text( )
+    v = "btnNum"
+    Type_( h, *ps, "@Name", v )
+    t.Check( (FindControl( c->Doc, "btnNum[0]" ) >= 0) andalso (FindControl( c->Doc, "btnNum[2]" ) >= 0) andalso (c->Selected[0] = "btnNum[1]"), P( sc, "arrays: the Name row renames every element" ) )
+    t.Check( (instr( code->Text( ), "sub Form.btnNum_Click( byval Index as int32 )" ) > 0) andalso (instr( code->Text( ), "btnNum[1].Enabled = false" ) > 0) _
+             andalso (instr( code->Text( ), "Button1" ) = 0), P( sc, "arrays: and the code: " & code->Text( ) ) )
+    t.Check( CodeAfterUndo_( mw, h, d, code ) = was, P( sc, "arrays: undone" ) )
+
+    ' ---- it builds
+    if len( tk ) then
+        mw.ShowDoc( mw.FindOpen( mainPath ) )
+        tkTest_PumpFor( h, 40 )
+        mw.StartBuild( build.BuildAction.Compile, false )
+        t.Check( WaitBuild( mw ) andalso mw.BuildSucceeded, P( sc, "arrays: what was drawn builds: " & right( mw.LogText, 600 ) ) )
+        mw.ShowDoc( d )
+        tkTest_PumpFor( h, 60 )
+    end if
+
+    ' ---- delete: the handlers stay until the last element goes
+    c->SelectOnly( "Button1[2]" )
+    c->DeleteSelection( )
+    t.Check( (instr( code->Text( ), "sub Form.OnSecond(" ) > 0) andalso (FindControl( c->Doc, "Button1[1]" ) >= 0), P( sc, "arrays: one deleted, the others and the handlers stay" ) )
+    c->SelectAll( )
+    c->DeleteSelection( )
+    t.Check( (instr( code->Text( ), "OnSecond" ) = 0) andalso (c->Doc.Orphans.Count( ) = 1), P( sc, "arrays: the last gone: an empty handler goes, one with code is kept" ) )
+    if c->Doc.Orphans.Count( ) then t.Check( c->Doc.Orphans[0].Params = "byval Index as int32", P( sc, "arrays: declared with its Index" ) )
+
+    for each dd as DocRef in mw.Docs
+        dd->Main.SetSavePoint( )
+    next
+    mw.Destroy( )
+end sub

@@ -483,7 +483,7 @@ private sub HandlerDecls_( byref doc as FormDoc, byref o as ustring )
     for c as long = 0 to doc.Controls.Count( ) - 1
         dim as TKMETA_CONTROL ptr m = catalog.Find( doc.Controls[c].TypeName )
         for each s as Setting in doc.Controls[c].Events
-            PutSetting( all, s.Value, tkMeta_FindEvent( m, s.Key )->Params )
+            PutSetting( all, s.Value, catalog.HandlerParams( doc.Controls[c], tkMeta_FindEvent( m, s.Key ) ) )
         next
     next
     for c as long = 0 to doc.Controls.Count( ) - 1
@@ -503,8 +503,34 @@ end sub
 declare function NavWires_( byref doc as FormDoc, byref c as FormControl, byref evName as const ustring ) as boolean
 declare function NavThunk_( byref doc as FormDoc, byref k as FormControl, byval ev as TKMETA_EVENT ptr, byval i as long, byref o as ustring ) as boolean
 
+' Is control i the first in the list of its member: the control itself, or the first of an array?
+private function FirstOfField_( byref doc as FormDoc, byval i as int32 ) as boolean
+    if IsElement( doc.Controls[i].Name ) = false then return true
+    dim as ustring want = lcase( FieldName( doc.Controls[i].Name ) )
+    for j as int32 = 0 to i - 1
+        if lcase( FieldName( doc.Controls[j].Name ) ) = want then return false
+    next
+    return true
+end function
+
+' The lines that call handler for the event's control: an array's is told which element, and isn't
+' called for one that has been unloaded.
+private sub CallHandler_( byref k as FormControl, byref ev as TKMETA_EVENT, byref handler as const ustring, byref o as ustring )
+    if IsElement( k.Name ) = false then
+        o &= "    if f then f->" & handler & Parens_( ev.Args ) & NL
+        exit sub
+    end if
+    dim as ustring args = "i_"
+    if len( ev.Args ) then args &= ", " & ev.Args
+    o &= "    if f then" & NL
+    o &= "        dim as int32 i_ = f->" & FieldName( k.Name ) & ".IndexOf( " & WidgetOf_( ev ) & " )" & NL
+    o &= "        if i_ >= 0 then f->" & handler & Parens_( args ) & NL
+    o &= "    end if" & NL
+end sub
+
 private sub Thunks_( byref doc as FormDoc, byref o as ustring )
     for c as long = 0 to doc.Controls.Count( ) - 1
+        if FirstOfField_( doc, c ) = false then continue for       ' its array's are made
         dim as FormControl k = doc.Controls[c]
         dim as TKMETA_CONTROL ptr m = catalog.Find( k.TypeName )
         dim as long kindIt = catalog.ItemsKindOf( k.TypeName )
@@ -527,18 +553,18 @@ private sub Thunks_( byref doc as FormDoc, byref o as ustring )
             elseif (i >= 0) andalso (len( m->Events( e ).Returns ) > 0) then
                 ' a callback that answers: the handler sets its byref result, which starts at the default
                 dim as TKMETA_EVENT ptr ev = @m->Events( e )
-                o &= "private function Thunk_" & k.Name & "_" & ev->Name & Parens_( ev->Sig ) & " as " & ev->Returns & NL
+                o &= "private function Thunk_" & FieldName( k.Name ) & "_" & ev->Name & Parens_( ev->Sig ) & " as " & ev->Returns & NL
                 o &= "    dim as " & ev->Returns & " " & ev->Result
                 if len( ev->ResultInit ) then o &= " = " & ev->ResultInit
                 o &= NL
                 o &= "    dim as Form ptr f = tkForms_ObjectOf( " & WidgetOf_( *ev ) & " )" & NL
-                o &= "    if f then f->" & k.Events[i].Value & Parens_( ev->Args ) & NL
+                CallHandler_( k, *ev, k.Events[i].Value, o )
                 o &= "    return " & ev->Result & NL
                 o &= "end function" & NL & NL
             elseif i >= 0 then
-                o &= "private sub Thunk_" & k.Name & "_" & m->Events( e ).Name & Parens_( m->Events( e ).Sig ) & NL
+                o &= "private sub Thunk_" & FieldName( k.Name ) & "_" & m->Events( e ).Name & Parens_( m->Events( e ).Sig ) & NL
                 o &= "    dim as Form ptr f = tkForms_ObjectOf( " & WidgetOf_( m->Events( e ) ) & " )" & NL
-                o &= "    if f then f->" & k.Events[i].Value & Parens_( m->Events( e ).Args ) & NL
+                CallHandler_( k, m->Events( e ), k.Events[i].Value, o )
                 o &= "end sub" & NL & NL
             end if
         next
@@ -653,10 +679,9 @@ private sub WindowCode_( byref doc as FormDoc, byref o as ustring )
     if len( doc.Icon ) then o &= "    tkForm_SetIcon( Handle, " & Literal_( doc.Icon ) & " )" & NL
 end sub
 
-' The statements that fill a control with its entries.
-private sub ItemsCode_( byref doc as FormDoc, byval idx as long, byref o as ustring )
+' The statements that fill a control, whose widget is h, with its entries.
+private sub ItemsCode_( byref doc as FormDoc, byval idx as long, byref h as const ustring, byref o as ustring )
     dim as FormControl c = doc.Controls[idx]
-    dim as ustring h = c.Name & ".Handle"
     dim as long base_ = ItemBase_( doc, idx )
     select case catalog.ItemsKindOf( c.TypeName )
     case catalog.ItemsKind.ItemsMenu
@@ -781,12 +806,12 @@ end function
 
 ' [control.colors] as the control's recipe: its style by name, its fields, simple mode's derived
 ' states (colorval.Entries). The theme resolves it now and on every theme change.
-private sub ColorsCode_( byref c as FormControl, byval m as TKMETA_CONTROL ptr, byref o as ustring )
+private sub ColorsCode_( byref c as FormControl, byval m as TKMETA_CONTROL ptr, byref h as const ustring, byref o as ustring )
     if HasColors_( c ) = false then exit sub
     dim as Array( of TKCOLOR_SRC ) list
     colorval.Entries( c.Colors, m, list )
     if list.Count( ) = 0 then
-        o &= "    tkTheme_SetRecipeNamed( " & c.Name & ".Handle, " & Literal_( c.StyleName ) & ", 0, 0 )" & NL
+        o &= "    tkTheme_SetRecipeNamed( " & h & ", " & Literal_( c.StyleName ) & ", 0, 0 )" & NL
         exit sub
     end if
     o &= "    scope" & NL
@@ -794,12 +819,18 @@ private sub ColorsCode_( byref c as FormControl, byval m as TKMETA_CONTROL ptr, 
     for k as long = 0 to list.Count( ) - 1
         o &= "        r( " & k & " ) = " & colorval.SrcExpr( list[k], str( list[k].slot ) ) & "    ' " & m->Colors( list[k].slot ).Name & NL
     next
-    o &= "        tkTheme_SetRecipeNamed( " & c.Name & ".Handle, " & Literal_( c.StyleName ) & ", @r( 0 ), " & list.Count( ) & " )" & NL
+    o &= "        tkTheme_SetRecipeNamed( " & h & ", " & Literal_( c.StyleName ) & ", @r( 0 ), " & list.Count( ) & " )" & NL
     o &= "    end scope" & NL
 end sub
 
-private sub CreateControl_( byref doc as FormDoc, byval idx as long, byref sz as Sizes, byref o as ustring )
+' Control idx's statements in Build. inMake: as the body of its array's Make_ member instead, which
+' creates another element like it, ctl_, on hParent_ (CONTROL-ARRAYS.md section 6).
+private sub CreateControl_( byref doc as FormDoc, byval idx as long, byref sz as Sizes, byref o as ustring, byval inMake as boolean = false )
     dim as FormControl c = doc.Controls[idx]
+    ' what the statements call it; c.Name stays the name in its texts' translation keys
+    dim as ustring v = c.Name
+    if inMake then v = "ctl_"
+    dim as ustring field_ = FieldName( c.Name )
     dim as TKMETA_CONTROL ptr m = catalog.Find( c.TypeName )
 
     dim as ustring parent_ = "tkForm_Widget( Handle )"
@@ -808,24 +839,31 @@ private sub CreateControl_( byref doc as FormDoc, byval idx as long, byref sz as
         parent_ = ChildParent_( pc, catalog.Find( pc.TypeName )->ContainerKind, c.Page )
     end if
 
-    o &= "    " & c.Name & ".Create( " & parent_ & ", " & (idx + 1)
+    if inMake then
+        o &= "    if hParent_ = 0 then hParent_ = " & parent_ & NL
+        parent_ = "hParent_"
+    elseif IsElement( c.Name ) then
+        o &= "    " & field_ & ".AddDesigned_( " & ElementIndex( c.Name ) & " )" & NL
+    end if
+    o &= "    " & v & ".Create( " & parent_ & ", " & (idx + 1)
     if len( m->CreateArg ) then
         o &= ", " & ValueExpr_( SettingOr( c.Props, m->CreateArg, m->CreateArgDflt ), m->CreateArgKind, m->CreateArgEnum )
     end if
     o &= " )" & NL
 
     ' a component (a Timer) is never shown: nothing to lay out
-    ' an attached Badge (D-B3) is placed by its target, not by the layout
-    dim as boolean attached = (c.TypeName = catalog.BADGE_TYPE) andalso (len( c.AttachTo ) > 0)
+    ' an attached Badge (D-B3) is placed by its target, not by the layout; one more of its array hangs
+    ' on nothing yet, so it has a place
+    dim as boolean attached = (c.TypeName = catalog.BADGE_TYPE) andalso (len( c.AttachTo ) > 0) andalso (inMake = false)
     if m->Visual andalso attached then
         ' its Attach comes once every control exists (below, with the context menus)
     elseif m->Visual then
-        o &= "    tkLayout_Add( Layout, " & c.Name & ".Handle, " & c.X & ", " & c.Y & ", " & c.W & ", " & c.H
+        o &= "    tkLayout_Add( Layout, " & v & ".Handle, " & c.X & ", " & c.Y & ", " & c.W & ", " & c.H
         if (c.Anchor <> TK_ANCHOR_DEFAULT) orelse (c.Dock <> TK_DOCK_NONE) then o &= ", " & AnchorExpr_( c.Anchor )
         if c.Dock <> TK_DOCK_NONE then o &= ", " & DockExpr_( c.Dock )
         o &= " )" & NL
         ' a control that sizes its own dock (an InfoBar): told the layout it is in (controls.toml layout_hook)
-        if len( m->LayoutHook ) then o &= "    " & m->LayoutHook & "( " & c.Name & ".Handle, Layout )" & NL
+        if len( m->LayoutHook ) then o &= "    " & m->LayoutHook & "( " & v & ".Handle, Layout )" & NL
         ' Tab order set in the designer (Design > Tab Order): each control its place among its siblings
         dim as boolean anyTab = false
         for each x as FormControl in doc.Controls
@@ -833,39 +871,41 @@ private sub CreateControl_( byref doc as FormDoc, byval idx as long, byref sz as
         next
         if anyTab then
             dim as Array( of long ) ranks = TabRanks( doc )
-            o &= "    tkHost.tkWidget_SetTabIndex( " & c.Name & ".Handle, " & ranks[idx] & " )" & NL
+            o &= "    tkHost.tkWidget_SetTabIndex( " & v & ".Handle, " & ranks[idx] & " )" & NL
         end if
     end if
 
     ' A tab control's pages exist before its properties are set, and before its children.
     if m->ContainerKind = TKMETA_CONTAINER_PAGES then
         for p as long = 0 to c.Pages.Count( ) - 1
-            o &= "    tkTabControl_AddPage( " & c.Name & ".Handle, " & TextExpr_( doc, c.Name & ".Page" & PageId( c, p ), c.Pages[p] ) & " )" & NL
+            o &= "    tkTabControl_AddPage( " & v & ".Handle, " & TextExpr_( doc, c.Name & ".Page" & PageId( c, p ), c.Pages[p] ) & " )" & NL
             if len( PageGlyph( c, p ) ) then
-                o &= "    tkTabControl_SetPageGlyph( " & c.Name & ".Handle, " & p & ", " & ValueExpr_( PageGlyph( c, p ), "glyph", "" ) & " )" & NL
+                o &= "    tkTabControl_SetPageGlyph( " & v & ".Handle, " & p & ", " & ValueExpr_( PageGlyph( c, p ), "glyph", "" ) & " )" & NL
             end if
         next
     end if
 
-    ItemsCode_( doc, idx, o )
+    ItemsCode_( doc, idx, v & ".Handle", o )
 
     ' In the control table's order, not the file's: setters clamp and snap, so a Range must reach the
     ' control before the Value it bounds (controls.toml lists them so). The writer saves this order too.
     dim as Array( of long ) order_ = PropOrder( c, m )
     for each pi_ as long in order_
         dim byref as Setting s = c.Props[pi_]
+        ' one more option button leaves its group's choice alone (CA9)
+        if inMake andalso (c.TypeName = "OptionButton") andalso (s.Key = "Checked") then continue for
         if (s.Key = "Enabled") orelse (s.Key = "Visible") then
-            o &= "    " & c.Name & "." & s.Key & " = " & s.Value & NL
+            o &= "    " & v & "." & s.Key & " = " & s.Value & NL
         elseif s.Key = "GlyphFont" then
             ' below: every control with a glyph font gets the GLYPH role (GLYPHS.md, Glyph size)
         elseif s.Key <> m->CreateArg then
             dim as TKMETA_PROP ptr p = tkMeta_FindProp( m, s.Key )
             if p->Kind = "list" then
-                o &= "    " & c.Name & "." & s.Key & "( " & ListExpr_( s.Value, p->EnumPairs ) & " )" & NL
+                o &= "    " & v & "." & s.Key & "( " & ListExpr_( s.Value, p->EnumPairs ) & " )" & NL
             elseif (p->Kind = "text") andalso (NotWords_( c.TypeName, s.Key ) = false) then
-                o &= "    " & c.Name & "." & s.Key & " = " & TextExpr_( doc, c.Name & "." & s.Key, s.Value ) & NL
+                o &= "    " & v & "." & s.Key & " = " & TextExpr_( doc, c.Name & "." & s.Key, s.Value ) & NL
             else
-                o &= "    " & c.Name & "." & s.Key & " = " & ValueExpr_( s.Value, p->Kind, p->EnumPairs ) & NL
+                o &= "    " & v & "." & s.Key & " = " & ValueExpr_( s.Value, p->Kind, p->EnumPairs ) & NL
             end if
         end if
     next
@@ -880,28 +920,42 @@ private sub CreateControl_( byref doc as FormDoc, byval idx as long, byref sz as
             dim as boolean fitW = (tkMeta_FindProp( m, "IconWidth" ) <> 0) andalso (FindSetting( c.Props, "IconWidth" ) < 0)
             o &= "    scope" & NL
             o &= "        dim as TTF_Font ptr gf_ = tkHost.tkHost_OpenFont( tkForm_Host( Handle ), tkApp_GlyphFace( ), " & GlyphPoints( c ) & " )" & NL
-            o &= "        " & c.Name & ".GlyphFont = gf_" & NL
-            if fit then o &= "        " & c.Name & ".IconSize( TTF_GetFontHeight( gf_ ), TTF_GetFontHeight( gf_ ) )" & NL
-            if fitW then o &= "        " & c.Name & ".IconWidth = TTF_GetFontHeight( gf_ )" & NL
+            o &= "        " & v & ".GlyphFont = gf_" & NL
+            if fit then o &= "        " & v & ".IconSize( TTF_GetFontHeight( gf_ ), TTF_GetFontHeight( gf_ ) )" & NL
+            if fitW then o &= "        " & v & ".IconWidth = TTF_GetFontHeight( gf_ )" & NL
             o &= "    end scope" & NL
         else
-            o &= "    " & c.Name & ".GlyphFont = tkForm_Font( Handle, TKFONT_" & GlyphRole( c ) & " )" & NL
+            o &= "    " & v & ".GlyphFont = tkForm_Font( Handle, TKFONT_" & GlyphRole( c ) & " )" & NL
         end if
     end if
 
-    ColorsCode_( c, m, o )
+    ColorsCode_( c, m, v & ".Handle", o )
 
     for e as long = 0 to m->NumEvents - 1
         dim as boolean wired = (FindSetting( c.Events, m->Events( e ).Name ) >= 0)
         if Dispatches_( c, m->Events( e ).Name ) then wired = true
         if NavWires_( doc, c, m->Events( e ).Name ) then wired = true
         if wired then
-            o &= "    " & m->Events( e ).SetName & "( " & c.Name & ".Handle, @Thunk_" & c.Name & "_" & m->Events( e ).Name & " )" & NL
+            o &= "    " & m->Events( e ).SetName & "( " & v & ".Handle, @Thunk_" & field_ & "_" & m->Events( e ).Name & " )" & NL
         elseif len( m->Events( e ).Fallback ) then
             ' unbound, the control still needs one (a ListTree draws no row by itself)
-            o &= "    " & m->Events( e ).SetName & "( " & c.Name & ".Handle, @" & m->Events( e ).Fallback & " )" & NL
+            o &= "    " & m->Events( e ).SetName & "( " & v & ".Handle, @" & m->Events( e ).Fallback & " )" & NL
         end if
     next
+
+    ' one more of its array is empty, but controls can be loaded onto it: a container already, where its
+    ' widget is their parent. (A page or a scroll panel's panel becomes one as the first is loaded.)
+    if inMake then
+        select case m->ContainerKind
+        case TKMETA_NOT_CONTAINER, TKMETA_CONTAINER_PAGES, TKMETA_CONTAINER_SCROLLPANEL
+        case TKMETA_CONTAINER_GROUPBOX
+            o &= "    tkLayout_AddContainer( Layout, " & v & ".Handle, " & sz.W[idx] & ", " & sz.H[idx] & ", @tkGroupBox_GetClientRect )" & NL
+        case else
+            o &= "    tkLayout_AddContainer( Layout, " & v & ".Handle, " & sz.W[idx] & ", " & sz.H[idx] & " )" & NL
+        end select
+        if len( c.ContextMenu ) then o &= "    tkContextMenu_Attach( " & c.ContextMenu & ".Handle, " & v & ".Handle )" & NL
+        exit sub
+    end if
 
     ' Registered once, here, so a parent's container is always ahead of its children's.
     select case m->ContainerKind
@@ -921,6 +975,39 @@ private sub CreateControl_( byref doc as FormDoc, byval idx as long, byref sz as
             o &= "    tkLayout_AddContainer( Layout, " & ChildParent_( c, m->ContainerKind, -1 ) & ", " & sz.W[idx] & ", " & sz.H[idx] & " )" & NL
         end if
     end select
+end sub
+
+' ---- control arrays ----------------------------------------------------------------------------
+
+' The arrays' member names, each once, in list order.
+private function ArrayFields_( byref doc as FormDoc ) as Array( of ustring )
+    dim as Array( of ustring ) out_
+    for i as int32 = 0 to doc.Controls.Count( ) - 1
+        if FirstOfField_( doc, i ) andalso IsElement( doc.Controls[i].Name ) then out_.Push( FieldName( doc.Controls[i].Name ) )
+    next
+    return out_
+end function
+
+' The type of control i's member, an element's as the array has it.
+private function TypeOf_( byref c as FormControl ) as ustring
+    if len( c.CustomType ) then return c.CustomType
+    return c.TypeName
+end function
+
+' What ControlArray.Load calls: a member, so its body reads as Build's does, and the plain procedure
+' that reaches it.
+private sub MakeCode_( byref doc as FormDoc, byref sz as Sizes, byref o as ustring )
+    for each a as ustring in ArrayFields_( doc )
+        dim as int32 low = ArrayElements( doc, a )[0]
+        dim as ustring T = TypeOf_( doc.Controls[low] )
+        o &= "' " & a & ".Load: one more like " & doc.Controls[low].Name & NL
+        o &= "sub Form." & a & "_Make_( byref ctl_ as " & T & ", byval hParent_ as TK_WIDGET ptr )" & NL
+        CreateControl_( doc, low, sz, o, true )
+        o &= "end sub" & NL & NL
+        o &= "private sub Make_" & a & "( byval p_ as any ptr, byref ctl_ as " & T & ", byval hParent_ as TK_WIDGET ptr, byval Index as int32 )" & NL
+        o &= "    cptr( Form ptr, p_ )->" & a & "_Make_( ctl_, hParent_ )" & NL
+        o &= "end sub" & NL & NL
+    next
 end sub
 
 public function WithoutCr( byref s as const ustring ) as ustring
@@ -1734,9 +1821,10 @@ public function Generate( byref doc as FormDoc, byref moduleName as const ustrin
 
     o &= "public partial type Form extends FormBase" & NL
     for i as long = 0 to doc.Controls.Count( ) - 1
-        dim as ustring typeName_ = doc.Controls[i].TypeName
-        if len( doc.Controls[i].CustomType ) then typeName_ = doc.Controls[i].CustomType
-        o &= "    " & doc.Controls[i].Name & " as " & typeName_ & NL
+        if FirstOfField_( doc, i ) = false then continue for
+        dim as ustring typeName_ = TypeOf_( doc.Controls[i] )
+        if IsElement( doc.Controls[i].Name ) then typeName_ = "ControlArray( of " & typeName_ & " )"
+        o &= "    " & FieldName( doc.Controls[i].Name ) & " as " & typeName_ & NL
     next
     for i as long = 0 to doc.Controls.Count( ) - 1
         if len( doc.Controls[i].Report ) then o &= "    " & doc.Controls[i].Name & "Report as " & LastPart_( doc.Controls[i].Report ) & ".Report" & NL
@@ -1748,17 +1836,25 @@ public function Generate( byref doc as FormDoc, byref moduleName as const ustrin
         o &= "    declare function LoadFrom( byref r as " & doc.DataType & " ) as boolean" & NL
         o &= "    declare function SaveTo( byref r as " & doc.DataType & " ) as boolean" & NL
     end if
+    dim as Array( of ustring ) arrays = ArrayFields_( doc )
+    for each a as ustring in arrays
+        o &= "    declare sub " & a & "_Make_( byref ctl_ as " & TypeOf_( doc.Controls[ArrayElements( doc, a )[0]] ) & ", byval hParent_ as TK_WIDGET ptr )" & NL
+    next
     HandlerDecls_( doc, o )
     o &= "end type" & NL & NL
 
     Thunks_( doc, o )
     LiveCode_( doc, o )
+    MakeCode_( doc, sz, o )
 
     o &= "sub Form.Build( byval owner as TK_FORM ptr = nullptr )" & NL
     o &= "    OpenWindow( " & TextExpr_( doc, "Caption", doc.Caption ) & ", " & doc.ClientW & ", " & doc.ClientH & ", owner )" & NL
     o &= "    if Handle = 0 then exit sub" & NL
     WindowCode_( doc, o )
     o &= "    tkLayout_AddContainer( Layout, tkForm_Widget( Handle ), " & doc.ClientW & ", " & doc.ClientH & " )" & NL
+    for each a as ustring in arrays
+        o &= "    " & a & ".Init_( this, @Make_" & a & " )" & NL
+    next
     for i as long = 0 to doc.Controls.Count( ) - 1
         CreateControl_( doc, i, sz, o )
     next

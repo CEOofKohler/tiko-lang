@@ -773,6 +773,8 @@ public type Window
     declare function HandlerGone( byval c as canvas.FormCanvas ptr, byref handler as const ustring ) as boolean
     declare function HandlerRenamed( byval c as canvas.FormCanvas ptr, byref oldName as const ustring, byref newName as const ustring ) as boolean
     declare sub ControlsAdded( byval c as canvas.FormCanvas ptr, byref names as const Array( of ustring ) )
+    declare sub ControlsConverted( byval c as canvas.FormCanvas ptr, byref before as model.FormDoc, byref after as model.FormDoc )
+    declare function AskArray( byref field_ as const ustring, byval isArray as boolean ) as boolean
     declare sub ControlRenamed( byval c as canvas.FormCanvas ptr, byref oldName as const ustring, byref newName as const ustring )
     declare sub ReconcileDesigner( byval d as DocRef )
     declare function ReportActs( byval id as Cmd ) as boolean
@@ -1286,6 +1288,8 @@ function Window.Create( byval forcedScale as single ) as boolean
     tkPopupMenu_AddSeparator( designMenu )
     tkPopupMenu_AddItem( designMenu, clng( Cmd.FormBringToFront ), "" )
     tkPopupMenu_AddItem( designMenu, clng( Cmd.FormSendToBack ), "" )
+    tkPopupMenu_AddSeparator( designMenu )
+    tkPopupMenu_AddItem( designMenu, clng( Cmd.FormMakeArray ), "" )
     tkPopupMenu_SetSelectCallback( designMenu, sub( byval hPopup as TK_MENU ptr, byval id as long )
         dim as Window ptr mw = WindowOfHost( hPopup->pOwner )
         if mw = 0 then exit sub
@@ -2041,7 +2045,7 @@ function Window.IsImplemented( byval id as Cmd ) as boolean
          Cmd.FormTest, Cmd.FormNewForm, Cmd.FormNewReport, Cmd.FormTheme, Cmd.FormResources, Cmd.FormLanguages, Cmd.FormPreviewVariant, _
          Cmd.FormHSpaceEqual, Cmd.FormHSpaceIncrease, Cmd.FormHSpaceDecrease, Cmd.FormHSpaceRemove, _
          Cmd.FormVSpaceEqual, Cmd.FormVSpaceIncrease, Cmd.FormVSpaceDecrease, Cmd.FormVSpaceRemove, _
-         Cmd.FormCenterHorz, Cmd.FormCenterVert, Cmd.FormLockControls, Cmd.FormTabOrder
+         Cmd.FormCenterHorz, Cmd.FormCenterVert, Cmd.FormLockControls, Cmd.FormTabOrder, Cmd.FormMakeArray
         return true
     case Cmd.Undo, Cmd.Redo, Cmd.Cut, Cmd.Copy, Cmd.Paste, Cmd.SelectAll, Cmd.SelectLine, _
          Cmd.DeleteLine, Cmd.DuplicateLine, Cmd.MoveLineUp, Cmd.MoveLineDown, Cmd.NewLineBelowCurrent, _
@@ -2226,6 +2230,9 @@ function Window.DesignerCommand( byval id as Cmd ) as boolean
     case Cmd.FormCenterVert : d->Designer->Center( true )
     case Cmd.FormLockControls : d->Designer->ToggleLock( )
     case Cmd.FormTabOrder : d->Designer->SetTabOrderMode( d->Designer->TabOrderMode = false )
+    case Cmd.FormMakeArray
+        dim as ustring fault = d->Designer->MakeArray( )
+        if len( fault ) then this.SetMessage( fault )
     case Cmd.FormSnapToGrid
         d->Designer->SnapToGrid = (d->Designer->SnapToGrid = false)
         tkWidget_Invalidate( d->Designer->Frame )
@@ -2846,6 +2853,7 @@ sub Window.LabelDesignMenu( )
     tkPopupMenu_SetItemText( designMenu, clng( Cmd.SelectAll ), i18n.Tr( "menu.SelectAll", "Select All" ) )
     tkPopupMenu_SetItemText( designMenu, clng( Cmd.FormBringToFront ), i18n.Tr( "commands.FormBringToFront", "Bring to Front" ) )
     tkPopupMenu_SetItemText( designMenu, clng( Cmd.FormSendToBack ), i18n.Tr( "commands.FormSendToBack", "Send to Back" ) )
+    tkPopupMenu_SetItemText( designMenu, clng( Cmd.FormMakeArray ), i18n.Tr( "commands.FormMakeArray", "Make Control Array" ) )
 end sub
 
 sub Window.LabelTabMenu( )
@@ -3780,6 +3788,12 @@ function Window.OpenText( byref path as const ustring ) as boolean
             d->Designer->OnRenamed = sub( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref a as const ustring, byref b as const ustring )
                 cast( Window ptr, o )->ControlRenamed( c, a, b )
             end sub
+            d->Designer->OnConverted = sub( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref before as model.FormDoc, byref after as model.FormDoc )
+                cast( Window ptr, o )->ControlsConverted( c, before, after )
+            end sub
+            d->Designer->OnAskArray = function( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref f as const ustring, byval isArray as boolean ) as boolean
+                return cast( Window ptr, o )->AskArray( f, isArray )
+            end function
             d->Designer->OnAdded = sub( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref names as const Array( of ustring ) )
                 cast( Window ptr, o )->ControlsAdded( c, names )
             end sub
@@ -4026,6 +4040,7 @@ sub Window.ShowDesignMenu( byval c as canvas.FormCanvas ptr, byval x as long, by
     tkPopupMenu_SetItemEnabled( designMenu, clng( Cmd.SelectAll ), c->Doc.Controls.Count( ) > 0 )
     tkPopupMenu_SetItemEnabled( designMenu, clng( Cmd.FormBringToFront ), sel )
     tkPopupMenu_SetItemEnabled( designMenu, clng( Cmd.FormSendToBack ), sel )
+    tkPopupMenu_SetItemEnabled( designMenu, clng( Cmd.FormMakeArray ), sel )
     dim as TKRECT a
     tkWidget_AbsRect( c->Glass, a )
     tkPopupMenu_Show( designMenu, a.left + x, a.top + y )

@@ -57,12 +57,32 @@ private sub OnDestroyForm_( byval f as TK_FORM ptr )
     dim as FormBase ptr p = cast( FormBase ptr, f->Tag )
     if p then
         if p->DestroyHook then p->DestroyHook( f )
+        ' run-time elements and drawn ones alike went with the window; Build fills the arrays again
+        dim as ControlArrayBase ptr a = p->Arrays_
+        while a
+            a->Clear_( )
+            a = a->pNext_
+        wend
         p->Handle = 0
         tkLayout_Destroy( p->Layout )
         p->Layout = 0
     end if
     f->Tag = 0
 end sub
+
+' What every ControlArray is to its form, whatever its controls' type: one of a list.
+public type ControlArrayBase extends object
+    pForm_ as any ptr                   ' the FormBase it is a member of, 0 until Init_
+    pNext_ as ControlArrayBase ptr      ' the form's next array
+    nCount_ as int32
+    declare virtual destructor( )
+    ' Drops the elements that are hTop or inside it, without destroying anything.
+    declare virtual sub Forget_( byval hTop as TK_WIDGET ptr )
+    ' Drops every element, without destroying anything.
+    declare virtual sub Clear_( )
+    ' Is w hTop or inside it?
+    declare function IsInside_( byval w as TK_WIDGET ptr, byval hTop as TK_WIDGET ptr ) as boolean
+end type
 
 public type FormBase extends object
     Handle as TK_FORM ptr
@@ -72,6 +92,7 @@ public type FormBase extends object
     ' is destroyed: by then the derived part is gone.
     ResizeHook as TKFORM_SizeSub
     DestroyHook as TKFORM_Sub
+    Arrays_ as ControlArrayBase ptr     ' its control arrays (ControlArray.Init_)
 
     declare constructor( )
     declare destructor( )
@@ -142,3 +163,280 @@ end sub
 function FormBase.IsOpen( ) as boolean
     return Handle <> 0
 end function
+
+' ---- control arrays --------------------------------------------------------------------------
+' Several controls of one type under one name, told apart by an index, as in Visual Basic 6:
+' btnNum[2].Text = "Two". Indexes start anywhere from 0, may have gaps, and never shift. The form
+' designer writes the drawn elements (AddDesigned_); Load and Unload add and remove others while the
+' program runs. T is a control wrapper: it has a Handle, and the form's Make procedure creates it.
+'
+' An element's reference (dim byref b as Button = btnNum[2]) lasts until that element is unloaded,
+' whatever happens to the others. A linear search finds an index or a handle: fine for hundreds.
+
+' Here, not a private procedure: a generic's body is compiled where it is used, and sees only members.
+function ControlArrayBase.IsInside_( byval w as TK_WIDGET ptr, byval hTop as TK_WIDGET ptr ) as boolean
+    while w
+        if w = hTop then return true
+        w = w->pParent
+    wend
+    return false
+end function
+
+destructor ControlArrayBase( )
+    ' off the form's list: a form's members go before its window does (FormBase's destructor)
+    if pForm_ = 0 then exit destructor
+    dim as FormBase ptr f = cast( FormBase ptr, pForm_ )
+    if f->Arrays_ = @this then
+        f->Arrays_ = pNext_
+    else
+        dim as ControlArrayBase ptr a = f->Arrays_
+        while a
+            if a->pNext_ = @this then
+                a->pNext_ = pNext_
+                exit while
+            end if
+            a = a->pNext_
+        wend
+    end if
+end destructor
+
+sub ControlArrayBase.Forget_( byval hTop as TK_WIDGET ptr )
+end sub
+
+sub ControlArrayBase.Clear_( )
+end sub
+
+public type ControlArrayIterator( of T )
+    pArray as any ptr
+    nAt as int32
+    declare function IsValid( ) as boolean
+    declare function Value( ) byref as T
+    declare sub MoveNext( )
+end type
+
+public type ControlArray( of T ) extends ControlArrayBase
+    declare constructor( )
+    declare destructor( )
+
+    ' Element Index. One that is not there is runtime error 6, as an Array's is; Exists asks.
+    declare operator [] ( byval Index as int32 ) byref as T
+    ' How many elements there are: with gaps, less than HighIndex + 1.
+    declare function Count( ) as int32
+    declare function Exists( byval Index as int32 ) as boolean
+    ' The lowest and highest index in use, -1 with no elements; and one past the highest.
+    declare function LowIndex( ) as int32
+    declare function HighIndex( ) as int32
+    declare function NextIndex( ) as int32
+    ' Whose handle this is, -1 for none of them.
+    declare function IndexOf( byval h as TK_WIDGET ptr ) as int32
+
+    ' Adds element Index: a copy of the lowest element as it was DESIGNED, on hParent (0: where that
+    ' one was designed to be), HIDDEN. Place it, then set Visible. A container comes empty. False,
+    ' changing nothing, when Index is negative or in use, or the form has no window.
+    declare function Load( byval Index as int32, byval hParent as TK_WIDGET ptr = 0 ) as boolean
+    ' Removes an element Load added, and what is inside it. Safe in its own handlers. False when
+    ' there is none, or it was drawn in the designer: hide that one instead.
+    declare function Unload( byval Index as int32 ) as boolean
+    ' Where it is in its parent, in design units, for the layout to keep from here on (a position
+    ' given to its Handle is undone by the next resize). Against the parent's DESIGNED size, so a
+    ' right or bottom anchor carries it as the parent grows. False for no such element, or one with
+    ' nothing to lay out (a Timer).
+    declare function Place( byval Index as int32, byval x as int32, byval y as int32, byval w as int32, byval h as int32 ) as boolean
+
+    ' for each byref b in btnNum: in index order. Not while loading or unloading elements.
+    declare function GetIterator( ) as ControlArrayIterator( of T )
+
+    ' ---- for the generated half of a form ----
+    ' MakeProc creates c on hParent (0: the design's own parent) with the design's properties and
+    ' handlers, and adds it to the layout. pForm is the form object.
+    MakeProc_ as sub( byval pForm as any ptr, byref c as T, byval hParent as TK_WIDGET ptr, byval Index as int32 )
+    ' First in Build: empties it and says which form it is of.
+    declare sub Init_( byref f as FormBase, byval makeProc as sub( byval pForm as any ptr, byref c as T, byval hParent as TK_WIDGET ptr, byval Index as int32 ) )
+    ' A drawn element, for Build to create.
+    declare function AddDesigned_( byval Index as int32 ) byref as T
+    declare sub Forget_( byval hTop as TK_WIDGET ptr ) override
+    declare sub Clear_( ) override
+    items_( any ) as T ptr              ' by index, ascending; each its own block, so none ever moves
+    keys_( any ) as int32
+    drawn_( any ) as boolean
+
+    private:
+    declare function Find_( byval Index as int32 ) as int32
+    declare function Insert_( byval Index as int32, byval bDrawn as boolean ) as T ptr
+    declare sub RemoveAt_( byval k as int32 )
+    ' The form's list points at it: it can't be copied, as a form can't.
+    declare constructor( byref rhs as const ControlArray( of T ) )
+    declare operator let( byref rhs as const ControlArray( of T ) )
+end type
+
+constructor ControlArray( of T )( )
+end constructor
+
+destructor ControlArray( of T )( )
+    this.Clear_( )
+end destructor
+
+function ControlArray( of T ).Find_( byval Index as int32 ) as int32
+    for k as int32 = 0 to nCount_ - 1
+        if keys_(k) = Index then return k
+    next
+    return -1
+end function
+
+function ControlArray( of T ).Insert_( byval Index as int32, byval bDrawn as boolean ) as T ptr
+    redim preserve items_( 0 to nCount_ )
+    redim preserve keys_( 0 to nCount_ )
+    redim preserve drawn_( 0 to nCount_ )
+    dim as int32 k = nCount_
+    while (k > 0) andalso (keys_(k - 1) > Index)
+        items_(k) = items_(k - 1)
+        keys_(k) = keys_(k - 1)
+        drawn_(k) = drawn_(k - 1)
+        k -= 1
+    wend
+    items_(k) = new T
+    keys_(k) = Index
+    drawn_(k) = bDrawn
+    nCount_ += 1
+    return items_(k)
+end function
+
+sub ControlArray( of T ).RemoveAt_( byval k as int32 )
+    delete items_(k)
+    for i as int32 = k to nCount_ - 2
+        items_(i) = items_(i + 1)
+        keys_(i) = keys_(i + 1)
+        drawn_(i) = drawn_(i + 1)
+    next
+    nCount_ -= 1
+end sub
+
+sub ControlArray( of T ).Clear_( )
+    for k as int32 = 0 to nCount_ - 1
+        delete items_(k)
+    next
+    nCount_ = 0
+end sub
+
+sub ControlArray( of T ).Forget_( byval hTop as TK_WIDGET ptr )
+    for k as int32 = nCount_ - 1 to 0 step -1
+        if this.IsInside_( items_(k)->Handle, hTop ) then this.RemoveAt_( k )
+    next
+end sub
+
+sub ControlArray( of T ).Init_( byref f as FormBase, byval makeProc as sub( byval pForm as any ptr, byref c as T, byval hParent as TK_WIDGET ptr, byval Index as int32 ) )
+    this.Clear_( )
+    MakeProc_ = makeProc
+    if pForm_ then exit sub                     ' the form was closed and is being built again
+    pForm_ = @f
+    pNext_ = f.Arrays_
+    f.Arrays_ = @this
+end sub
+
+function ControlArray( of T ).AddDesigned_( byval Index as int32 ) byref as T
+    return *this.Insert_( Index, true )
+end function
+
+operator ControlArray( of T ).[]( byval Index as int32 ) byref as T
+    dim as int32 k = this.Find_( Index )
+    if k < 0 then error 6
+    return *items_(k)
+end operator
+
+function ControlArray( of T ).Count( ) as int32
+    return nCount_
+end function
+
+function ControlArray( of T ).Exists( byval Index as int32 ) as boolean
+    return this.Find_( Index ) >= 0
+end function
+
+function ControlArray( of T ).LowIndex( ) as int32
+    if nCount_ = 0 then return -1
+    return keys_(0)
+end function
+
+function ControlArray( of T ).HighIndex( ) as int32
+    if nCount_ = 0 then return -1
+    return keys_(nCount_ - 1)
+end function
+
+function ControlArray( of T ).NextIndex( ) as int32
+    return this.HighIndex( ) + 1
+end function
+
+function ControlArray( of T ).IndexOf( byval h as TK_WIDGET ptr ) as int32
+    if h = 0 then return -1
+    for k as int32 = 0 to nCount_ - 1
+        if items_(k)->Handle = h then return keys_(k)
+    next
+    return -1
+end function
+
+function ControlArray( of T ).Load( byval Index as int32, byval hParent as TK_WIDGET ptr = 0 ) as boolean
+    dim as FormBase ptr f = cast( FormBase ptr, pForm_ )
+    if (f = 0) orelse (MakeProc_ = 0) then return false
+    if (f->Handle = 0) orelse (Index < 0) orelse (this.Find_( Index ) >= 0) then return false
+    ' a parent nothing was designed on (a Panel loaded just now) becomes a container of the layout,
+    ' at the size it has: without that nothing would place what is on it
+    if (hParent <> 0) andalso (hParent->pHost <> 0) andalso (tkLayout_HasContainer( f->Layout, hParent ) = false) then
+        dim as single s = hParent->pHost->fScale
+        if s <= 0 then s = 1
+        tkLayout_AddContainer( f->Layout, hParent, cint( hParent->cw / s ), cint( hParent->ch / s ) )
+    end if
+    dim as T ptr p = this.Insert_( Index, false )
+    MakeProc_( f, *p, hParent, Index )
+    if p->Handle = 0 then
+        this.RemoveAt_( this.Find_( Index ) )
+        return false
+    end if
+    tkWidget_Show( p->Handle, false )
+    tkLayout_Apply( f->Layout )
+    return true
+end function
+
+function ControlArray( of T ).Unload( byval Index as int32 ) as boolean
+    dim as int32 k = this.Find_( Index )
+    if k < 0 then return false
+    if drawn_(k) then return false
+    dim as TK_WIDGET ptr h = items_(k)->Handle
+    ' out of every array first: its events find no index from here on, and reach no handler
+    dim as ControlArrayBase ptr a = cast( FormBase ptr, pForm_ )->Arrays_
+    while a
+        a->Forget_( h )
+        a = a->pNext_
+    wend
+    tkWidget_DestroyLater( h )
+    return true
+end function
+
+function ControlArray( of T ).Place( byval Index as int32, byval x as int32, byval y as int32, byval w as int32, byval h as int32 ) as boolean
+    dim as int32 k = this.Find_( Index )
+    if k < 0 then return false
+    dim as FormBase ptr f = cast( FormBase ptr, pForm_ )
+    dim as TKLAYOUT_ITEM it
+    if tkLayout_GetDesignRect( f->Layout, items_(k)->Handle, it ) = false then return false
+    tkLayout_SetDesignRect( f->Layout, items_(k)->Handle, x, y, w, h )
+    ' a loaded panel was designed at the size it is given: what is loaded onto it is placed against that
+    if drawn_(k) = false then tkLayout_SetContainerSize( f->Layout, items_(k)->Handle, w, h )
+    tkLayout_Apply( f->Layout )
+    return true
+end function
+
+function ControlArray( of T ).GetIterator( ) as ControlArrayIterator( of T )
+    dim it as ControlArrayIterator( of T )
+    it.pArray = @this
+    return it
+end function
+
+function ControlArrayIterator( of T ).IsValid( ) as boolean
+    return nAt < cptr( ControlArray( of T ) ptr, pArray )->nCount_
+end function
+
+function ControlArrayIterator( of T ).Value( ) byref as T
+    return *cptr( ControlArray( of T ) ptr, pArray )->items_( nAt )
+end function
+
+sub ControlArrayIterator( of T ).MoveNext( )
+    nAt += 1
+end sub

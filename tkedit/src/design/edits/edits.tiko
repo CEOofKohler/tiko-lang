@@ -60,7 +60,7 @@ public function UniqueName( byref doc as FormDoc, byref baseName as const ustrin
     dim as long n = 1
     do
         dim as ustring s = baseName & n
-        if FindControl( doc, s ) < 0 then return s
+        if FieldTaken( doc, s ) = false then return s
         n += 1
     loop
 end function
@@ -509,30 +509,176 @@ end sub
 
 ' ---- one property ------------------------------------------------------------------------------
 
+' Gives controls new names, all at once: Key = a control's name, Value = its new one. Every reference
+' to it follows, and the handlers named after its member (btnOK_Click; an array's, btnNum_Click).
+private sub RenameAll_( byref doc as FormDoc, byref map_ as Array( of Setting ) )
+    dim as Array( of Setting ) m
+    for each s as Setting in map_
+        PutSetting( m, lcase( s.Key ), s.Value )
+    next
+    for i as long = 0 to doc.Controls.Count( ) - 1
+        dim byref as FormControl c = doc.Controls[i]
+        dim as ustring to_ = SettingOr( m, lcase( c.Name ) )
+        if len( to_ ) then
+            dim as ustring prefix = lcase( FieldName( c.Name ) ) & "_", field_ = FieldName( to_ )
+            c.Name = to_
+            for e as long = 0 to c.Events.Count( ) - 1
+                dim as ustring v = c.Events[e].Value
+                if left( lcase( v ), len( prefix ) ) = prefix then c.Events[e].Value = field_ & mid( v, len( prefix ) )
+            next
+            for e as long = 0 to c.Items.Count( ) - 1
+                dim as ustring v = c.Items[e].Handler
+                if left( lcase( v ), len( prefix ) ) = prefix then c.Items[e].Handler = field_ & mid( v, len( prefix ) )
+            next
+        end if
+        c.Parent = SettingOr( m, lcase( c.Parent ), c.Parent )
+        c.ContextMenu = SettingOr( m, lcase( c.ContextMenu ), c.ContextMenu )     ' a PopupMenu's name
+        c.AttachTo = SettingOr( m, lcase( c.AttachTo ), c.AttachTo )              ' what a Badge hangs on
+    next
+    doc.ContextMenu = SettingOr( m, lcase( doc.ContextMenu ), doc.ContextMenu )
+end sub
+
 ' Renames a control, every child's reference to it, and the handlers named after it.
 public sub RenameControl( byref doc as FormDoc, byref oldName as const ustring, byref newName as const ustring )
-    dim as ustring was = lcase( oldName )
-    dim as ustring prefix = was & "_"
-    for i as long = 0 to doc.Controls.Count( ) - 1
-        if lcase( doc.Controls[i].Name ) = was then
-            doc.Controls[i].Name = newName
-            for e as long = 0 to doc.Controls[i].Events.Count( ) - 1
-                dim as ustring v = doc.Controls[i].Events[e].Value
-                if left( lcase( v ), len( prefix ) ) = prefix then doc.Controls[i].Events[e].Value = newName & mid( v, len( prefix ) )
-            next
-            for e as long = 0 to doc.Controls[i].Items.Count( ) - 1
-                dim as ustring v = doc.Controls[i].Items[e].Handler
-                if left( lcase( v ), len( prefix ) ) = prefix then doc.Controls[i].Items[e].Handler = newName & mid( v, len( prefix ) )
-            next
-        elseif lcase( doc.Controls[i].Parent ) = was then
-            doc.Controls[i].Parent = newName
-        end if
-        ' a PopupMenu's name, wherever a ContextMenu names it
-        if lcase( doc.Controls[i].ContextMenu ) = was then doc.Controls[i].ContextMenu = newName
-        ' and wherever a Badge hangs on it
-        if lcase( doc.Controls[i].AttachTo ) = was then doc.Controls[i].AttachTo = newName
+    dim as Array( of Setting ) m
+    PutSetting( m, oldName, newName )
+    RenameAll_( doc, m )
+end sub
+
+' ---- control arrays (docs/tkDesigner/CONTROL-ARRAYS.md section 7) -------------------------------
+
+' Could controls a and b be elements of one array?
+public function SameKind( byref a as FormControl, byref b as FormControl ) as boolean
+    return (a.TypeName = b.TypeName) andalso (lcase( a.CustomType ) = lcase( b.CustomType )) andalso (a.CustomModule = b.CustomModule) _
+        andalso (len( catalog.ArrayFault( a ) ) = 0) andalso (len( catalog.ArrayFault( b ) ) = 0)
+end function
+
+' Every element of an array, or an ordinary control, under a new member name.
+public sub RenameField( byref doc as FormDoc, byref name_ as const ustring, byref newField as const ustring )
+    if IsElement( name_ ) = false then
+        RenameControl( doc, name_, newField )
+        exit sub
+    end if
+    dim as Array( of Setting ) m
+    for each k as int32 in ArrayElements( doc, FieldName( name_ ) )
+        PutSetting( m, doc.Controls[k].Name, ElementName( newField, ElementIndex( doc.Controls[k].Name ) ) )
     next
-    if lcase( doc.ContextMenu ) = was then doc.ContextMenu = newName
+    RenameAll_( doc, m )
+end sub
+
+' Where control i is on the form, its parents' places added.
+private sub PlaceOnForm_( byref doc as FormDoc, byval i as int32, byref x as int32, byref y as int32 )
+    x = 0 : y = 0
+    while i >= 0
+        x += doc.Controls[i].X
+        y += doc.Controls[i].Y
+        i = FindControl( doc, doc.Controls[i].Parent )
+    wend
+end sub
+
+' Makes names one array: the first's, if it is an element, else a new one by its name with [0] at the
+' top (then leftmost). The others join after it. The first's handlers are the array's. "" = done, else
+' why not.
+public function MakeArray( byref doc as FormDoc, byref names as Array( of ustring ) ) as ustring
+    if names.Count( ) = 0 then return "select a control first"
+    dim as int32 lead = FindControl( doc, names[0] )
+    if lead < 0 then return "select a control first"
+    dim as ustring fault = catalog.ArrayFault( doc.Controls[lead] )
+    if len( fault ) then return fault
+    dim as ustring field_ = FieldName( names[0] )
+    dim as boolean joins = IsElement( names[0] )
+    if joins andalso (names.Count( ) = 1) then return names[0] & " is in a control array already"
+    dim as Array( of int32 ) add_
+    for k as int32 = 0 to names.Count( ) - 1
+        dim as int32 i = FindControl( doc, names[k] )
+        if i < 0 then continue for
+        if SameKind( doc.Controls[lead], doc.Controls[i] ) = false then return "a control array holds one type of control: " & names[0] & " and " & names[k] & " differ"
+        if IsElement( names[k] ) then
+            if lcase( FieldName( names[k] ) ) <> lcase( field_ ) orelse (joins = false) then return names[k] & " is in a control array already"
+            continue for
+        end if
+        ' in reading order
+        dim as int32 x, y, at_ = add_.Count( )
+        PlaceOnForm_( doc, i, x, y )
+        while at_ > 0
+            dim as int32 px, py
+            PlaceOnForm_( doc, add_[at_ - 1], px, py )
+            if (py < y) orelse ((py = y) andalso (px <= x)) then exit while
+            at_ -= 1
+        wend
+        add_.Insert( at_, i )
+    next
+    if add_.Count( ) = 0 then return names[0] & " is in a control array already"
+    dim as int32 n = NextElementIndex( doc, field_ )
+    if n + add_.Count( ) - 1 > ELEMENT_INDEX_MAX then return "a control array's indexes end at " & ELEMENT_INDEX_MAX
+    dim as Array( of Setting ) m, handlers = doc.Controls[lead].Events
+    for each i as int32 in add_
+        doc.Controls[i].Events = handlers
+        PutSetting( m, doc.Controls[i].Name, ElementName( field_, n ) )
+        n += 1
+    next
+    RenameAll_( doc, m )
+    return ""
+end function
+
+' An ordinary control named like another (or an array) of its kind: other becomes [0] when it isn't
+' an element yet, and name_ joins it.
+public function JoinArray( byref doc as FormDoc, byref name_ as const ustring, byref field_ as const ustring ) as ustring
+    dim as Array( of ustring ) names
+    dim as Array( of int32 ) els = ArrayElements( doc, field_ )
+    dim as ustring lead
+    if els.Count( ) then
+        lead = doc.Controls[els[0]].Name
+    else
+        dim as int32 k = FindControl( doc, field_ )
+        if k < 0 then return field_ & " is not on the form"
+        names.Push( doc.Controls[k].Name )
+        dim as ustring fault = MakeArray( doc, names )
+        if len( fault ) then return fault
+        lead = doc.Controls[k].Name
+    end if
+    names.Clear( )
+    names.Push( lead )
+    dim as ustring me_ = name_
+    names.Push( me_ )
+    return MakeArray( doc, names )
+end function
+
+' The Index row. An ordinary control given an index starts an array; an element given another moves to
+' it; the last element with none (-1) is an ordinary control again.
+public function SetIndex( byref doc as FormDoc, byref name_ as const ustring, byval index_ as int32 ) as ustring
+    dim as int32 i = FindControl( doc, name_ )
+    if i < 0 then return ""
+    dim as ustring field_ = FieldName( name_ ), to_ = field_
+    if index_ >= 0 then
+        if index_ > ELEMENT_INDEX_MAX then return "a control array's indexes end at " & ELEMENT_INDEX_MAX
+        dim as ustring fault = catalog.ArrayFault( doc.Controls[i] )
+        if len( fault ) then return fault
+        to_ = ElementName( field_, index_ )
+        dim as int32 k = FindControl( doc, to_ )
+        if (k >= 0) andalso (k <> i) then return to_ & " is on the form already"
+    elseif ArrayElements( doc, field_ ).Count( ) > 1 then
+        return "the array has other elements: delete them first, or give " & field_ & " another index"
+    end if
+    RenameControl( doc, name_, to_ )
+    return ""
+end function
+
+' Event ev of control i calls handler ("" = none), and so does every other element of its array.
+public sub SetHandler( byref doc as FormDoc, byval i as int32, byref ev as const ustring, byref handler as const ustring )
+    dim as Array( of int32 ) all = ArrayElements( doc, FieldName( doc.Controls[i].Name ) )
+    if IsElement( doc.Controls[i].Name ) = false then
+        all.Clear( )
+        all.Push( i )
+    end if
+    for each k as int32 in all
+        dim as int32 at_ = FindSetting( doc.Controls[k].Events, ev )
+        if len( handler ) then
+            PutSetting( doc.Controls[k].Events, ev, handler )
+        elseif at_ >= 0 then
+            doc.Controls[k].Events.Remove( at_ )
+        end if
+    next
 end sub
 
 public sub SetDock( byref doc as FormDoc, byref names as Array( of ustring ), byval dock_ as long )
@@ -738,13 +884,22 @@ public function PasteText( byref doc as FormDoc, byref text as const ustring, by
         dim as TKMETA_CONTROL ptr m = catalog.Find( c.TypeName )
         if m = 0 then return false
         dim as FormControl mark
+        ' an element of an array this form has joins it, with its handlers: one more of the same
         mark.Name = UniqueName( taken, m->Name )
+        if IsElement( c.Name ) then
+            dim as Array( of int32 ) els = ArrayElements( doc, FieldName( c.Name ) )
+            if els.Count( ) then
+                dim as ustring field_ = FieldName( doc.Controls[els[0]].Name )
+                if SameKind( doc.Controls[els[0]], c ) then mark.Name = ElementName( field_, NextElementIndex( taken, field_ ) )
+            end if
+        end if
         taken.Controls.Push( mark )
         PutSetting( map_, lcase( c.Name ), mark.Name )
     next
     for each c as FormControl in clip.Controls
         dim as FormControl n = c
         n.Name = SettingOr( map_, lcase( c.Name ) )
+        if IsElement( n.Name ) then n.Events = doc.Controls[ArrayElements( doc, FieldName( n.Name ) )[0]].Events
         if len( c.Parent ) = 0 then
             n.Parent = parent
             n.Page = page

@@ -277,8 +277,8 @@ public function Parse( byref text as const ustring, byref doc as FormDoc, byref 
     end if
     dim as config.TomlValue root = r.Value( )
     dim as long fmt = IntOf_( root, "format", 0 )
-    if fmt <> FORM_FORMAT then
-        errText = "format " & fmt & " is not one this version reads (expected " & FORM_FORMAT & ")"
+    if (fmt < FORM_FORMAT) orelse (fmt > FORM_FORMAT_ARRAYS) then
+        errText = "format " & fmt & " is not one this version reads (expected " & FORM_FORMAT & " to " & FORM_FORMAT_ARRAYS & ")"
         return false
     end if
     OnlyKeys_( root, "format form control orphan", "file", doc )
@@ -471,7 +471,7 @@ end function
 
 ' The one canonical text of this form.
 public function Render( byref doc as FormDoc ) as ustring
-    dim as ustring o = "format = " & FORM_FORMAT & NL & NL
+    dim as ustring o = "format = " & iif( HasArrays( doc ), FORM_FORMAT_ARRAYS, FORM_FORMAT ) & NL & NL
     o &= "[form]" & NL
     o &= "caption = " & Quote_( doc.Caption ) & NL
     o &= "width = " & doc.ClientW & NL
