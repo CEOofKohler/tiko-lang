@@ -125,6 +125,10 @@ function InferForEachVarTypes_( byref c as Ctx ) as int32
                             et = c.types->Inner( et )
                         end if
                     end if
+                    '' ...a copy of a bare zstring is a STRING, as Resolve types it (EachCopyType_).
+                    if (sp->op <> cast( uint16, Tko.KW_BYREF )) andalso (et <> Tko.TYPE_NONE) then
+                        if c.types->Unqualify( et ) = c.types->Builtin( Tko.TY_ZSTRING ) then et = c.types->Builtin( Tko.TY_STRING )
+                    end if
                     vsym->type_ = et
                 end if
             end if
@@ -419,6 +423,15 @@ sub CheckForEach_( byref c as Ctx )
         else
             c.diags->Report( Tko.TKO0606, r, EachTypeName_( c, seqT ) )
             ok = false
+        end if
+
+        '' A COPY OF A BARE WSTRING has no size to have, as 'var u = *p' has none (TKO0996). fbc-modern 1.20
+        '' takes the loop and prints nothing; 'for each byref' binds the text.
+        if ok andalso (elT <> Tko.TYPE_NONE) andalso (sp->c = Tko.NODE_NONE) andalso (sp->op <> cast( uint16, Tko.KW_BYREF )) then
+            if (c.types->Unqualify( elT ) = c.types->Builtin( Tko.TY_WSTRING )) andalso (c.ast->Kind( sp->a ) = Tko.N_IDENT) then
+                c.diags->Report( Tko.TKO0996, r, c.names->Spelling( c.ast->IdentOf( sp->a )->name ), "wstring" )
+                ok = false
+            end if
         end if
 
         '' THE NAME LIST, against the element it will be taken apart into. An arity that

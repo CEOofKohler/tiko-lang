@@ -1,4 +1,4 @@
-'' resolveacc.tiko -- the three AST accessors the resolve walk uses.
+'' resolveacc.tiko -- the three AST accessors the resolve walk uses, and a loop variable's type.
 ''
 '' Split out of resolve.tiko at the 1500-line lint cap. Each returns a pointer INTO an
 '' arena, which is exactly why no caller may hold one across anything that can grow
@@ -26,6 +26,16 @@ function IdentNameOf _
     ( byref c as Ctx, byval id as Tko.NodeId ) as Tko.InternId
     if c.ast->Kind( id ) <> Tko.N_IDENT then return Tko.INTERN_NONE
     return c.ast->IdentOf( id )->name
+end function
+
+'' THE TYPE OF A FOR EACH VARIABLE THAT COPIES AN ELEMENT OF TYPE 't' (IterElemType_, generic.tiko).
+'' A 'byref as zstring' Value( ) is a text with no size a variable could have, so the copy is a STRING,
+'' as 'var s = *p' makes one.
+function EachCopyType_ _
+    ( byref c as Ctx, byval t as Tko.TypeId, byval isByref as boolean ) as Tko.TypeId
+    if isByref orelse (t = Tko.TYPE_NONE) then return t
+    if c.types->Unqualify( t ) = c.types->Builtin( Tko.TY_ZSTRING ) then return c.types->Builtin( Tko.TY_STRING )
+    return t
 end function
 
 end namespace

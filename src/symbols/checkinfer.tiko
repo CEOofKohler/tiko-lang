@@ -265,9 +265,11 @@ private sub InferUnusedVarTypes_( byref c as Ctx )
         '' because --dump-ir stops before codegen.
         ''
         '' THE WIDE TWIN IS NOT THE SAME RULE and is deliberately left alone here:
-        '' 'var w = *pw' and 'var wf = wb' are both fbc ERROR 24, Invalid data types.
-        '' Inferring WSTRING for them would accept two programs fbc refuses; they are
-        '' an over-acceptance of tiko's own and want a diagnostic, not an inference.
+        '' 'var w = *pw' and 'var wf = wb' are both fbc ERROR 24, Invalid data types, and
+        '' TKO0996 here (CheckDeclShape_).
+        ''
+        '' A 'string * N' COPIES INTO A STRING too, and a 'ustring * N' into a USTRING (fbc-modern
+        '' 1.20, 2026-12-26). Kept at N, 'var a = f : a &= "1234"' lost what did not fit.
         if vt <> Tko.TYPE_NONE then
             dim as Tko.TypeId vu = c.types->Unqualify( vt )
             dim as Tko.TypeId ve = vu
@@ -282,6 +284,10 @@ private sub InferUnusedVarTypes_( byref c as Ctx )
                     if (c.types->BuiltinOf( ve ) = Tko.TY_ZSTRING) andalso _
                        ((s->flags and Tko.SYMF_BYREF) = 0) then
                         vt = c.types->Builtin( Tko.TY_STRING )
+                    end if
+                    if (s->flags and Tko.SYMF_BYREF) = 0 then
+                        if c.types->BuiltinOf( ve ) = Tko.TY_FIXSTR then vt = c.types->Builtin( Tko.TY_STRING )
+                        if c.types->BuiltinOf( ve ) = Tko.TY_FIXUSTR then vt = c.types->Builtin( Tko.TY_USTRING )
                     end if
                     '' ...AND AN ALIAS OF A SIZED ONE IS UNSIZED: 'var byref rz = z' over a
                     '' 'zstring * 10' is ZSTRING to fbc's typeof, and 'wstring * 10' gives
