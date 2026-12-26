@@ -471,7 +471,7 @@ function LowerStrNumCallB_ _
         '' no fifth row to invent. Asked for a descriptor, a number had none and every
         '' one of these declined; string/mkcv.bas writes eight of them.
         dim as Tko.TypeId v0t = c.info->TypeOf_( v0 )
-        dim as boolean v0str = IsStringType( c, v0t ) orelse _
+        dim as boolean v0str = IsStringType( c, v0t ) orelse IsUStringType( c, v0t ) orelse _
                                IsWideString_( c, v0t )
         '' 'zstring * N' and 'wstring * N' are ARRAYS of the char builtin, which
         '' neither string test above claims; CharElemSize_ is what tells one from an
@@ -527,7 +527,14 @@ function LowerStrNumCallB_ _
         '' 'val( left( dws, 4 ) )' was dropped from the build unreported. VAL family only.
         dim as boolean valFam = (vr = RTL_VAL) orelse (vr = RTL_VALLNG) orelse _
             (vr = RTL_VALULNG) orelse (vr = RTL_VALINT) orelse (vr = RTL_VALUINT)
-        if valFam andalso UStrValOperand_( c, v0, v0t, sd ) then   '' a ustring converts first
+        '' THE CVx READ A NARROW TEXT'S BYTES: a wide one is converted first, 'cvl( w )' over "abcd" being
+        '' 1684234849 (1.10.1 and 1.20, 2026-12-26). The wide pointer went in as a descriptor and crashed. A
+        '' ustring is converted alike; fbc refuses all of them over one but CVSHORT, error 58 or 24.
+        dim as boolean cvConv = false
+        if (valFam = false) andalso NarrowConvOf_( c, v0, sd, cvConv ) then
+        elseif cvConv then
+            return false
+        elseif valFam andalso UStrValOperand_( c, v0, v0t, sd ) then   '' a ustring converts first
         elseif IsWideString_( c, c.info->TypeOf_( v0 ) ) orelse (valFam andalso TermIsWide_( c, v0 )) then
             select case vr
             case RTL_VAL      : vr = RTL_WSTR_VAL

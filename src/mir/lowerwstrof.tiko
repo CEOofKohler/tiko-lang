@@ -146,19 +146,20 @@ function LowerWstrOf _
     '' -- the narrow temporary because fb_UStrToStr hands back a POOL descriptor, which
     '' the assignment consumes. UStrOutOperand_ gives the ustring descriptor whatever
     '' shape it was written in, and its copy, if it made one, dies here.
-    '' A VAR-LENGTH ONE ONLY: fbc REFUSES 'wstr( uf )' over a 'ustring * N' with its
-    '' error 24, "Invalid data types", so there is nothing to reproduce here. It goes on
-    '' declining, which is what it did before -- reporting it belongs in Check.
-    dim as int64 uzn
-    if IsUStringType( c, at ) andalso (StrSwapKind_( c, at, uzn ) <> 4) then
-        dim as MirValue uo
+    '' A 'ustring * N' TOO, copied into one first: fbc refuses 'wstr( uf )' with its error 24,
+    '' and tiko takes it (2026-12-26), as both take 'str( uf )'. It was a TKO0994.
+    if IsUStringType( c, at ) then
+        dim as MirValue uo, nv
         dim as int32 uoslot = -1
-        if UStrOutOperand_( c, a, uo, uoslot ) = false then return false
-        dim as containers.Array( of uint32 ) ua
-        ua.Push( cast( uint32, uo.kind ) ) : ua.Push( cast( uint32, uo.id ) )
-        PushStrLen_( c, ua, -1 )
-        dim as MirValue nv = EmitRtl( c, RTL_USTR_TO_STR, ua )
-        ReleaseUStrOut_( c, uoslot )
+        if UStrOutOperand_( c, a, uo, uoslot ) then
+            dim as containers.Array( of uint32 ) ua
+            ua.Push( cast( uint32, uo.kind ) ) : ua.Push( cast( uint32, uo.id ) )
+            PushStrLen_( c, ua, -1 )
+            nv = EmitRtl( c, RTL_USTR_TO_STR, ua )
+            ReleaseUStrOut_( c, uoslot )
+        elseif UStrOperandToNarrow_( c, a, nv ) = false then    '' 'wstr( iif( b, uf, uf ) )'
+            return false
+        end if
         if nv.kind = cast( uint8, MV_NONE ) then return false
         dim as int32 uslot = NewTempLocal( c, MT_AGG, c.types->target.stringBytes )
         if uslot < 0 then return false

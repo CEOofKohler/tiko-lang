@@ -63,10 +63,15 @@ private function RepairTypeofRef_ _
     if cast( Tko.TokenKind, tp->op ) <> Tko.KW_TYPEOF then return Tko.TYPE_NONE
     dim as Tko.TypeId tt = Tko.TYPE_NONE
     if tp->b <> Tko.NODE_NONE then
-        tt = TypeOf_( c, tp->b )
+        tt = TypeofText_( c, tp->b, TypeOf_( c, tp->b ), c.info->ScopeOf( tp->b ) )
     elseif tp->rawName <> 0 then
         dim as Tko.Symbol ptr tos = c.syms->SymbolAt( c.info->RefOf( tr ) )
         if tos <> nullptr then tt = tos->type_
+        '' A wide constant's own name: its text's length too.
+        if (tos <> nullptr) andalso (tos->kind = cast( uint8, Tko.SYM_CONSTANT )) andalso (tos->payload > 0) then
+            dim as Tko.NodeId kn = cast( Tko.NodeId, tos->payload )
+            if c.ast->Kind( kn ) = Tko.N_VAR_ITEM then tt = TypeofText_( c, StmtOf( c, kn )->b, tt, tos->parent )
+        end if
     end if
     if tt = Tko.TYPE_NONE then return Tko.TYPE_NONE
     '' A REFERENCE is transparent, as it is in an expression.

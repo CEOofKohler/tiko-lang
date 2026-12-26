@@ -4,6 +4,7 @@
 #import "std/containers"
 #include once "symbols/check.ti"
 #include once "symbols/mangle.ti"
+#include once "symbols/constsize.ti"
 #include once "symbols/checkslice.ti"   '' __tko_slice, intrinsics.tiko (docs/tiko-slices)
 #include once "support/irtext.ti"
 #include once "symbols/procpick.ti"
@@ -649,7 +650,7 @@ private function TypeOfUncached_ _
         '' A bare 'zstring' stays one here: the repair makes it a variable's 'zstring * 1'.
         dim as Tko.StmtPayload ptr trp = StmtOf( c, id )
         if ((c.ast->Flags( id ) and Tko.NF_PTR) = 0) andalso (cast( Tko.TokenKind, trp->op ) = Tko.KW_TYPEOF) andalso (trp->b <> Tko.NODE_NONE) then
-            t = TypeOf_( c, trp->b )
+            t = TypeofText_( c, trp->b, TypeOf_( c, trp->b ), c.info->ScopeOf( trp->b ) )
             if (t <> Tko.TYPE_NONE) andalso (c.types->Kind( t ) = Tko.TK_REFERENCE) then t = c.types->Inner( t )
         else
             t = RepairTypeofRef_( c, id, 0 )

@@ -70,11 +70,9 @@ private function CiProc_ _
     return s->kind = cast( uint8, Tko.SYM_PROC )
 end function
 
-'' Does the type need constructing? 'sawString' says a var-len string field was among the
-'' reasons -- the one case a field list already has a diagnostic for (TKO0757).
+'' Does the type need constructing?
 private function CiNeedsCtor_ _
-    ( byref c as Ctx, byval t as Tko.TypeId, byval depth as int32, _
-      byref sawString as boolean ) as boolean
+    ( byref c as Ctx, byval t as Tko.TypeId, byval depth as int32 ) as boolean
 
     if depth > 8 then return false
     t = c.types->Unqualify( t )
@@ -103,9 +101,8 @@ private function CiNeedsCtor_ _
                 select case c.types->BuiltinOf( ft )
                 case Tko.TY_STRING, Tko.TY_USTRING
                     needs = true
-                    sawString = true
                 end select
-            elseif CiNeedsCtor_( c, ft, depth + 1, sawString ) then
+            elseif CiNeedsCtor_( c, ft, depth + 1 ) then
                 needs = true
             end if
         end if
@@ -206,8 +203,7 @@ private function CollInit_ _
     if c.ast->Kind( braces ) <> Tko.N_INITIALIZER then return false
     if ListOf( c, braces )->target <> Tko.NODE_NONE then return false
     if c.types->Kind( t ) <> Tko.TK_UDT then return false
-    dim as boolean sawString = false
-    if CiNeedsCtor_( c, t, 0, sawString ) = false then return false
+    if CiNeedsCtor_( c, t, 0 ) = false then return false
 
     '' THE REFUSALS LEAVE THE LIST WHERE IT IS, so the real walk of a unit with generics
     '' reports them again: the discovery walk's diagnostics are rolled back.
@@ -219,14 +215,11 @@ private function CollInit_ _
     elseif CiProc_( c, t, "push" ) then
         method = "push"
     else
-        '' NOTHING TO CALL. Reported where the list was dropped in silence before; a type
-        '' with no constructor of its own that holds a string is TKO0757's already.
-        if CiProc_( c, t, "__ctor" ) orelse (sawString = false) then
-            c.diags->Report( Tko.TKO0843, Tko.PointRange( c.ast->Loc( braces ) ), _
-                             c.names->Spelling( ip->name ) )
-            return true
-        end if
-        return false
+        '' NOTHING TO CALL. Reported where the list was dropped in silence before, and where a
+        '' record holding a string was a TKO0994.
+        c.diags->Report( Tko.TKO0843, Tko.PointRange( c.ast->Loc( braces ) ), _
+                         c.names->Spelling( ip->name ) )
+        return true
     end if
 
     '' A 'dim shared' or NAMESPACE variable is filled in the MODULE INITIALISER, right after

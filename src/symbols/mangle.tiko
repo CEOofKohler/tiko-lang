@@ -229,12 +229,8 @@ end sub
 
 
 
-'' __FUNCTION__'s value. Shares the qualifier walk with mangling and nothing else:
-'' the result is 'NS.INNER', not '_ZN2NS5INNEREv', and two overloads of one name give
-'' the SAME answer because fbc does not distinguish them here.
-'' The implicit module-level procedure. fbc emits P( (char*)"__FB_MAINPROC__" ) for a
-'' module-level __FUNCTION__, so this is a measured spelling and not a placeholder.
-const MAIN_PROC_NAME as string = "__FB_MAINPROC__"
+'' A name as the source qualifies it, 'NS.INNER' and not '_ZN2NS5INNEREv': a type's in '#print typeof', and
+'' what __FUNCTION__ is made of (procname.tiko).
 
 function SourceQualifiedName _
     ( byref syms as Tko.SymbolTable, byval sid as Tko.SymbolId, _
@@ -253,36 +249,6 @@ function SourceQualifiedName _
     '' ``BOX`1<6>.GET`` (RFC 0023).
     return Tko.Text.StripArity( r & Tko.Text.UpperAscii( names.Spelling( s->name ) ) )
 end function
-
-
-function ProcNameOrMain _
-    ( byref syms as Tko.SymbolTable, byval sid as Tko.SymbolId, _
-      byref names as Tko.Interner ) as string
-
-    if sid = Tko.SYMBOL_NONE then return MAIN_PROC_NAME
-    dim as string r = SourceQualifiedName( syms, sid, names )
-    if len( r ) = 0 then return MAIN_PROC_NAME
-    return r
-end function
-
-function EnclosingProcName _
-    ( byref syms as Tko.SymbolTable, byval sc as Tko.ScopeId, _
-      byref names as Tko.Interner ) as string
-
-    dim as Tko.ScopeId cur = sc
-    while cur <> Tko.SCOPE_NONE
-        dim as Tko.SymScope ptr s = syms.ScopeAt( cur )
-        if s = nullptr then exit while
-        if s->kind = cast( uint8, Tko.SCOPEK_PROC ) then
-            dim as string r = SourceQualifiedName( syms, s->owner, names )
-            if len( r ) > 0 then return r
-            exit while
-        end if
-        cur = s->parent
-    wend
-    return MAIN_PROC_NAME
-end function
-
 
 '' Measured against fbc, tests/mangle. 'integer' and 'uinteger' are VENDOR EXTENDED
 '' types rather than 'x'/'y': they are pointer-sized, so they stay distinct from

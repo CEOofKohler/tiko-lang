@@ -264,6 +264,11 @@ function ConstStringTextOf_ _
         '' the same shape the integer folder reads, and read as the same pool.
         dim as Tko.Symbol ptr cs = c.syms->SymbolAt( c.info->RefOf( id ) )
         if cs = nullptr then return false
+        '' 'const K = __function__' NAMES THE PROCEDURE K IS DECLARED IN, wherever K is read.
+        if (cs->flags and Tko.SYMF_FUNCNAME) <> 0 then
+            outText = Tko.ProcName.OfScope( *c.ast, *c.syms, c.info->ScopeOf( id ), *c.names )
+            return true
+        end if
         if cs->kind <> cast( uint8, Tko.SYM_CONSTANT ) then return false
         if (cs->flags and Tko.SYMF_BUILTIN) <> 0 then return false
         if cs->payload = 0 then return false
@@ -411,7 +416,7 @@ function ConstTextAddr_( byref c as Ctx, byval opnd as Tko.NodeId, byref outv as
         if ConstStringTextOf_( c, c.ast->ChildAt( c.ast->ListOf( Unparen_( c, opnd ) )->first, 0 ), t ) then return false
     end if
     if (fs <> nullptr) andalso ((fs->flags and Tko.SYMF_FUNCNAME) <> 0) then
-        g = c.m->AddStringLiteral( Tko.Mangle.ProcNameOrMain( *c.syms, c.curProcSym, *c.names ), *c.names )
+        g = c.m->AddStringLiteral( Tko.ProcName.OfSymbol( *c.ast, *c.syms, c.curProcSym, *c.names ), *c.names )
     else
         g = ConstTextGlobal_( c, opnd )
     end if
