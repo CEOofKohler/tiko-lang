@@ -105,15 +105,8 @@ function EachStrXfer_ _
             Rtl4_( c, RTL_USTR_INIT, dst, dn, tu, -1, fill, 0, 1 )
         end if
     case EF_FIXW
-        if (sf = EF_VARN) orelse (sf = EF_FIXZ) then
+        if sNar then     '' a 'string * N' too, by its tagged length: it has no terminator to stop at
             PushV_( args, dst ) : PushStrLen_( c, args, dn ) : PushV_( args, src ) : PushStrLen_( c, args, sn )
-            EmitRtl( c, RTL_WSTR_ASSIGN_FROMA, args )
-        elseif sf = EF_FIXF then
-            '' ...a 'string * N' through a temporary descriptor of its tagged length.
-            PushV_( args, src ) : PushStrLen_( c, args, sn )
-            dim as MirValue td = EmitRtl( c, RTL_STR_TEMPF, args )
-            args.Clear( )
-            PushV_( args, dst ) : PushStrLen_( c, args, dn ) : PushV_( args, td ) : PushStrLen_( c, args, -1 )
             EmitRtl( c, RTL_WSTR_ASSIGN_FROMA, args )
         elseif sf = EF_VARU then
             PushV_( args, dst ) : PushStrLen_( c, args, dn ) : PushV_( args, src ) : PushStrLen_( c, args, -1 )
