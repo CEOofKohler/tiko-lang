@@ -233,6 +233,25 @@ private function ConcatHasWideStr_ _
     return ConcatHasWideStr_( c, bp->rhs )
 end function
 
+'' 'typeof( W & 7 )' AND 'typeof( w & s )' ARE A WSTRING, as long as the text and its NUL where that is known and
+'' 'wstring * 1' where not, and 'typeof( u & 7 )' a USTRING (1.10.1 and 1.20, 2026-12-26). Only 'typeof' says so:
+'' everywhere else the chain is a STRING whose width lowering decides per term (binresult.tiko). 't' is what Check
+'' typed 'e', and 'at' the scope its names are found in.
+private function TypeofText_( byref c as Ctx, byval e as Tko.NodeId, byval t as Tko.TypeId, byval at as Tko.ScopeId ) as Tko.TypeId
+    if (t = Tko.TYPE_NONE) orelse (e = Tko.NODE_NONE) then return t
+    dim as Tko.TypeId u = c.types->Unqualify( t )
+    dim as Tko.TypeId wide1 = c.types->ArrayOf( c.types->Builtin( Tko.TY_WSTRING ), 1, 1 )
+    dim as boolean isStr = (u = c.types->Builtin( Tko.TY_STRING ))
+    if (isStr = false) andalso (u <> wide1) andalso (u <> c.types->Builtin( Tko.TY_WSTRING )) then return t
+    if isStr andalso ConcatHasUString_( c, e ) then return c.types->Builtin( Tko.TY_USTRING )
+    dim as SizeCtx zc
+    zc.ast = c.ast : zc.src = c.src : zc.names = c.names : zc.syms = c.syms : zc.types = c.types : zc.info = c.info
+    zc.intBits = c.types->target.pointerBits : zc.scope_ = at
+    dim as int64 n = ConstWideChars( zc, e )
+    if n > 1 then return c.types->ArrayOf( c.types->Builtin( Tko.TY_WSTRING ), 1, n )
+    return iif( isStr andalso ConcatHasWideStr_( c, e ), wide1, t )
+end function
+
 '' A CONST-ELEMENT ARRAY reaches only a const-element array parameter: offered 'a() as integer'
 '' and 'a() as const integer', 'ca()' over 'dim ca( ... ) as const integer' takes the const one
 '' whatever the other arguments say (overload/const.bas). tiko let it bind the non-const one.

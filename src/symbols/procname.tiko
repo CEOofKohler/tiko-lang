@@ -1,0 +1,68 @@
+'' procname.tiko -- __FUNCTION__'s value. Its own unit (build/sources.txt), called from Resolve, which types
+'' the name by its length, and from lowering, which writes the text.
+''
+'' Two overloads of one name give the SAME answer, because fbc does not distinguish them here. Measured on
+'' fbc 1.10.1 and 1.20, 2026-12-26:
+''
+''     sub N.q                       N.Q                        its own name in capitals, qualified
+''     constructor T, destructor T   T.constructor              T.destructor
+''     property T.P                  T.P.property.get           T.P.property.set
+''     operator T.cast, T.+=, +      T.operator.cast            T.operator.+=       operator.+
+''     operator \ and ^             operator./                 operator.pow, and with '=' alike
+''     the module level              __FB_MAINPROC__
+
+#import "std/containers"
+#include once "symbols/procname.ti"
+#include once "symbols/mangle.ti"
+#include once "support/text.ti"
+
+namespace Tko.ProcName
+
+const MAIN_PROC_NAME as string = "__FB_MAINPROC__"
+
+function OfSymbol _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byval sid as Tko.SymbolId, byref names as Tko.Interner ) as string
+
+    dim as Tko.Symbol ptr s = syms.SymbolAt( sid )
+    if s = nullptr then return MAIN_PROC_NAME
+    dim as string r = Tko.Mangle.SourceQualifiedName( syms, sid, names )
+    if len( r ) = 0 then return MAIN_PROC_NAME
+    '' The name ends in the symbol's own, whatever qualifies it.
+    dim as string own = Tko.Text.LowerAscii( names.Spelling( s->name ) )
+    dim as string outer = left( r, len( r ) - len( own ) )
+    select case own
+    case "__ctor" : return outer & "constructor"
+    case "__dtor" : return outer & "destructor"
+    end select
+    dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+    if (s->kind <> cast( uint8, Tko.SYM_PROC )) orelse (pn = Tko.NODE_NONE) then return r
+    if ast.Kind( pn ) <> Tko.N_PROC then return r
+    select case cast( Tko.TokenKind, ast.StmtOf( pn )->op )
+    case Tko.KW_PROPERTY
+        return r & iif( ast.StmtOf( pn )->a = Tko.NODE_NONE, ".property.set", ".property.get" )
+    case Tko.KW_OPERATOR
+        select case own
+        case "\"  : own = "/"
+        case "\=" : own = "/="
+        case "^"  : own = "pow"
+        case "^=" : own = "pow="
+        end select
+        return outer & "operator." & own
+    end select
+    return r
+end function
+
+function OfScope _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byval sc as Tko.ScopeId, byref names as Tko.Interner ) as string
+
+    dim as Tko.ScopeId cur = sc
+    while cur <> Tko.SCOPE_NONE
+        dim as Tko.SymScope ptr s = syms.ScopeAt( cur )
+        if s = nullptr then exit while
+        if s->kind = cast( uint8, Tko.SCOPEK_PROC ) then return OfSymbol( ast, syms, s->owner, names )
+        cur = s->parent
+    wend
+    return MAIN_PROC_NAME
+end function
+
+end namespace

@@ -1,0 +1,21 @@
+'' procname.ti -- __FUNCTION__'s value, asked of a scope or of a procedure.
+
+#pragma once
+#include once "ast/nodes.ti"
+#include once "symbols/symbol.ti"
+
+namespace Tko.ProcName
+
+'' At a use site in scope 'sc'. At MODULE level the answer is the implicit main procedure's name,
+'' '__FB_MAINPROC__' -- measured from the C fbc emits, not assumed. (Writing it into a CONCATENATION at module
+'' level is a separate matter: fbc then looks __FB_MAINPROC__ up as an identifier and reports error 42. As a
+'' plain value it is the string.)
+declare function OfScope _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byval sc as Tko.ScopeId, byref names as Tko.Interner ) as string
+
+'' The same answer from the procedure's SYMBOL, for lowering, which tracks the procedure it is in and not the
+'' scope chain around a node. SYMBOL_NONE is the module level.
+declare function OfSymbol _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byval sid as Tko.SymbolId, byref names as Tko.Interner ) as string
+
+end namespace

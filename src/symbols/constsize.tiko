@@ -202,6 +202,12 @@ private function TextOf_( byref c as SizeCtx, byval e as Tko.NodeId, byval depth
         return true
     case Tko.N_IDENT, Tko.N_MEMBER
         dim as Tko.Symbol ptr cs = SzSym_( c, e )
+        if (cs <> nullptr) andalso ((cs->flags and Tko.SYMF_FUNCNAME) <> 0) then    '' its text's length is in its type (resolve.tiko)
+            dim as Tko.TypeId ft = SzValueType_( c, c.info->TypeOf_( e ) )
+            if (ft = Tko.TYPE_NONE) orelse (c.types->Kind( ft ) <> Tko.TK_ARRAY) then return false
+            r.chars += c.types->ElemCount( ft ) - 1 : r.units += c.types->ElemCount( ft ) - 1
+            return true
+        end if
         if (cs = nullptr) orelse (cs->kind <> cast( uint8, Tko.SYM_CONSTANT )) orelse ((cs->flags and Tko.SYMF_BUILTIN) <> 0) orelse (cs->payload = 0) then return false
         if c.ast->Kind( cast( Tko.NodeId, cs->payload ) ) <> Tko.N_VAR_ITEM then return false
         dim as Tko.NodeId init = c.ast->StmtOf( cast( Tko.NodeId, cs->payload ) )->b
@@ -762,6 +768,14 @@ private function TextThrough_( byref c as SizeCtx, byval a as Tko.NodeId ) as Tk
     dim as TextInfo tx
     if TextOf_( c, o, 0, tx ) = false then return a
     return SzUnparen_( c, o )
+end function
+
+'' 'typeof( W & 7 )', W a wide constant, is a 'wstring * 3': the text and its NUL. 0 for a text that is not wide
+'' or not known here.
+function ConstWideChars( byref c as SizeCtx, byval e as Tko.NodeId ) as int64
+    dim as TextInfo tx
+    if TextOf_( c, e, 0, tx ) = false then return 0
+    return iif( tx.wide andalso (tx.nul = false), tx.units + 1, 0 )
 end function
 
 '' 'sizeof( x )' AND 'len( x )' OVER AN EXPRESSION.

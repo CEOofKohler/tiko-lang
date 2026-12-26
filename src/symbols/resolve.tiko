@@ -4,6 +4,7 @@
 #include once "symbols/resolvectx.ti"
 #include once "support/irtext.ti"
 #include once "symbols/mangle.ti"
+#include once "symbols/procname.ti"
 #include once "symbols/constsize.ti"
 #include once "symbols/fold128.ti"
 #include once "symbols/delegate.ti"
@@ -320,8 +321,9 @@ sub WalkExpr _
             dim as Tko.Symbol ptr fs = c.syms->SymbolAt( sid )
             if fs <> nullptr then
                 if (fs->flags and Tko.SYMF_FUNCNAME) <> 0 then
-                    dim as string fn = Tko.Mangle.EnclosingProcName( _
-                        *c.syms, scope_, *c.names )
+                    c.info->SetScope( id, scope_ )    '' 'const K = __function__' is read where K is used (lowerstrconst.tiko)
+                    dim as string fn = Tko.ProcName.OfScope( _
+                        *c.ast, *c.syms, scope_, *c.names )
                     c.info->SetType( id, c.types->ArrayOf( _
                         c.types->Builtin( Tko.TY_ZSTRING ), 1, len( fn ) + 1 ) )
                 elseif (fs->type_ = Tko.TYPE_NONE) andalso (fs->parent = Tko.SCOPE_GLOBAL) andalso (lcase( c.names->Spelling( nm ) ) = "__function_nq__") then
