@@ -1,0 +1,23 @@
+dim shared cnt as long
+type C
+    q as short ptr
+    n as long
+    s as string
+    a( 1 ) as long ptr
+    declare property p( ) as short ptr : declare property p( v as short ptr )
+    declare property i( k as long ) as long ptr : declare property i( k as long, v as long ptr )
+    declare property c( ) as long : declare property c( v as long )
+    declare property t( ) as string : declare property t( v as string )
+end type
+property C.p( ) as short ptr : cnt += 1 : return this.q : end property
+property C.p( v as short ptr ) : cnt += 10 : this.q = v : end property
+property C.i( k as long ) as long ptr : cnt += 1 : return this.a( k ) : end property
+property C.i( k as long, v as long ptr ) : cnt += 10 : this.a( k ) = v : end property
+property C.c( ) as long : cnt += 1 : return this.n : end property
+property C.c( v as long ) : cnt += 10 : this.n = v : end property
+property C.t( ) as string : cnt += 1 : return this.s : end property
+property C.t( v as string ) : cnt += 10 : this.s = v : end property
+dim k as C
+k.p += 3 : k.p -= 1 : print cint( k.q ); cnt
+k.i( 1 ) += 2 : print cint( k.a( 0 ) ); cint( k.a( 1 ) ); cnt
+k.c += 5 : k.c shl= 1 : k.t += "a" : k.t &= 7 : print k.n; " "; k.s; cnt

@@ -85,13 +85,27 @@ private function SelfOpTakes_( byref c as Ctx, byval cur as Tko.SymbolId, byval 
     return true
 end function
 
+'' Does the property 'tg' names have a BYREF getter of as many indices?
+private function ByrefGetter_( byref c as Ctx, byval tg as Tko.NodeId, byval s as Tko.Symbol ptr ) as boolean
+    dim as int32 nIdx = iif( c.ast->Kind( tg ) = Tko.N_CALL, c.ast->ListOf( tg )->count, 0 )
+    dim as Tko.SymbolId cur = c.syms->LookupLocal( s->parent, s->name )
+    for guard as int32 = 0 to 255
+        s = c.syms->SymbolAt( cur )
+        if (s = nullptr) orelse (s->kind <> cast( uint8, Tko.SYM_PROC )) orelse (s->payload = 0) then return false
+        dim as Tko.NodeId pn = cast( Tko.NodeId, s->payload )
+        if (c.ast->StmtOf( pn )->a <> Tko.NODE_NONE) andalso ((c.ast->Flags( pn ) and Tko.NF_BYREF) <> 0) andalso (ProcParamCount_( c, cur ) = nIdx) then return true
+        cur = s->nextOverload
+    next
+    return false
+end function
+
 '' 'x + i' AS A NODE, for LowerCompoundSum_ (mir/lowerassign.tiko) to assign to x, whose place it takes once.
-'' Not for a property, which is read and written through its accessors.
+'' Not for a property that answers by value, which is TKO0932 (writeplace.tiko CompoundProc_).
 private function SumNode_( byref c as Ctx, byval n as Tko.NodeId, byval bop as Tko.TokenKind ) as Tko.NodeId
     dim as Tko.StmtPayload ptr sp = c.ast->StmtOf( n )
     dim as Tko.Symbol ptr ts = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
     if (ts <> nullptr) andalso (ts->kind = cast( uint8, Tko.SYM_PROC )) andalso (ts->payload <> 0) then
-        if c.ast->StmtOf( cast( Tko.NodeId, ts->payload ) )->op = cast( uint16, Tko.KW_PROPERTY ) then return Tko.NODE_NONE
+        if (c.ast->StmtOf( cast( Tko.NodeId, ts->payload ) )->op = cast( uint16, Tko.KW_PROPERTY )) andalso (ByrefGetter_( c, sp->a, ts ) = false) then return Tko.NODE_NONE
     end if
     dim as Tko.BinaryPayload bp
     bp.op = cast( uint16, bop )

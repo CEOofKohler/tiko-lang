@@ -311,6 +311,31 @@ private function ByvalProp_( byref c as Ctx, byval n as NodeId ) as string
     return c.names->Spelling( c.syms->SymbolAt( ps )->name )
 end function
 
+'' 'k.p += v' AND ITS LIKE, k.p OR A CALL. Over a property that answers a record BY VALUE the operator worked on
+'' that copy and it was lost: fbc's error 9, TKO0932 (1.10.1 and 1.20, 2026-12-26). With no setter it is TKO0680's.
+'' A number, a pointer and a text are read, worked out and set. True when there is nothing more to judge: a byref
+'' answer is a place like any other, and CheckUdtCompound_ goes on with it.
+function CompoundProc_( byref c as Ctx, byval id as NodeId ) as boolean
+    dim as StmtPayload ptr sp = c.ast->StmtOf( id )
+    dim as NodeId tg = sp->a
+    if (tg = NODE_NONE) orelse (sp->op = cast( uint16, TK_EQ )) then return false
+    dim as Symbol ptr ls = c.syms->SymbolAt( c.info->RefOf( tg ) )
+    dim as int32 nIdx
+    if PropOperand_( c, tg, nIdx ) = SYMBOL_NONE then
+        if (ls = nullptr) orelse (ls->kind <> cast( uint8, SYM_PROC )) then return false
+        return (c.ast->Kind( tg ) = N_IDENT) orelse (len( ByvalCallName_( c, tg ) ) > 0)        '' 'f += 1' in f is its result
+    end if
+    if ByrefProp_( c, tg ) then return false
+    dim as TypeId t = c.types->Unqualify( c.info->TypeOf_( tg ) )
+    if (t = TYPE_NONE) then return true
+    if c.types->Kind( t ) = TK_REFERENCE then t = c.types->Unqualify( c.types->Inner( t ) )
+    dim as SymbolId ps = PropOperand_( c, tg, nIdx )
+    dim as boolean hasGet, byrefGet, hasSet
+    PropAccessors_( c, ps, nIdx, hasGet, byrefGet, hasSet )
+    if hasGet andalso hasSet andalso (c.types->Kind( t ) = TK_UDT) then c.diags->Report( TKO0932, PointRange( c.ast->Loc( tg ) ), c.names->Spelling( c.syms->SymbolAt( ps )->name ) )
+    return true
+end function
+
 '' A record's 'operator cast( ) byref as T' answers a place, for a T that is 't' or a text.
 private function ByrefCastTo_( byref c as Ctx, byval op as NodeId, byval t as TypeId ) as boolean
     dim as TypeId u = c.types->Unqualify( c.info->TypeOf_( op ) )
