@@ -81,7 +81,7 @@ End Property
 
 ### Notes
 
- **Note:** Combination operators (as "+=", "*=", "shl=") work on a **Property** that has both a get and a set accessor: `obj.Size += 2` calls the getter, applies the operator and calls the setter. On a numeric **Property** the object and any index expression are evaluated once. On a string **Property** (`obj.Name &= "!"`, `+=`), they are evaluated once for the get and again for the set. On a result byref get-**Property** with no setter, the operators work on the referenced variable directly.
+ **Note:** Combination operators (as "+=", "*=", "shl=") work on a **Property** that has both a get and a set accessor: `obj.Size += 2` calls the getter, applies the operator and calls the setter. On a numeric **Property** the object and any index expression are evaluated once. On a string **Property** (`obj.Name &= "!"`, `+=`), they are evaluated once for the get and again for the set. On a result byref get-**Property** with no setter, the operators work on the referenced variable directly. On a **Property** that returns a record by value they are refused (TKO0932), as they are in fbc: copy the record to a variable, change it and assign it back.
 
  **Note:** [`Swap`](Swap) works on a numeric or pointer **Property** with both accessors, on either side or both: it calls the two getters, then the two setters. A string or UDT **Property** cannot be swapped; swap through a temporary variable instead. A result byref get-**Property** with no setter swaps the variable it references.
 

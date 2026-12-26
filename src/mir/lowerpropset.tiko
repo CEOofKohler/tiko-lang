@@ -240,7 +240,7 @@ declare function SwapSideSet_ _
 '' took LowerAddr of the property, which is the GETTER'S CODE ADDRESS, and wrote the sum over
 '' it -- a segfault (B-objects-2). fbc-modern 1.20 refuses the statement (error 9, 'Expected
 '' expression'); tiko lowers it as 'b.Size = b.Size + 2' with the receiver and any indices
-'' lowered ONCE, for both calls. A numeric property only.
+'' lowered ONCE, for both calls. A number's or, for '+' and '-', a pointer's.
 '' -1: not a property, the caller carries on. 0: a member procedure this cannot do -- decline,
 '' never store through it. 1: done.
 function PropertyCompound_ _
@@ -269,8 +269,13 @@ function PropertyCompound_ _
     if gs = nullptr then return 0
     dim as Tko.TypeId pty = gs->type_
     dim as MirType gmt = LowerType( pty, *c.types )
-    if (gmt = MT_VOID) orelse (gmt = MT_AGG) orelse (gmt = MT_PTR) then return 0
+    if (gmt = MT_VOID) orelse (gmt = MT_AGG) then return 0
     if IsStringType( c, pty ) then return 0
+    dim as int32 pesz = 0                     '' a pointer's element, which the offset counts
+    if gmt = MT_PTR then
+        pesz = PtrArithElem_( c, pty )
+        if (pesz <= 0) orelse ((bop <> Tko.TK_PLUS) andalso (bop <> Tko.TK_MINUS)) then return 0
+    end if
     '' The setter, chosen by the property's own type -- the value it will be handed.
     dim as Tko.SymbolId sset = PropertyAt_( c, target, 1, self_, sFirst, sCount, target )
     if sset = Tko.SYMBOL_NONE then
@@ -289,7 +294,7 @@ function PropertyCompound_ _
     dim as Tko.TypeId spt = SetterValueParam_( c, sset, sByref )
     if spt = Tko.TYPE_NONE then return 0
     dim as MirType smt = LowerType( c.types->Unqualify( spt ), *c.types )
-    if (smt = MT_VOID) orelse (smt = MT_AGG) orelse (smt = MT_PTR) then return 0
+    if (smt = MT_VOID) orelse (smt = MT_AGG) orelse ((smt = MT_PTR) <> (gmt = MT_PTR)) then return 0
 
     dim as containers.Array( of uint32 ) gargs
     if PushPropIndexArgs_( c, g, gFirst, gCount, gargs ) = false then return 0
@@ -332,12 +337,20 @@ function PropertyCompound_ _
         if bop = Tko.TK_CARET then wt = MT_F64
     end if
     if IsBooleanType( c, pty ) then MarkBoolByte_( c, cur )
-    cur = CoerceTy( c, cur, wt, pty )
+    if gmt = MT_PTR then rt = c.types->Builtin( Tko.TY_INTEGER ) : wt = LowerType( rt, *c.types )
+    if gmt <> MT_PTR then cur = CoerceTy( c, cur, wt, pty )
     dim as MirValue rhs : if UserConvToScalar_( c, value, rt, rhs ) = false then rhs = LowerExpr( c, value )
     if rhs.kind = cast( uint8, MV_NONE ) then return 0
     rhs = CoerceTy( c, rhs, wt, c.info->TypeOf_( value ) )
     dim as MirValue res
-    if IsBooleanType( c, pty ) andalso IsBooleanType( c, c.info->TypeOf_( value ) ) andalso BoolOp_( c, bop, cur, rhs, res, true ) then
+    if gmt = MT_PTR then
+        dim as MirInst pm, pa
+        pm.op = cast( uint16, M_MUL ) : pm.ty = cast( uint8, wt ) : pm.a = rhs
+        pm.b = ConstInt( c, iif( bop = Tko.TK_MINUS, -pesz, pesz ), wt )
+        pa.op = cast( uint16, M_PTR_ADD ) : pa.ty = cast( uint8, MT_PTR ) : pa.a = cur : pa.b = Emit( c, pm )
+        res = Emit( c, pa )
+        rt = pty
+    elseif IsBooleanType( c, pty ) andalso IsBooleanType( c, c.info->TypeOf_( value ) ) andalso BoolOp_( c, bop, cur, rhs, res, true ) then
         '' the bytes themselves: lowerutil.tiko
     elseif bop = Tko.TK_CARET then
         dim as containers.Array( of uint32 ) pa

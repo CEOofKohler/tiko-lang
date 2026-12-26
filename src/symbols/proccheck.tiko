@@ -1067,14 +1067,13 @@ end function
 
 sub CheckUdtCompound_ ( byref c as Ctx, byval id as NodeId )
     if c.info->AmbiguousOf( id ) <> AMB_ASSIGN then return
+    if CompoundProc_( c, id ) then return            '' 'k.p += v': writeplace.tiko
     if c.info->RefOf( id ) <> SYMBOL_NONE then return
     dim as StmtPayload ptr sp = c.ast->StmtOf( id )
     dim as string selfNm = CompoundSelfName_( cast( TokenKind, sp->op ) )
     if (sp->op = cast( uint16, KW_ANDALSO )) orelse (sp->op = cast( uint16, KW_ORELSE )) then selfNm = lcase( TokenKindText( cast( TokenKind, sp->op ) ) ) & "="
     if len( selfNm ) = 0 then return
     if (sp->a = NODE_NONE) orelse (sp->b = NODE_NONE) then return
-    dim as Symbol ptr ls = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
-    if (ls <> nullptr) andalso (ls->kind = cast( uint8, SYM_PROC )) then return
     dim as TypeId lt = c.types->Unqualify( c.info->TypeOf_( sp->a ) )
     dim as TypeId rt = c.types->Unqualify( c.info->TypeOf_( sp->b ) )
     if (lt = TYPE_NONE) orelse (rt = TYPE_NONE) then return
