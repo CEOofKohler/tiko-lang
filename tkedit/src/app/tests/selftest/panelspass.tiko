@@ -232,6 +232,26 @@ public sub PanelsPass( byref t as Tally, byval sc as single )
     dim as ustring newText = "Press"
     TypeInRow( h, *ps, "Text", newText )
     t.Check( SettingOr( Ctl2( c, "btnA" ).Props, "Text" ) = "Press", P( sc, "a property is set" ) )
+    ' a number left unset: an empty box, with the value in use as its grey hint
+    dim as ustring inUse = str( tkButton.tkButton_GetCornerCurvature( c->WidgetOf( "btnA" ) ) )
+    dim as TK_WIDGET ptr eCurv = EditOf( *ps, "CornerCurvature" )
+    t.Check( (inUse <> "0") andalso (tkTextBox_GetText( eCurv ) = "") andalso (tkTextBox_GetCueBannerText( eCurv ) = inUse), _
+             P( sc, "an unset number hints at the value in use: " & tkTextBox_GetCueBannerText( eCurv ) ) )
+    dim as ustring curv = "4"
+    TypeInRow( h, *ps, "CornerCurvature", curv )
+    t.Check( (SettingOr( Ctl2( c, "btnA" ).Props, "CornerCurvature" ) = "4") andalso (tkTextBox_GetCueBannerText( eCurv ) = ""), _
+             P( sc, "a number typed over the hint is set" ) )
+    curv = ""
+    TypeInRow( h, *ps, "CornerCurvature", curv )
+    if tkTextBox_GetText( eCurv ) <> "" then
+        Chord( h, SDLK_A, SDL_SCANCODE_A, TK_KMOD_PRIMARY )
+        Chord( h, SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE, 0 )
+        Chord( h, SDLK_RETURN, SDL_SCANCODE_RETURN, 0 )
+        tkTest_PumpFor( h, 40 )
+    end if
+    t.Check( (FindSetting( Ctl2( c, "btnA" ).Props, "CornerCurvature" ) < 0) andalso (tkTextBox_GetCueBannerText( eCurv ) = inUse), _
+             P( sc, "clearing it unsets it and the hint is back: " & tkTextBox_GetCueBannerText( eCurv ) ) )
+    t.Check( instr( tkTextBox_GetCueBannerText( EditOf( *ps, "FocusRing" ) ), "Gap" ) > 0, P( sc, "a list row keeps its own hint" ) )
     dim as ustring bad = "abc"
     TypeInRow( h, *ps, "@X", bad )
     t.Check( Ctl2( c, "btnA" ).X = 48, P( sc, "a non-number is refused" ) )
