@@ -1845,7 +1845,7 @@ sub TabBarSuite( )
     g = codegen.Generate( d, "frmT", "frmT.tkform", src )
     Check( (instr( g, "tkTabBar_SetGlyph( tb.Handle, 1, wchr( &hE824 ) )" ) > instr( g, "tkTabBar_AddTab( tb.Handle, ""Two"" )" )) _
            andalso (instr( g, "tkTabBar_SetGlyph( tb.Handle, 0" ) = 0), "tabbar: a tab's glyph set after it, none for a tab without", g )
-    HasLine( g, "tb.IconWidth = TTF_GetFontHeight( gf_ )", "tabbar: GlyphSize in points fits the glyph box" )
+    HasLine( g, "tkTabBar_SetIconWidth( tb.Handle, TTF_GetFontHeight( gf_ ) )", "tabbar: GlyphSize in points fits the glyph box" )
     dim as TKMETA_CONTROL ptr m = tkMeta_Find( "TabBar" )
     Check( (tkMeta_FindProp( m, "IconWidth" )->bInspector = false) andalso tkMeta_FindProp( m, "Font" )->bInspector, "tabbar: IconWidth not shown, Font shown" )
     dim as TKMETA_CONTROL ptr mtb = tkMeta_Find( "Toolbar" )
@@ -2644,11 +2644,11 @@ sub GlyphValueSuite( )
     Check( vp.Count( ) = 0, "glyph: GlyphSize 32 passes the checks", vp0 )
     g = codegen.Generate( d, "frmG", "frmG.tkform", src )
     Check( (instr( g, "dim as TTF_Font ptr gf_ = tkHost.tkHost_OpenFont( tkForm_Host( Handle ), tkApp_GlyphFace( ), 32 )" ) > 0) _
-           andalso (instr( g, "B.GlyphFont = gf_" ) > 0) andalso (instr( g, "B.IconSize( TTF_GetFontHeight( gf_ ), TTF_GetFontHeight( gf_ ) )" ) > 0), _
+           andalso (instr( g, "B.GlyphFont = gf_" ) > 0) andalso (instr( g, "tkButton_SetIconSize( B.Handle, TTF_GetFontHeight( gf_ ), TTF_GetFontHeight( gf_ ) )" ) > 0), _
            "glyph: GlyphSize 32 opens the glyph font at 32 points, the icon box fitted to it", g )
     PutSetting( d.Controls[0].Props, "IconSize", "20,20" )
     g = codegen.Generate( d, "frmG", "frmG.tkform", src )
-    Check( instr( g, "B.IconSize( TTF_GetFontHeight" ) = 0, "glyph: an ImageSize of its own is left alone", g )
+    Check( instr( g, "tkButton_SetIconSize( B.Handle" ) = 0, "glyph: an ImageSize of its own is left alone", g )
     ' V5: a toolbar button's glyph, at the project's number for it
     dim as ustring tsrc = "format = 1" & LF & LF & "[form]" & LF & "width = 300" & LF & "height = 200" & LF & LF _
         & "[[control]]" & LF & "name = ""T""" & LF & "type = ""Toolbar""" & LF & "parent = """"" & LF _

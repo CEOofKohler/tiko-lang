@@ -100,6 +100,12 @@ end sub
 Each control is a typed value. `.Text`, `.Enabled` and the rest are properties, and `.Handle` reaches
 the whole control API.
 
+Sizes such as `.CornerCurvature`, `.Padding` and `.IconGap` are in design units, in the Property List and in
+code: 12 is 12 pixels at 100% and 18 at 150%. Pen widths (a border, a focus ring's or a chevron's
+thickness) are pixels at any scale. The control's own setters, called with `.Handle`, take pixels:
+`tkButton_SetCornerCurvature( btnOk.Handle, tkHost_Scale( h, 12 ) )`. A number left unset shows the value in
+use as a grey hint.
+
 Some events ask your handler for an answer through a `byref` parameter, which starts at its default:
 a Button's, CheckBox's, OptionButton's, SelectBar's, TabBar's, Toolbar's, IconPanel's, StatusBar's, ProgressBar's or Chart's **Tooltip** handler sets `Text` to the tip it should show, and a **Message** handler
 (Button, CheckBox, OptionButton, Toggle, TextBox, ComboBox, SelectBar, TabBar, Toolbar, IconPanel, StatusBar, Splitter, ScrollPanel, ColorPicker, ProgressBar, Chart, NumericUpDown, DatePicker, Calendar, ListTree) sets `Handled` to keep a mouse or key message from the

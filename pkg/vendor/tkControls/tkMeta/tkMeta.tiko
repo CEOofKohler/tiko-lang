@@ -149,6 +149,22 @@ private sub Add_( byref name_ as const ustring, byref mod_ as const ustring, byr
     gnControls += 1
 end sub
 
+' A px property's value (controls.toml): design units to the setter's pixels and back.
+dim shared as boolean gInPixels
+
+private function Px_( byval w as TK_WIDGET ptr, byval v as long ) as long
+    if gInPixels then return v
+    return tkWidget_ToPixels( w, v )
+end function
+
+' Applies a value measured in device pixels (a font's height), not in design units.
+public sub tkMeta_ApplyPixels( byval p as TKMETA_PROP ptr, byval w as TK_WIDGET ptr, byref v as const ustring )
+    if (p = 0) orelse (p->Apply = 0) then exit sub
+    gInPixels = true
+    p->Apply( w, v )
+    gInPixels = false
+end sub
+
 private sub Prop_( byref name_ as const ustring, byref kind as const ustring, byref dflt as const ustring, _
                    byref en as const ustring, byref s_ as const ustring, byref g as const ustring, _
                    byval a as TKMETA_ApplyProc, byval r as TKMETA_ReadFunc, byval f as TKMETA_FontProc, byval bDesign as boolean, _

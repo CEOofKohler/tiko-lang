@@ -116,27 +116,46 @@ function ListParams_( byref e as const ustring ) as ustring
     return o
 end function
 
-' "a0, a1"
-function ListArgs_( byref e as const ustring ) as ustring
+' Does slot i of a list (or a plain int, i = -1) hold device pixels? px = true: every int slot; px = "Gap": those named.
+function InPixels_( byref p as TomlValue, byval i as long ) as boolean
+    if Flag_( p, "px", false ) then return true
+    dim as ustring names = Str_( p, "px" ), e = Str_( p, "enum" )
+    if (len( names ) = 0) orelse (i < 0) then return false
+    dim as long at = 1
+    for n as long = 1 to i
+        at = instr( at, e, "," ) + 1
+    next
+    return instr( "," & names & ",", "," & mid( e, at, instr( at, e, ":" ) - at ) & "," ) > 0
+end function
+
+' "a0, a1", a size scaled to pixels
+function ListArgs_( byref p as TomlValue ) as ustring
+    dim as ustring e = Str_( p, "enum" )
     dim as ustring o, k
     dim as long i = 0
     do while SlotAt_( e, i, k )
         if i then o &= ", "
-        o &= "a" & i
+        if (k = "int") andalso InPixels_( p, i ) then
+            o &= "tkWidget_ToPixels( Handle, a" & i & " )"
+        else
+            o &= "a" & i
+        end if
         i += 1
     loop
     return o
 end function
 
 ' The setter's arguments, each read from the text v.
-function ListConverted_( byref e as const ustring ) as ustring
+function ListConverted_( byref p as TomlValue ) as ustring
+    dim as ustring e = Str_( p, "enum" )
     dim as ustring o, k
     dim as long i = 0
     do while SlotAt_( e, i, k )
         if i then o &= ", "
         dim as ustring item = "tkMeta_ListItem( v, " & i & " )"
         select case k
-        case "int"   : o &= "clng( val( " & item & " ) )"
+        case "int"
+            if InPixels_( p, i ) then o &= "Px_( w, clng( val( " & item & " ) ) )" else o &= "clng( val( " & item & " ) )"
         case "float" : o &= "val( " & item & " )"
         case "color" : o &= "cast( uint32, valulng( " & item & " ) )"
         case "bool"  : o &= "cbool( " & item & " = ""true"" )"
@@ -375,15 +394,17 @@ sub GenWrapper( byref ctl as TomlValue, byref root as const ustring )
         dim as ustring pn = Str_( *p, "name" ), kind = Str_( *p, "kind" ), g = Str_( *p, "get" )
         if kind = "list" then
             o &= NL & "sub " & name_ & "." & pn & "( " & ListParams_( Str_( *p, "enum" ) ) & " )" & NL
-            o &= "    " & Str_( *p, "set" ) & "( Handle, " & ListArgs_( Str_( *p, "enum" ) ) & " )" & NL & "end sub" & NL
+            o &= "    " & Str_( *p, "set" ) & "( Handle, " & ListArgs_( *p ) & " )" & NL & "end sub" & NL
             continue for
         end if
         if len( g ) then
             o &= NL & "property " & name_ & "." & pn & "( ) as " & TypeOf_( kind ) & NL
-            o &= "    return " & g & "( Handle )" & NL & "end property" & NL
+            dim as ustring got = g & "( Handle )"
+            if (kind = "int") andalso InPixels_( *p, -1 ) then got = "tkWidget_ToDesign( Handle, " & got & " )"
+            o &= "    return " & got & NL & "end property" & NL
         end if
         o &= NL & "property " & name_ & "." & pn & "( " & SetterParam_( kind ) & " )" & NL
-        o &= "    " & Str_( *p, "set" ) & "( Handle, v )" & NL & "end property" & NL
+        o &= "    " & Str_( *p, "set" ) & "( Handle, " & iif( (kind = "int") andalso InPixels_( *p, -1 ), "tkWidget_ToPixels( Handle, v )", "v" ) & " )" & NL & "end property" & NL
     next
     Save_( root & "/" & mod_ & "/" & mod_ & ".forms.tiko", o )
 end sub
@@ -392,7 +413,9 @@ end sub
 function ApplyBody_( byref p as TomlValue, byref setter as const ustring, byref arg as const ustring, byref kind as const ustring ) as ustring
     select case kind
     case "text", "glyph", "file" : return "    " & setter & "( w, " & arg & " )" & NL
-    case "int"                   : return "    " & setter & "( w, clng( val( " & arg & " ) ) )" & NL
+    case "int"
+        if InPixels_( p, -1 ) then return "    " & setter & "( w, Px_( w, clng( val( " & arg & " ) ) ) )" & NL
+        return "    " & setter & "( w, clng( val( " & arg & " ) ) )" & NL
     case "bool"                  : return "    " & setter & "( w, cbool( " & arg & " = ""true"" ) )" & NL
     case "float"                 : return "    " & setter & "( w, val( " & arg & " ) )" & NL
     case "color"                 : return "    " & setter & "( w, cast( uint32, valulng( " & arg & " ) ) )" & NL
@@ -400,10 +423,12 @@ function ApplyBody_( byref p as TomlValue, byref setter as const ustring, byref 
     return ""
 end function
 
-function ReadBody_( byref getter as const ustring, byref kind as const ustring ) as ustring
+function ReadBody_( byref p as TomlValue, byref getter as const ustring, byref kind as const ustring ) as ustring
     select case kind
     case "text", "glyph", "file" : return "    return " & getter & "( w )" & NL
-    case "int"                   : return "    return str( " & getter & "( w ) )" & NL
+    case "int"
+        if InPixels_( p, -1 ) then return "    return str( tkWidget_ToDesign( w, " & getter & "( w ) ) )" & NL
+        return "    return str( " & getter & "( w ) )" & NL
     case "bool"                  : return "    if " & getter & "( w ) then return ""true"" else return ""false""" & NL
     case "float"                 : return "    return str( " & getter & "( w ) )" & NL
     case "color"                 : return "    return ""&h"" & hex( " & getter & "( w ), 8 )" & NL
@@ -522,7 +547,7 @@ sub GenMeta( byref root_ as TomlValue, byref root as const ustring )
                 thunks &= "private sub F_" & id_ & "( byval w as TK_WIDGET ptr, byval f as TTF_Font ptr )" & NL & "    " & s_ & "( w, f )" & NL & "end sub" & NL & NL
                 fontRef = "@F_" & id_
             elseif kind = "list" then
-                thunks &= "private sub A_" & id_ & "( byval w as TK_WIDGET ptr, byref v as const ustring )" & NL & "    " & s_ & "( w, " & ListConverted_( en ) & " )" & NL & "end sub" & NL & NL
+                thunks &= "private sub A_" & id_ & "( byval w as TK_WIDGET ptr, byref v as const ustring )" & NL & "    " & s_ & "( w, " & ListConverted_( *p ) & " )" & NL & "end sub" & NL & NL
                 applyRef = "@A_" & id_
             elseif kind = "enum" then
                 thunks &= "private sub A_" & id_ & "( byval w as TK_WIDGET ptr, byref v as const ustring )" & NL & "    select case v" & NL
@@ -548,7 +573,7 @@ sub GenMeta( byref root_ as TomlValue, byref root as const ustring )
                 thunks &= "private sub A_" & id_ & "( byval w as TK_WIDGET ptr, byref v as const ustring )" & NL & ApplyBody_( *p, s_, "v", kind ) & "end sub" & NL & NL
                 applyRef = "@A_" & id_
                 if len( g ) then
-                    thunks &= "private function R_" & id_ & "( byval w as TK_WIDGET ptr ) as ustring" & NL & ReadBody_( g, kind ) & "end function" & NL & NL
+                    thunks &= "private function R_" & id_ & "( byval w as TK_WIDGET ptr ) as ustring" & NL & ReadBody_( *p, g, kind ) & "end function" & NL & NL
                     readRef = "@R_" & id_
                 end if
             end if

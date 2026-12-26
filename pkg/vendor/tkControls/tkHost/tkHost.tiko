@@ -562,6 +562,20 @@ public function tkHost_Scale( byval h as TK_HOST ptr, byval v as long ) as long
     return cint( v * h->fScale )
 end function
 
+' A size in design units <-> the device pixels of w's window, for a control's designed properties.
+' A negative (a setter's "default" or "leave it") and a huge value (a splitter's "no limit") are not
+' sizes: they pass as they are. No widget: no scale.
+public function tkWidget_ToPixels( byval w as TK_WIDGET ptr, byval v as long ) as long
+    if (w = 0) orelse (v < 0) orelse (v >= &h1000000) then return v
+    return tkHost_Scale( w->pHost, v )
+end function
+
+public function tkWidget_ToDesign( byval w as TK_WIDGET ptr, byval px as long ) as long
+    if (w = 0) orelse (px < 0) orelse (px >= &h1000000) then return px
+    if (w->pHost = 0) orelse (w->pHost->fScale <= 0) then return px
+    return cint( px / w->pHost->fScale )
+end function
+
 private sub UpdateScale( byval h as TK_HOST ptr )
     h->fDensity = SDL_GetWindowPixelDensity( h->win )
     if h->fDensity <= 0 then h->fDensity = 1

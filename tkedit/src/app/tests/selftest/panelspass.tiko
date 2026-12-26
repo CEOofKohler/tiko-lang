@@ -233,7 +233,7 @@ public sub PanelsPass( byref t as Tally, byval sc as single )
     TypeInRow( h, *ps, "Text", newText )
     t.Check( SettingOr( Ctl2( c, "btnA" ).Props, "Text" ) = "Press", P( sc, "a property is set" ) )
     ' a number left unset: an empty box, with the value in use as its grey hint
-    dim as ustring inUse = str( tkButton.tkButton_GetCornerCurvature( c->WidgetOf( "btnA" ) ) )
+    dim as ustring inUse = str( tkButton.TKBUTTON_DEFAULT_CURVATURE )      ' in design units, at any scale
     dim as TK_WIDGET ptr eCurv = EditOf( *ps, "CornerCurvature" )
     t.Check( (inUse <> "0") andalso (tkTextBox_GetText( eCurv ) = "") andalso (tkTextBox_GetCueBannerText( eCurv ) = inUse), _
              P( sc, "an unset number hints at the value in use: " & tkTextBox_GetCueBannerText( eCurv ) ) )
@@ -241,6 +241,7 @@ public sub PanelsPass( byref t as Tally, byval sc as single )
     TypeInRow( h, *ps, "CornerCurvature", curv )
     t.Check( (SettingOr( Ctl2( c, "btnA" ).Props, "CornerCurvature" ) = "4") andalso (tkTextBox_GetCueBannerText( eCurv ) = ""), _
              P( sc, "a number typed over the hint is set" ) )
+    t.Check( tkButton.tkButton_GetCornerCurvature( c->WidgetOf( "btnA" ) ) = tkHost_Scale( h, 4 ), P( sc, "and drawn at the window's scale" ) )
     curv = ""
     TypeInRow( h, *ps, "CornerCurvature", curv )
     if tkTextBox_GetText( eCurv ) <> "" then
