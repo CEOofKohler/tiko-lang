@@ -617,17 +617,6 @@ private function IsFixedStrType_( byref c as Ctx, byval t as Tko.TypeId ) as boo
     return false
 end function
 
-'' A FIXED-STRING ELEMENT the loop CONVERTS ('for each s as string in zf' over 'zstring * 8'):
-'' EachConvBind_ reads it from its address, so it is no aggregate to decline. Walked as
-'' itself it still declines -- fbc-modern 1.20 prints each as empty, length 0.
-private function EachFixConv_ _
-    ( byref c as Ctx, byval sp as Tko.StmtPayload ptr, byval elT as Tko.TypeId ) as boolean
-    if IsFixedStrType_( c, elT ) = false then return false
-    dim as Tko.Symbol ptr vsym = c.syms->SymbolAt( c.info->RefOf( sp->a ) )
-    if vsym = nullptr then return false
-    return (EachConvKind_( c, vsym->type_, elT ) <> 0)
-end function
-
 '' THE THREE SEQUENCE SHAPES share one loop, so they are described rather than
 '' emitted: each source computes a base pointer, a start, a limit and an element
 '' description, and EachEmit_ turns those into the blocks. Writing the skeleton out
@@ -778,6 +767,12 @@ private function EachEmit_ _
     if boundByref then
     elseif EachConvKind_( c, vrt, sq.elT ) <> 0 then
         if EachConvBind_( c, vrt, sq.elT, vaddr, ea ) = false then return false
+    elseif IsFixedStrType_( c, sq.elT ) then
+        '' A 'zstring * N' ELEMENT, OR ANY FIXED TEXT, is copied whole: it owns nothing, so its bytes are its
+        '' value. fbc-modern 1.20 leaves the variable empty, and only its byref form is right (2026-12-26).
+        dim as MirValue text = LowerExprLoad( c, ea, MT_AGG, SizeOfType( c, sq.elT ) )
+        if text.kind = cast( uint8, MV_NONE ) then return false
+        StoreThrough( c, vaddr, text )
     elseif sq.elIsStr then
         '' A STRING ELEMENT IS COPY-CONSTRUCTED, not stored: the loop variable is its
         '' own descriptor owning its own data, so writing to it does not write into the
@@ -1009,7 +1004,7 @@ private function LowerForEachSpan_ _
     sq.elIsU = IsUStringType( c, sq.elT )
     sq.elIsAgg = (sq.elIsStr = false) andalso (sq.emt = cast( int32, MT_AGG )) andalso _
                  (c.types->Kind( c.types->Unqualify( sq.elT ) ) = Tko.TK_UDT)
-    if (sq.elIsStr = false) andalso (sq.elIsAgg = false) andalso (EachFixConv_( c, sp, sq.elT ) = false) then
+    if (sq.elIsStr = false) andalso (sq.elIsAgg = false) andalso (IsFixedStrType_( c, sq.elT ) = false) then
         if (sq.emt = cast( int32, MT_VOID )) orelse (sq.emt = cast( int32, MT_AGG )) then return false
     end if
     sq.esz = SizeOfType( c, sq.elT )
@@ -1117,7 +1112,7 @@ function LowerForEachArray _
     sq.elIsAgg = (sq.elIsStr = false) andalso _
                  (sq.emt = cast( int32, MT_AGG )) andalso _
                  (c.types->Kind( sq.elT ) = Tko.TK_UDT)
-    if (sq.elIsStr = false) andalso (sq.elIsAgg = false) andalso (EachFixConv_( c, sp, sq.elT ) = false) then
+    if (sq.elIsStr = false) andalso (sq.elIsAgg = false) andalso (IsFixedStrType_( c, sq.elT ) = false) then
         if (sq.emt = cast( int32, MT_VOID )) orelse (sq.emt = cast( int32, MT_AGG )) then
             return false
         end if
