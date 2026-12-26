@@ -629,7 +629,7 @@ private sub LowerAssign _
                     if c.types->Kind( c.types->Unqualify( pin2 ) ) = Tko.TK_UDT then
                         '' THIS HOLDS A POINTER, so the destination is its VALUE.
                         dim as Tko.TypeId ot = c.types->Unqualify( pin2 )
-                        if ot = c.types->Unqualify( c.info->TypeOf_( value ) ) then
+                        if (ot = c.types->Unqualify( c.info->TypeOf_( value ) )) orelse IsBaseOf_( c, ot, c.info->TypeOf_( value ) ) then
                             dim as MirValue tsa = LowerAddr( c, target )
                             dim as MirValue ssa = LowerAddr( c, value )
                             if (tsa.kind <> cast( uint8, MV_NONE )) andalso _
@@ -894,7 +894,7 @@ private sub LowerAssign _
     '' ...AND A UDT VALUE ASSIGNED TO ANOTHER UDT IS ONE TOO -- see UdtCastValue_.
     if UserConvToScalar_( c, value, c.info->TypeOf_( target ), val ) = false then
         if UdtCastValue_( c, value, c.info->TypeOf_( target ), val, false ) = false then
-            val = LowerExprWant_( c, value, c.info->TypeOf_( target ) )
+            if atlUpcast then val = BaseSlice_( c, value, atl, avt ) else val = LowerExprWant_( c, value, c.info->TypeOf_( target ) )
         end if
     end if
     if (addr.kind = cast( uint8, MV_NONE )) orelse (val.kind = cast( uint8, MV_NONE )) then

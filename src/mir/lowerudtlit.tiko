@@ -208,6 +208,23 @@ function UpcastAggInit_ _
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
 
+'' ...AND SO IS AN ASSIGNMENT, 'd = e': the first bytes of e, as many as d holds. The load of the whole e was stored over
+'' whatever lay after d. By ADDRESS, so a call's result, an 'iif' and 'this' are the objects they are to a 'let'.
+function BaseSlice_ _
+    ( byref c as Ctx, byval value as Tko.NodeId, byval baseT as Tko.TypeId, byval derivedT as Tko.TypeId ) as MirValue
+
+    dim as MirValue sa = InitSourceAddr_( c, value )
+    if sa.kind = cast( uint8, MV_NONE ) then
+        dim as MirValue whole = LowerExpr( c, value )
+        if whole.kind = cast( uint8, MV_NONE ) then return whole
+        sa.kind = cast( uint8, MV_LOCAL )
+        sa.ty = cast( uint8, MT_PTR )
+        sa.id = NewTempLocal( c, MT_AGG, SizeOfType( c, derivedT ) )
+        StoreThrough( c, sa, whole )
+    end if
+    return LowerExprLoad( c, sa, MT_AGG, SizeOfType( c, baseT ) )
+end function
+
 function LowerUdtLiteralValue_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
 
