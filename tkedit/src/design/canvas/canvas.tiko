@@ -120,6 +120,12 @@ public type CanvasRenameSub as sub( byval host_ as any ptr, byval c as FormCanva
 ' the one control's name (count 1) or empty; page is a tab control's page caption, else "".
 public type CanvasParentFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref what as const ustring, _
                                           byval count as long, byref parent as const ustring, byref page as const ustring ) as boolean
+' Controls changed names together (a control array made, grown, renamed or ended): the form's code goes
+' from before to after, and after may get orphans from it.
+public type CanvasConvertedSub as sub( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref before as FormDoc, byref after as FormDoc )
+' A control is being given field_'s name, which another control of its kind (or, isArray, an array of
+' them) has: true makes them one array.
+public type CanvasArrayFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref field_ as const ustring, byval isArray as boolean ) as boolean
 public type CanvasAddedSub as sub( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref names as const Array( of ustring ) )
 public type CanvasGoneFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref handler as const ustring ) as boolean
 public type CanvasHandlerRenameFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref oldName as const ustring, byref newName as const ustring ) as boolean
@@ -190,6 +196,8 @@ public type FormCanvas
     Host as any ptr                     ' for the joins to the code
     OnWire as CanvasWireSub             ' give an event a handler; jump: and go to it
     OnRenamed as CanvasRenameSub
+    OnConverted as CanvasConvertedSub   ' a control array edit: before the form takes it
+    OnAskArray as CanvasArrayFunc       ' "Create a control array?" (none: never)
     OnAdded as CanvasAddedSub           ' controls placed from the Toolbox or pasted
     OnEditItems as CanvasWireSub        ' name_: the control whose entries to edit
     OnEditColors as CanvasWireSub       ' name_: the control whose [control.colors] to edit
@@ -284,6 +292,8 @@ public type FormCanvas
     declare sub SelectNext( byval forward as boolean )
     declare sub Nudge( byval dx as long, byval dy as long, byval resize_ as boolean )
     declare sub DeleteSelection( )
+    declare function ApplyNames( byref trial as FormDoc ) as ustring
+    declare function MakeArray( ) as ustring
     declare sub Copy( )
     declare sub Cut( )
     declare sub Paste( )
@@ -1612,6 +1622,33 @@ function FormCanvas.ApplyEdit( byref trial as FormDoc, byval rebuildAll as boole
     return ""
 end function
 
+' An edit that gave controls other names (trial: the same controls in the same order). The code follows
+' first, as it may leave orphans in trial; what was selected stays selected. "" = done.
+function FormCanvas.ApplyNames( byref trial as FormDoc ) as ustring
+    dim as ustring fault = validate.FirstNewProblem( Doc, trial )
+    if len( fault ) then return fault
+    dim as Array( of ustring ) sel
+    for each s as ustring in Selected
+        dim as long i = FindControl( Doc, s )
+        if i >= 0 then sel.Push( trial.Controls[i].Name )
+    next
+    if OnConverted then OnConverted( Host, @this, Doc, trial )
+    Doc = trial
+    Selected = sel
+    this.Rebuild( )
+    this.Commit( )
+    tkWidget_Invalidate( Glass )
+    return ""
+end function
+
+' Design > Make Control Array: the selection as one array (edits.MakeArray). "" = done.
+function FormCanvas.MakeArray( ) as ustring
+    dim as FormDoc trial = Doc
+    dim as ustring fault = edits.MakeArray( trial, Selected )
+    if len( fault ) then return fault
+    return this.ApplyNames( trial )
+end function
+
 ' Selects a control, turning any tab page it's on to the front first.
 sub FormCanvas.RevealAndSelect( byref name_ as const ustring )
     dim as long i = FindControl( Doc, name_ )
@@ -1778,7 +1815,7 @@ sub FormCanvas.DeleteSelection( )
             dim as TKMETA_CONTROL ptr m = catalog.Find( Doc.Controls[i].TypeName )
             for each s as Setting in Doc.Controls[i].Events
                 dim as TKMETA_EVENT ptr e = tkMeta_FindEvent( m, s.Key )
-                if e then PutSetting( gone, s.Value, e->Params )
+                if e then PutSetting( gone, s.Value, catalog.HandlerParams( Doc.Controls[i], e ) )
             next
             for each it as FormItem in Doc.Controls[i].Items
                 if len( it.Handler ) then PutSetting( gone, it.Handler, catalog.ItemHandlerParams( catalog.ItemsKindOf( Doc.Controls[i].TypeName ) ) )

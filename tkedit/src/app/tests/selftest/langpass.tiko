@@ -209,6 +209,17 @@ public sub LangPass( byref t as Tally, byval sc as single )
     fr = fs.ReadAllText( fs.PathJoin( langDir, "lang", "fr.toml" ) ).ValueOr( none )
     t.Check( (instr( fr, """btnHello.Text"" = ""Bonjour""" ) > 0) andalso (instr( fr, "Button1" ) = 0), P( sc, "its translation follows: " & fr ) )
 
+    ' ---- made a control array and back: so does its translation
+    c->SelectOnly( "btnHello" )
+    t.Check( len( c->MakeArray( ) ) = 0, P( sc, "btnHello made an array" ) )
+    fr = fs.ReadAllText( fs.PathJoin( langDir, "lang", "fr.toml" ) ).ValueOr( none )
+    t.Check( (instr( fr, """btnHello[0].Text"" = ""Bonjour""" ) > 0) andalso (instr( fr, """btnHello.Text""" ) = 0), P( sc, "its translation is the element's: " & fr ) )
+    trial = c->Doc
+    edits.SetIndex( trial, "btnHello[0]", -1 )
+    c->ApplyNames( trial )
+    fr = fs.ReadAllText( fs.PathJoin( langDir, "lang", "fr.toml" ) ).ValueOr( none )
+    t.Check( instr( fr, """btnHello.Text"" = ""Bonjour""" ) > 0, P( sc, "and the control's again" ) )
+
     ' ---- Form > Languages...: French no longer built in
     gLangStep = 2
     gLangTries = 0

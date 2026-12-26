@@ -415,15 +415,6 @@ private sub CheckProps_( byref c as FormControl, byval m as TKMETA_CONTROL ptr, 
     next
 end sub
 
-' Is s a control's member of the form, an array's included?
-private function FieldTaken_( byref doc as FormDoc, byref s as const ustring ) as boolean
-    dim as ustring want = lcase( s )
-    for each c as FormControl in doc.Controls
-        if lcase( FieldName( c.Name ) ) = want then return true
-    next
-    return false
-end function
-
 ' Two elements have the same handlers: one set of generated procedures serves the array.
 private function SameEvents_( byref a as FormControl, byref b as FormControl ) as boolean
     if a.Events.Count( ) <> b.Events.Count( ) then return false
@@ -464,7 +455,7 @@ private sub AddHandler_( byref handlers as Array( of Setting ), byref owner as c
     dim as ustring fault = NameFault_( handler )
     if len( fault ) then
         out_.Push( owner & ": handler '" & handler & "' " & fault )
-    elseif FieldTaken_( doc, handler ) then
+    elseif FieldTaken( doc, handler ) then
         out_.Push( owner & ": handler '" & handler & "' has the same name as a control" )
     end if
     ' One handler may serve several events, when they all pass it the same things.

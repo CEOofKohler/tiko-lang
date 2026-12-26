@@ -208,6 +208,29 @@ public function ArrayElements( byref doc as FormDoc, byref array_ as const ustri
     return out_
 end function
 
+' Is s a control's member of the form, an array's included?
+public function FieldTaken( byref doc as FormDoc, byref s as const ustring ) as boolean
+    dim as ustring want = lcase( s )
+    for each c as FormControl in doc.Controls
+        if lcase( FieldName( c.Name ) ) = want then return true
+    next
+    return false
+end function
+
+' The index the next control to join this array gets: one past the highest, or the lowest free one
+' when that is past the end.
+public function NextElementIndex( byref doc as FormDoc, byref array_ as const ustring ) as int32
+    dim as Array( of int32 ) els = ArrayElements( doc, array_ )
+    if els.Count( ) = 0 then return 0
+    dim as int32 n = ElementIndex( doc.Controls[els[els.Count( ) - 1]].Name ) + 1
+    if n <= ELEMENT_INDEX_MAX then return n
+    n = 0
+    while FindControl( doc, ElementName( array_, n ) ) >= 0
+        n += 1
+    wend
+    return n
+end function
+
 public function HasArrays( byref doc as FormDoc ) as boolean
     for each c as FormControl in doc.Controls
         if IsElement( c.Name ) then return true
