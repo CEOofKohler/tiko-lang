@@ -48,6 +48,14 @@ end function
 '' bytes past it, and kind 2 and a function's emitted name for '@f' and '@deallocate'. A conversion
 '' changes no address: 'cuint( @f )' is the same word. False for anything else. With 'place', 'e' is the
 '' place and not its address: what a reference is bound to.
+function PlaceNumber_ _
+    ( byref c as Ctx, byval e as Tko.NodeId, byval vscope as Tko.ScopeId, byref outv as int64 ) as boolean
+    dim as Tko.Check.StaticAddr a
+    Tko.Check.StaticPlaceOf( *c.ast, *c.syms, *c.types, *c.names, *c.srcMgr, *c.info, e, vscope, a )
+    outv = a.number
+    return (a.state = Tko.Check.SA_NUMBER)
+end function
+
 function AddrWordOf_ _
     ( byref c as Ctx, byval e as Tko.NodeId, byref kind as int32, byref ref as uint32, _
       byref bias as int32, byval vscope as Tko.ScopeId, byval place as boolean = false ) as boolean

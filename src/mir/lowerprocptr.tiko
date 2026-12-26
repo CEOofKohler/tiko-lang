@@ -104,6 +104,40 @@ function BareAnswerAddr_( byref c as Ctx, byval e as Tko.NodeId, byref outv as M
     return false
 end function
 
+'' '@*p' IS p: the variable, field, element or '*pp' holding the pointer (DerefName_, symbols/charudt.tiko).
+private function DerefSlot_( byref c as Ctx, byval o as Tko.NodeId, byref outv as MirValue ) as boolean
+    if c.info->RefOf( o ) <> Tko.SYMBOL_NONE then return false
+    dim as Tko.NodeId p = Unparen_( c, c.ast->UnaryOf( o )->operand )
+    if (p = Tko.NODE_NONE) orelse IsThisPointerIdent_( c, p ) then return false
+    dim as Tko.TypeId t = c.types->Unqualify( c.info->TypeOf_( p ) )
+    if (t <> Tko.TYPE_NONE) andalso (c.types->Kind( t ) = Tko.TK_REFERENCE) then t = c.types->Unqualify( c.types->Inner( t ) )
+    if (t = Tko.TYPE_NONE) orelse (c.types->Kind( t ) <> Tko.TK_POINTER) then return false
+    dim as Tko.TypeId u = c.types->Unqualify( c.types->Inner( t ) )
+    if (u <> Tko.TYPE_NONE) andalso (c.types->Kind( u ) = Tko.TK_UDT) andalso (UdtMemberNamed_( c, u, "@" ) <> Tko.SYMBOL_NONE) then return false
+    dim as Tko.NodeId nm = p
+    if c.ast->Kind( p ) = Tko.N_CALL then       '' '@*f( )', f BYREF
+        dim as Tko.Symbol ptr fs = c.syms->SymbolAt( c.info->RefOf( c.ast->ListOf( p )->target ) )
+        if (fs <> nullptr) andalso (fs->kind = cast( uint8, Tko.SYM_PROC )) then
+            if (fs->payload = 0) orelse ((c.ast->Flags( cast( Tko.NodeId, fs->payload ) ) and Tko.NF_BYREF) = 0) then return false
+            outv = LowerAddr( c, p )
+            return (outv.kind <> cast( uint8, MV_NONE ))
+        end if
+    end if
+    if IsArrayIndex( c, p ) then nm = c.ast->ListOf( p )->target
+    select case c.ast->Kind( nm )
+    case Tko.N_DEREF
+        if (nm <> p) orelse (c.info->RefOf( nm ) <> Tko.SYMBOL_NONE) then return false
+    case Tko.N_IDENT, Tko.N_MEMBER
+        dim as Tko.Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( nm ) )
+        if s = nullptr then return false
+        if (s->kind <> cast( uint8, Tko.SYM_VARIABLE )) andalso (s->kind <> cast( uint8, Tko.SYM_PARAMETER )) andalso (s->kind <> cast( uint8, Tko.SYM_FIELD )) then return false
+    case else
+        return false
+    end select
+    outv = LowerAddr( c, p )
+    return (outv.kind <> cast( uint8, MV_NONE ))
+end function
+
 '' THE PLACE THAT '@r' AND 'varptr( r )' ARE OVER A REFERENCE: the slot holding the address r stands for.
 '' A store there rebinds r (RefPlace_, symbols/charudt.tiko). 'this' has such a slot as well.
 function RefSlot_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
@@ -117,7 +151,9 @@ function RefSlot_( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValu
         if LowerSpelling_( c.ix, *c.names, c.ast->IdentOf( lp->target )->name ) <> "varptr" then return false
         o = Unparen_( c, cast( Tko.NodeId, c.ast->ChildSlot( lp->first ) ) )
     end if
-    if (o = Tko.NODE_NONE) orelse ((c.ast->Kind( o ) <> Tko.N_IDENT) andalso (c.ast->Kind( o ) <> Tko.N_MEMBER)) then return false
+    if o = Tko.NODE_NONE then return false
+    if c.ast->Kind( o ) = Tko.N_DEREF then return DerefSlot_( c, o, outv )
+    if (c.ast->Kind( o ) <> Tko.N_IDENT) andalso (c.ast->Kind( o ) <> Tko.N_MEMBER) then return false
     if IsThisPointerIdent_( c, o ) then
         outv = LowerAddr( c, o )
         return (outv.kind <> cast( uint8, MV_NONE ))

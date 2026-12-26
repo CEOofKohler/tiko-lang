@@ -17,6 +17,7 @@
 #include once "symbols/sem.ti"
 #include once "diag/diagids.ti"
 #include once "symbols/check.ti"
+#include once "symbols/staticaddr.ti"
 #include once "types/udtlayout.ti"
 
 namespace Tko.Sem
@@ -203,6 +204,36 @@ private function ByrefName_( byref c as Ctx, byval n as NodeId ) as boolean
     return (s->type_ <> TYPE_NONE) andalso (c.types->Kind( c.types->Unqualify( s->type_ ) ) = TK_REFERENCE)
 end function
 
+'' '*p', p A PLACE THAT HOLDS A POINTER: '@*p' is p itself, so '@*p = q' is 'p = q' (fbc 1.10.1 and 1.20,
+'' 2026-12-26). p a variable, a field, an array's element or another '*pp', or what a BYREF f
+'' answers; not '*( p + 1 )', '*@x' or a value's '*f( )', which are 24.
+private function DerefName_( byref c as Ctx, byval n as NodeId ) as boolean
+    n = Unparen3_( c, n )
+    if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_DEREF) orelse (c.info->RefOf( n ) <> SYMBOL_NONE) then return false
+    n = Unparen3_( c, c.ast->UnaryOf( n )->operand )
+    if n = NODE_NONE then return false
+    dim as TypeId t = ValueType_( c, c.info->TypeOf_( n ) )
+    if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_POINTER) orelse IsThisBase_( c, n ) then return false
+    select case c.ast->Kind( n )
+    case N_DEREF
+        return (c.info->RefOf( n ) = SYMBOL_NONE)
+    case N_CALL
+        n = c.ast->ListOf( n )->target
+        if n = NODE_NONE then return false
+        dim as Symbol ptr fs = c.syms->SymbolAt( c.info->RefOf( n ) )
+        if (fs <> nullptr) andalso (fs->kind = cast( uint8, SYM_PROC )) andalso (fs->payload <> 0) then return ((c.ast->Flags( cast( NodeId, fs->payload ) ) and NF_BYREF) <> 0)
+        t = ValueType_( c, c.info->TypeOf_( n ) )
+        if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_ARRAY) then return false
+    case N_IDENT, N_MEMBER
+    case else
+        return false
+    end select
+    if (c.ast->Kind( n ) <> N_IDENT) andalso (c.ast->Kind( n ) <> N_MEMBER) then return false
+    dim as Symbol ptr s = c.syms->SymbolAt( c.info->RefOf( n ) )
+    if s = nullptr then return false
+    return (s->kind = cast( uint8, SYM_VARIABLE )) orelse (s->kind = cast( uint8, SYM_PARAMETER )) orelse (s->kind = cast( uint8, SYM_FIELD ))
+end function
+
 '' '@r' AND 'varptr( r )' OVER A REFERENCE ARE A PLACE, the pointer that 'r' is: '@r = p' rebinds 'r', and
 '' so may 'swap @r, p' and a 'byref as T ptr' parameter given '@r'. Measured on fbc 1.10.1 and 1.20,
 '' 2026-12-26, which agree:
@@ -219,13 +250,15 @@ end function
 function RefPlace_( byref c as Ctx, byval n as NodeId ) as boolean
     n = Unparen3_( c, n )
     if n = NODE_NONE then return false
+    dim as NodeId o = NODE_NONE
     if c.ast->Kind( n ) = N_CALL then
         if BuiltinCall_( c, n, 1 ) <> "varptr" then return false
-        return ByrefName_( c, c.ast->ChildAt( c.ast->ListOf( n )->first, 0 ) )
+        o = c.ast->ChildAt( c.ast->ListOf( n )->first, 0 )
+        return ByrefName_( c, o ) orelse DerefName_( c, o )
     end if
     if (c.ast->Kind( n ) <> N_ADDROF) orelse (c.ast->UnaryOf( n )->op <> cast( uint16, TK_AT )) then return false
-    dim as NodeId o = c.ast->UnaryOf( n )->operand
-    if ByrefName_( c, o ) = false then return false
+    o = c.ast->UnaryOf( n )->operand
+    if (ByrefName_( c, o ) = false) andalso (DerefName_( c, o ) = false) then return false
     dim as TypeId t = ValueType_( c, c.info->TypeOf_( o ) )
     if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_UDT) then return true
     return (StructorOf_( c, t, "@" ) = nullptr)
@@ -233,7 +266,14 @@ end function
 
 '' 'static byref r as T = n', n A PARAMETER, A FIELD OF 'this' OR A LOCAL ARRAY'S ELEMENT: the next call's
 '' is another place, and fbc's 11 (1.10.1 and 1.20, 2026-12-26). A local variable is TKO0730's.
-function RefPlaceMoves_( byref c as Ctx, byval n as NodeId ) as boolean
+'' 'fixedAddr' false: no name of a fixed place, and only '*p' over a constant address is one yet.
+function RefPlaceMoves_( byref c as Ctx, byval n as NodeId, byval fixedAddr as boolean, byval scope_ as ScopeId ) as boolean
+    if fixedAddr = false then
+        if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_DEREF) then return true
+        dim as Tko.Check.StaticAddr a
+        Tko.Check.StaticPlaceOf( *c.ast, *c.syms, *c.types, *c.names, *c.srcMgr, *c.info, n, scope_, a )
+        return (a.state <> Tko.Check.SA_ADDR) andalso (a.state <> Tko.Check.SA_NUMBER)
+    end if
     dim as boolean elem = (c.ast->Kind( n ) = N_CALL)
     if elem then n = c.ast->ListOf( n )->target
     if (n = NODE_NONE) orelse (c.ast->Kind( n ) <> N_IDENT) then return false

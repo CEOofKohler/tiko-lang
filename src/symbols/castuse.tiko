@@ -61,6 +61,13 @@ private function CuNumber_ ( byref c as Ctx, byval u as TypeId, byval want as Ty
     return ValueType_( c, c.syms->SymbolAt( pk )->type_ )
 end function
 
+'' HAS THE UDT 'u' A CAST TO A NUMBER, an enum or a boolean? A cast to a pointer or a text is none.
+function UdtHasNumber_ ( byref c as Ctx, byval u as TypeId ) as boolean
+    dim as TypeId n = CuNumber_( c, u, TYPE_NONE )
+    if n = TYPE_NONE then return false
+    return (c.types->Kind( n ) = TK_ENUM) orelse ((c.types->Kind( n ) = TK_BUILTIN) andalso (IsStringyType_( c, n ) = false))
+end function
+
 private function CuIsFloat_ ( byref c as Ctx, byval t as TypeId ) as boolean
     if (t = TYPE_NONE) orelse (c.types->Kind( t ) <> TK_BUILTIN) then return false
     return (c.types->BuiltinOf( t ) = TY_SINGLE) orelse (c.types->BuiltinOf( t ) = TY_DOUBLE)
@@ -96,7 +103,7 @@ function IifEnumCond_ ( byref c as Ctx, byval e as NodeId ) as boolean
     return (c.types->Kind( n ) = TK_ENUM)
 end function
 
-private function CuIsText_ ( byref c as Ctx, byval n as NodeId, byval t as TypeId ) as boolean
+function CuIsText_ ( byref c as Ctx, byval n as NodeId, byval t as TypeId ) as boolean
     if c.types->Kind( t ) = TK_ARRAY then return (Tko.Check.FixedStringElem( t, *c.types ) <> TYPE_NONE) andalso (Tko.Check.AliasAsChar( *c.ast, *c.syms, *c.types, *c.names, *c.info, n ) = TYPE_NONE)
     if c.types->Kind( t ) <> TK_BUILTIN then return false
     if CharAccess_( c, n, t ) then return false

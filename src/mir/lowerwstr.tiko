@@ -145,7 +145,7 @@ function LowerWideAssignTo_ _
         for k as int32 = 0 to len( wnr ) - 1 : wnu.Push( cast( uint32, wnr[k] ) ) : next
         args.Push( cast( uint32, MV_GLOBAL ) ) : args.Push( cast( uint32, c.m->AddWideStringUnits( wnr, wnu, *c.names ) ) ) : EmitRtl( c, RTL_WSTR_ASSIGN, args ) : return true
     end if
-    if (c.ast->Kind( value ) = Tko.N_BINARY) andalso (uchain = false) andalso (n > 0) andalso (ValueWaits_( c, value ) = false) then
+    if (c.ast->Kind( value ) = Tko.N_BINARY) andalso (uchain = false) andalso (n > 0) andalso (ValueWaits_( c, value ) = false) andalso ((dst.kind <> cast( uint8, MV_LATE )) orelse HasCall_( c, value )) then   '' late: ArmAssign_'s text first
         dim as Tko.BinaryPayload ptr vb = _
             c.ast->BinaryOf( value )
         dim as Tko.TokenKind vop = cast( Tko.TokenKind, vb->op )

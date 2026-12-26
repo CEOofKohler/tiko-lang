@@ -20,6 +20,19 @@ namespace Tko.Sem
 #include once "symbols/visctx.ti"
 #include once "symbols/semcalls.ti"
 
+'' 'base.x' AND 'base( ... )' IN A TYPE THAT EXTENDS NOTHING (fbc's 295), or outside a method (294): 'base'
+'' names nothing there, and lowering stopped on TKO0994. fbc 1.10.1 and 1.20, 2026-12-26.
+sub CheckBaseName_ ( byref c as Ctx, byval id as NodeId, byval here as TypeId )
+    if (c.info->RefOf( id ) <> SYMBOL_NONE) orelse (c.info->TypeOf_( id ) <> TYPE_NONE) then return
+    if lcase( c.names->Spelling( c.ast->IdentOf( id )->name ) ) <> "base" then return
+    if (here <> TYPE_NONE) andalso ((c.types->Kind( here ) <> TK_UDT) orelse (BaseOf_( c, here ) <> TYPE_NONE)) then return
+    if here = TYPE_NONE then
+        c.diags->Report( TKO0743, PointRange( c.ast->Loc( id ) ), "base" )
+    else
+        c.diags->Report( TKO0739, PointRange( c.ast->Loc( id ) ), c.types->Name( here ), "base" )
+    end if
+end sub
+
 sub CheckConstThisName_ ( byref c as Ctx, byval id as NodeId, byval here as TypeId, byval withThis as boolean )
     if here = TYPE_NONE then return
     '' 'Set 5', a statement: what it calls is judged here, and passed over as a call's target below.

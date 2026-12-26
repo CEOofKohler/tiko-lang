@@ -1120,6 +1120,12 @@ function StaticAliasInit_( byref c as Ctx, byval sid as Tko.SymbolId, byval init
     dim as int32 g = GlobalFor( c, sid )
     if g < 0 then return false
     if GlobalRelocInit_( c, g, init_, VarScopeOf_( c, sid ), true ) then return true
+    dim as int64 at
+    if PlaceNumber_( c, init_, VarScopeOf_( c, sid ), at ) then      '' '*cptr( T ptr, 0 )': lowerstaticaddr.tiko
+        c.m->globals[g].initInt = at
+        c.m->globals[g].hasInit = true
+        return true
+    end if
     dim as Tko.NodeId n = Unparen_( c, init_ )
     if (c.ast->Kind( n ) <> Tko.N_IDENT) andalso (c.ast->Kind( n ) <> Tko.N_MEMBER) then return false
     dim as Tko.SymbolId fsid = c.info->RefOf( n )
