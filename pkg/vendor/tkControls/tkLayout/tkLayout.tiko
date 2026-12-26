@@ -187,13 +187,18 @@ public sub tkLayout_Compute( byval items as TKLAYOUT_ITEM ptr, byval n as long, 
 end sub
 
 declare sub OnShowChanged_( byval w as TK_WIDGET ptr, byval bShow as boolean )
+declare sub OnDestroyed_( byval w as TK_WIDGET ptr )
 
 public function tkLayout_Create( ) as TK_LAYOUT ptr
     dim as TK_LAYOUT ptr l = new TK_LAYOUT
     redim preserve gLayouts( 0 to gnLayouts )
     gLayouts(gnLayouts) = l
     gnLayouts += 1
-    if gShowHooked = false then tkHost_SetShowChangedHook( @OnShowChanged_ ) : gShowHooked = true
+    if gShowHooked = false then
+        tkHost_SetShowChangedHook( @OnShowChanged_ )
+        tkHost_AddDestroyedHook( @OnDestroyed_ )
+        gShowHooked = true
+    end if
     return l
 end function
 
@@ -248,6 +253,12 @@ public sub tkLayout_AddContainer( byval l as TK_LAYOUT ptr, byval w as TK_WIDGET
     l->containers(i).designH = designH
     l->containers(i).clientFn = clientFn
 end sub
+
+' Is w a declared parent of this layout?
+public function tkLayout_HasContainer( byval l as TK_LAYOUT ptr, byval w as TK_WIDGET ptr ) as boolean
+    if (l = 0) orelse (w = 0) then return false
+    return FindContainer_( l, w ) >= 0
+end function
 
 ' Adds a control. Its parent must be a declared container, or nothing moves it.
 public sub tkLayout_Add( byval l as TK_LAYOUT ptr, byval w as TK_WIDGET ptr, byval x as long, byval y as long, _
@@ -393,6 +404,30 @@ private sub OnShowChanged_( byval w as TK_WIDGET ptr, byval bShow as boolean )
             tkLayout_Apply( l )
         end if
     next
+end sub
+
+' tkHost's destruction hook: a widget that is going leaves every layout, as a control, a container and
+' a splitter's bar or pane, or the next tkLayout_Apply would read freed memory.
+private sub OnDestroyed_( byval w as TK_WIDGET ptr )
+    for j as int32 = 0 to gnLayouts - 1
+        dim as TK_LAYOUT ptr l = gLayouts(j)
+        tkLayout_Remove( l, w )
+        dim as int32 c = FindContainer_( l, w )
+        if c >= 0 then
+            for i as int32 = c to l->nContainers - 2
+                l->containers(i) = l->containers(i + 1)
+            next
+            l->nContainers -= 1
+        end if
+    next
+    dim as int32 k = 0
+    for i as int32 = 0 to gnBinds - 1
+        if (gBinds(i).split <> w) andalso (gBinds(i).pane <> w) then
+            gBinds(k) = gBinds(i)
+            k += 1
+        end if
+    next
+    gnBinds = k
 end sub
 
 ' ---- a splitter between docked panes -----------------------------------------------------

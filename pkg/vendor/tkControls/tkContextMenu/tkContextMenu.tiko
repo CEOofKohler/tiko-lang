@@ -43,7 +43,16 @@ dim shared as TK_MENU ptr gMenus( any )
 dim shared as TK_WIDGET ptr gOwners( any )
 dim shared as long gnOwned
 
+' tkHost's destruction hook: the control a menu last opened for is going, so GetSource forgets it.
+private sub SourceGone_( byval w as TK_WIDGET ptr )
+    for i as long = 0 to gnOwned - 1
+        dim as TKCONTEXTMENU_STATE ptr p = GetCtxPointer( gOwners( i ) )
+        if (p <> 0) andalso (p->hSource = w) then p->hSource = 0
+    next
+end sub
+
 private sub Own_( byval hMenu as TK_MENU ptr, byval w as TK_WIDGET ptr )
+    tkHost_AddDestroyedHook( @SourceGone_ )
     for i as long = 0 to gnOwned - 1
         if gMenus( i ) = 0 then gMenus( i ) = hMenu : gOwners( i ) = w : exit sub
     next
@@ -152,7 +161,7 @@ public sub tkContextMenu_ShowFor( byval h as TK_WIDGET ptr, byval hSource as TK_
     Open_( p, hSource, a.left, a.bottom )
 end sub
 
-' The widget it last opened for (0 before it has).
+' The widget it last opened for (0 before it has, or once that widget is destroyed).
 public function tkContextMenu_GetSource( byval h as TK_WIDGET ptr ) as TK_WIDGET ptr
     dim as TKCONTEXTMENU_STATE ptr p = GetCtxPointer( h )
     return iif( p <> 0, p->hSource, cast( TK_WIDGET ptr, 0 ) )
