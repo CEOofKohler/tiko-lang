@@ -79,6 +79,7 @@ Fields a host program sets on a `TK_HOST`: `clrBack` (`&hAARRGGBB`), `pDefaultFo
 A widget is a `TK_WIDGET` with a `proc` (`tkWidgetProc`) and a `pData` pointer to your own state. Make one with `tkWidget_CreateChild( parent, id, proc, pData )`, or `tkWidget_Create( host, id, proc, pData )` for a child of the surface's root (`tkHost_Root`). Children are kept in z-order: the last made is on top (`tkWidget_BringToTop` moves one).
 
 - `x`, `y` are relative to the parent, in **device pixels**; `cw`, `ch` are its size. Messages carry **widget-local** pixels, as Win32 client coordinates did. `tkWidget_AbsRect` gives window pixels.
+- `tkWidget_ToPixels( w, v )` and `tkWidget_ToDesign( w, px )` convert a size for one widget, and back; a negative (a setter's "default") passes unchanged.
 - Multiply design values by the scale with `tkHost_Scale( h, v )`; `TKM_SCALECHANGED` tells every widget when the window moves to a monitor with another scale, and the host re-sizes the fonts it opened.
 - Flags: `isFocusable` (a Tab stop), `bWantsText` (focus here starts text input and the IME, so `TKM_CHAR` arrives), `cursor` (`TK_CURSOR_*`), `bClipChildren`.
 - `tkWidget_Enable` and `tkWidget_Show` take a whole subtree out of input, Tab order, hover, capture and focus at once.
@@ -340,6 +341,8 @@ sub tkHost_RemoveEventHook( byval f as tkEventHookFunc )
 function tkHost_PressSerial() as ulong
 function tkHost_Count() as long
 function tkHost_Scale( byval h as TK_HOST ptr, byval v as long ) as long
+function tkWidget_ToPixels( byval w as TK_WIDGET ptr, byval v as long ) as long
+function tkWidget_ToDesign( byval w as TK_WIDGET ptr, byval px as long ) as long
 sub tkHost_AddResourceData( byref name_ as string, byval pData as const any ptr, byval nBytes as integer )
 sub tkHost_AddResourceFile( byref name_ as string, byref file as ustring )
 sub tkHost_RemoveResource( byref name_ as string )

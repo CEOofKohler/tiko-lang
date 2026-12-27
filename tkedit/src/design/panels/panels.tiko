@@ -106,6 +106,7 @@ public type PanelRow
     Glyph as boolean          ' a glyph property: its code in the box, its "..." the Glyph Picker
     Preview as TK_WIDGET ptr  ' a glyph row's: the glyph, drawn in its font, before the box
     GlyphSize as boolean      ' the GlyphFont property shown as GlyphSize: Normal, Large or points
+    Number as boolean         ' an int or float property: left unset, its box hints at the value in use
 end type
 
 public type Palette
@@ -192,6 +193,7 @@ public type DesignPanels
     declare sub AddEventRow( byref event_ as const ustring )
     declare sub UpdateValues( )
     declare function ValueOf( byref key_ as const ustring ) as ustring
+    declare function HintOf( byref key_ as const ustring ) as ustring
     declare function ControlValue( byval i as long, byref key_ as const ustring ) as ustring
     declare function Apply( byref key_ as const ustring, byref text as const ustring ) as ustring
     declare sub CommitRow( byval r as long )
@@ -209,7 +211,7 @@ private sub ColorFloatBar( byval bar as TK_WIDGET ptr )
     tkToolbar_SetColors( bar, @c )
 end sub
 
-' A list row's hint: halfway between the theme's dim text and its disabled text.
+' A row's grey hint: halfway between the theme's dim text and its disabled text.
 private function HintColor_( ) as ulong
     dim as TKTHEME_COLORS t = tkTheme_Get( )
     return &hFF000000ul or (((t.TextDim and &hFEFEFEul) shr 1) + ((t.TextDisabled and &hFEFEFEul) shr 1))
@@ -1242,6 +1244,10 @@ sub DesignPanels.AddPropRow( byval p as TKMETA_PROP ptr )
         this.AddRow( p->Name, shown, RowKind.RowText )
         tkTextBox_SetCueBannerText( Rows[Rows.Count( ) - 1].Edit, tkMeta_ListCue( p->EnumPairs ) )
         tkTextBox_SetCueBannerColor( Rows[Rows.Count( ) - 1].Edit, HintColor_( ) )
+    case "int", "float"
+        this.AddRow( p->Name, shown, RowKind.RowText )
+        Rows[Rows.Count( ) - 1].Number = true
+        tkTextBox_SetCueBannerColor( Rows[Rows.Count( ) - 1].Edit, HintColor_( ) )
     case else
         this.AddRow( p->Name, shown, RowKind.RowText )
         ' a Label's links: typed as "words=url;...", or edited one by one behind the "..."
@@ -1551,6 +1557,31 @@ function DesignPanels.ValueOf( byref key_ as const ustring ) as ustring
     return out_
 end function
 
+' The grey hint of a number row left unset: the value the controls use now (their own default or the
+' theme's), sizes in design units as they're typed -- so typing it keeps the look. "" when the row has a value, the
+' property can't be read, or the selected controls differ.
+function DesignPanels.HintOf( byref key_ as const ustring ) as ustring
+    dim as ustring out_
+    dim as boolean first_ = true
+    for each n as ustring in C->Selected
+        dim as long i = FindControl( C->Doc, n )
+        if i < 0 then continue for
+        dim as TKMETA_PROP ptr p = tkMeta_FindProp( catalog.Find( C->Doc.Controls[i].TypeName ), key_ )
+        dim as TK_WIDGET ptr w_ = C->WidgetOf( n )
+        if (p = 0) orelse (w_ = 0) then return ""
+        if p->Read_ = 0 then return ""
+        if len( this.ControlValue( i, key_ ) ) then return ""
+        dim as ustring v = p->Read_( w_ )
+        if first_ then
+            out_ = v
+            first_ = false
+        elseif v <> out_ then
+            return ""
+        end if
+    next
+    return out_
+end function
+
 ' The editors to what the model says; what's being typed in is left alone.
 sub DesignPanels.UpdateValues( )
     if C = 0 then exit sub
@@ -1577,6 +1608,10 @@ sub DesignPanels.UpdateValues( )
                 v = GlyphShown( v )
             end if
             if (tkHost_GetFocus( ed->pHost ) <> ed) andalso (tkTextBox_GetText( ed ) <> v) then tkTextBox_SetText( ed, v )
+            if Rows[r].Number then
+                dim as ustring hint_ = this.HintOf( Rows[r].Key )
+                if tkTextBox_GetCueBannerText( ed ) <> hint_ then tkTextBox_SetCueBannerText( ed, hint_ )
+            end if
         case RowKind.RowCombo
             if Rows[r].GlyphSize then
                 if v = "GLYPH_LARGE" then

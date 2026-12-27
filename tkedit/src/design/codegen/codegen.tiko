@@ -921,8 +921,9 @@ private sub CreateControl_( byref doc as FormDoc, byval idx as long, byref sz as
             o &= "    scope" & NL
             o &= "        dim as TTF_Font ptr gf_ = tkHost.tkHost_OpenFont( tkForm_Host( Handle ), tkApp_GlyphFace( ), " & GlyphPoints( c ) & " )" & NL
             o &= "        " & v & ".GlyphFont = gf_" & NL
-            if fit then o &= "        " & v & ".IconSize( TTF_GetFontHeight( gf_ ), TTF_GetFontHeight( gf_ ) )" & NL
-            if fitW then o &= "        " & v & ".IconWidth = TTF_GetFontHeight( gf_ )" & NL
+            ' through the control's own setters: a font's height is in pixels, a wrapper's sizes in design units
+            if fit then o &= "        " & tkMeta_FindProp( m, "IconSize" )->SetName & "( " & v & ".Handle, TTF_GetFontHeight( gf_ ), TTF_GetFontHeight( gf_ ) )" & NL
+            if fitW then o &= "        " & tkMeta_FindProp( m, "IconWidth" )->SetName & "( " & v & ".Handle, TTF_GetFontHeight( gf_ ) )" & NL
             o &= "    end scope" & NL
         else
             o &= "    " & v & ".GlyphFont = tkForm_Font( Handle, TKFONT_" & GlyphRole( c ) & " )" & NL
