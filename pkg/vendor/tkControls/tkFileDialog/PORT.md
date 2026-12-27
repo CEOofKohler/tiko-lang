@@ -39,6 +39,8 @@ this is compiled there: both modules `#error` on another OS, and the API doesn't
   kinds.
 - Built-in dialog (2026-12-26, WSL): modeltest 58/58; builtintest 43/43 on X11 and Wayland, its last
   part with SDL's own dialogs really failing.
+- The dialog's column widths follow the scale (2026-12-27, WSL): they were raw pixels, so dates were
+  cut off at 150 %. builtintest 45/45 on X11 and Wayland.
 - A/B plant: dropping all but the first path failed 2 checks; reverted.
 
 **Not verified:**
