@@ -16,9 +16,12 @@ Toolchains are found from environment variables, then a bench-tools directory
 ($BENCH_TOOLS, ~/bench-tools, or bench-tools beside the repository), then PATH.
 C is compiled by the clang tiko uses ($TIKO_CLANG, else tiko's default path), so
 both go through the same LLVM; Nim's generated C goes through it too. fbc uses
-its own gcc backend (-gen gcc), the gcc it ships with on Windows:
+its own gcc backend (-gen gcc), the gcc it ships with on Windows. Pascal is
+Free Pascal, the compiler Lazarus uses. C# is JIT-compiled: a framework-dependent
+release build, run by the runtime inside the SDK that built it:
 
     BENCH_TIKO  BENCH_CC  BENCH_RUSTC  BENCH_CARGO  BENCH_GO  BENCH_ZIG  BENCH_FBC  BENCH_NIM
+    BENCH_FPC  BENCH_DOTNET
     BENCH_LIBS  (Windows: a MinGW prefix with include/, lib/, bin/ holding GMP and PCRE2)
     BENCH_INC   (Linux: extra include directories for gmp.h and pcre2.h, ':'-separated)
 """
@@ -43,8 +46,9 @@ WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 TARGET = "windows" if WINDOWS else "linux"
 
-LANGS = ["tiko", "c", "rust", "go", "zig", "fbc", "nim"]
-EXT = {"tiko": "tiko", "c": "c", "rust": "rs", "go": "go", "zig": "zig", "fbc": "bas", "nim": "nim"}
+LANGS = ["tiko", "c", "rust", "go", "zig", "fbc", "nim", "fpc", "csharp"]
+EXT = {"tiko": "tiko", "c": "c", "rust": "rs", "go": "go", "zig": "zig", "fbc": "bas", "nim": "nim",
+       "fpc": "pas", "csharp": "cs"}
 
 # name: (full size, quick size, input file or None, C libraries used)
 PROGRAMS = {
@@ -60,9 +64,9 @@ PROGRAMS = {
     "spectral-norm":      (5500,     100,   None,               []),
 }
 
-# Rust and Go do not use the C libraries: Go has math/big and regexp, and Rust
-# uses the regex crate for regex-redux (a cargo project in game/regex-redux/rust).
-C_LIB_LANGS = {"tiko", "c", "zig", "rust", "fbc", "nim"}
+# Go and C# do not use the C libraries (math/big and regexp; BigInteger and Regex),
+# and Rust uses the regex crate for regex-redux (a cargo project in game/regex-redux/rust).
+C_LIB_LANGS = {"tiko", "c", "zig", "rust", "fbc", "nim", "fpc"}
 NO_C_LIBS = {("rust", "pcre2")}
 
 
@@ -104,7 +108,17 @@ class Toolchains:
         self.zig = find_tool("BENCH_ZIG", ["zig"], ["zig/zig" + EXE])
         self.fbc = find_tool("BENCH_FBC", ["fbc64", "fbc"], ["fbc/fbc64.exe", "fbc/bin/fbc"])
         self.nim = find_tool("BENCH_NIM", ["nim"], ["nim/bin/nim" + EXE])
+        self.fpc = find_tool("BENCH_FPC", ["ppcx64", "fpc"],
+                             ["fpc/bin/i386-win32/ppcrossx64.exe", "fpc/usr/lib/fpc/3.2.4/ppcx64"])
+        self.dotnet = find_tool("BENCH_DOTNET", ["dotnet"], ["dotnet/dotnet" + EXE])
         self.env = dict(os.environ)
+        if self.dotnet:
+            # The built programs look for their runtime here, not in a system-wide install.
+            self.env["DOTNET_ROOT"] = os.path.dirname(os.path.realpath(self.dotnet))
+            self.env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+            self.env["DOTNET_NOLOGO"] = "1"
+            # WSLg makes this directory world-writable, and .NET then refuses to start a build.
+            self.env.pop("XDG_RUNTIME_DIR", None)
         if not WINDOWS:
             for d in tools_dirs():
                 if os.path.isdir(os.path.join(d, "rustup")):
@@ -154,7 +168,8 @@ class Toolchains:
 
     def path(self, lang):
         return {"tiko": self.tiko, "c": self.cc, "rust": self.rustc,
-                "go": self.go, "zig": self.zig, "fbc": self.fbc, "nim": self.nim}[lang]
+                "go": self.go, "zig": self.zig, "fbc": self.fbc, "nim": self.nim,
+                "fpc": self.fpc, "csharp": self.dotnet}[lang]
 
     def version(self, lang):
         exe = self.path(lang)
@@ -162,7 +177,7 @@ class Toolchains:
             return "missing"
         args = {"tiko": ["--version"], "c": ["--version"], "rust": ["--version"],
                 "go": ["version"], "zig": ["version"], "fbc": ["-version"],
-                "nim": ["--version"]}[lang]
+                "nim": ["--version"], "fpc": ["-iV"], "csharp": ["--version"]}[lang]
         try:
             out = subprocess.run([exe] + args, capture_output=True, text=True,
                                  env=self.env).stdout.strip().splitlines()[0]
@@ -181,6 +196,8 @@ FLAGS = {
     "zig": "-O ReleaseFast -mcpu baseline",
     "fbc": "-gen gcc -O 2",
     "nim": "-d:danger, C through clang",
+    "fpc": "-O3 -Xs -XX",
+    "csharp": "-c Release (JIT)",
 }
 
 
@@ -255,7 +272,7 @@ def build(lang, prog, tc, work):
         shutil.copy2(src, fsrc)
         cmd = [tool, "-gen", "gcc", "-O", "2", fsrc, "-x", exe]
         if libs:
-            cmd += ["-p", stage_fbc_libs(tc, libs, work)]
+            cmd += ["-p", stage_link_libs(tc, libs, work)]
         run_cmd(cmd, tc, cwd=fdir)
     elif lang == "nim":
         # A Nim module name must be an identifier: build a copy without the hyphen.
@@ -268,15 +285,59 @@ def build(lang, prog, tc, work):
                "--nimcache:" + os.path.join(ndir, "cache"), "-o:" + exe]
         cmd += ["--passL:" + tc.libfile[l] for l in libs]
         run_cmd(cmd + [nsrc], tc)
+    elif lang == "fpc":
+        pdir = os.path.join(work, "fpc", prog)
+        os.makedirs(pdir, exist_ok=True)
+        cmd = [tool, "-O3", "-Xs", "-XX", "-FU" + pdir, "-o" + exe] + fpc_units(tool)
+        if libs and not WINDOWS:      # on Windows the sources name the DLLs themselves
+            cmd += ["-Fl" + stage_link_libs(tc, libs, work)]
+        run_cmd(cmd + [src], tc)
+    elif lang == "csharp":
+        # dotnet builds a project, and writes obj/ beside it: generate one per program.
+        cdir = os.path.join(work, "csharp", prog)
+        os.makedirs(cdir, exist_ok=True)
+        proj = os.path.join(cdir, prog + ".csproj")
+        with open(proj, "w") as f:
+            f.write(CSPROJ % (tc.version("csharp").split(".")[0], prog, src))
+        out = os.path.join(out_dir, prog)
+        run_cmd([tool, "build", proj, "-c", "Release", "-o", out, "-v", "quiet",
+                 "--disable-build-servers"], tc, cwd=cdir)
+        exe = os.path.join(out, prog + EXE)
     return exe
 
 
-def stage_fbc_libs(tc, libs, work):
-    """fbc's gmp.bi and pcre2.bi say #inclib "gmp" / "pcre2-8": a directory for -p
-    where -lgmp and -lpcre2-8 find the same libraries C links."""
+# InvariantGlobalization: no ICU library is needed on Linux. All else is the default.
+CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net%s.0</TargetFramework>
+    <AssemblyName>%s</AssemblyName>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup><Compile Include="%s" /></ItemGroup>
+</Project>
+"""
+
+
+def fpc_units(tool):
+    """The unit directories of an unpacked Free Pascal, which has no fpc.cfg to name them.
+    An installed fpc has one, and needs nothing here."""
+    d = os.path.dirname(os.path.realpath(tool))
+    for units in (os.path.join(d, "..", "..", "units", "x86_64-win64"),
+                  os.path.join(d, "units", "x86_64-linux")):
+        if os.path.isdir(units):
+            return ["-n", "-Fu" + os.path.join(os.path.normpath(units), "*")]
+    return []
+
+
+def stage_link_libs(tc, libs, work):
+    """A directory where -lgmp and -lpcre2-8 find the same libraries C links: fbc's
+    gmp.bi and pcre2.bi, and the Pascal programs, name them that way."""
     if WINDOWS:
         return os.path.dirname(tc.libfile[libs[0]])
-    d = os.path.join(work, "fbc-libs")
+    d = os.path.join(work, "link-libs")
     os.makedirs(d, exist_ok=True)
     for l in libs:
         name = {"gmp": "libgmp.so", "pcre2": "libpcre2-8.so"}[l]
@@ -437,6 +498,7 @@ def main():
             sys.exit("unknown program: " + p)
     runs = a.runs or (1 if a.quick else 3)
     tc = Toolchains()
+    a.work = os.path.abspath(a.work)     # some builds run in a directory of their own
     os.makedirs(a.work, exist_ok=True)
     pin(a.cpu)
 
@@ -446,7 +508,7 @@ def main():
     print("target %s, pinned to CPU %d, %s" % (env["target"], a.cpu,
                                                 "quick sizes" if a.quick else "full sizes"))
     for l in langs:
-        print("  %-5s %-60s %s" % (l, env["versions"][l][:60], FLAGS[l]))
+        print("  %-6s %-60s %s" % (l, env["versions"][l][:60], FLAGS[l]))
 
     results = {}
     failures = 0
@@ -478,11 +540,11 @@ def main():
             try:
                 exe = build(lang, prog, tc, a.work)
             except RuntimeError as e:
-                print("  %-5s BUILD FAILED\n%s" % (lang, indent(str(e))))
+                print("  %-6s BUILD FAILED\n%s" % (lang, indent(str(e))))
                 failures += 1
                 continue
             if exe is None:
-                print("  %-5s (no source)" % lang)
+                print("  %-6s (no source)" % lang)
                 continue
             built[(lang, prog)] = exe
             out_path = os.path.join(a.work, "out-%s-%s" % (lang, prog))
@@ -501,16 +563,16 @@ def main():
                         if lang == "c":
                             ref_sha = got
             except RuntimeError as e:
-                print("  %-5s FAILED: %s" % (lang, e))
+                print("  %-6s FAILED: %s" % (lang, e))
                 failures += 1
                 continue
             r = {"min": min(times), "median": statistics.median(times),
                  "peak_mb": max(mems), "runs": times}
             results[prog][lang] = r
             if a.check:
-                print("  %-5s ok" % lang)
+                print("  %-6s ok" % lang)
             else:
-                print("  %-5s %8.3f s  (median %.3f, %d runs)  %7.1f MB"
+                print("  %-6s %8.3f s  (median %.3f, %d runs)  %7.1f MB"
                       % (lang, r["min"], r["median"], len(times), r["peak_mb"]))
 
     if not a.check:
