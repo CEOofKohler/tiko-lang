@@ -529,8 +529,11 @@ function LowerExprIn_ _
         end if
 
         if IsProcName_( c, ap->operand ) then return LowerAddrOf_( c, ap->operand )      '' '@zr': lowerconstself.tiko
+        '' '@s' over a record is its address, whatever it casts to: its 'cast( ) as wstring ptr' ran.
         dim as MirValue wrv
-        if WideOperand_( c, ap->operand, wrv ) then
+        dim as Tko.TypeId wrT = c.types->Unqualify( aoT )
+        if (wrT <> Tko.TYPE_NONE) andalso (c.types->Kind( wrT ) = Tko.TK_REFERENCE) then wrT = c.types->Unqualify( c.types->Inner( wrT ) )
+        if ((c.types->Kind( wrT ) <> Tko.TK_UDT) orelse (c.ast->Kind( inA ) = Tko.N_BINARY)) andalso WideOperand_( c, ap->operand, wrv ) then
             if wrv.kind <> cast( uint8, MV_NONE ) then return wrv
         end if
         return LowerAddr( c, ap->operand )
