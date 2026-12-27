@@ -542,9 +542,32 @@ end function
 '' shapes, 2026-12-24) -- as in 'dim as T x = c' (mir/lowerconstcopy.tiko). It was TKO0699. Over a T
 '' that has no implicit one, plain fields, it still is, fbc's 99. A destructor changes nothing: a type
 '' that owns something takes 'byref as const T', as every one in pkg/ does (mir/lowerconstcopy.tiko).
-private function ConstCtorCopy_ ( byref c as Ctx, byval t as TypeId, byval at as TypeId, byval arg as NodeId ) as boolean
-    if (c.types->BaseDistance( at, t ) < 0) orelse (HasCopyCtor_( c, t, false ) = false) orelse HasCopyCtor_( c, t ) then return false
-    return HasImplicitCopy_( c, t ) andalso ConstPlace_( c, arg )
+''
+'' ...AND OF ANY x THAT IS A T, where T writes no copy constructor: the implicit one takes x as it is, so x's own cast
+'' never hands it to 'constructor( s as string )' (1.10.1 and 1.20 over 1388 programs, 2026-12-26). Over a T with no
+'' implicit one it does. A constructor that takes x's derived type is nearer than the copy.
+private function CtorCopies_ ( byref c as Ctx, byval t as TypeId, byval at as TypeId, byval arg as NodeId ) as boolean
+    if (c.types->BaseDistance( at, t ) < 0) orelse HasCopyCtor_( c, t ) then return false
+    dim as boolean own = HasCopyCtor_( c, t, false )
+    if own andalso (ConstPlace_( c, arg ) = false) then return false
+    if HasImplicitCopy_( c, t ) = false then return false
+    if own orelse (at = t) then return true
+    dim as Symbol ptr ct = StructorOf_( c, t, "__ctor" )
+    for guard as int32 = 0 to 4095
+        if ct = nullptr then exit for
+        dim as NodeId cd = cast( NodeId, ct->payload )
+        if (cd = NODE_NONE) orelse (c.ast->Kind( cd ) <> N_PROC) then return false
+        dim as StmtPayload ptr cp = c.ast->StmtOf( cd )
+        for i as int32 = 0 to cp->count - 1
+            dim as NodeId pn = c.ast->ChildAt( cp->first, i )
+            if c.ast->Kind( pn ) <> N_PARAM then continue for
+            dim as TypeId pt = ValueType_( c, c.info->TypeOf_( c.ast->StmtOf( pn )->a ) )
+            if (c.types->Kind( pt ) = TK_UDT) andalso (c.types->BaseDistance( at, pt ) >= 0) then return false
+            exit for
+        next
+        ct = c.syms->SymbolAt( ct->nextOverload )
+    next
+    return true
 end function
 
 '' ONE UDT VALUE THAT NONE OF T's CONSTRUCTORS TAKES: 'new T( x )', 'type<T>( x )' and 'T( x )' are
@@ -565,7 +588,7 @@ private function CtorUdtArgBad_ _
     dim as TypeId at = ValueType_( c, ThisValueType_( c, arg, c.info->TypeOf_( arg ) ) )
     if (at = TYPE_NONE) orelse (c.types->Kind( at ) <> TK_UDT) then return false
     if JudgedUdtName_( c, at, true ) = 0 then return false
-    if ConstCtorCopy_( c, t, at, arg ) then
+    if CtorCopies_( c, t, at, arg ) then
         c.info->SetDecision( id, SYMBOL_NONE )
         c.info->constCopy.Put( cast( uint32, id ), 1 )
         return false

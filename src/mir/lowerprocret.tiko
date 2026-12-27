@@ -168,15 +168,13 @@ private function SretCopyResult_ _
                 if TermIsWide_( c, valueE ) orelse ConcatHasWideTerm_( c, valueE ) then xvt = c.types->Builtin( Tko.TY_WSTRING )
             end if
             if (xvt <> Tko.TYPE_NONE) andalso (xvt <> c.types->Unqualify( rt )) then
-                dim as containers.Array( of uint32 ) xT
-                xT.Push( cast( uint32, xvt ) )
                 dim as Tko.TypeId urt = c.types->Unqualify( rt )
                 '' ANOTHER UDT WITH NO CONSTRUCTOR TO TAKE IT is the DEFAULT constructor and then the
                 '' assignment ladder 'u = v' walks. Measured, 'return v' over TU with lets only:
                 '' 'ctor()', then 'let( byref as TV )' -- or the TV cast and 'let( byref as TU )'
                 '' (structs/udt-init-ops-1.bas ns54, ns53a, ns54a). A cast to a TU that copies is
                 '' ByrefCastInit_'s, inside LowerConvCtorInit_ (ns53).
-                dim as boolean noCtor = (PickCtor( c, StructorOf( c, urt, "__ctor" ), xT ) = Tko.SYMBOL_NONE)
+                dim as boolean noCtor = (PickInitCtor_( c, urt, xvt ) = Tko.SYMBOL_NONE)
                 dim as boolean xRef
                 if (c.types->Kind( xvt ) = Tko.TK_UDT) andalso (UdtPtrCast_( c, xvt, urt, xRef ) <> Tko.SYMBOL_NONE) then
                     dim as MirValue bsa
@@ -397,7 +395,7 @@ function UdtConvResult_ _
         argT.Push( cast( uint32, vt ) )
         dim as Tko.SymbolId over = Tko.SYMBOL_NONE
         if isReturn then
-            over = PickCtor( c, StructorOf( c, rt, "__ctor" ), argT )
+            over = PickInitCtor_( c, rt, vt )
             if (over = Tko.SYMBOL_NONE) andalso UpcastSlotResult_( c, valueE, true ) then return true
             '' ...AND NO CONSTRUCTOR TAKES ANOTHER UDT: the default one, then the assignment
             '' ladder -- SretCopyResult_ says why (structs/udt-init-ops-1.bas ns53a, ns54a).

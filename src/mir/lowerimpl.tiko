@@ -187,7 +187,7 @@ private function TypeNeedsDtorWalk_( byref c as Ctx, byval t as Tko.TypeId ) as 
 end function
 
 private function AnyFieldNeeds_ _
-    ( byref c as Ctx, byval t as Tko.TypeId, byval forDtor as boolean ) as boolean
+    ( byref c as Ctx, byval t as Tko.TypeId, byval forDtor as boolean, byval inits as boolean = true ) as boolean
 
     dim as Tko.SymbolId ts = UdtSymOf_( c, t )
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( ts )
@@ -207,7 +207,7 @@ private function AnyFieldNeeds_ _
             else
                 '' The same question as in TypeNeedsInit_, asked of THIS type's own
                 '' constructor: a field with an initialiser gives it a body to have.
-                if FieldInitOf_( c, f ) <> Tko.NODE_NONE then return true
+                if inits andalso (FieldInitOf_( c, f ) <> Tko.NODE_NONE) then return true
                 if TypeNeedsInit_( c, f->type_ ) then return true
             end if
         end if
@@ -610,6 +610,16 @@ function NeedsLetBody_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
     if IsObjectT_( c, c.types->Unqualify( t ) ) then return true
     if NeedsCtorBody_( c, t ) then return true
     return HasDynArrayMember_( c, t )
+end function
+
+'' DOES fbc WRITE T A COPY CONSTRUCTOR? Check's HasImplicitCopy_ (symbols/ctorargs.tiko) has the measurement: as
+'' NeedsLetBody_, but T's own '= value' does not ask for one.
+function HasImplicitCopy_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
+    t = c.types->Unqualify( t )
+    if NeedsLetBody_( c, t ) = false then return false
+    if IsObjectT_( c, t ) orelse c.types->IsDelegate( t ) orelse HasDynArrayMember_( c, t ) then return true
+    if (c.vts <> nullptr) andalso (c.vts->Find( t ) >= 0) then return true
+    return AnyFieldNeeds_( c, t, false, false )
 end function
 
 private function HasDynArrayWalk_( byref c as Ctx, byval t as Tko.TypeId ) as boolean
