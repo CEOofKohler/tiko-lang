@@ -67,7 +67,7 @@ private sub SettingsChecks( byref c as tally.Checker )
 
     dim as ustring txt = "version = 1" & nl & "[editor]" & nl & "font_size = 14" & nl & "tab_size = 99" & nl & "extra_line_spacing = 99" & nl & _
         "use_tabs = true" & nl & "wrap = 'yes'" & nl & "double_comment = false" & nl & "margin_click = ' Breakpoint '" & nl & "[ui]" & nl & "theme = 'light'" & nl & "language = ' DE '" & nl & "show_menu = false" & nl & "toolbar = false" & nl & "tab_strip = false" & nl & "single_instance = false" & nl & "explorer = true" & nl & "explorer_side = ' Right '" & nl & "explorer_hide_generated = false" & nl & _
-        "[statusbar]" & nl & "show_keys = false" & nl & _
+        "file_dialogs = ' BuiltIn '" & nl & "[statusbar]" & nl & "show_keys = false" & nl & _
         "[files]" & nl & "new_eol = 'lf'" & nl & "new_encoding = 'utf8bom'" & nl & _
         "[compiler]" & nl & "tiko = 'C:/t/tiko.exe'" & nl & "includes = ['a', 'b']" & nl & _
         "[debug]" & nl & "adapter = '/opt/lldb-dap'" & nl & _
@@ -116,6 +116,11 @@ private sub SettingsChecks( byref c as tally.Checker )
             c.Check( w.TabStrip = false, "tab_strip survives" )
             c.Check( w.ShowExplorer andalso w.ExplorerRight, "explorer, explorer_side survive" )
             c.Check( w.SingleInstance = false, "single_instance survives" )
+            #ifdef TIKO_OS_LINUX
+            c.Check( s.BuiltInDialogs andalso w.BuiltInDialogs, "file_dialogs read, and survives" )
+            #else
+            c.Check( (s.BuiltInDialogs = false) andalso (instr( settings.ToToml( s ), "file_dialogs" ) = 0), "file_dialogs is Linux's: not read, not written" )
+            #endif
             c.Check( (w.Includes.Count( ) = 2) andalso (w.Includes[1] = "b"), "includes survive" )
             c.Check( (w.Builds.Count( ) = 2) andalso (w.DefaultBuild( ) = "Dbg") andalso (w.Builds[0].Options = "-O3"), _
                      "builds survive" )

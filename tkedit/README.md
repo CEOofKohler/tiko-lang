@@ -36,6 +36,9 @@ brings the window to the front) and exits; `[ui] single_instance = false` gives 
   Ctrl+K opens Keyboard Shortcuts: filter the commands, Modify (or double-click) one to press its
   new chord, OK to apply and save it to keybindings.toml (which can still be edited as text).
   Every key is listed in `docs/tkEdit/KEYS.md`.
+- **File dialogs on Linux:** the desktop's (xdg-desktop-portal or zenity), or tkEdit's own when it has
+  neither. If Open or New does nothing, the portal is there but broken: `[ui] file_dialogs = "builtin"`,
+  or the checkbox in Settings, always uses tkEdit's own.
 
 ## Layout
 

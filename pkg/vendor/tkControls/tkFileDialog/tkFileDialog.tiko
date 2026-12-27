@@ -21,10 +21,20 @@
 ' A TEST DRIVER (tkFileDialog_SetDriver) replaces the native dialog: it receives what SDL would
 ' and answers through the same callback, from any thread. That is the whole seam the self-test
 ' needs; the native dialogs themselves are the interactive checklist's.
+'
+' LINUX HAS A THIRD WAY. Its dialogs come from xdg-desktop-portal or zenity, and a system may have
+' neither: SDL then answers with an error, and fdBuiltin's dialog, drawn by tkControls, asks instead
+' (tkFileDialog_SetBuiltIn). Windows and macOS always have the system's, so nothing of it is
+' compiled in there, and tkFileDialog_SetBuiltIn / _SetStrings don't exist.
 #module "tkFileDialog"
 
 #import "std/containers"
 #import "../tkHost" public
+' __FB_LINUX__, not TIKO_OS_LINUX: around an #import the compiler doesn't take that as predefined
+' (TKO0363)
+#ifdef __FB_LINUX__
+#import "./fdBuiltin" public
+#endif
 using containers
 using tkHost
 
@@ -42,6 +52,12 @@ public type TKFD_ResultSub as sub( byval owner as TK_HOST ptr, byref paths as Ar
 public type TKFD_DriverSub as sub( byval kind as long, byval cb as SDL_DialogFileCallback, byval userdata as any ptr, _
                                    byval win as SDL_Window ptr, byval filters as const SDL_DialogFileFilter ptr, _
                                    byval nFilters as long, byval defaultLocation as const zstring ptr, byval allowMany as boolean )
+
+#ifdef TIKO_OS_LINUX
+public const TKFD_BUILTIN_AUTO = 0      ' the system's dialog, the built-in one when it has none
+public const TKFD_BUILTIN_ALWAYS = 1
+public const TKFD_BUILTIN_NEVER = 2     ' no dialog is an error, as on Windows and macOS
+#endif
 
 type TKFD_REQUEST
     kind      as long
@@ -61,6 +77,11 @@ type TKFD_REQUEST
     nPaths    as long
     filter    as long
     bError    as boolean
+#ifdef TIKO_OS_LINUX
+    spec      as ustring                    ' the filters as the caller gave them
+    where     as ustring
+    bMany     as boolean
+#endif
 end type
 
 dim shared as Uint32 gEvAnswer
@@ -75,6 +96,29 @@ end function
 public sub tkFileDialog_SetDriver( byval d as TKFD_DriverSub )
     gDriver = d
 end sub
+
+#ifdef TIKO_OS_LINUX
+dim shared as long gBuiltIn = TKFD_BUILTIN_AUTO
+
+' When the dialog drawn by tkControls is used: TKFD_BUILTIN_*. Linux only. ALWAYS is for a system
+' whose portal is there and broken: SDL can't tell its failure from the user's Cancel.
+public sub tkFileDialog_SetBuiltIn( byval mode as long )
+    if (mode >= TKFD_BUILTIN_AUTO) andalso (mode <= TKFD_BUILTIN_NEVER) then gBuiltIn = mode
+end sub
+
+public function tkFileDialog_GetBuiltIn( ) as long
+    return gBuiltIn
+end function
+
+' The built-in dialog's texts (English by default). Linux only.
+public sub tkFileDialog_SetStrings( byref s as fdBuiltin.TKFILEDIALOG_STRINGS )
+    fdBuiltin.fdBuiltin_SetStrings( s )
+end sub
+
+public function tkFileDialog_GetStrings( ) as fdBuiltin.TKFILEDIALOG_STRINGS
+    return fdBuiltin.fdBuiltin_GetStrings( )
+end function
+#endif
 
 ' "Name|*.a;*.b|All|*.*" -> the request's filters. Returns how many.
 private function ParseFilters( byval r as TKFD_REQUEST ptr, byref spec as string ) as long
@@ -174,13 +218,30 @@ private sub TakePaths( byval r as TKFD_REQUEST ptr, byref paths as Array( of ust
     r->blob = 0
 end sub
 
+' After an answer, on the UI thread: an error on Linux is asked again with the built-in dialog, and
+' its answer is the request's. Not for a driver's error, which a test means.
+private sub Settle( byval r as TKFD_REQUEST ptr, byref paths as Array( of ustring ) )
+    TakePaths( r, paths )
+    if r->bError = false then exit sub
+    if len( gLastError ) = 0 then gLastError = *SDL_GetError()
+#ifdef TIKO_OS_LINUX
+    if (gBuiltIn = TKFD_BUILTIN_NEVER) orelse ((gBuiltIn = TKFD_BUILTIN_AUTO) andalso (gDriver <> 0)) then exit sub
+    dim as TK_HOST ptr dlg = fdBuiltin.fdBuiltin_Create( r->owner, r->kind, r->spec, r->where, r->bMany )
+    if dlg = 0 then exit sub
+    gLastError = ""
+    r->bError = false
+    dim as int32 fi
+    fdBuiltin.fdBuiltin_Run( dlg, paths, fi )
+    r->filter = fi
+#endif
+end sub
+
 private function OnEvent( byval e as SDL_Event ptr ) as boolean
     if (gEvAnswer = 0) orelse (e->type <> gEvAnswer) then return false
     dim as TKFD_REQUEST ptr r = e->user.data1
     if r = 0 then return true
     dim as Array( of ustring ) paths
-    TakePaths( r, paths )
-    if r->bError andalso (len( gLastError ) = 0) then gLastError = *SDL_GetError()
+    Settle( r, paths )
     if r->cb then r->cb( r->owner, paths, r->filter, r->bError, r->user )
     delete r
     return true
@@ -206,6 +267,13 @@ private function Start( byval kind as long, byval owner as TK_HOST ptr, byref fi
     if r->nFilters > 0 then pF = @r->filters(0)
     dim as SDL_Window ptr win = 0
     if owner then win = owner->win
+#ifdef TIKO_OS_LINUX
+    r->spec = filters : r->where = defaultPath : r->bMany = allowMany
+    if gBuiltIn = TKFD_BUILTIN_ALWAYS then
+        Answered( r, 0, -1 )                ' the system isn't asked; Settle does the rest
+        return r
+    end if
+#endif
     if gDriver then
         gDriver( kind, @Answered, r, win, pF, r->nFilters, pDef, allowMany )
     else
@@ -236,9 +304,8 @@ public function tkFileDialog_Wait( byval kind as long, byval owner as TK_HOST pt
         tkHost_Pump( owner )
         SDL_Delay( 10 )
     wend
-    TakePaths( r, paths )
+    Settle( r, paths )
     dim as boolean bErr = r->bError
-    if bErr andalso (len( gLastError ) = 0) then gLastError = *SDL_GetError()
     delete r
     return (bErr = false) andalso (paths.Count() > 0)
 end function

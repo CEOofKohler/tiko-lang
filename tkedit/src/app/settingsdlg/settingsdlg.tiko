@@ -139,6 +139,7 @@ public type SettingsDialog
     UiExplorer as TK_WIDGET ptr
     UiExplorerSide as TK_WIDGET ptr
     UiHideGenerated as TK_WIDGET ptr
+    UiBuiltInDialogs as TK_WIDGET ptr       ' Linux only, else 0
     ' [statusbar]
     SbProject as TK_WIDGET ptr
     SbSettings as TK_WIDGET ptr
@@ -320,6 +321,9 @@ sub SettingsDialog.Open( byval owner as TK_FORM ptr, byref s as const settings.E
     UiExplorer = Pages.AddCheck( i18n.Tr( "prefs.explorer", "Explorer" ) )
     UiSingle = Pages.AddCheck( i18n.Tr( "prefs.single_instance", "One tkEdit at a time" ), false )
     UiHideGenerated = Pages.AddCheck( i18n.Tr( "prefs.hide_generated", "Hide generated files" ), false )
+    #ifdef TIKO_OS_LINUX
+    UiBuiltInDialogs = Pages.AddCheck( i18n.Tr( "prefs.builtin_dialogs", "tkEdit's own file dialogs" ), false )
+    #endif
 
     ' ---- Files
     Pages.Cur = Page.Files
@@ -422,6 +426,7 @@ sub SettingsDialog.LoadViews( )
     tkCheckBox_SetChecked( UiSingle, s->SingleInstance )
     tkCheckBox_SetChecked( UiExplorer, s->ShowExplorer )
     tkCheckBox_SetChecked( UiHideGenerated, s->ExplorerHideGenerated )
+    if UiBuiltInDialogs then tkCheckBox_SetChecked( UiBuiltInDialogs, s->BuiltInDialogs )
 
     tkCheckBox_SetChecked( SbProject, s->ShowProjectPanel )
     tkCheckBox_SetChecked( SbSettings, s->ShowSettingsPanel )
@@ -544,6 +549,7 @@ function SettingsDialog.Collect( byref why as ustring ) as boolean
     s->SingleInstance = tkCheckBox_GetChecked( UiSingle )
     s->ShowExplorer = tkCheckBox_GetChecked( UiExplorer )
     s->ExplorerHideGenerated = tkCheckBox_GetChecked( UiHideGenerated )
+    if UiBuiltInDialogs then s->BuiltInDialogs = tkCheckBox_GetChecked( UiBuiltInDialogs )
 
     s->ShowProjectPanel = tkCheckBox_GetChecked( SbProject )
     s->ShowSettingsPanel = tkCheckBox_GetChecked( SbSettings )

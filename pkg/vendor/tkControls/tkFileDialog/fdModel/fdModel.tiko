@@ -1,0 +1,672 @@
+'    Copyright (C) 2016-2026 Paul Squires, PlanetSquires Software
+'
+'    This Source Code Form is subject to the terms of the Mozilla Public
+'    License, v. 2.0. If a copy of the MPL was not distributed with this
+'    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+'
+' fdModel -- the logic of tkFileDialog's built-in dialog, with no widget and no SDL: the folder
+' shown, its entries filtered and sorted, the history, the places, and what a typed name or a
+' chosen row means. INTERNAL to tkFileDialog: its names are public for the dialog and the
+' self-test, not API. Design: docs/tkControls/FILEDIALOG.md (claude-docs).
+'
+' NO TEXT FOR PEOPLE. A refusal is an FdProblem and the path it is about; the dialog words it.
+'
+' A failed step changes nothing: a folder that can't be read leaves the one shown, its rows and
+' the history as they were.
+#module "fdModel"
+
+' LINUX ONLY (the author, 2026-12-26): Windows and macOS always have the system's own dialog, and a
+' program there must not carry this one.
+#ifndef TIKO_OS_LINUX
+#error "fdModel is for Linux: Windows and macOS use the system's file dialog"
+#endif
+
+#import "std/fs"
+#import "std/containers"
+using containers
+
+' The same values as TKFD_OPEN / SAVE / FOLDER (tkFileDialog imports this module, not the reverse).
+public const as int32 FDM_OPEN = 0, FDM_SAVE = 1, FDM_FOLDER = 2
+
+public enum FdColumn
+    Name = 0
+    Size = 1
+    Modified = 2
+end enum
+
+public enum FdProblem
+    None = 0
+    NoFolder            ' the folder doesn't exist
+    CantRead            ' it exists, and its entries can't be read
+    CantWrite           ' nothing can be made in it
+    NotFound            ' no such file
+    NameEmpty
+    BadName             ' the system doesn't allow it, or it isn't one name
+    AlreadyExists       ' New Folder: the name is taken
+    CantOpen            ' a broken link, a device, or a name this system can't hand over
+end enum
+
+' What accepting a name or rows came to.
+public enum FdOutcome
+    Refused = 0         ' see Problem
+    Entered             ' a folder: it is the one shown now
+    Done                ' Answer has the paths
+    AskReplace          ' Answer has the path, and a file is there: ask before using it
+end enum
+
+public enum FdPlaceKind
+    Home = 0
+    Desktop
+    Documents
+    Downloads
+    Computer
+    Volume
+end enum
+
+public type FdFilter
+    Name as ustring
+    Any as boolean                      ' all files
+    Endings as Array( of ustring )      ' ".tiko", lower case
+end type
+
+public type FdEntry
+    Name as ustring
+    Path as ustring
+    Key as ustring                      ' the name in lower case, for sorting and finding
+    IsFolder as boolean                 ' a link to a folder is one
+    IsHidden as boolean
+    CanOpen as boolean                  ' false: shown dimmed, never an answer
+    Size as uint64
+    Modified as int64                   ' 100 ns ticks, UTC (fs.FileInfo.ModifiedUtc)
+end type
+
+public type FdPlace
+    Kind as FdPlaceKind
+    Label as ustring                    ' "" = the dialog's own word for Kind
+    Path as ustring
+end type
+
+extern "C"
+    declare function fdAccess_ alias "access" ( byval path as const zstring ptr, byval mode as int32 ) as int32
+end extern
+const as int32 FD_W_OK = 2, FD_X_OK = 1
+
+' ================================================================ small rules
+
+' "Tiko source|*.tiko;*.ti|All files|*.*": the filters, in order. Read as tkFileDialog reads it for
+' SDL: "*.x", ".x" and "x" are one ending, "*" and "*.*" all files, a pair with no pattern dropped.
+public function ParseFilters( byref spec as const ustring ) as Array( of FdFilter )
+    dim as Array( of FdFilter ) result
+    dim as ustring rest = spec
+    while len( rest ) > 0
+        dim as int32 b1 = instr( rest, "|" )
+        if b1 = 0 then exit while
+        dim as FdFilter f
+        f.Name = left( rest, b1 - 1 )
+        rest = mid( rest, b1 + 1 )
+        dim as int32 b2 = instr( rest, "|" )
+        dim as ustring pats
+        if b2 then
+            pats = left( rest, b2 - 1 ) : rest = mid( rest, b2 + 1 )
+        else
+            pats = rest : rest = ""
+        end if
+        while len( pats ) > 0
+            dim as int32 sc = instr( pats, ";" )
+            dim as ustring one
+            if sc then
+                one = trim( left( pats, sc - 1 ) ) : pats = mid( pats, sc + 1 )
+            else
+                one = trim( pats ) : pats = ""
+            end if
+            if (one = "*") orelse (one = "*.*") then
+                f.Any = true
+            else
+                if left( one, 2 ) = "*." then
+                    one = mid( one, 3 )
+                elseif left( one, 1 ) = "." then
+                    one = mid( one, 2 )
+                end if
+                if len( one ) then f.Endings.Push( "." & lcase( one ) )
+            end if
+        wend
+        if f.Any orelse (f.Endings.Count( ) > 0) then result.Push( f )
+    wend
+    return result
+end function
+
+' Does a file of this name pass? Case doesn't count. ".gz" also takes "a.tar.gz"; the ending alone
+' (a file called ".tiko") is a hidden file's name, not an extension.
+public function PassesFilter( byref f as const FdFilter, byref name_ as const ustring ) as boolean
+    if f.Any then return true
+    dim as ustring nm = lcase( name_ )
+    for i as int32 = 0 to f.Endings.Count( ) - 1
+        dim as int32 n = len( f.Endings.Item( i ) )
+        if (len( nm ) > n) andalso (right( nm, n ) = f.Endings.Item( i )) then return true
+    next
+    return false
+end function
+
+' One file or folder name: anything but "/", NUL and the two dots.
+public function IsGoodName( byref name_ as const ustring ) as boolean
+    if (len( name_ ) = 0) orelse (name_ = ".") orelse (name_ = "..") then return false
+    return (instr( name_, "/" ) = 0) andalso (instr( name_, wchr( 0 ) ) = 0)
+end function
+
+' The folder p is, or the nearest one above it that exists; "" when there is none.
+public function NearestFolder( byref p as const ustring ) as ustring
+    dim as ustring q = p
+    do
+        if len( q ) = 0 then return ""
+        if fs.IsDir( q ) then return q
+        dim as ustring up = fs.PathParent( q )
+        if up = q then return ""
+        q = up
+    loop
+end function
+
+' Can a file be made in this folder?
+public function CanWriteIn( byref folder_ as const ustring ) as boolean
+    dim as string u8 = folder_
+    return fdAccess_( strptr( u8 ), FD_W_OK or FD_X_OK ) = 0
+end function
+
+' "17 B", "4 KB", "1.5 MB": 1024 to a step, one decimal under ten.
+public function FormatSize( byval bytes as uint64 ) as ustring
+    if bytes < 1024 then return str( bytes ) & " B"
+    dim as float64 v = bytes
+    dim as int32 u = -1
+    dim as string units( 0 to 4 ) = { "KB", "MB", "GB", "TB", "PB" }
+    do
+        v /= 1024 : u += 1
+    loop while (v >= 1023.5) andalso (u < 4)
+    dim as int64 tenths = clngint( v * 10 )
+    if (tenths >= 100) orelse ((tenths mod 10) = 0) then return str( clngint( v ) ) & " " & units( u )
+    return str( tenths \ 10 ) & "." & str( tenths mod 10 ) & " " & units( u )
+end function
+
+' ================================================================ places
+
+' The mount points a person put there, from the text of /proc/self/mounts. Read as text and
+' not through fs.GetVolumes, which asks each file system: one dead network mount would hang the
+' dialog before it opened. Spaces are written \040 there.
+public function MountsForPeople( byref mounts as const ustring ) as Array( of ustring )
+    dim as Array( of ustring ) result
+    dim as ustring rest = mounts
+    while len( rest ) > 0
+        dim as int32 nl = instr( rest, wchr( 10 ) )
+        dim as ustring ln
+        if nl then
+            ln = left( rest, nl - 1 ) : rest = mid( rest, nl + 1 )
+        else
+            ln = rest : rest = ""
+        end if
+        dim as int32 s1 = instr( ln, " " )
+        if s1 = 0 then continue while
+        dim as int32 s2 = instr( s1 + 1, ln, " " )
+        if s2 = 0 then continue while
+        dim as ustring raw = mid( ln, s1 + 1, s2 - s1 - 1 ), p = ""
+        ' \ooo is one BYTE; the ones written are space, tab, newline and backslash
+        dim as int32 i = 1
+        while i <= len( raw )
+            if (mid( raw, i, 1 ) = "\") andalso (i + 3 <= len( raw )) then
+                p &= wchr( val( "&o" & mid( raw, i + 1, 3 ) ) )
+                i += 4
+            else
+                p &= mid( raw, i, 1 )
+                i += 1
+            end if
+        wend
+        dim as boolean wanted = (left( p, 7 ) = "/media/") orelse (left( p, 11 ) = "/run/media/") orelse (left( p, 5 ) = "/mnt/")
+        if (p = "/mnt/wsl") orelse (p = "/mnt/wslg") orelse (left( p, 10 ) = "/mnt/wslg/") then wanted = false      ' WSL's own
+        if wanted = false then continue while
+        dim as boolean have = false
+        for each q as ustring in result
+            if q = p then have = true
+        next
+        if have = false then result.Push( p )
+    wend
+    return result
+end function
+
+' /proc/self/mounts as text, "" when it can't be read. By lines: a /proc file says its size is 0, and
+' fs.ReadAllText believes it.
+public function ReadMounts( ) as ustring
+    dim as int32 n = freefile( )
+    if open( "/proc/self/mounts" for input as #n ) <> 0 then return ""
+    dim as string all_, ln
+    while eof( n ) = false
+        line input #n, ln
+        all_ &= ln & chr( 10 )
+    wend
+    close #n
+    return all_
+end function
+
+' ================================================================ the model
+
+type FdKey_
+    Folder as boolean
+    Num as int64
+    Text as ustring
+    Exact as ustring                    ' the name itself: "A" and "a" keep one order
+    Index as int32
+end type
+
+private function NameLess_( byref a as const FdKey_, byref b as const FdKey_ ) as boolean
+    if a.Text <> b.Text then return a.Text < b.Text
+    return a.Exact < b.Exact
+end function
+
+public type FileModel
+    ' ---- set by Start
+    Kind as int32
+    AllowMany as boolean
+    Filters as Array( of FdFilter )
+    StartName as ustring                ' for the name box
+    ' ---- the folder shown
+    Folder as ustring
+    Entries as Array( of FdEntry )      ' all of it, as read
+    Rows as Array( of int32 )           ' what is shown, in order: indexes into Entries
+    FilterIndex as int32 = -1           ' -1 = no filters
+    ShowHidden as boolean
+    SortColumn as FdColumn = FdColumn.Name
+    Descending as boolean
+    Places as Array( of FdPlace )
+    ' ---- what the last step came to
+    Problem as FdProblem
+    ProblemPath as ustring
+    Answer as Array( of ustring )
+    Made as ustring                     ' NewFolder's folder
+
+    declare sub Start( byval kind_ as int32, byref filterSpec as const ustring, byref defaultPath as const ustring, _
+                       byval many as boolean, byref lastFolder as const ustring = "" )
+    declare function GoTo_( byref folder_ as const ustring ) as boolean
+    declare function GoUp( ) as boolean
+    declare function GoBack( ) as boolean
+    declare function GoForward( ) as boolean
+    declare const function CanGoUp( ) as boolean
+    declare const function CanGoBack( ) as boolean
+    declare const function CanGoForward( ) as boolean
+    declare function Reload( ) as boolean
+    declare sub SetFilter( byval index as int32 )
+    declare sub SetShowHidden( byval show as boolean )
+    declare sub SortBy( byval column as FdColumn )
+    declare function RowEntry( byval row as int32 ) byref as FdEntry
+    declare function FindPrefix( byref prefix as const ustring, byval fromRow as int32 ) as int32
+    declare function RowOfName( byref name_ as const ustring ) as int32
+    declare function Resolve( byref typed as const ustring ) as ustring
+    declare function AcceptText( byref typed as const ustring ) as FdOutcome
+    declare function AcceptRows( byref chosen as Array( of int32 ), byval opening as boolean = false ) as FdOutcome
+    declare function NewFolder( byref name_ as const ustring ) as boolean
+    declare function AddPlace( byval kind_ as FdPlaceKind, byref label as const ustring, byref path as const ustring ) as boolean
+    declare sub AddVolumes( )
+
+private:
+    Back_ as Array( of ustring )
+    Ahead_ as Array( of ustring )
+    declare function Read_( byref folder_ as const ustring ) as boolean
+    declare sub Arrange_( )
+    declare function Refuse_( byval p as FdProblem, byref path as const ustring ) as FdOutcome
+    declare sub Clear_( )
+end type
+
+sub FileModel.Clear_( )
+    this.Problem = FdProblem.None
+    this.ProblemPath = ""
+    this.Answer.Clear( )
+end sub
+
+function FileModel.Refuse_( byval p as FdProblem, byref path as const ustring ) as FdOutcome
+    this.Answer.Clear( )
+    this.Problem = p
+    this.ProblemPath = path
+    return FdOutcome.Refused
+end function
+
+' Reads folder_ and shows it; false, with nothing changed but Problem, when it can't be read. Every
+' size and date is read here: 10,000 entries take about 27 ms on ext4 (FILEDIALOG-P0-RESULTS.md).
+function FileModel.Read_( byref folder_ as const ustring ) as boolean
+    this.Clear_( )
+    if fs.IsDir( folder_ ) = false then
+        this.Refuse_( FdProblem.NoFolder, folder_ )
+        return false
+    end if
+    dim as Array( of FdEntry ) got
+    for each r in fs.ReadDir( folder_ )
+        if r.IsOk( ) = false then
+            ' the folder itself, or the rest of it: keep what came before, if anything did
+            if got.Count( ) = 0 then
+                this.Refuse_( FdProblem.CantRead, folder_ )
+                return false
+            end if
+            exit for
+        end if
+        dim as fs.DirEntry d = r.Value( )
+        dim as FdEntry e
+        e.Name = d.Name( )
+        e.Path = d.Path( )
+        e.Key = lcase( e.Name )
+        e.IsHidden = (left( e.Name, 1 ) = ".")
+        ' a link is what it leads to; one that leads nowhere fails here, as does a name whose bytes
+        ' aren't UTF-8 (std/fs can't hand those back to the system)
+        dim as fs.FsResultInfo info = iif( d.IsSymlink( ), fs.Stat( e.Path ), d.Info( ) )
+        if info.IsOk( ) andalso info.Value( ).Exists( ) then
+            e.IsFolder = info.Value( ).IsDirectory( )
+            e.CanOpen = e.IsFolder orelse info.Value( ).IsFile( )
+            if e.IsFolder = false then e.Size = info.Value( ).Size( )
+            e.Modified = info.Value( ).ModifiedUtc( )
+            if info.Value( ).IsHidden( ) then e.IsHidden = true
+        end if
+        got.Push( e )
+    next
+    this.Entries = got
+    this.Folder = folder_
+    this.Arrange_( )
+    return true
+end function
+
+' Rows from Entries: hidden and filtered files left out, folders first whichever way it is sorted.
+' Folders have no size, so by size they stay in name order.
+sub FileModel.Arrange_( )
+    dim as Array( of FdKey_ ) keys
+    dim as boolean down = this.Descending
+    for i as int32 = 0 to this.Entries.Count( ) - 1
+        dim byref as FdEntry e = this.Entries[i]
+        if e.IsHidden andalso (this.ShowHidden = false) then continue for
+        if e.IsFolder = false then
+            if this.Kind = FDM_FOLDER then continue for
+            if (this.FilterIndex >= 0) andalso (PassesFilter( this.Filters[this.FilterIndex], e.Name ) = false) then continue for
+        end if
+        dim as FdKey_ k
+        k.Folder = e.IsFolder
+        k.Text = e.Key
+        k.Exact = e.Name
+        k.Index = i
+        select case this.SortColumn
+        case FdColumn.Size : if e.IsFolder = false then k.Num = iif( down, -clngint( e.Size ), clngint( e.Size ) )
+        case FdColumn.Modified : k.Num = iif( down, -e.Modified, e.Modified )
+        end select
+        keys.Push( k )
+    next
+    if (this.SortColumn = FdColumn.Name) andalso down then
+        Sort( keys, function( byref a as const FdKey_, byref b as const FdKey_ ) as boolean
+            if a.Folder <> b.Folder then return a.Folder
+            return NameLess_( b, a )
+        end function )
+    else
+        Sort( keys, function( byref a as const FdKey_, byref b as const FdKey_ ) as boolean
+            if a.Folder <> b.Folder then return a.Folder
+            if a.Num <> b.Num then return a.Num < b.Num
+            return NameLess_( a, b )
+        end function )
+    end if
+    this.Rows.Clear( )
+    for i as int32 = 0 to keys.Count( ) - 1
+        this.Rows.Push( keys[i].Index )
+    next
+end sub
+
+' Where the dialog opens, from the caller's default path:
+'   a folder            that folder
+'   a file              its folder (or the nearest one that exists), the name in the name box
+'   a bare name, Save   the last folder used, the name in the name box. NOT the current directory,
+'                       which for a program started from a desktop is wherever that was
+'   any other relative  from the current directory
+'   nothing             the last folder used
+' With no last folder, or when the one wanted can't be read: home, then the root.
+sub FileModel.Start( byval kind_ as int32, byref filterSpec as const ustring, byref defaultPath as const ustring, _
+                     byval many as boolean, byref lastFolder as const ustring )
+    this.Kind = kind_
+    this.AllowMany = many andalso (kind_ <> FDM_SAVE)
+    this.Filters = ParseFilters( filterSpec )
+    this.FilterIndex = iif( this.Filters.Count( ) > 0, 0, -1 )
+    this.StartName = ""
+    this.Back_.Clear( ) : this.Ahead_.Clear( )
+    dim as ustring want = "", d = defaultPath
+    d = fs.ExpandHome( d ).ValueOr( d )
+    if len( d ) then
+        dim as boolean bare = (fs.PathFileName( d ) = d) andalso (d <> ".") andalso (d <> "..")
+        if bare andalso (kind_ = FDM_SAVE) then
+            this.StartName = d
+        else
+            d = fs.PathNormalize( fs.AbsolutePath( d ).ValueOr( d ) )
+            if fs.IsDir( d ) then
+                want = d
+            else
+                if kind_ <> FDM_FOLDER then this.StartName = fs.PathFileName( d )
+                want = NearestFolder( fs.PathParent( d ) )
+            end if
+        end if
+    end if
+    dim as ustring home_ = fs.HomeDir( ).ValueOr( "" )
+    dim as ustring tries( 0 to 3 )
+    tries( 0 ) = want
+    tries( 1 ) = lastFolder
+    tries( 2 ) = home_
+    tries( 3 ) = fs.PathRoot( iif( len( home_ ) > 0, home_, fs.CurrentDir( ).ValueOr( "/" ) ) )
+    for i as int32 = 0 to 3
+        if (len( tries( i ) ) > 0) andalso this.Read_( tries( i ) ) then exit for
+    next
+end sub
+
+' ---------------------------------------------------------------- moving about
+
+function FileModel.GoTo_( byref folder_ as const ustring ) as boolean
+    dim as ustring was = this.Folder, target = fs.PathNormalize( folder_ )
+    if this.Read_( target ) = false then return false
+    if (len( was ) > 0) andalso (fs.PathEquals( was, target ) = false) then
+        this.Back_.Push( was )
+        this.Ahead_.Clear( )
+    end if
+    return true
+end function
+
+const function FileModel.CanGoUp( ) as boolean
+    dim as ustring up = fs.PathParent( this.Folder )
+    return (len( up ) > 0) andalso (up <> this.Folder)
+end function
+
+function FileModel.GoUp( ) as boolean
+    if this.CanGoUp( ) = false then return false
+    return this.GoTo_( fs.PathParent( this.Folder ) )
+end function
+
+const function FileModel.CanGoBack( ) as boolean
+    return this.Back_.Count( ) > 0
+end function
+
+const function FileModel.CanGoForward( ) as boolean
+    return this.Ahead_.Count( ) > 0
+end function
+
+' A folder gone since is dropped from the history, and Problem says so; press again for the next.
+function FileModel.GoBack( ) as boolean
+    if this.Back_.Count( ) = 0 then return false
+    dim as ustring was = this.Folder, target = this.Back_.Pop( )
+    if this.Read_( target ) = false then return false
+    this.Ahead_.Push( was )
+    return true
+end function
+
+function FileModel.GoForward( ) as boolean
+    if this.Ahead_.Count( ) = 0 then return false
+    dim as ustring was = this.Folder, target = this.Ahead_.Pop( )
+    if this.Read_( target ) = false then return false
+    this.Back_.Push( was )
+    return true
+end function
+
+function FileModel.Reload( ) as boolean
+    dim as ustring same = this.Folder
+    return this.Read_( same )
+end function
+
+' ---------------------------------------------------------------- the view
+
+sub FileModel.SetFilter( byval index as int32 )
+    if (index < 0) orelse (index >= this.Filters.Count( )) then exit sub
+    this.FilterIndex = index
+    this.Arrange_( )
+end sub
+
+sub FileModel.SetShowHidden( byval show as boolean )
+    this.ShowHidden = show
+    this.Arrange_( )
+end sub
+
+' A header click: the same column turns round, another starts ascending.
+sub FileModel.SortBy( byval column as FdColumn )
+    if column = this.SortColumn then
+        this.Descending = (this.Descending = false)
+    else
+        this.SortColumn = column
+        this.Descending = false
+    end if
+    this.Arrange_( )
+end sub
+
+function FileModel.RowEntry( byval row as int32 ) byref as FdEntry
+    return this.Entries[this.Rows[row]]
+end function
+
+' The first row at or after fromRow, then from the top, whose name starts with prefix; -1 = none.
+' Typing the same letter again passes the row after the one found.
+function FileModel.FindPrefix( byref prefix as const ustring, byval fromRow as int32 ) as int32
+    dim as int32 n = this.Rows.Count( )
+    dim as ustring k = lcase( prefix )
+    if (n = 0) orelse (len( k ) = 0) then return -1
+    if fromRow < 0 then fromRow = 0
+    for i as int32 = 0 to n - 1
+        dim as int32 row = (fromRow + i) mod n
+        if left( this.RowEntry( row ).Key, len( k ) ) = k then return row
+    next
+    return -1
+end function
+
+function FileModel.RowOfName( byref name_ as const ustring ) as int32
+    for row as int32 = 0 to this.Rows.Count( ) - 1
+        if this.RowEntry( row ).Name = name_ then return row
+    next
+    return -1
+end function
+
+' ---------------------------------------------------------------- answers
+
+' A typed name as a full path: "~" is home, anything relative is in the folder shown.
+function FileModel.Resolve( byref typed as const ustring ) as ustring
+    dim as ustring p = typed
+    p = fs.ExpandHome( p ).ValueOr( p )
+    if fs.PathIsAbsolute( p ) = false then p = fs.PathJoin( this.Folder, p )
+    return fs.PathNormalize( p )
+end function
+
+' The name box. A folder is entered (Folder: chosen); Save never adds an extension, as the native
+' dialogs of Linux don't (tkEdit names a new project's FOLDER in a Save dialog).
+function FileModel.AcceptText( byref typed as const ustring ) as FdOutcome
+    this.Clear_( )
+    if len( trim( typed ) ) = 0 then
+        if this.Kind <> FDM_FOLDER then return this.Refuse_( FdProblem.NameEmpty, "" )
+        this.Answer.Push( this.Folder )
+        return FdOutcome.Done
+    end if
+    dim as ustring p = this.Resolve( typed )
+    if fs.IsDir( p ) then
+        if this.Kind = FDM_FOLDER then
+            this.Answer.Push( p )
+            return FdOutcome.Done
+        end if
+        return iif( this.GoTo_( p ), FdOutcome.Entered, FdOutcome.Refused )
+    end if
+    if (this.Kind = FDM_FOLDER) orelse (right( typed, 1 ) = "/") then return this.Refuse_( FdProblem.NoFolder, p )
+    dim as boolean there = fs.IsFile( p )
+    if this.Kind = FDM_OPEN then
+        if there = false then return this.Refuse_( iif( fs.Exists( p ), FdProblem.CantOpen, FdProblem.NotFound ), p )
+        this.Answer.Push( p )
+        return FdOutcome.Done
+    end if
+    dim as ustring parent = fs.PathParent( p )
+    if fs.IsDir( parent ) = false then return this.Refuse_( FdProblem.NoFolder, parent )
+    if there = false then
+        if fs.Exists( p ) then return this.Refuse_( FdProblem.CantOpen, p )
+        if IsGoodName( fs.PathFileName( p ) ) = false then return this.Refuse_( FdProblem.BadName, fs.PathFileName( p ) )
+        if CanWriteIn( parent ) = false then return this.Refuse_( FdProblem.CantWrite, parent )
+    end if
+    this.Answer.Push( p )
+    return iif( there, FdOutcome.AskReplace, FdOutcome.Done )
+end function
+
+' The rows chosen. opening: by a double click or Enter in the list, which enters one folder whatever
+' the dialog is for; the button does too, except in a Folder dialog, where it is the answer. Among
+' several rows only files count (Folder: only folders). Without AllowMany only the first row does.
+function FileModel.AcceptRows( byref chosen as Array( of int32 ), byval opening as boolean ) as FdOutcome
+    this.Clear_( )
+    dim as int32 n = chosen.Count( )
+    if (n > 1) andalso (this.AllowMany = false) then n = 1
+    if n = 0 then return this.AcceptText( "" )
+    if n = 1 then
+        dim as FdEntry e = this.RowEntry( chosen[0] )
+        if e.CanOpen = false then return this.Refuse_( FdProblem.CantOpen, e.Path )
+        if e.IsFolder andalso (opening orelse (this.Kind <> FDM_FOLDER)) then
+            return iif( this.GoTo_( e.Path ), FdOutcome.Entered, FdOutcome.Refused )
+        end if
+        this.Answer.Push( e.Path )
+        return iif( this.Kind = FDM_SAVE, FdOutcome.AskReplace, FdOutcome.Done )
+    end if
+    dim as ustring bad = ""
+    for i as int32 = 0 to n - 1
+        dim byref as FdEntry e = this.RowEntry( chosen[i] )
+        if e.CanOpen = false then bad = e.Path : continue for
+        if e.IsFolder = (this.Kind = FDM_FOLDER) then this.Answer.Push( e.Path )
+    next
+    if len( bad ) then return this.Refuse_( FdProblem.CantOpen, bad )
+    if this.Answer.Count( ) = 0 then return this.Refuse_( FdProblem.NameEmpty, "" )
+    return FdOutcome.Done
+end function
+
+' Makes a folder in the one shown and reads that again; RowOfName finds the new one.
+function FileModel.NewFolder( byref name_ as const ustring ) as boolean
+    this.Clear_( )
+    if IsGoodName( name_ ) = false then
+        this.Refuse_( iif( len( trim( name_ ) ) = 0, FdProblem.NameEmpty, FdProblem.BadName ), name_ )
+        return false
+    end if
+    dim as ustring p = fs.PathJoin( this.Folder, name_ )
+    if fs.Exists( p ) then
+        this.Refuse_( FdProblem.AlreadyExists, p )
+        return false
+    end if
+    if fs.CreateDir( p ).IsOk( ) = false then
+        this.Refuse_( FdProblem.CantWrite, this.Folder )
+        return false
+    end if
+    this.Made = p
+    return this.Reload( )
+end function
+
+' ---------------------------------------------------------------- places
+
+' One line in the places list, unless its folder doesn't exist or is there already (a system with
+' no Documents folder answers with home).
+function FileModel.AddPlace( byval kind_ as FdPlaceKind, byref label as const ustring, byref path as const ustring ) as boolean
+    if len( path ) = 0 then return false
+    dim as ustring p = fs.PathNormalize( path )
+    for each q as FdPlace in this.Places
+        if fs.PathEquals( q.Path, p ) then return false
+    next
+    ' a volume is taken on trust: asking a dead network mount whether it exists can hang
+    if (kind_ <> FdPlaceKind.Volume) andalso (fs.IsDir( p ) = false) then return false
+    dim as FdPlace pl
+    pl.Kind = kind_
+    pl.Label = label
+    pl.Path = p
+    this.Places.Push( pl )
+    return true
+end function
+
+' The volumes a person mounted, named by their last part.
+sub FileModel.AddVolumes( )
+    for each p as ustring in MountsForPeople( ReadMounts( ) )
+        this.AddPlace( FdPlaceKind.Volume, fs.PathFileName( p ), p )
+    next
+end sub
