@@ -35,7 +35,8 @@ snippet's output matters it is shown in `'' →` comments.
     module level is refused (`TKO0814`). Put it in a procedure.
 13. **Identifiers are case-insensitive.** `entry.Key` and `entry.key` are the same member.
     A procedure `F` and a variable `f` collide (`TKO0600`), and `#define X` also rewrites
-    every `x`.
+    every `x`. With a type `Rec` and a variable `rec`, `len( rec )` measures the **type**
+    (warning `TKO1433`): write `len( (rec) )` for the variable.
 14. **A bare integer literal is `integer` (64-bit), not `int32`.** Generic calls that infer
     from it (`outcome.Some( 1 )`, `containers.IndexOf( xs, 3 )`) fail to match. Pass a typed
     variable or `cast( int32, 1 )`. Likewise a bare `"x"` is `string`, not `ustring`.
@@ -56,7 +57,7 @@ snippet's output matters it is shown in `'' →` comments.
 | Source files | `.tiko`; headers `.ti` (`.bas` / `.bi` are still accepted) |
 | One file | `tiko app.tiko` → `app.exe` (Windows) or `./app` |
 | Optimised | `tiko -O2 app.tiko` |
-| Runtime checks | **on by default** without `-O`: array bounds and null pointers in your `.tiko` files, the procedure named in the message. `-fno-checks` turns them off; `-exx` keeps them in an `-O2` build. `-g` adds debug info |
+| Runtime checks | **on by default** without `-O`: array bounds and null pointers (a method called through one included) in your `.tiko` files, the procedure named in the message. `-fno-checks` turns them off; `-exx` keeps them in an `-O2` build. `-g` adds debug info |
 | Overflow + call trace | `tiko -eoverflow -etrace app.tiko` (signed overflow is runtime error 20; a runtime error prints the calls behind it); on in `tiko build`'s `debug` profile |
 | Memory errors | `tiko -g -fsanitize=address app.tiko`, or `tiko build --profile asan`: use-after-free, double free, overflow |
 | Every `.tiko`/`.ti` file strict | `-fstrict`, or `strict = true` under `[lang]` in `tiko.toml`; `#strict off` keeps one file out |
@@ -106,7 +107,7 @@ options  = ["-mt"]
 | `tiko clean` | removes what `tiko build` wrote |
 | `tiko test [dirs]` | builds the project's tests into one program and runs it |
 | `tiko doc [dirs]` | writes the modules' API pages into `out/doc/` |
-| `tiko metadata` | prints the project as JSON: targets, profiles, modules |
+| `tiko metadata` | prints the project as JSON: targets, profiles, modules. `--look-only`, for editors, fetches nothing, does not write `tiko.lock` and opens nothing on another machine |
 | `tiko add owner/name[@version]` | adds a package from the index at [packages.tiko-lang.net](https://packages.tiko-lang.net/) (`--url`, `--git … --tag` for others); `tiko remove`, `tiko update` |
 | `tiko search <words>` | searches the index |
 | `tiko fetch`, `tiko tree`, `tiko vendor` | fill the package store from `tiko.lock`; show the locked packages; copy them into `vendor/` |
@@ -798,6 +799,10 @@ print s.Pop( ); s.Count; " "; Larger( 3, 9 ); " "; Larger( of float64 )( 2, 2.5 
 A type name exists once per number of type arguments: `Box`, `Box( of T )` and
 `Box( of K, V )` may all be declared, and each use takes the one whose count it writes.
 
+An ordinary type's `let`, `[]` and compound assignments may be generic too, with the type
+taken from the operand: `declare operator += ( of U )( byref x as const U )`. The other member
+operators may not (`TKO1415`).
+
 ## Compile-time execution and `when`
 
 A `const`, a `shared` or `static` initialiser, an array bound or an `#assert` may call your own
@@ -1044,7 +1049,7 @@ Import with `#import "std/<name>"` and call as `<name>.Function( )`.
 | `std/containers` | `Array`, `Map`, `Set`, `OrderedMap`, `OrderedSet`, `LinkedList`, `Deque`, `PriorityQueue`, `BitSet`, `Generator`; `MapIter`, `FilterIter`, `TakeIter`, `SkipIter`, `ToArray`, `ReduceIter`, `CountIter`; `Sort`, `StableSort`, `IsSorted` (with or without a comparer), `IndexOf`, `Contains`, `BinarySearch`, `LowerBound`, `UpperBound`; `Hashable`, `HashOf` |
 | `std/outcome` | `Result( of T, E )`, `Optional( of T )`, `Ok`, `Fail`, `Some`, `None` |
 | `std/memory` | `SharedPtr`, `WeakPtr`, `MakeShared` |
-| `std/fs` | `ReadAllText`, `WriteAllText`, `AppendAllText`, `ReadAllLines`, `ReadAllBytes`, `ReadLines`, `WriteAtomic`, `File`, `TextWriter`, `PathJoin`, `PathFileName`, `PathStem`, `PathExtension`, `PathParent`, `Exists`, `CreateDirAll`, `CreateTempDir`, `RemoveDirAll`, `WalkDir` |
+| `std/fs` | `ReadAllText`, `WriteAllText`, `AppendAllText`, `ReadAllLines`, `ReadAllBytes`, `ReadLines`, `WriteAtomic`, `Glob`, `File`, `TextWriter`, `PathJoin`, `PathFileName`, `PathStem`, `PathExtension`, `PathParent`, `Exists`, `CreateDirAll`, `CreateTempDir`, `RemoveDirAll`, `WalkDir` |
 | `std/os` | `Args`, `GetEnv` (Optional), `SetEnv`, `UnsetEnv`, `ExpandEnv`, `OS_NAME`, `ARCH_NAME` |
 | `std/process` | running and talking to child processes |
 | `std/tasks` | `Channel`, `SendChan`, `RecvChan`, `WaitGroup`, cancellation (needs `-mt`) |
@@ -1066,7 +1071,7 @@ Import with `#import "std/<name>"` and call as `<name>.Function( )`.
 | `std/tui` | terminal UI toolkit |
 | `vendor/compression/codecs` | `CompressBytes`, `DecompressBytes` (zlib, gzip, deflate, zstd, xz, brotli, lz4, bzip2), `ZipReader`, `ZipWriter` |
 | `vendor/sqlite3`, `vendor/cJSON`, `vendor/pcre2`, `vendor/mxml`, `vendor/libpq`, `vendor/mariadb`, `vendor/miniaudio`, `vendor/pl_mpeg`, `vendor/libssh2`, `vendor/libcurl`, `vendor/zint` | C libraries shipped with the toolchain, used through their C API |
-| `vendor/tkControls`, `vendor/SDL3`, `vendor/raylib6` | cross-platform GUI and graphics |
+| `vendor/tkControls`, `vendor/SDL3`, `vendor/raylib6` | cross-platform GUI and graphics. `#import "vendor/SDL3" link static` puts SDL3 inside the program |
 | `sys/win` | the Windows API |
 
 Each feature has a reference page in the [Feature Index](Feature-Index).
@@ -1116,9 +1121,10 @@ print seen.Count( ); " "; seen.Contains( "y" )
 `with xs.Emplace( ) … end with` appends a default element and fills it in place; the reference
 is valid until the array next grows. `Push( move( x ) )` adds without a copy.
 
-`Map` and `Set` iterate in no particular order. Use `OrderedMap` / `OrderedSet`, or sort
+`Map` and `Set` iterate in no particular order, and a large one in a different order on every run. Use `OrderedMap` / `OrderedSet`, or sort
 `m.Keys( )` / `s.Items( )`. A `Map` key type of your own needs a `derive equal, hash` line, or must extend
-`containers.Hashable`, override `HashOf( ) as ulongint`, and define `operator =`.
+`containers.Hashable`, override `HashOf( ) as ulongint`, and define `operator =`. `hashvalue( k, key )` hashes text under a
+secret key, for keys that come from outside.
 
 ## Concurrency
 

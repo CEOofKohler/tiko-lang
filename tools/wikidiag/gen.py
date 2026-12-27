@@ -53,7 +53,8 @@ RANGES = [
     (1360, 1379, "Packages"),
     (1380, 1389, "Atomics, generics and compile-time execution"),
     (1390, 1409, "Async, await and generators"),
-    (1410, 1419, "Async streams"),
+    (1410, 1413, "Async streams"),
+    (1414, 1449, "Semantic analysis, later additions"),
 ]
 
 

@@ -75,7 +75,7 @@ def columns(words: list[str], ncol: int) -> list[str]:
 
 def rtl_names(src: str) -> tuple[list[str], list[str]]:
     """The two groups of RtlProcName_: those that also take a new overload, and the rest."""
-    body = src.split("private function RtlProcName_", 1)[1].split("end function", 1)[0]
+    body = src.split("\nfunction RtlProcName_", 1)[1].split("end function", 1)[0]
     cases = body.split("case _")[1:]
     groups = [sorted(set(re.findall(r'"([a-z0-9_]+)"', c.split("return")[0]))) for c in cases]
     if len(groups) != 2 or not groups[0] or not groups[1]:
