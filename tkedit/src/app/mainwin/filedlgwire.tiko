@@ -1,0 +1,58 @@
+'    tkEdit - a minimalist keyboard-driven editor for the tiko compiler
+'    Copyright (C) 2026 Paul Squires, PlanetSquires Software
+'
+'    This Source Code Form is subject to the terms of the Mozilla Public
+'    License, v. 2.0. If a copy of the MPL was not distributed with this
+'    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+'
+' filedlgwire -- Linux: the file dialog tkFileDialog draws itself where the desktop has none (no
+' portal, no zenity), in the interface's language, and [ui] file_dialogs, which makes it the only one.
+#module "mainwin"
+
+#import "tkc/i18n"
+#import "tkc/settings"
+#import "vendor/tkControls/tkFileDialog"
+using tkFileDialog
+
+' After the settings or the language changed. Windows and macOS always use the system's dialogs.
+sub Window.SyncFileDialogs( )
+#ifdef TIKO_OS_LINUX
+    tkFileDialog_SetBuiltIn( iif( Prefs.BuiltInDialogs, TKFD_BUILTIN_ALWAYS, TKFD_BUILTIN_AUTO ) )
+    dim as fdBuiltin.TKFILEDIALOG_STRINGS s
+    s.Cancel = i18n.Tr( "button.cancel", "Cancel" )
+    s.OpenTitle = i18n.Tr( "filedialog.open_title", "Open File" )
+    s.SaveTitle = i18n.Tr( "filedialog.save_title", "Save File" )
+    s.FolderTitle = i18n.Tr( "filedialog.folder_title", "Select Folder" )
+    s.OpenButton = i18n.Tr( "filedialog.open", "Open" )
+    s.SaveButton = i18n.Tr( "filedialog.save", "Save" )
+    s.SelectButton = i18n.Tr( "filedialog.select", "Select" )
+    s.NewFolder = i18n.Tr( "filedialog.new_folder", "New folder" )
+    s.NewFolderName = i18n.Tr( "filedialog.new_folder_name", "Name of the new folder" )
+    s.CreateButton = i18n.Tr( "filedialog.create", "Create" )
+    s.Back = i18n.Tr( "filedialog.back", "Back" )
+    s.Forward = i18n.Tr( "filedialog.forward", "Forward" )
+    s.ParentFolder = i18n.Tr( "filedialog.parent", "Parent folder" )
+    s.NameLabel = i18n.Tr( "filedialog.name", "Name" )
+    s.SizeColumn = i18n.Tr( "filedialog.size", "Size" )
+    s.ModifiedColumn = i18n.Tr( "filedialog.modified", "Modified" )
+    s.ShowHidden = i18n.Tr( "filedialog.show_hidden", "Show hidden files" )
+    s.ManySelected = i18n.Tr( "filedialog.selected", "%1 selected" )
+    s.Home = i18n.Tr( "filedialog.home", "Home" )
+    s.Desktop = i18n.Tr( "filedialog.desktop", "Desktop" )
+    s.Documents = i18n.Tr( "filedialog.documents", "Documents" )
+    s.Downloads = i18n.Tr( "filedialog.downloads", "Downloads" )
+    s.Computer = i18n.Tr( "filedialog.computer", "Computer" )
+    s.ReplaceTitle = i18n.Tr( "filedialog.replace_title", "Replace File" )
+    s.ReplaceText = i18n.Tr( "filedialog.replace_text", """%1"" already exists. Replace it?" )
+    s.ReplaceButton = i18n.Tr( "filedialog.replace", "Replace" )
+    s.NoFolder = i18n.Tr( "filedialog.no_folder", "The folder ""%1"" doesn't exist." )
+    s.CantRead = i18n.Tr( "filedialog.cant_read", "The folder ""%1"" can't be read." )
+    s.CantWrite = i18n.Tr( "filedialog.cant_write", "You can't save in the folder ""%1""." )
+    s.NotFound = i18n.Tr( "filedialog.not_found", "The file ""%1"" doesn't exist." )
+    s.NameEmpty = i18n.Tr( "filedialog.name_empty", "Type or choose a name." )
+    s.BadName = i18n.Tr( "filedialog.bad_name", "The name ""%1"" isn't allowed." )
+    s.AlreadyExists = i18n.Tr( "filedialog.exists", """%1"" already exists." )
+    s.CantOpen = i18n.Tr( "filedialog.cant_open", """%1"" can't be opened." )
+    tkFileDialog_SetStrings( s )
+#endif
+end sub

@@ -310,6 +310,8 @@ reports. It ships with the toolchain: `#import "vendor/tkControls/tkButton"` and
   ([Android Setup Tutorial](https://github.com/PaulSquires/tiko-lang/wiki/Android-Setup-Tutorial)).
 - **Runs on SDL3:** shipped beside your program, or built into it with one line,
   `#import "vendor/SDL3" link static`, so there is nothing for your users to install.
+- **File dialogs:** the system's own. A Linux desktop that has none gets one drawn by tkControls
+  ([tkFileDialog](https://github.com/PaulSquires/tiko-lang/wiki/tkFileDialog)).
 - **Themeable:** light, dark, or your own palette, switched while the program runs. The fonts
   are bundled.
 - **Data-binding aware:** in the Form Designer a form's `LoadFrom` fills its controls from a

@@ -53,7 +53,8 @@ Each directory is one module, `vendor/tkControls/<name>`.
 | `tkLabel`, `tkPanel`, `tkGroupBox`, `tkPicture`, `tkTabControl` | text, containers, images and tabbed pages |
 | `tkShape` | lines and basic shapes to set controls apart without a container: rectangle, round rect, square, ellipse, circle, triangle, diamond, horizontal / vertical / diagonal lines; outline width, dash style and colour, solid or gradient fill; the mouse goes through it unless a click callback is set |
 | `tkSplitter`, `tkScrollPanel`, `tkScrollBar`, `tkVScrollBar`, `tkHScrollBar` | layout and scrolling |
-| `tkMessageBox`, `tkColorPicker`, `tkTooltip`, `tkProgressBar`, `tkSpinner`, `tkFileDialog` | popups and feedback |
+| `tkMessageBox`, `tkColorPicker`, `tkTooltip`, `tkProgressBar`, `tkSpinner` | popups and feedback |
+| `tkFileDialog` | the system's open, save and folder dialogs; on a Linux system that has none (no portal, no zenity), one drawn by tkControls |
 | `tkInfoBar` | an inline message bar in the layout: severity, title, message, actions, close |
 | `tkToast` | toasts: transient cards in a corner of a window, queued, timed, with actions; one toaster per window |
 | `tkNotify` | what the info bar and the toasts share: severities, colours, the item painter |

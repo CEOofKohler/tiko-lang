@@ -1,0 +1,458 @@
+' tkFileDialog's built-in dialog, its window (fdBuiltin). LINUX ONLY, as it is. One check per
+' behaviour, driven by synthetic keys and clicks; what a name or a row MEANS is modeltest's. The
+' layout is asserted at scale 1.0 and 1.5. The last part runs the real modal loop, with the replace
+' question and New Folder's prompt inside it, and then tkFileDialog's functions with SDL's dialogs failing.
+'
+'   builtintest              exit code = number of failures
+'   builtintest shots DIR    writes pictures of the dialog there instead (save, open, folder)
+' (__FB_LINUX__: around an #import the compiler doesn't take TIKO_OS_LINUX as predefined, TKO0363)
+#ifndef __FB_LINUX__
+print "tkFileDialog built-in dialog selftest: skipped, it is Linux only"
+#else
+#import "std/fs"
+#import "std/containers"
+#import "vendor/tkControls/tkTest"
+#import "vendor/tkControls/tkTheme"
+#import "vendor/tkControls/tkFileDialog"
+#import "vendor/tkControls/tkFileDialog/fdModel"
+#import "vendor/tkControls/tkFileDialog/fdBuiltin"
+#import "vendor/tkControls/tkListTree"
+#import "vendor/tkControls/tkColumnHeader"
+#import "vendor/tkControls/tkTextBox"
+#import "vendor/tkControls/tkComboBox"
+#import "vendor/tkControls/tkCheckBox"
+#import "vendor/tkControls/tkButton"
+#import "vendor/tkControls/tkLabel"
+#import "vendor/tkControls/tkSplitter"
+using containers
+using fdModel
+using fdBuiltin
+using tkFileDialog
+using tkTest
+using tkHost
+using tkPaint
+using tkTheme
+using tkListTree
+using tkColumnHeader
+using tkTextBox
+using tkComboBox
+using tkCheckBox
+using tkButton
+using tkLabel
+using tkSplitter
+
+const SPEC = "Tiko source|*.tiko|All files|*.*"
+dim shared as TK_HOST ptr gOwner, gDlg
+dim shared as ustring gWork
+
+function Ctl( byval id as int32 ) as TK_WIDGET ptr
+    return fdBuiltin_GetControl( gDlg, id )
+end function
+
+function Files( ) as TK_WIDGET ptr
+    return Ctl( TKFD_ID_FILES )
+end function
+
+function PathShown( ) as ustring
+    return tkTextBox_GetText( Ctl( TKFD_ID_PATH ) )
+end function
+
+function NameShown( ) as ustring
+    return tkTextBox_GetText( Ctl( TKFD_ID_NAME ) )
+end function
+
+function Problem( ) as ustring
+    if Ctl( TKFD_ID_PROBLEM )->isVisible = false then return ""
+    return tkLabel_GetText( Ctl( TKFD_ID_PROBLEM ) )
+end function
+
+function Shown( ) as ustring
+    dim as ustring s = ""
+    for i as int32 = 0 to tkListTree_GetCount( Files( ) ) - 1
+        s &= tkListTree_GetText( Files( ), i ) & "|"
+    next
+    return s
+end function
+
+function RowNamed( byref nm as const ustring ) as int32
+    for i as int32 = 0 to tkListTree_GetCount( Files( ) ) - 1
+        if tkListTree_GetText( Files( ), i ) = nm then return i
+    next
+    return -1
+end function
+
+sub Press( byval w as TK_WIDGET ptr )
+    tkTest_Click( gDlg, tkTest_CX( w ), tkTest_CY( w ) )
+end sub
+
+' A click on a row of a list; clicks = 2 opens it.
+sub ClickRow( byval l as TK_WIDGET ptr, byval row as int32, byval clicks as int32 = 1, byval mods as int32 = 0 )
+    dim as TK_WIDGET ptr surf = tkListTree_GetSurface( l )
+    dim as float32 y = tkTest_CY( surf ) - surf->ch / 2 + (row - tkListTree_GetTopIndex( l ) + 0.5) * tkListTree_GetItemHeightPx( l )
+    if mods then SDL_SetModState( mods )
+    for i as int32 = 1 to clicks
+        tkTest_PushButton( gDlg, true, tkTest_CX( surf ), y, SDL_BUTTON_LEFT, i )
+        tkTest_PushButton( gDlg, false, tkTest_CX( surf ), y, SDL_BUTTON_LEFT, i )
+    next
+    if mods then SDL_SetModState( 0 )
+end sub
+
+sub Opened( byval kind as int32, byref path as const ustring, byval many as boolean = false )
+    gDlg = fdBuiltin_Create( gOwner, kind, SPEC, path, many )
+    tkHost_Show( gDlg )
+    tkTest_PumpFor( gDlg, 60 )
+end sub
+
+sub Closed( )
+    fdBuiltin_Destroy( gDlg )
+    gDlg = 0
+end sub
+
+' ---- the real modal loop: a queue of steps, one per tick, each a key or text for the window on top
+type STEP_
+    key  as int32
+    text as string
+end type
+dim shared as STEP_ gSteps( 0 to 31 )
+dim shared as int32 gStepCount, gStepAt, gWindows
+dim shared as Uint32 gTick
+
+function OnTick( byval ud as any ptr, byval id as SDL_TimerID, byval interval as Uint32 ) as Uint32
+    dim as SDL_Event e
+    e.type = gTick
+    SDL_PushEvent( @e )
+    return interval
+end function
+
+' The window no other window is owned by: the dialog, or what it asks.
+function TopWindow( ) as SDL_Window ptr
+    dim as long n
+    dim as SDL_Window ptr ptr list = SDL_GetWindows( @n )
+    ' tkFileDialog keeps its dialog to itself: it is the owner's window
+    dim as SDL_Window ptr base_ = 0
+    if gDlg then
+        base_ = gDlg->win
+    else
+        for i as int32 = 0 to n - 1
+            if (SDL_GetWindowParent( list[i] ) = gOwner->win) andalso ((SDL_GetWindowFlags( list[i] ) and SDL_WINDOW_HIDDEN) = 0) then base_ = list[i]
+        next
+    end if
+    if base_ = 0 then SDL_free( list ) : return 0
+    dim as SDL_Window ptr w = base_
+    dim as int32 depth = 1
+    for i as int32 = 0 to n - 1
+        if (SDL_GetWindowParent( list[i] ) = base_) andalso ((SDL_GetWindowFlags( list[i] ) and SDL_WINDOW_HIDDEN) = 0) then w = list[i] : depth = 2
+    next
+    SDL_free( list )
+    if depth > gWindows then gWindows = depth
+    return w
+end function
+
+function TickHook( byval e as SDL_Event ptr ) as boolean
+    if e->type <> gTick then return false
+    if gStepAt >= gStepCount then return true
+    if TopWindow( ) = 0 then return true
+    dim byref as STEP_ s = gSteps( gStepAt )
+    gStepAt += 1
+    dim as SDL_Event k
+    if len( s.text ) then
+        k.type = SDL_EVENT_TEXT_INPUT
+        k.text.windowID = SDL_GetWindowID( TopWindow( ) )
+        k.text.text = strptr( s.text )
+    else
+        k.type = SDL_EVENT_KEY_DOWN
+        k.key.windowID = SDL_GetWindowID( TopWindow( ) )
+        k.key.key = s.key
+        k.key.down = true
+    end if
+    SDL_PushEvent( @k )
+    return true
+end function
+
+sub Say( byval key as int32, byref text as const string = "" )
+    gSteps( gStepCount ).key = key
+    gSteps( gStepCount ).text = text
+    gStepCount += 1
+end sub
+
+' Runs the dialog for real with the steps queued. "" = cancelled.
+function RunIt( byval kind as int32, byref path as const ustring ) as ustring
+    dim as Array( of ustring ) paths
+    dim as int32 fi
+    gDlg = fdBuiltin_Create( gOwner, kind, SPEC, path, false )
+    gStepAt = 0 : gWindows = 0
+    dim as SDL_TimerID t = SDL_AddTimer( 120, @OnTick, 0 )
+    dim as boolean ok = fdBuiltin_Run( gDlg, paths, fi )
+    SDL_RemoveTimer( t )
+    gStepCount = 0
+    gDlg = 0
+    if ok = false then return ""
+    return paths[0]
+end function
+
+' ================================================================ the checks
+
+sub Layout_( byref pass as const string, byval scale as float32 )
+    tkTest_Begin( pass )
+    gOwner->fScaleForced = scale
+    Opened( FDM_SAVE, "myapp" )
+    gDlg->fScale = scale
+    dim as TK_WIDGET ptr root = tkHost_Root( gDlg )
+    for turn as int32 = 1 to 2
+        dim as string at = iif( turn = 1, "layout: as opened, ", "layout: at its smallest, " )
+        if turn = 2 then
+            SDL_SetWindowSize( gDlg->win, cint( 480 * scale / gDlg->fDensity ), cint( 320 * scale / gDlg->fDensity ) )
+            SDL_SyncWindow( gDlg->win )
+            tkTest_PumpFor( gDlg, 100 )
+        end if
+        dim as string bad = ""
+        for i as int32 = TKFD_ID_BACK to TKFD_ID_CANCEL
+            dim as TK_WIDGET ptr a = Ctl( i )
+            if (a->isVisible = false) andalso (i <> TKFD_ID_PROBLEM) then continue for
+            if (a->x < 0) orelse (a->y < 0) orelse (a->x + a->cw > root->cw) orelse (a->y + a->ch > root->ch) orelse (a->cw < 20 * scale) andalso (i <> TKFD_ID_SPLIT) then bad &= " out:" & i
+            for j as int32 = i + 1 to TKFD_ID_CANCEL
+                dim as TK_WIDGET ptr b = Ctl( j )
+                if (b->isVisible = false) andalso (j <> TKFD_ID_PROBLEM) then continue for
+                if (a->x < b->x + b->cw) andalso (b->x < a->x + a->cw) andalso (a->y < b->y + b->ch) andalso (b->y < a->y + a->ch) then bad &= " over:" & i & "/" & j
+            next
+        next
+        tkTest_Check( at & "nothing overlaps or leaves the window", len( bad ) = 0, root->cw & "x" & root->ch & bad )
+        tkTest_Check( at & "the list shows rows", tkListTree_GetSurface( Files( ) )->ch >= 3 * tkListTree_GetItemHeightPx( Files( ) ), str( tkListTree_GetSurface( Files( ) )->ch ) )
+    next
+    Closed( )
+end sub
+
+sub Behaviour( )
+    tkTest_Begin( "keys and clicks" )
+    ' ---- Open
+    Opened( FDM_OPEN, gWork, true )
+    tkTest_Check( "open: the folder, its rows, the filters", (PathShown( ) = gWork) andalso (Shown( ) = "alpha|Zeta|A.tiko|b.tiko|") andalso (tkComboBox_GetCurSel( Ctl( TKFD_ID_FILTER ) ) = 0), Shown( ) )
+    tkTest_Check( "open: a file's size and date, a folder's date only", (tkListTree_GetCellText( Files( ), 2, 1 ) = "10 B") andalso (tkListTree_GetCellText( Files( ), 0, 1 ) = "") _
+                  andalso (len( tkListTree_GetCellText( Files( ), 2, 2 ) ) = 16), tkListTree_GetCellText( Files( ), 2, 2 ) )
+    tkTest_Check( "open: the list has the keyboard", tkHost_GetFocus( gDlg ) = tkListTree_GetSurface( Files( ) ) )
+    tkTest_PushKey( gDlg, SDLK_DOWN )
+    tkTest_Check( "keys: the first Down is the first row", tkListTree_GetCurSel( Files( ) ) = 0, str( tkListTree_GetCurSel( Files( ) ) ) )
+    tkTest_PushKey( gDlg, SDLK_B )
+    tkTest_Check( "keys: a letter finds a name, and the name box has it", (tkListTree_GetCurSel( Files( ) ) = 3) andalso (NameShown( ) = "b.tiko"), NameShown( ) )
+    ClickRow( Files( ), 2 )
+    ClickRow( Files( ), 3, 1, SDL_KMOD_LCTRL )
+    tkTest_Check( "open: two files chosen, and the name box says so", (tkListTree_GetSelCount( Files( ) ) = 2) andalso (tkTextBox_GetCueBannerText( Ctl( TKFD_ID_NAME ) ) = "2 selected") andalso (NameShown( ) = ""), _
+                  tkListTree_GetSelCount( Files( ) ) & " " & tkTextBox_GetCueBannerText( Ctl( TKFD_ID_NAME ) ) )
+    ClickRow( Files( ), 0, 2 )
+    tkTest_Check( "open: a double click enters a folder", fs.PathFileName( PathShown( ) ) = "alpha", PathShown( ) )
+    tkTest_PushKey( gDlg, SDLK_BACKSPACE )
+    tkTest_Check( "keys: Backspace goes up, on the folder left", (PathShown( ) = gWork) andalso (tkListTree_GetCurSel( Files( ) ) = 0), PathShown( ) )
+    tkTest_PushKey( gDlg, SDLK_LEFT, SDL_KMOD_LALT )
+    tkTest_Check( "keys: Alt+Left goes back", fs.PathFileName( PathShown( ) ) = "alpha", PathShown( ) )
+    Press( Ctl( TKFD_ID_FORWARD ) )
+    tkTest_Check( "buttons: Forward, then it is off", (PathShown( ) = gWork) andalso (tkWidget_IsEnabled( Ctl( TKFD_ID_FORWARD ) ) = false), PathShown( ) )
+    Press( Ctl( TKFD_ID_UP ) )
+    tkTest_Check( "buttons: Parent", PathShown( ) = fs.PathParent( gWork ), PathShown( ) )
+    tkTest_PushKey( gDlg, SDLK_L, TK_KMOD_PRIMARY )
+    tkTest_PushText( gDlg, gWork )
+    tkTest_PushKey( gDlg, SDLK_RETURN )
+    tkTest_Check( "path box: Ctrl+L, a folder, Enter", (PathShown( ) = gWork) andalso (tkHost_GetFocus( gDlg ) = tkListTree_GetSurface( Files( ) )), PathShown( ) )
+    tkTest_PushKey( gDlg, SDLK_H, TK_KMOD_PRIMARY )
+    tkTest_Check( "keys: Ctrl+H shows hidden files and ticks the box", (RowNamed( ".hid" ) >= 0) andalso tkCheckBox_GetChecked( Ctl( TKFD_ID_HIDDEN ) ), Shown( ) )
+    Press( Ctl( TKFD_ID_HIDDEN ) )
+    tkTest_Check( "buttons: the box hides them again", RowNamed( ".hid" ) < 0, Shown( ) )
+    dim as TK_WIDGET ptr hdr = tkListTree_GetHeader( Files( ) )
+    dim as TKRECT rc
+    tkListTree_GetColumnRect( Files( ), 1, rc )
+    tkTest_Click( gDlg, tkTest_CX( hdr ) - hdr->cw / 2 + (rc.left + rc.right) / 2, tkTest_CY( hdr ) )
+    tkTest_Click( gDlg, tkTest_CX( hdr ) - hdr->cw / 2 + (rc.left + rc.right) / 2, tkTest_CY( hdr ) )
+    tkTest_Check( "header: two clicks on Size, largest first, and its arrow", (Shown( ) = "alpha|Zeta|b.tiko|A.tiko|") andalso (tkColumnHeader_GetSortColumn( hdr ) = 1), Shown( ) )
+    discard fs.CreateDir( fs.PathJoin( gWork, "later" ) )
+    tkTest_PushKey( gDlg, SDLK_F5 )
+    tkTest_Check( "keys: F5 reads the folder again", RowNamed( "later" ) >= 0, Shown( ) )
+    discard fs.RemoveDir( fs.PathJoin( gWork, "later" ) )
+    tkHost_SetFocus( gDlg, Ctl( TKFD_ID_NAME ) )
+    tkTest_PushText( gDlg, "nope" )
+    tkTest_PushKey( gDlg, SDLK_RETURN )
+    tkTest_Check( "problem: named in the dialog, which stays", (instr( Problem( ), """nope""" ) > 0) andalso (gDlg->bEndModal = false), Problem( ) )
+    ClickRow( Files( ), RowNamed( "b.tiko" ) )
+    tkHost_SetFocus( gDlg, Ctl( TKFD_ID_NAME ) )
+    tkTest_PushText( gDlg, "x" )
+    tkTest_Check( "name box: typing takes the light off the row", tkListTree_GetSelCount( Files( ) ) = 0, NameShown( ) )
+    tkTest_PushKey( gDlg, SDLK_RETURN )
+    dim as boolean said = len( Problem( ) ) > 0
+    tkTest_PushText( gDlg, "y" )
+    tkTest_Check( "problem: gone when typing goes on", said andalso (Problem( ) = ""), Problem( ) )
+    ClickRow( Ctl( TKFD_ID_PLACES ), 0 )
+    tkTest_Check( "places: a click on Home", fs.PathEquals( PathShown( ), fs.HomeDir( ).ValueOr( "?" ) ), PathShown( ) )
+    dim as int32 w0 = Ctl( TKFD_ID_PLACES )->cw
+    dim as float32 sx = tkTest_CX( Ctl( TKFD_ID_SPLIT ) ), sy = tkTest_CY( Ctl( TKFD_ID_SPLIT ) )
+    tkTest_PushButton( gDlg, true, sx, sy )
+    tkTest_PushMotion( gDlg, sx + 60, sy )
+    tkTest_PushButton( gDlg, false, sx + 60, sy )
+    tkTest_Check( "splitter: a drag widens the places, the list follows", (abs( Ctl( TKFD_ID_PLACES )->cw - w0 - 60 ) <= 2) andalso (Files( )->x = Ctl( TKFD_ID_SPLIT )->x + Ctl( TKFD_ID_SPLIT )->cw), w0 & " -> " & Ctl( TKFD_ID_PLACES )->cw )
+    Closed( )
+    ' ---- Save and Folder: what differs on screen
+    Opened( FDM_SAVE, fs.PathJoin( gWork, "new.txt" ) )
+    tkTest_Check( "save: the name filled in, selected, with the keyboard", (NameShown( ) = "new.txt") andalso (tkTextBox_GetSelText( Ctl( TKFD_ID_NAME ) ) = "new.txt") andalso (tkHost_GetFocus( gDlg ) = Ctl( TKFD_ID_NAME )), NameShown( ) )
+    ClickRow( Files( ), 0, 2 )
+    tkTest_Check( "save: entering a folder keeps the name", (NameShown( ) = "new.txt") andalso (fs.PathFileName( PathShown( ) ) = "alpha"), NameShown( ) )
+    Closed( )
+    Opened( FDM_FOLDER, gWork )
+    tkTest_Check( "folder: folders only, no name box or filter", (Shown( ) = "alpha|Zeta|") andalso (Ctl( TKFD_ID_NAME )->isVisible = false) andalso (Ctl( TKFD_ID_FILTER )->isVisible = false), Shown( ) )
+    Closed( )
+end sub
+
+sub Modal( )
+    tkTest_Begin( "the modal loop" )
+    dim as ustring r
+    Say( SDLK_ESCAPE )
+    tkTest_Check( "Esc cancels", RunIt( FDM_OPEN, gWork ) = "" )
+    Say( SDLK_B ) : Say( SDLK_RETURN )
+    r = RunIt( FDM_OPEN, gWork )
+    tkTest_Check( "a letter and Enter answer the file", r = fs.PathJoin( gWork, "b.tiko" ), r )
+    Say( SDLK_RETURN )
+    r = RunIt( FDM_SAVE, "myapp" )
+    tkTest_Check( "Save with a bare name: the folder used last, no extension", r = fs.PathJoin( gWork, "myapp" ), r )
+    Say( SDLK_RETURN ) : Say( SDLK_RETURN ) : Say( SDLK_ESCAPE )
+    r = RunIt( FDM_SAVE, fs.PathJoin( gWork, "c.txt" ) )
+    tkTest_Check( "an existing file asks, and a second Enter doesn't replace it", (gWindows = 2) andalso (r = ""), gWindows & " " & r )
+    Say( SDLK_RETURN ) : Say( SDLK_TAB ) : Say( SDLK_RETURN )
+    r = RunIt( FDM_SAVE, fs.PathJoin( gWork, "c.txt" ) )
+    tkTest_Check( "Replace answers it", (gWindows = 2) andalso (r = fs.PathJoin( gWork, "c.txt" )), gWindows & " " & r )
+    ' New Folder: its button, the name, Enter; then Tab to Select
+    gDlg = fdBuiltin_Create( gOwner, FDM_FOLDER, SPEC, gWork, false )
+    tkHost_SetFocus( gDlg, Ctl( TKFD_ID_NEWFOLDER ) )
+    Say( SDLK_SPACE ) : Say( 0, "made" ) : Say( SDLK_RETURN ) : Say( SDLK_TAB ) : Say( SDLK_TAB ) : Say( SDLK_RETURN )
+    gStepAt = 0 : gWindows = 0
+    dim as SDL_TimerID t = SDL_AddTimer( 120, @OnTick, 0 )
+    dim as Array( of ustring ) paths
+    dim as int32 fi
+    dim as boolean ok = fdBuiltin_Run( gDlg, paths, fi )
+    SDL_RemoveTimer( t )
+    gStepCount = 0
+    gDlg = 0
+    tkTest_Check( "New folder: made, entered, and the answer", ok andalso fs.IsDir( fs.PathJoin( gWork, "made" ) ) andalso (paths[0] = fs.PathJoin( gWork, "made" )), gWindows & " " & iif( ok, 1, 0 ) )
+end sub
+
+' ---- tkFileDialog's own functions, on a system whose dialogs all fail
+dim shared as int32 gCalls, gFilter, gDriven
+dim shared as boolean gErr
+dim shared as ustring gGot
+
+sub OnResult( byval owner as TK_HOST ptr, byref paths as Array( of ustring ), byval filterIndex as long, _
+              byval bError as boolean, byval user as any ptr )
+    gCalls += 1 : gFilter = filterIndex : gErr = bError : gGot = ""
+    if paths.Count( ) then gGot = paths[0]
+end sub
+
+sub CountingDriver( byval kind as long, byval cb as SDL_DialogFileCallback, byval userdata as any ptr, _
+                    byval win as SDL_Window ptr, byval filters as const SDL_DialogFileFilter ptr, _
+                    byval nFilters as long, byval defaultLocation as const zstring ptr, byval allowMany as boolean )
+    gDriven += 1
+    cb( userdata, 0, -1 )
+end sub
+
+sub Fallback( )
+    tkTest_Begin( "tkFileDialog" )
+    SDL_SetHint( "SDL_FILE_DIALOG_DRIVER", "none" )          ' neither the portal nor zenity
+    dim as ustring want = fs.PathJoin( gWork, "b.tiko" ), r
+    gStepAt = 0 : gWindows = 0
+    dim as SDL_TimerID t = SDL_AddTimer( 120, @OnTick, 0 )
+    Say( SDLK_B ) : Say( SDLK_RETURN )
+    r = tkFileDialog_OpenFile( gOwner, SPEC, gWork )
+    tkTest_Check( "waiting: no system dialog, the built-in one answers, no error left", (r = want) andalso (len( tkFileDialog_LastError( ) ) = 0), r & " " & tkFileDialog_LastError( ) )
+    gStepCount = 0 : gStepAt = 0
+    Say( SDLK_ESCAPE )
+    r = tkFileDialog_SaveFile( gOwner, SPEC, "myapp" )
+    tkTest_Check( "waiting: its Esc is a cancel, not an error", (r = "") andalso (len( tkFileDialog_LastError( ) ) = 0) andalso (gWindows = 1), r & " " & tkFileDialog_LastError( ) )
+    gStepCount = 0 : gStepAt = 0
+    Say( SDLK_B ) : Say( SDLK_RETURN )
+    tkFileDialog_Show( TKFD_OPEN, gOwner, SPEC, gWork, false, @OnResult )
+    dim as boolean atOnce = gCalls = 0
+    tkTest_PumpFor( gOwner, 100 )
+    tkTest_Check( "callback: returns at once, then the file and its real filter", atOnce andalso (gCalls = 1) andalso (gGot = want) andalso (gFilter = 0) andalso (gErr = false), gCalls & " " & gGot & " " & gFilter )
+    gStepCount = 0 : gStepAt = 0 : gWindows = 0
+    tkFileDialog_SetBuiltIn( TKFD_BUILTIN_NEVER )
+    r = tkFileDialog_OpenFile( gOwner, SPEC, gWork )
+    tkTest_Check( "NEVER: the error is the caller's", (r = "") andalso (len( tkFileDialog_LastError( ) ) > 0), tkFileDialog_LastError( ) )
+    tkFileDialog_SetBuiltIn( TKFD_BUILTIN_ALWAYS )
+    tkFileDialog_SetDriver( @CountingDriver )
+    Say( SDLK_B ) : Say( SDLK_RETURN )
+    r = tkFileDialog_OpenFile( gOwner, SPEC, gWork )
+    tkTest_Check( "ALWAYS: the system isn't asked", (r = want) andalso (gDriven = 0), r & " " & gDriven )
+    SDL_RemoveTimer( t )
+    gStepCount = 0
+    tkFileDialog_SetDriver( 0 )
+    tkFileDialog_SetBuiltIn( TKFD_BUILTIN_AUTO )
+end sub
+
+sub Shot( byref file as const ustring )
+    tkTest_PumpFor( gDlg, 200 )
+    gDlg->bDirty = true
+    tkHost_Render( gDlg )
+    dim as SDL_Rect rc
+    rc.w = tkHost_Root( gDlg )->cw : rc.h = tkHost_Root( gDlg )->ch
+    dim as SDL_Surface ptr s = tkHost_ReadPixels( gDlg, @rc )
+    dim as string f = file
+    if s then SDL_SaveBMP( s, strptr( f ) ) : SDL_DestroySurface( s )
+end sub
+
+sub Shots( byref dir_ as const ustring )
+    for theme as int32 = 0 to 1
+        dim as TKTHEME_COLORS t = iif( theme = 0, tkTheme_Light( ), tkTheme_Dark( ) )
+        tkTheme_Apply( t )
+        gOwner->clrBack = t.Window
+        dim as ustring pre = fs.PathJoin( dir_, iif( theme = 0, "light-", "dark-" ) )
+        Opened( FDM_SAVE, fs.PathJoin( gWork, "c.txt" ) )
+        Shot( pre & "save.bmp" )
+        Closed( )
+        Opened( FDM_OPEN, gWork, true )
+        Press( Ctl( TKFD_ID_HIDDEN ) )
+        ClickRow( Files( ), RowNamed( "b.tiko" ) )
+        tkHost_SetFocus( gDlg, Ctl( TKFD_ID_NAME ) )
+        tkTest_PushKey( gDlg, SDLK_A, TK_KMOD_PRIMARY )
+        tkTest_PushText( gDlg, "nope.tiko" )
+        tkTest_PushKey( gDlg, SDLK_RETURN )
+        Shot( pre & "open.bmp" )
+        Closed( )
+        Opened( FDM_FOLDER, gWork )
+        tkTest_PushKey( gDlg, SDLK_DOWN )
+        Shot( pre & "folder.bmp" )
+        Closed( )
+    next
+end sub
+
+sub MakeFile( byref path as const ustring, byval bytes as int32 )
+    discard fs.WriteAllText( path, string( bytes, "x" ) )
+end sub
+
+if tkTest_Init( ) = false then print "SDL: " & *SDL_GetError( ) : end 99
+gTick = SDL_RegisterEvents( 1 )
+tkHost_AddEventHook( @TickHook )
+dim as ustring top = fs.CanonicalPath( fs.CreateTempDir( "fdbuiltin" ).ValueOr( "" ) ).ValueOr( "" )
+if len( top ) = 0 then print "no temp folder" : end 99
+gWork = fs.PathJoin( top, "work" )
+discard fs.CreateDirAll( fs.PathJoin( gWork, "Zeta" ) )
+discard fs.CreateDir( fs.PathJoin( gWork, "alpha" ) )
+discard fs.CreateDir( fs.PathJoin( gWork, ".hid" ) )
+MakeFile( fs.PathJoin( gWork, "b.tiko" ), 3000 )
+MakeFile( fs.PathJoin( gWork, "A.tiko" ), 10 )
+MakeFile( fs.PathJoin( gWork, "c.txt" ), 20 )
+gOwner = tkHost_Create( "tkFileDialog built-in selftest", 900, 640, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if gOwner = 0 then print "host: " & *SDL_GetError( ) : end 99
+tkHost_Show( gOwner )
+dim as long fails = 0
+if command( 1 ) = "shots" then
+    Shots( command( 2 ) )
+else
+    print "video driver: " & *SDL_GetCurrentVideoDriver( )
+    Layout_( "scale 1.0", 1.0 )
+    Layout_( "scale 1.5", 1.5 )
+    gOwner->fScaleForced = 1.0
+    Behaviour( )
+    Modal( )
+    Fallback( )
+    fails = tkTest_Report( "tkFileDialog built-in dialog" )
+end if
+' top was made by CreateTempDir above
+if fs.RemoveDirAll( top ).IsOk( ) = false then print "left behind: " & top
+tkHost_Destroy( gOwner )
+tkTest_Quit( )
+end fails
+#endif

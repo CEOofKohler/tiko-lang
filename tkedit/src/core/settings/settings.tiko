@@ -14,7 +14,8 @@
 '     [editor]   font, font_size, extra_line_spacing, tab_size, use_tabs, line_numbers, whitespace, wrap, caret_line,
 '                indent_guides, fold_margin, auto_indent, auto_end, codetips, double_comment, margin_click
 '     [ui]       theme, theme_mode, font_size, language (en | es | fr | de | zh; docs/tkEdit/I18N.md), show_menu, toolbar, tab_strip,
-'                single_instance, explorer, explorer_side (left | right), explorer_hide_generated
+'                single_instance, explorer, explorer_side (left | right), explorer_hide_generated,
+'                file_dialogs (auto | builtin; Linux only)
 '     [statusbar] show_project, show_settings, show_keys
 '     [files]    new_eol (native | crlf | lf), new_encoding (utf8 | utf8bom | utf16 | ansi),
 '                save_before_build, trim_trailing, recovery, recovery_idle_ms, recovery_max_ms,
@@ -88,6 +89,7 @@ public type EditorSettings
     ShowMenu     as boolean = true        ' the menu bar along the top (author 2026-11-05)
     ShowToolbar  as boolean = true        ' the toolbar under the menu bar (author 2026-12-24)
     TabStrip     as boolean = true        ' a tab per open buffer above the editor; on in a new file (author 2026-10-27)
+    BuiltInDialogs as boolean = false     ' Linux, [ui] file_dialogs = "builtin": never the desktop's
     SingleInstance as boolean = true      ' a second launch hands its files to the open window (author 2026-10-28)
     ShowExplorer as boolean = true        ' a side panel: the open buffers, or a project's files (author 2026-11-10); on in a new file (author 2026-11-16)
     ExplorerRight as boolean              ' it sits on the right; the left unless asked
@@ -218,6 +220,9 @@ public function FromToml( byref root as config.TomlValue ) as EditorSettings
     s.ShowExplorer = tomlget.GetBool( u, "explorer", s.ShowExplorer )
     if lcase( trim( tomlget.GetStr( u, "explorer_side", "left" ) ) ) = "right" then s.ExplorerRight = true
     s.ExplorerHideGenerated = tomlget.GetBool( u, "explorer_hide_generated", s.ExplorerHideGenerated )
+    #ifdef TIKO_OS_LINUX
+    s.BuiltInDialogs = (lcase( trim( tomlget.GetStr( u, "file_dialogs", "auto" ) ) ) = "builtin")
+    #endif
     dim as config.TomlValue sb = tomlget.Table( root, "statusbar" )
     s.ShowProjectPanel = tomlget.GetBool( sb, "show_project", s.ShowProjectPanel )
     s.ShowSettingsPanel = tomlget.GetBool( sb, "show_settings", s.ShowSettingsPanel )
@@ -326,6 +331,16 @@ private function KeyLine( byref k as const ustring, byref v as const ustring, by
     return s & wchr( 10 )
 end function
 
+' Linux only: Windows and macOS always have the system's dialogs.
+private function FileDialogsLine( byref s as const EditorSettings ) as ustring
+    #ifdef TIKO_OS_LINUX
+    return KeyLine( "file_dialogs", tomlget.Quoted( iif( s.BuiltInDialogs, "builtin", "auto" ) ), _
+                    "auto: the desktop's, tkEdit's own when it has none | builtin: always tkEdit's own" )
+    #else
+    return ""
+    #endif
+end function
+
 ' The file for s: every key, uncommented, at s's value (CONFIG.md).
 public function ToToml( byref s as const EditorSettings ) as ustring
     dim as ustring nl = wchr( 10 )
@@ -366,6 +381,7 @@ public function ToToml( byref s as const EditorSettings ) as ustring
         KeyLine( "explorer", BoolText( s.ShowExplorer ), "a side panel: the open buffers, or the project's files" ) & _
         KeyLine( "explorer_side", tomlget.Quoted( SideText( s.ExplorerRight ) ), "left | right: which side it sits on" ) & _
         KeyLine( "explorer_hide_generated", BoolText( s.ExplorerHideGenerated ), "the designers' generated *.design.tiko files left out of it" ) & _
+        FileDialogsLine( s ) & _
         nl & _
         "[statusbar]" & nl & _
         KeyLine( "show_project", BoolText( s.ShowProjectPanel ), "the Project panel" ) & _

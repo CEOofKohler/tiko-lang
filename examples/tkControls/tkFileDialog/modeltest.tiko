@@ -1,0 +1,246 @@
+' tkFileDialog's built-in dialog, its logic (fdModel): default paths, filters, sorting, what a typed
+' name or a chosen row comes to, history, places. LINUX ONLY, as it is. Console only: no window, no SDL. It works in a
+' folder of its own under the temp folder, removed at the end.
+'
+'   modeltest            exit code = number of failures
+' (__FB_LINUX__: around an #import the compiler doesn't take TIKO_OS_LINUX as predefined, TKO0363)
+#ifndef __FB_LINUX__
+print "tkFileDialog model selftest: skipped, the built-in dialog is Linux only"
+#else
+#import "std/fs"
+#import "std/containers"
+#import "vendor/tkControls/tkFileDialog/fdModel"
+using containers
+using fdModel
+
+' tkTest's checker without tkTest, which needs SDL (as in tkMask's self-test)
+dim shared as int32 gPass, gFail
+sub Check( byref name_ as const string, byval ok as boolean, byref detail as const ustring = "" )
+    if ok then
+        gPass += 1
+    else
+        gFail += 1
+        print "FAIL  " & name_ & "   " & detail
+    end if
+end sub
+
+' the rows shown, "a|b|"; a folder's name ends with "/"
+function Shown( byref m as FileModel ) as ustring
+    dim as ustring s = ""
+    for i as int32 = 0 to m.Rows.Count( ) - 1
+        s &= m.RowEntry( i ).Name & iif( m.RowEntry( i ).IsFolder, "/", "" ) & "|"
+    next
+    return s
+end function
+
+function Answers( byref m as FileModel ) as ustring
+    dim as ustring s = ""
+    for each p as ustring in m.Answer
+        s &= fs.PathFileName( p ) & "|"
+    next
+    return s
+end function
+
+function Pick( byval a as int32, byval b as int32 = -1, byval c as int32 = -1 ) as Array( of int32 )
+    dim as Array( of int32 ) r
+    r.Push( a )
+    if b >= 0 then r.Push( b )
+    if c >= 0 then r.Push( c )
+    return r
+end function
+
+sub MakeFile( byref path as const ustring, byval bytes as int32, byval dayNo as int32 )
+    discard fs.WriteAllText( path, string( bytes, "x" ) )
+    discard fs.SetTimes( path, 638000000000000000ll + dayNo * 864000000000ll, 0 )
+end sub
+
+' ---- small rules
+dim as Array( of FdFilter ) f = ParseFilters( "Tiko source|*.tiko;.ti; BI |Nothing||Archives|*.tar.gz|All files|*.*" )
+Check( "filters: read in order, a pair with no pattern dropped", (f.Count( ) = 3) andalso (f[0].Name = "Tiko source") andalso (f[2].Name = "All files"), str( f.Count( ) ) )
+Check( "filters: '*.x', '.x' and 'x', any case", PassesFilter( f[0], "A.TIKO" ) andalso PassesFilter( f[0], "a.ti" ) andalso PassesFilter( f[0], "a.bi" ) )
+Check( "filters: another ending, and a name that is only the ending, don't pass", (PassesFilter( f[0], "a.tikox" ) = false) andalso (PassesFilter( f[0], ".tiko" ) = false) )
+Check( "filters: a double ending; all files", PassesFilter( f[1], "x.tar.gz" ) andalso (PassesFilter( f[1], "x.gz" ) = false) andalso PassesFilter( f[2], "Makefile" ) )
+Check( "names: all but '/' and the dots", IsGoodName( "a:b" ) andalso (IsGoodName( "a/b" ) = false) andalso (IsGoodName( ".." ) = false) andalso (IsGoodName( "" ) = false) )
+Check( "sizes", (FormatSize( 17 ) = "17 B") andalso (FormatSize( 4096 ) = "4 KB") andalso (FormatSize( 1536 ) = "1.5 KB") andalso (FormatSize( 1048575 ) = "1 MB") andalso (FormatSize( 52428800 ) = "50 MB"), FormatSize( 1048575 ) & " " & FormatSize( 1536 ) )
+dim as ustring lf = wchr( 10 )
+dim as Array( of ustring ) mounts = MountsForPeople( "/dev/sda1 / ext4 rw 0 0" & lf & "proc /proc proc rw 0 0" & lf & "/dev/sdb1 /run/media/ann/USB\040STICK vfat rw 0 0" & lf & _
+                                                     "nas:/x /mnt/nas nfs rw 0 0" & lf & "none /mnt/wsl tmpfs rw 0 0" & lf & "none /mnt/wslg/distro ext4 rw 0 0" & lf & "/dev/sdb1 /run/media/ann/USB\040STICK vfat rw 0 0" & lf )
+Check( "mounts: a person's, once each, the space decoded", (mounts.Count( ) = 2) andalso (mounts[0] = "/run/media/ann/USB STICK") andalso (mounts[1] = "/mnt/nas"), str( mounts.Count( ) ) )
+
+' ---- the folder the rest works in
+dim as ustring top = fs.CanonicalPath( fs.CreateTempDir( "fdmodel" ).ValueOr( "" ) ).ValueOr( "" )
+if len( top ) = 0 then print "no temp folder" : end 99
+dim as ustring work = fs.PathJoin( top, "work" )
+discard fs.CreateDirAll( fs.PathJoin( work, "Zeta" ) )
+discard fs.CreateDir( fs.PathJoin( work, "alpha" ) )
+discard fs.CreateDir( fs.PathJoin( work, ".hid" ) )
+MakeFile( fs.PathJoin( work, "b.tiko" ), 30, 1 )
+MakeFile( fs.PathJoin( work, "A.tiko" ), 10, 3 )
+MakeFile( fs.PathJoin( work, "c.txt" ), 20, 2 )
+MakeFile( fs.PathJoin( work, ".dot.tiko" ), 5, 4 )
+const SPEC = "Tiko source|*.tiko|All files|*.*"
+
+' ---- where it opens
+scope
+    dim as FileModel m
+    m.Start( FDM_OPEN, SPEC, work, false )
+    Check( "start: a folder is the one shown", (m.Folder = work) andalso (m.StartName = ""), m.Folder )
+    m.Start( FDM_OPEN, SPEC, fs.PathJoin( work, "c.txt" ), false )
+    Check( "start: a file is its folder and its name", (m.Folder = work) andalso (m.StartName = "c.txt"), m.Folder )
+    m.Start( FDM_SAVE, SPEC, fs.PathJoin( work, "gone", "deeper", "n.txt" ), false )
+    Check( "start: in a folder that isn't there, the nearest above", (m.Folder = work) andalso (m.StartName = "n.txt"), m.Folder )
+    m.Start( FDM_SAVE, SPEC, "myapp", false, work )
+    Check( "start: Save with a bare name opens the last folder", (m.Folder = work) andalso (m.StartName = "myapp"), m.Folder )
+    m.Start( FDM_SAVE, SPEC, "myapp", false )
+    Check( "start: with no last folder, home", fs.PathEquals( m.Folder, fs.HomeDir( ).ValueOr( "?" ) ), m.Folder )
+    m.Start( FDM_OPEN, SPEC, "", false, fs.PathJoin( work, "gone" ) )
+    Check( "start: a last folder that is gone gives home too", fs.PathEquals( m.Folder, fs.HomeDir( ).ValueOr( "?" ) ), m.Folder )
+end scope
+
+' ---- what is shown
+scope
+    dim as FileModel m
+    m.Start( FDM_OPEN, SPEC, work, true )
+    Check( "rows: folders first, by name without case, filtered, hidden left out", Shown( m ) = "alpha/|Zeta/|A.tiko|b.tiko|", Shown( m ) )
+    m.SetFilter( 1 )
+    Check( "rows: another filter", Shown( m ) = "alpha/|Zeta/|A.tiko|b.tiko|c.txt|", Shown( m ) )
+    m.SortBy( FdColumn.Name )
+    Check( "sort: names down, folders still first", Shown( m ) = "Zeta/|alpha/|c.txt|b.tiko|A.tiko|", Shown( m ) )
+    m.SortBy( FdColumn.Size )
+    Check( "sort: size up, folders by name", Shown( m ) = "alpha/|Zeta/|A.tiko|c.txt|b.tiko|", Shown( m ) )
+    m.SortBy( FdColumn.Size )
+    Check( "sort: size down", Shown( m ) = "alpha/|Zeta/|b.tiko|c.txt|A.tiko|", Shown( m ) )
+    m.SortBy( FdColumn.Modified )
+    Check( "sort: oldest first", right( Shown( m ), 21 ) = "|b.tiko|c.txt|A.tiko|", Shown( m ) )
+    m.SortBy( FdColumn.Name )
+    m.SetShowHidden( true )
+    Check( "rows: hidden ones shown", Shown( m ) = ".hid/|alpha/|Zeta/|.dot.tiko|A.tiko|b.tiko|c.txt|", Shown( m ) )
+    m.SetShowHidden( false )
+    Check( "find: letters, any case, from a row and round", (m.FindPrefix( "a", 0 ) = 0) andalso (m.FindPrefix( "A", 1 ) = 2) andalso (m.FindPrefix( "a", 3 ) = 0) andalso (m.FindPrefix( "q", 0 ) = -1) )
+    m.Start( FDM_FOLDER, "", work, false )
+    Check( "rows: a Folder dialog shows no files", Shown( m ) = "alpha/|Zeta/|", Shown( m ) )
+end scope
+
+' ---- moving about
+scope
+    dim as FileModel m
+    m.Start( FDM_OPEN, SPEC, work, false )
+    Check( "move: nowhere to go back to yet", (m.CanGoBack( ) = false) andalso (m.CanGoForward( ) = false) )
+    m.GoTo_( fs.PathJoin( work, "alpha" ) )
+    m.GoUp( )
+    Check( "move: up", m.Folder = work, m.Folder )
+    m.GoBack( )
+    Check( "move: back", (fs.PathFileName( m.Folder ) = "alpha") andalso m.CanGoForward( ), m.Folder )
+    m.GoForward( )
+    Check( "move: forward", (m.Folder = work) andalso (m.CanGoForward( ) = false), m.Folder )
+    dim as ustring before = Shown( m )
+    Check( "move: a folder that isn't there changes nothing and is named", (m.GoTo_( fs.PathJoin( work, "nope" ) ) = false) andalso (m.Folder = work) andalso (Shown( m ) = before) _
+           andalso (m.Problem = FdProblem.NoFolder) andalso (fs.PathFileName( m.ProblemPath ) = "nope"), m.Folder )
+    m.GoTo_( fs.PathRoot( work ) )
+    Check( "move: no way up from the root", (m.CanGoUp( ) = false) andalso (m.GoUp( ) = false), m.Folder )
+end scope
+
+' ---- Open
+scope
+    dim as FileModel m
+    m.Start( FDM_OPEN, SPEC, work, true )       ' alpha Zeta A.tiko b.tiko
+    Check( "open: a typed file", (m.AcceptText( "c.txt" ) = FdOutcome.Done) andalso (m.Answer[0] = fs.PathJoin( work, "c.txt" )), Answers( m ) )
+    Check( "open: a full path", (m.AcceptText( fs.PathJoin( work, "alpha", "..", "b.tiko" ) ) = FdOutcome.Done) andalso (m.Answer[0] = fs.PathJoin( work, "b.tiko" )), Answers( m ) )
+    Check( "open: a name that isn't there is refused", (m.AcceptText( "zzz" ) = FdOutcome.Refused) andalso (m.Problem = FdProblem.NotFound) andalso (m.Answer.Count( ) = 0) )
+    Check( "open: nothing typed is refused", (m.AcceptText( "  " ) = FdOutcome.Refused) andalso (m.Problem = FdProblem.NameEmpty) )
+    Check( "open: several rows, the folder among them left out", (m.AcceptRows( Pick( 0, 2, 3 ) ) = FdOutcome.Done) andalso (Answers( m ) = "A.tiko|b.tiko|"), Answers( m ) )
+    Check( "open: a folder's row is entered", (m.AcceptRows( Pick( 1 ) ) = FdOutcome.Entered) andalso (fs.PathFileName( m.Folder ) = "Zeta"), m.Folder )
+    Check( "open: a typed folder is entered", (m.AcceptText( ".." ) = FdOutcome.Entered) andalso (m.Folder = work), m.Folder )
+    Check( "open: '~' is home", (m.AcceptText( "~" ) = FdOutcome.Entered) andalso fs.PathEquals( m.Folder, fs.HomeDir( ).ValueOr( "?" ) ), m.Folder )
+    m.Start( FDM_OPEN, SPEC, work, false )
+    Check( "open: one file only without AllowMany", (m.AcceptRows( Pick( 2, 3 ) ) = FdOutcome.Done) andalso (Answers( m ) = "A.tiko|"), Answers( m ) )
+end scope
+
+' ---- Save
+scope
+    dim as FileModel m
+    m.Start( FDM_SAVE, SPEC, "myapp", false, work )
+    Check( "save: a new name, no extension added", (m.AcceptText( m.StartName ) = FdOutcome.Done) andalso (m.Answer[0] = fs.PathJoin( work, "myapp" )), Answers( m ) )
+    Check( "save: a file that is there asks first", (m.AcceptText( "c.txt" ) = FdOutcome.AskReplace) andalso (Answers( m ) = "c.txt|"), Answers( m ) )
+    Check( "save: so does its row", (m.AcceptRows( Pick( 2 ) ) = FdOutcome.AskReplace) andalso (Answers( m ) = "A.tiko|"), Answers( m ) )
+    Check( "save: a missing folder is refused and named", (m.AcceptText( "gone/x.txt" ) = FdOutcome.Refused) andalso (m.Problem = FdProblem.NoFolder) andalso (fs.PathFileName( m.ProblemPath ) = "gone") )
+    Check( "save: 'x/' means a folder, not a file", (m.AcceptText( "newone/" ) = FdOutcome.Refused) andalso (m.Problem = FdProblem.NoFolder) )
+    Check( "save: a folder's name is entered", (m.AcceptText( "alpha" ) = FdOutcome.Entered) andalso (fs.PathFileName( m.Folder ) = "alpha"), m.Folder )
+end scope
+
+' ---- Folder
+scope
+    dim as FileModel m
+    m.Start( FDM_FOLDER, "", work, false )
+    Check( "folder: nothing chosen answers the one shown", (m.AcceptText( "" ) = FdOutcome.Done) andalso (m.Answer[0] = work), Answers( m ) )
+    Check( "folder: the button answers the row", (m.AcceptRows( Pick( 0 ) ) = FdOutcome.Done) andalso (Answers( m ) = "alpha|"), Answers( m ) )
+    Check( "folder: a double click enters it", (m.AcceptRows( Pick( 0 ), true ) = FdOutcome.Entered) andalso (fs.PathFileName( m.Folder ) = "alpha"), m.Folder )
+    Check( "folder: a file isn't one", (m.AcceptText( "../c.txt" ) = FdOutcome.Refused) andalso (m.Problem = FdProblem.NoFolder) )
+end scope
+
+' ---- New Folder and places
+scope
+    dim as FileModel m
+    m.Start( FDM_SAVE, "", work, false )
+    Check( "new folder: made, and in the rows", m.NewFolder( "made" ) andalso (m.RowOfName( "made" ) = 1), Shown( m ) )
+    Check( "new folder: a name taken", (m.NewFolder( "made" ) = false) andalso (m.Problem = FdProblem.AlreadyExists) )
+    Check( "new folder: a path isn't a name", (m.NewFolder( "a/b" ) = false) andalso (m.Problem = FdProblem.BadName) )
+    Check( "places: added once, and only a folder that exists", m.AddPlace( FdPlaceKind.Home, "", work ) andalso (m.AddPlace( FdPlaceKind.Documents, "", work ) = false) _
+           andalso (m.AddPlace( FdPlaceKind.Desktop, "", fs.PathJoin( work, "gone" ) ) = false) andalso (m.Places.Count( ) = 1) )
+end scope
+
+' ---- links and permissions
+extern "C"
+    declare function chmod_ alias "chmod" ( byval p as const zstring ptr, byval mode as uint32 ) as int32
+    declare function geteuid_ alias "geteuid" ( ) as uint32
+end extern
+scope
+    dim as FileModel m
+    dim as ustring d = fs.PathJoin( top, "links" )
+    discard fs.CreateDir( d )
+    discard fs.CreateSymlink( work, fs.PathJoin( d, "a-folder" ) )
+    discard fs.CreateSymlink( fs.PathJoin( work, "c.txt" ), fs.PathJoin( d, "b-file" ) )
+    discard fs.CreateSymlink( fs.PathJoin( work, "gone" ), fs.PathJoin( d, "c-broken" ) )
+    m.Start( FDM_OPEN, "", d, true )
+    Check( "links: to a folder is a folder, with its target's size for a file", (Shown( m ) = "a-folder/|b-file|c-broken|") andalso (m.RowEntry( 1 ).Size = 20), Shown( m ) )
+    Check( "links: a broken one is shown and refused", (m.RowEntry( 2 ).CanOpen = false) andalso (m.AcceptRows( Pick( 1, 2 ) ) = FdOutcome.Refused) andalso (m.Problem = FdProblem.CantOpen) andalso (m.Answer.Count( ) = 0) )
+    if geteuid_( ) <> 0 then
+        dim as string locked = fs.PathJoin( top, "locked" )
+        discard fs.CreateDir( locked )
+        chmod_( strptr( locked ), &o500 )
+        m.Start( FDM_SAVE, "", locked, false )
+        Check( "save: a folder that can't be written in is refused", (m.AcceptText( "x.txt" ) = FdOutcome.Refused) andalso (m.Problem = FdProblem.CantWrite) )
+        Check( "new folder: nor there", (m.NewFolder( "x" ) = false) andalso (m.Problem = FdProblem.CantWrite) )
+        chmod_( strptr( locked ), 0 )
+        m.Start( FDM_OPEN, "", work, false )
+        Check( "move: a folder that can't be read changes nothing", (m.GoTo_( locked ) = false) andalso (m.Folder = work) andalso (m.Problem = FdProblem.CantRead), m.Folder )
+        chmod_( strptr( locked ), &o700 )
+    else
+        print "SKIP  permissions: running as root"
+    end if
+end scope
+
+' a name whose bytes aren't UTF-8: listed, never an answer
+extern "C"
+    declare function creat_ alias "creat" ( byval p as const zstring ptr, byval mode as uint32 ) as int32
+    declare function close_ alias "close" ( byval fd as int32 ) as int32
+    declare function unlink_ alias "unlink" ( byval p as const zstring ptr ) as int32
+end extern
+scope
+    dim as FileModel m
+    dim as ustring d = fs.PathJoin( top, "bytes" )
+    discard fs.CreateDir( d )
+    dim as string raw = d
+    raw &= "/latin" & chr( &hE9 ) & ".txt"
+    close_( creat_( strptr( raw ), &o600 ) )
+    m.Start( FDM_OPEN, "", d, false )
+    Check( "bytes: a name that isn't UTF-8 is shown and refused", (m.Rows.Count( ) = 1) andalso (m.AcceptRows( Pick( 0 ) ) = FdOutcome.Refused) andalso (m.Problem = FdProblem.CantOpen), str( m.Rows.Count( ) ) )
+    unlink_( strptr( raw ) )
+end scope
+Check( "mounts: the system's list can be read", instr( ReadMounts( ), " / " ) > 0 )
+
+' top was made by CreateTempDir above
+if fs.RemoveDirAll( top ).IsOk( ) = false then print "left behind: " & top
+print "tkFileDialog model selftest: " & gPass & " passed, " & gFail & " failed"
+end gFail
+#endif
