@@ -1,0 +1,16 @@
+'' A member named as a type leaves the type in view in the methods and fields of its class (names
+'' ignore case): a field, a const, a method, a property and an inherited field. fbc refuses each
+'' use (error 14, 17 in a CAST); tiko took the type until 0.2.3, refused it in 0.2.4 (TKO0997), and
+'' takes it again. TYPEOF and SIZEOF still see the member.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/member-named-as-type.tiko -o tests/codegen/src/member-named-as-type.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-NOT: warning
+'' RUN: tests/codegen/src/member-named-as-type.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: field 7 7 7 7
+'' EXPECT-RUN-OUT: typeof 2 2
+'' EXPECT-RUN-OUT: others 7 7 7
+'' EXPECT-RUN-OUT: inherited 7 7
+'' EXPECT-RUN-OUT: nested 1

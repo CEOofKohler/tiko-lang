@@ -16,7 +16,7 @@ private function HiderIn_ _
     dim as Tko.Symbol ptr s = c.syms->SymbolAt( h )
     if s = nullptr then return Tko.SYMBOL_NONE
     select case cast( Tko.SymbolKind, s->kind )
-    case Tko.SYM_VARIABLE, Tko.SYM_CONSTANT, Tko.SYM_FIELD
+    case Tko.SYM_VARIABLE, Tko.SYM_CONSTANT
         return h
     case Tko.SYM_PROC
         '' A constructor or a destructor is no name to find, whatever its symbol is called.
@@ -31,40 +31,19 @@ private function HiderIn_ _
     return Tko.SYMBOL_NONE
 end function
 
-'' ...in a base of the type whose scope is SC.
-private function HiderInBases_ _
-    ( byref c as Ctx, byval sc as Tko.ScopeId, byval nm as Tko.InternId ) as Tko.SymbolId
-    dim as Tko.InternId baseNm = c.names->Fold( c.names->GetString( "base" ) )
-    for depth as int32 = 0 to 31
-        dim as Tko.Symbol ptr b = c.syms->SymbolAt( c.syms->LookupLocal( sc, baseNm ) )
-        if b = nullptr then return Tko.SYMBOL_NONE
-        if b->type_ = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
-        dim as Tko.TypeId bt = c.types->Unqualify( b->type_ )
-        if c.types->Kind( bt ) <> Tko.TK_UDT then return Tko.SYMBOL_NONE
-        dim as Tko.ScopeId ds = cast( Tko.ScopeId, c.types->DeclScopeOf( bt ) )
-        dim as Tko.Symbol ptr u = c.syms->SymbolAt( c.syms->LookupLocalTyped( ds, c.types->NameOf( bt ), true ) )
-        if u = nullptr then return Tko.SYMBOL_NONE
-        if (u->inner = Tko.SCOPE_NONE) orelse (u->inner = sc) then return Tko.SYMBOL_NONE
-        sc = u->inner
-        dim as Tko.SymbolId h = HiderIn_( c, sc, nm )
-        if h <> Tko.SYMBOL_NONE then return h
-    next
-    return Tko.SYMBOL_NONE
-end function
-
-'' WHAT STANDS BETWEEN THIS USE AND THE TYPE IT FOUND, or SYMBOL_NONE. Measured 2026-12-22 on
-'' fbc 1.10.1 and fbc-modern 1.20, which agree -- error 14, 59 in a parameter, 17 in a CAST:
+'' WHAT STANDS BETWEEN THIS USE AND THE TYPE IT FOUND, or SYMBOL_NONE. In a namespace, its variable,
+'' const or procedure, declared above the use, hides a type declared outside it -- in nested
+'' namespaces, procedures, fields and EXTENDS alike. fbc's rule: measured 2026-12-22 on fbc 1.10.1
+'' and fbc-modern 1.20, which agree -- error 14, 59 in a parameter, 17 in a CAST.
 ''
-''     in a method's body    a field, static, const, method or property of the type, its own
-''                           (declared above or below) or inherited, hides an outer type
-''     in a field's type     an INHERITED member does; the type's own do not
-''     in a namespace        its variable, const or procedure, declared above the use, hides a
-''                           type declared outside it -- in nested namespaces, procedures,
-''                           fields and EXTENDS alike
+'' A MEMBER HIDES NOTHING, AND THERE TIKO DIVERGES (the author's decision, 2026-12-28). In a method's
+'' body fbc lets a field, const, method or property of the type or of a base hide an outer type, and
+'' an inherited one in a field's type, so 'tree as Tree ptr' made 'dim as Tree ptr t' an error in every
+'' method. Only a type can stand there, and fbc refuses the program, so none changes meaning.
+'' TYPEOF, LEN and SIZEOF still find the member: their operand may be either (c.typeofOpnd).
 ''
-'' ...and these do not: a module-level name, a local, a parameter, an enum constant, a name a
-'' 'using' shows, one declared below, a type of the same scope, and 'N.C' or '.C'. tiko took the
-'' type on every shape.
+'' ...and these hide nothing in fbc either: a module-level name, a local, a parameter, an enum
+'' constant, a name a 'using' shows, one declared below, a type of the same scope, and 'N.C' or '.C'.
 function HiddenType_ _
     ( byref c as Ctx, byval id as Tko.NodeId, byval nm as Tko.InternId, _
       byval sid as Tko.SymbolId, byval scope_ as Tko.ScopeId ) as Tko.SymbolId
@@ -85,14 +64,9 @@ function HiddenType_ _
             dim as Tko.Symbol ptr os = c.syms->SymbolAt( ss->owner )
             if os <> nullptr then
                 dim as Tko.SymScope ptr own = c.syms->ScopeAt( os->parent )
-                if (own <> nullptr) andalso (own->kind = cast( uint8, Tko.SCOPEK_TYPE )) then
-                    if os->parent = home then return Tko.SYMBOL_NONE
-                    h = HiderIn_( c, os->parent, nm )
-                    if h = Tko.SYMBOL_NONE then h = HiderInBases_( c, os->parent, nm )
-                end if
+                '' A type of the class itself: found before any namespace round the method.
+                if (own <> nullptr) andalso (own->kind = cast( uint8, Tko.SCOPEK_TYPE )) andalso (os->parent = home) then return Tko.SYMBOL_NONE
             end if
-        case Tko.SCOPEK_TYPE
-            h = HiderInBases_( c, sc, nm )
         case Tko.SCOPEK_NAMESPACE
             h = HiderIn_( c, sc, nm )
             if (h <> Tko.SYMBOL_NONE) andalso DeclaredBelow_( c, h, id, scope_ ) then h = Tko.SYMBOL_NONE

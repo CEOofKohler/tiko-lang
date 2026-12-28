@@ -1,0 +1,109 @@
+'' member-named-as-type.tiko -- a class member that shares its name with a type.
+type Tree
+    n as int32
+end type
+
+type Walker
+    tree as Tree ptr
+    declare function Total( ) as int32
+    declare function ByParam( byref t as Tree ) as int32
+    declare function ByCast( ) as int32
+    declare function ByNew( ) as int32
+end type
+function Walker.Total( ) as int32
+    dim as Tree ptr t = tree
+    return t->n
+end function
+function Walker.ByParam( byref t as Tree ) as int32
+    return t.n
+end function
+function Walker.ByCast( ) as int32
+    dim p as any ptr = tree
+    return cast( Tree ptr, p )->n
+end function
+function Walker.ByNew( ) as int32
+    dim t as Tree ptr = new Tree
+    t->n = this.tree->n
+    function = t->n
+    delete t
+end function
+
+'' typeof's and sizeof's operand may be a value, and the nearer name is the field.
+type Sized
+    tree as int16
+    declare sub Show( )
+end type
+sub Sized.Show( )
+    dim v as typeof( tree )
+    print "typeof"; sizeof( v ); sizeof( tree )
+end sub
+
+type HasConst
+    x as int32
+    const Tree = 3
+    declare function F( ) as int32
+end type
+function HasConst.F( ) as int32
+    dim t as Tree : t.n = 7
+    return t.n
+end function
+type HasMethod
+    x as int32
+    declare function Tree( ) as int32
+    declare function F( ) as int32
+end type
+function HasMethod.Tree( ) as int32
+    return 1
+end function
+function HasMethod.F( ) as int32
+    dim t as Tree : t.n = 7
+    return t.n
+end function
+type HasProp
+    x as int32
+    declare property Tree( ) as int32
+    declare function F( ) as int32
+end type
+property HasProp.Tree( ) as int32
+    return 1
+end property
+function HasProp.F( ) as int32
+    dim t as Tree : t.n = 7
+    return t.n
+end function
+
+type Derived extends Walker
+    other as Tree
+    declare function G( ) as int32
+end type
+function Derived.G( ) as int32
+    dim t as Tree = this.other
+    return t.n
+end function
+
+'' A type of the class itself comes before the namespace's variable of that name.
+namespace N
+    dim shared Inner as int32
+    type Outer
+        x as int32
+        enum Inner
+            one = 1
+        end enum
+        declare function F( ) as int32
+    end type
+    function Outer.F( ) as int32
+        dim e as Inner = one
+        return e
+    end function
+end namespace
+
+dim a as Tree : a.n = 7
+dim w as Walker : w.tree = @a
+print "field"; w.Total( ); w.ByParam( a ); w.ByCast( ); w.ByNew( )
+dim s as Sized : s.Show( )
+dim c as HasConst, m as HasMethod, p as HasProp
+print "others"; c.F( ); m.F( ); p.F( )
+dim d as Derived : d.tree = @a : d.other.n = 7
+print "inherited"; d.G( ); d.Total( )
+dim o as N.Outer
+print "nested"; o.F( )
