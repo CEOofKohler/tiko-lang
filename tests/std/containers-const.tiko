@@ -85,6 +85,9 @@ operator < ( byref a as Own, byref b as Own ) as boolean
 end operator
 
 type Owns
+    key as Own
+    nm as string
+    named as Map( of string, int32 )
     m as Map( of Own, Own )
     om as OrderedMap( of Own, Own )
     s as Set( of Own )
@@ -99,6 +102,9 @@ sub ShowOwn( byref c as const Owns )
     c.om.TryGet( k, v )
     print "own omap "; YN( c.om.Contains( k ) ); v.v; c.om.Keys( ).Count( ); c.om.Values( ).Count( )
     print "own rest "; YN( c.s.Contains( k ) ); c.s.Items( ).Count( ); " "; YN( c.os.Contains( k ) ); c.os.Items( ).Count( ); c.q.ToSortedArray( ).Count( )
+    '' ...and the record's own fields are const keys.
+    dim n as int32
+    print "const key "; YN( c.m.Contains( c.key ) ); " "; YN( c.m.TryGet( c.key, v ) ); " "; YN( c.om.Contains( c.key ) ); " "; YN( c.om.TryGet( c.key, v ) ); " "; YN( c.s.Contains( c.key ) ); " "; YN( c.os.Contains( c.key ) ); " "; YN( c.named.TryGet( c.nm, n ) ); n
 end sub
 
 dim c as Catalog
@@ -114,4 +120,5 @@ Show( c )
 
 dim w as Owns, two as Own = Own( 2 ), nine as Own = Own( 9 )
 w.m.Put( two, nine ) : w.om.Put( two, nine ) : w.s.Add( two ) : w.os.Add( two ) : w.q.Push( two )
+w.key = two : w.nm = "ada" : w.named.Put( "ada", 36 )
 ShowOwn( w )

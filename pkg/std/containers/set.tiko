@@ -71,7 +71,7 @@ public type Set( of T )
 
     declare const function FindSlot( byref v as T ) as long
     declare function Add( byref v as T ) as boolean
-    declare const function Contains( byref v as T ) as boolean
+    declare const function Contains( byref v as const T ) as boolean
     declare function Remove( byref v as T ) as boolean
 
     declare sub UnionWith( byref other as Set( of T ) )
@@ -309,8 +309,9 @@ function Set( of T ).InsertNew( byval v as T, byval h as ulongint, byval at as l
     return true
 end function
 
-function Set( of T ).Contains( byref v as T ) as boolean
-    return this.FindSlot( v ) >= 0
+function Set( of T ).Contains( byref v as const T ) as boolean
+    '' A CONST KEY IS TAKEN, and looked up as a plain one: its type's '=' or HashOf may want 'byref'.
+    return this.FindSlot( *cptr( T ptr, @v ) ) >= 0
 end function
 
 '' Returns TRUE if something was removed.  Backward-shift deletion, no tombstone:

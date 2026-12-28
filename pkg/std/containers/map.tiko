@@ -111,8 +111,8 @@ public type Map( of TK, TV )
     declare const function FindSlot( byref k as TK ) as long
     declare function Put( byref k as TK, byval v as TV ) as boolean
     declare function Add( byref k as TK, byval v as TV ) as boolean
-    declare const function Contains( byref k as TK ) as boolean
-    declare const function TryGet( byref k as TK, byref outv as TV ) as boolean
+    declare const function Contains( byref k as const TK ) as boolean
+    declare const function TryGet( byref k as const TK, byref outv as TV ) as boolean
     declare function Remove( byref k as TK ) as boolean
     declare operator [] ( byref k as TK ) byref as TV
 
@@ -478,14 +478,15 @@ function Map( of TK, TV ).Add( byref k as TK, byval v as TV ) as boolean
     return this.InsertNew( k, v, h, i )
 end function
 
-function Map( of TK, TV ).Contains( byref k as TK ) as boolean
-    return this.FindSlot( k ) >= 0
+function Map( of TK, TV ).Contains( byref k as const TK ) as boolean
+    '' A CONST KEY IS TAKEN, and looked up as a plain one: its type's '=' or HashOf may want 'byref'.
+    return this.FindSlot( *cptr( TK ptr, @k ) ) >= 0
 end function
 
 '' Read without inserting.  Leaves outv alone on a miss.
-function Map( of TK, TV ).TryGet( byref k as TK, byref outv as TV ) as boolean
+function Map( of TK, TV ).TryGet( byref k as const TK, byref outv as TV ) as boolean
     dim as Map( of TK, TV ) ptr me = cptr( Map( of TK, TV ) ptr, @this )
-    dim as long i = me->FindSlot( k )
+    dim as long i = me->FindSlot( *cptr( TK ptr, @k ) )
     if( i < 0 ) then
         return false
     end if

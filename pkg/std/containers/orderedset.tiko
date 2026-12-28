@@ -69,7 +69,7 @@ public type OrderedSet( of T )
     declare const function IsEmpty( ) as boolean
 
     declare function Add( byref v as T ) as boolean
-    declare const function Contains( byref v as T ) as boolean
+    declare const function Contains( byref v as const T ) as boolean
     declare function Remove( byref v as T ) as boolean
     declare sub Clear( )
 
@@ -243,8 +243,9 @@ function OrderedSet( of T ).FindNode( byref v as T ) as RBSetNode( of T ) ptr
     return nullptr
 end function
 
-function OrderedSet( of T ).Contains( byref v as T ) as boolean
-    return this.FindNode( v ) <> 0
+function OrderedSet( of T ).Contains( byref v as const T ) as boolean
+    '' A CONST KEY IS TAKEN, and looked up as a plain one: its type's '<' may want 'byref'.
+    return this.FindNode( *cptr( T ptr, @v ) ) <> 0
 end function
 
 '' ---------------------------------------------------------------- insert

@@ -124,8 +124,8 @@ public type OrderedMap( of TK, TV )
 
     declare function Put( byref k as TK, byref v as TV ) as boolean
     declare function Add( byref k as TK, byref v as TV ) as boolean
-    declare const function Contains( byref k as TK ) as boolean
-    declare const function TryGet( byref k as TK, byref outv as TV ) as boolean
+    declare const function Contains( byref k as const TK ) as boolean
+    declare const function TryGet( byref k as const TK, byref outv as TV ) as boolean
     declare function Remove( byref k as TK ) as boolean
     declare operator [] ( byref k as TK ) byref as TV
     declare sub Clear( )
@@ -316,13 +316,14 @@ function OrderedMap( of TK, TV ).FindNode( byref k as TK ) as RBMapNode( of TK, 
     return nullptr
 end function
 
-function OrderedMap( of TK, TV ).Contains( byref k as TK ) as boolean
-    return this.FindNode( k ) <> 0
+function OrderedMap( of TK, TV ).Contains( byref k as const TK ) as boolean
+    '' A CONST KEY IS TAKEN, and looked up as a plain one: its type's '<' may want 'byref'.
+    return this.FindNode( *cptr( TK ptr, @k ) ) <> 0
 end function
 
 '' Read without inserting.  Leaves outv alone on a miss.
-function OrderedMap( of TK, TV ).TryGet( byref k as TK, byref outv as TV ) as boolean
-    dim as RBMapNode( of TK, TV ) ptr n = this.FindNode( k )
+function OrderedMap( of TK, TV ).TryGet( byref k as const TK, byref outv as TV ) as boolean
+    dim as RBMapNode( of TK, TV ) ptr n = this.FindNode( *cptr( TK ptr, @k ) )
     if( n = nullptr ) then
         return false
     end if

@@ -41,7 +41,7 @@ IsEmpty( ) as boolean                     O(1)
 Capacity( ) as int32                      O(1)
 
 Add( byref v as T ) as boolean            avg O(1)  FALSE if already present
-Contains( byref v as T ) as boolean       avg O(1)
+Contains( byref v as const T ) as boolean avg O(1)
 Remove( byref v as T ) as boolean         avg O(1)  TRUE if something went
 
 Clear( )                                  O(n)
@@ -55,7 +55,7 @@ Items( ) as Array( of T )                 O(n)      snapshot
 GetIterator( ) as SetIterator( of T )     O(1)
 ```
 
-`Count`, `IsEmpty`, `Capacity`, `Contains` and `Items` are `const`, so a set passed `byref as const` -- or one inside a record that is -- can be read, and walked with `for each`.
+`Count`, `IsEmpty`, `Capacity`, `Contains` and `Items` are `const`, so a set passed `byref as const` -- or one inside a record that is -- can be read, and walked with `for each`. The element `Contains` takes may be `const` too.
 
 The three set operations modify the receiver in place and leave the operand untouched:
 

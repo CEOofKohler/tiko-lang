@@ -80,7 +80,7 @@ Pairs( ) as MapPairView( of K, V )        O(1)      tuple-yielding view,
                                                     for 'for each (k, v)'
 ```
 
-`Count`, `IsEmpty`, `Capacity`, `Contains`, `TryGet`, `Keys` and `Values` are `const`, so a map passed `byref as const` -- or one inside a record that is -- can be read, and walked with `for each`. `m[ k ]` is not: it inserts, and hands out a value you can change.
+`Count`, `IsEmpty`, `Capacity`, `Contains`, `TryGet`, `Keys` and `Values` are `const`, so a map passed `byref as const` -- or one inside a record that is -- can be read, and walked with `for each`. The key `Contains` and `TryGet` take may be `const` too. `m[ k ]` is not: it inserts, and hands out a value you can change.
 
 Add versus Put is the other half of the distinction above:
 
