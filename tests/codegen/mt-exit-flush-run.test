@@ -1,0 +1,9 @@
+'' RUN: a program that ends with idle workers keeps what C's printf wrote to a pipe: the runtime
+'' flushes stdout before Windows kills the threads (lib/rt/src/init/rtinit.tiko).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -mt tests/codegen/src/mt-exit-flush.tiko -o tests/codegen/mtexitflush.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/mtexitflush.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: started: 120  lost: 0

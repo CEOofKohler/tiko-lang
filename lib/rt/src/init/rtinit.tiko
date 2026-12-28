@@ -210,6 +210,15 @@ sub tkort_hRtExit alias "fb_hRtExit" ( )
 
 	tkrt_FileReset( )
 
+	'' C's stdout, while the process's other threads are still alive. The UCRT flushes it from its
+	'' own DLL_PROCESS_DETACH, after ExitProcess has killed them, and with threads on their way out
+	'' that flush is sometimes skipped: what printf wrote was lost and the exit code stayed 0
+	'' (tests/codegen/mt-exit-flush-run). Elsewhere exit( ) flushes before any thread is killed.
+	'' Not fflush( nullptr ): only stdout is known to be free of a reader blocked in it.
+	#ifdef __FB_WIN32__
+		fflush( stdout )
+	#endif
+
 	tkrt_hEnd( 0 )
 
 	tkrt_DevScrnEnd( TKORT_HANDLE_SCREEN() )

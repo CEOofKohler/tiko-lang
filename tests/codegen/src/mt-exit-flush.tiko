@@ -1,0 +1,53 @@
+'' mt-exit-flush.tiko -- a program that ends while its other threads are still going away keeps what
+'' C's printf wrote (lib/rt/src/init/rtinit.tiko). It runs itself RUNS times with stdout a pipe,
+'' because without the runtime's flush only a few runs in a hundred came back empty.
+#cmdline "-mt"
+#import "std/tasks"
+#include "fbthread.bi"
+using tasks
+
+extern "c"
+    declare function c_printf alias "printf" ( byval fmt as zstring ptr, ... ) as int32
+end extern
+
+const RUNS = 120, LANES = 12
+dim shared wg as WaitGroup
+dim shared as int32 good, started
+
+sub Work( )
+    wg.Done( )
+end sub
+
+'' The child: a pool of workers left idle, and one line through printf.
+sub Child( )
+    for i as int32 = 1 to 64
+        wg.Add( )
+        spawn Work( )
+    next
+    wg.Wait( )
+    sleep 60, 1
+    c_printf( !"written by printf\n" )
+end sub
+
+sub Lane( byval p as any ptr )
+    dim f as int32 = cast( integer, p )        '' a file number of its own
+    for i as int32 = 1 to RUNS \ LANES
+        dim text as string
+        dim ok as boolean = ( open pipe( """" & command( 0 ) & """ child" for input as #f ) = 0 )
+        if ok then
+            __tko_atomic_fetchadd( @started, 1, 4 )
+            if eof( f ) = false then line input #f, text
+            close #f
+        end if
+        if text = "written by printf" then __tko_atomic_fetchadd( @good, 1, 4 )
+    next
+end sub
+
+if command( 1 ) = "child" then
+    Child( )
+else
+    dim t( 1 to LANES ) as any ptr
+    for i as integer = 1 to LANES : t( i ) = threadcreate( @Lane, cast( any ptr, i ) ) : next
+    for i as int32 = 1 to LANES : threadwait( t( i ) ) : next
+    print "started:"; started; "  lost:"; started - good
+end if
