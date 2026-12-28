@@ -28,59 +28,134 @@
 		if( f = nullptr ) then return 0
 		return (f( ) <> 0)
 	end function
+
+	'' WaitOnAddress and WakeByAddressSingle, Windows 8 on. By name, from the DLL every process has:
+	'' linking them would need another import library. The answers never change, so two threads
+	'' looking at once store the same thing.
+	dim shared as function stdcall( byval as any ptr, byval as any ptr, byval as uinteger, byval as uint32 ) as int32 tkort_pWait
+	dim shared as sub stdcall( byval as any ptr ) tkort_pWake
+
+	'' Sleep until w is no longer 2 -- or for a while, or for no reason: the caller looks again.
+	'' A process that is ending has no thread left to wake this one, and one that died inside
+	'' the wait may have left ntdll's own lock held: neither call is made then.
+	private sub hOsWait( byval w as int32 ptr )
+		if( tkort_pWait = nullptr ) then
+			dim as any ptr m = w_GetModuleHandleA( "kernelbase.dll" )
+			tkort_pWake = w_GetProcAddress( m, "WakeByAddressSingle" )
+			tkort_pWait = w_GetProcAddress( m, "WaitOnAddress" )
+		end if
+		dim as int32 seen = 2
+		if( (tkort_pWait <> nullptr) andalso (tkort_pWake <> nullptr) ) then
+			tkort_pWait( w, @seen, 4, 100 )
+		else
+			w_Sleep( 1 )
+		end if
+	end sub
+	private sub hOsWake( byval w as int32 ptr )
+		if( tkort_pWake = nullptr ) then
+			dim as any ptr m = w_GetModuleHandleA( "kernelbase.dll" )
+			tkort_pWake = w_GetProcAddress( m, "WakeByAddressSingle" )
+			if( tkort_pWake = nullptr ) then exit sub
+		end if
+		if( hDying( ) = 0 ) then tkort_pWake( w )
+	end sub
 	#define TKORT_DYING()  hDying( )
 	#define TKORT_YIELD()  w_Sleep( 0 )
-	#define TKORT_NAP()    w_Sleep( 1 )
+#elseif defined( __FB_DARWIN__ )
+	'' os_unfair_lock IS THE WORD: a public lock of 32 bits, zero when free, that waits in the kernel
+	'' and lends the waiter's priority to the holder. Apple's futex call is private.
+	extern "c"   '' NON-FBCALL: libSystem.
+		declare sub u_unfair_lock alias "os_unfair_lock_lock" ( byval w as int32 ptr )
+		declare function u_unfair_trylock alias "os_unfair_lock_trylock" ( byval w as int32 ptr ) as uint8
+		declare sub u_unfair_unlock alias "os_unfair_lock_unlock" ( byval w as int32 ptr )
+	end extern
 #else
 	extern "c"   '' NON-FBCALL: libc.
 		declare function u_sched_yield alias "sched_yield" ( ) as int32
-		declare function u_usleep alias "usleep" ( byval us as uint32 ) as int32
+		declare function u_syscall alias "syscall" ( byval n as int64, ... ) as int64
 	end extern
+	'' The kernel's own number, which no release may change.
+	#if defined( __FB_ARM__ )
+		#define TKORT_SYS_FUTEX 98
+	#else
+		#define TKORT_SYS_FUTEX 202
+	#endif
+	#define TKORT_FUTEX_WAIT 128      '' FUTEX_WAIT or FUTEX_PRIVATE_FLAG
+	#define TKORT_FUTEX_WAKE 129      '' FUTEX_WAKE or FUTEX_PRIVATE_FLAG
+	'' Returns at once when w is not 2 any more; a signal ends it too. The caller looks again.
+	private sub hOsWait( byval w as int32 ptr )
+		u_syscall( cast( int64, TKORT_SYS_FUTEX ), w, cast( int64, TKORT_FUTEX_WAIT ), cast( int64, 2 ), cast( int64, 0 ), cast( int64, 0 ), cast( int64, 0 ) )
+	end sub
+	private sub hOsWake( byval w as int32 ptr )
+		u_syscall( cast( int64, TKORT_SYS_FUTEX ), w, cast( int64, TKORT_FUTEX_WAKE ), cast( int64, 1 ), cast( int64, 0 ), cast( int64, 0 ), cast( int64, 0 ) )
+	end sub
 	#define TKORT_DYING()  0
 	#define TKORT_YIELD()  u_sched_yield( )
-	#define TKORT_NAP()    u_usleep( 1000 )
 #endif
 
 '' ONE WORD, ONE CACHE LINE EACH, zero when free -- so .bss initialises them and there is no
 '' "before the first lock" to get wrong. An OS mutex would need creating on Windows, and costs
 '' twice as much when nobody else wants it, which is nearly always.
 ''
-'' A WAITER SPINS, THEN YIELDS, THEN SLEEPS. Sleep( 0 ) and sched_yield give way to threads that
-'' are ready at this priority only, so a low-priority holder that was preempted could wait
-'' forever behind spinners; the 1 ms nap is what lets it run.
+'' 0 FREE, 1 HELD, 2 HELD AND SOMEBODY MAY BE ASLEEP. A waiter looks for a moment, as the holder is
+'' seldom long, gives way a few times, then leaves a 2 and sleeps in the OS until the holder's
+'' unlock wakes it; an unlock that finds a 1 calls nobody. It used to sleep 1 ms at a time, so a lock whose
+'' holder had been preempted was found free up to 15 ms late on Windows (discussion of 0.2.4).
+'' Asleep, it is also out of the way of a holder of lower priority.
 type TKORT_SPIN
 	as int32 word_
 	as int32 fill( 0 to 14 )
 end type
 #assert sizeof( TKORT_SPIN ) = 64
 
+#if defined( __FB_DARWIN__ )
+
+private function hTryLock( byval w as int32 ptr ) as int32
+	return u_unfair_trylock( w ) <> 0
+end function
+
+private sub hLock( byval w as int32 ptr )
+	u_unfair_lock( w )
+end sub
+
+private sub hUnlock( byval w as int32 ptr )
+	u_unfair_unlock( w )
+end sub
+
+#else
+
 private function hTryLock( byval w as int32 ptr ) as int32
 	dim as int32 was = 0
 	return __tko_atomic_cas( w, @was, 1, 0, 1, 0 )
 end function
 
-private sub hLock( byval w as int32 ptr )
-	dim as int32 n = 0
-	while( hTryLock( w ) = 0 )
-		'' Wait on a plain read: a failed swap takes the line from the holder each time.
-		while( __tko_atomic_load( w, 0 ) <> 0 )
-			n += 1
-			if( n > 256 ) then
-				TKORT_NAP()
-				if( TKORT_DYING() ) then
-					__tko_atomic_store( w, 1, 0 )
-					exit sub
-				end if
-			elseif( n > 64 ) then
-				TKORT_YIELD()
-			end if
-		wend
+private sub hLockSlow( byval w as int32 ptr )
+	'' On a plain read: a failed swap takes the line from the holder each time.
+	'' The yields matter when a string really is shared: without them every meeting is two trips into
+	'' the kernel (Windows, 96 threads on two strings: 1.8 s without, 0.5 to 0.9 with 100).
+	for n as int32 = 1 to 400
+		if( __tko_atomic_load( w, 0 ) = 0 ) then
+			if( hTryLock( w ) ) then exit sub
+		end if
+		if( n > 200 ) then TKORT_YIELD()
+	next
+	'' Taken with a 2, never a 1: another may be asleep, and this one cannot tell.
+	while( __tko_atomic_xchg( w, 2, 1 ) <> 0 )
+		'' The holder is a thread that is gone: go on without it.
+		if( TKORT_DYING() ) then exit sub
+		hOsWait( w )
 	wend
 end sub
 
-private sub hUnlock( byval w as int32 ptr )
-	__tko_atomic_store( w, 0, 2 )
+private sub hLock( byval w as int32 ptr )
+	if( hTryLock( w ) = 0 ) then hLockSlow( w )
 end sub
+
+private sub hUnlock( byval w as int32 ptr )
+	if( __tko_atomic_xchg( w, 0, 2 ) = 2 ) then hOsWake( w )
+end sub
+
+#endif
 
 #endif
 
@@ -304,7 +379,9 @@ end extern
 
 #ifdef ENABLE_MT
 
-const TKORT_STRIPES = 256       '' hStripeOf's shift is 64 - log2 of it
+'' 256 KB of .bss, of which a page is real once it is used. With 256 stripes, eight threads each
+'' copying strings of its own held up to 16 of them, and met on one often enough to show in a server's profile.
+const TKORT_STRIPES = 4096      '' hStripeOf's shift is 64 - log2 of it; tko_StrHold packs two in 32 bits
 dim shared as TKORT_SPIN tkort_stripe( 0 to TKORT_STRIPES - 1 )
 
 '' The operand's stripe, counted from 1; 0 when there is nothing to lock: no operand, a literal,
@@ -316,7 +393,7 @@ private function hStripeOf( byval s as any ptr, byval s_size as integer ) as int
 		if( FB_ISTEMP( s ) ) then return 0
 	end if
 	'' The high bits matter: the same local in two threads differs only there.
-	return cast( int32, ((cast( uinteger, s ) shr 3) * 11400714819323198485ull) shr 56 ) + 1
+	return cast( int32, ((cast( uinteger, s ) shr 3) * 11400714819323198485ull) shr 52 ) + 1
 end function
 
 extern "c"   '' NON-FBCALL: tiko's own (inc/strsync.ti).

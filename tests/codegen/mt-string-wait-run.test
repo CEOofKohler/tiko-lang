@@ -1,0 +1,9 @@
+'' RUN: 96 threads assign and copy two shared strings, so the waiters of a string's lock sleep in
+'' the OS and are woken by its unlock (lib/rt/src/str/strsync.tiko).
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -mt -O2 tests/codegen/src/mt-string-wait.tiko -o tests/codegen/mtwait.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/mtwait.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: torn:  0

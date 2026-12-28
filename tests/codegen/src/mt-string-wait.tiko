@@ -1,0 +1,38 @@
+'' mt-string-wait.tiko -- far more threads than processors, all on two strings, so that lock holders
+'' are preempted and waiters sleep in the OS: a wake-up that is lost, or a lock let through twice,
+'' shows up as a hang, a torn string or a crash (lib/rt/src/str/strsync.tiko).
+#cmdline "-mt"
+#include "fbthread.bi"
+
+const THREADS = 96, ROUNDS = 4000
+dim shared a as string, b as string
+dim shared bad as int32
+
+function Whole( byref s as string ) as boolean
+    dim n as int32 = len( s )
+    if (n < 200) orelse (n > 4295) then return false
+    for i as int32 = 1 to n - 1
+        if s[i] <> s[0] then return false
+    next
+    return true
+end function
+
+sub Worker( byval p as any ptr )
+    dim id as int32 = cast( integer, p )
+    dim mine as string = string( 200 + id * 42, 33 + id mod 90 )
+    for i as int32 = 1 to ROUNDS
+        if ((i + id) and 7) = 0 then a = mine
+        if ((i + id) and 7) = 4 then b = mine
+        if (id and 1) then a = b else b = a
+        if (i and 63) = 0 then
+            dim t as string = a
+            if Whole( t ) = false then __tko_atomic_fetchadd( @bad, 1, 4 )
+        end if
+    next
+end sub
+
+a = string( 200, 120 ) : b = a
+dim h( 0 to THREADS - 1 ) as any ptr
+for k as int32 = 0 to THREADS - 1 : h( k ) = threadcreate( @Worker, cast( any ptr, cast( integer, k ) ) ) : next
+for k as int32 = 0 to THREADS - 1 : threadwait( h( k ) ) : next
+print "torn: "; bad
