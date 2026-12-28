@@ -105,6 +105,8 @@ GetIterator( ) as ArrayIterator( of T )         heap order
 MakeHeap( byref a as Array( of T ) ) as PriorityQueue( of T )     O(n)
 ```
 
+`Count`, `IsEmpty` and `ToSortedArray` are `const`, so they can be called on a queue passed `byref as const`.
+
 `PriorityQueueBy( of T, TLess )` has the same members and a constructor taking the comparer.
 
 ## See Also

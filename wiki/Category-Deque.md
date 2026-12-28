@@ -58,6 +58,8 @@ Reserve( byval n as long )
 GetIterator( ) as DequeIterator( of T )
 ```
 
+`Count`, `Capacity` and `IsEmpty` are `const`, so they can be called on a deque passed `byref as const`.
+
 ## See Also
 
 [Array](Category-Array) · [LinkedList](Category-LinkedList) · [PriorityQueue](Category-PriorityQueue)

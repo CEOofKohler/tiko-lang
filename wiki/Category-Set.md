@@ -55,6 +55,8 @@ Items( ) as Array( of T )                 O(n)      snapshot
 GetIterator( ) as SetIterator( of T )     O(1)
 ```
 
+`Count`, `IsEmpty`, `Capacity`, `Contains` and `Items` are `const`, so a set passed `byref as const` -- or one inside a record that is -- can be read, and walked with `for each`.
+
 The three set operations modify the receiver in place and leave the operand untouched:
 
 ```freebasic

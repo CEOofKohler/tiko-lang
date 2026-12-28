@@ -1,0 +1,117 @@
+'' containers-const.tiko -- every reading member, through a record passed byref as const.
+#import "std/containers"
+using containers
+
+type Catalog
+    m as Map( of string, int32 )
+    om as OrderedMap( of string, int32 )
+    s as Set( of string )
+    os as OrderedSet( of string )
+    d as Deque( of int32 )
+    l as LinkedList( of int32 )
+    q as PriorityQueue( of int32 )
+    b as BitSet
+end type
+
+function YN( byval f as boolean ) as string
+    return iif( f, "true", "false" )
+end function
+
+sub Show( byref c as const Catalog )
+    dim v as int32, k as string, k2 as string
+
+    dim got as boolean = c.m.TryGet( "a", v )
+    dim total as int32
+    for each x in c.m.Values( ) : total += x : next
+    print "map"; c.m.Count( ); " "; YN( c.m.IsEmpty( ) ); " "; YN( c.m.Contains( "a" ) ); " "; YN( c.m.Contains( "z" ) ); " "; YN( got ); v; c.m.Keys( ).Count( ); total
+
+    got = c.om.TryGet( "a", v )
+    print "omap"; c.om.Count( ); " "; YN( c.om.IsEmpty( ) ); " "; YN( c.om.Contains( "a" ) ); " "; YN( got ); v;
+    dim v2 as int32
+    c.om.TryFirst( k, v2 ) : c.om.TryLast( k2, v2 )
+    print " "; k; " "; k2; c.om.Keys( ).Count( ); c.om.Values( ).Count( )
+    got = c.om.TryFloor( "c", k )
+    print "omap near "; YN( got ); " "; k; " ";
+    got = c.om.TryCeiling( "aa", k )
+    print YN( got ); " "; k
+
+    print "set"; c.s.Count( ); " "; YN( c.s.IsEmpty( ) ); " "; YN( c.s.Contains( "a" ) ); " "; YN( c.s.Contains( "z" ) ); c.s.Items( ).Count( )
+
+    print "oset"; c.os.Count( ); " "; YN( c.os.IsEmpty( ) ); " "; YN( c.os.Contains( "a" ) );
+    c.os.TryFirst( k ) : c.os.TryLast( k2 )
+    print " "; k; " "; k2;
+    c.os.TryFloor( "c", k ) : c.os.TryCeiling( "aa", k2 )
+    print " "; k; " "; k2; c.os.Items( ).Count( )
+
+    print "deque"; c.d.Count( ); " "; YN( c.d.IsEmpty( ) ); " "; YN( c.d.Capacity( ) >= 1 )
+    print "list"; c.l.Count( ); " "; YN( c.l.IsEmpty( ) )
+    print "queue"; c.q.Count( ); " "; YN( c.q.IsEmpty( ) ); c.q.ToSortedArray( )[ 0 ]
+    print "bits "; YN( c.b.Test( 3 ) ); c.b.Length( ); c.b.CountOnes( ); c.b.FirstSet( ); c.b.NextClear( ); " "; YN( c.b.IsEmpty( ) ); " "; YN( c.b.Equals( c.b ) ); " "; YN( c.b.IsSubsetOf( c.b ) )
+
+    total = 0
+    dim n as int32
+    for each kv in c.m : total += kv.value : n += 1 : next
+    print "each"; total; n
+end sub
+
+'' A key whose own '=', '<' and copy constructor take plain 'byref': a const container reads it too.
+type Own
+    v as int32
+    declare constructor( )
+    declare constructor( byval n as int32 )
+    declare constructor( byref o as Own )
+    declare operator let( byref o as Own )
+    declare function HashOf( ) as uint64
+end type
+constructor Own( )
+end constructor
+constructor Own( byval n as int32 )
+    this.v = n
+end constructor
+constructor Own( byref o as Own )
+    this.v = o.v
+end constructor
+operator Own.let( byref o as Own )
+    this.v = o.v
+end operator
+function Own.HashOf( ) as uint64
+    return this.v
+end function
+operator = ( byref a as Own, byref b as Own ) as boolean
+    return a.v = b.v
+end operator
+operator < ( byref a as Own, byref b as Own ) as boolean
+    return a.v < b.v
+end operator
+
+type Owns
+    m as Map( of Own, Own )
+    om as OrderedMap( of Own, Own )
+    s as Set( of Own )
+    os as OrderedSet( of Own )
+    q as PriorityQueue( of Own )
+end type
+
+sub ShowOwn( byref c as const Owns )
+    dim k as Own = Own( 2 ), v as Own
+    c.m.TryGet( k, v )
+    print "own map "; YN( c.m.Contains( k ) ); v.v; c.m.Keys( ).Count( ); c.m.Values( ).Count( )
+    c.om.TryGet( k, v )
+    print "own omap "; YN( c.om.Contains( k ) ); v.v; c.om.Keys( ).Count( ); c.om.Values( ).Count( )
+    print "own rest "; YN( c.s.Contains( k ) ); c.s.Items( ).Count( ); " "; YN( c.os.Contains( k ) ); c.os.Items( ).Count( ); c.q.ToSortedArray( ).Count( )
+end sub
+
+dim c as Catalog
+c.m.Put( "a", 5 ) : c.m.Put( "b", 1 )
+c.om.Put( "b", 1 ) : c.om.Put( "a", 5 )
+c.s.Add( "a" ) : c.s.Add( "b" )
+c.os.Add( "b" ) : c.os.Add( "a" )
+c.d.PushBack( 4 )
+c.l.PushBack( 4 )
+c.q.Push( 2 ) : c.q.Push( 1 )
+c.b.Set( 3 ) : c.b.Set( 70 )
+Show( c )
+
+dim w as Owns, two as Own = Own( 2 ), nine as Own = Own( 9 )
+w.m.Put( two, nine ) : w.om.Put( two, nine ) : w.s.Add( two ) : w.os.Add( two ) : w.q.Push( two )
+ShowOwn( w )

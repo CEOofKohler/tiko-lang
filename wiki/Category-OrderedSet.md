@@ -104,6 +104,8 @@ GetIterator( )                              O(log n)
 BlackHeight( ) as int32                     O(n)
 ```
 
+`Count`, `IsEmpty`, `Contains`, `TryGet`, `TryFirst`, `TryLast`, `TryFloor`, `TryCeiling`, `Keys` and `Values` are `const` (`Items` in an OrderedSet), so a container passed `byref as const` -- or one inside a record that is -- can be read. `m[ k ]` is not: it inserts, and hands out a value you can change.
+
 NO Reserve AND NO Capacity on either, unlike Map and Set: a tree allocates exactly one node per entry when that entry arrives, so there is no table to size in advance and nothing to tune.
 
 ## READING vs WRITING

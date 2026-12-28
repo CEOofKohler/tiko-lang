@@ -107,11 +107,11 @@ public type PriorityQueue( of T )
     declare function Pop( ) as T
     declare function TryPop( byref outv as T ) as boolean
     declare function Peek( ) byref as T
-    declare function Count( ) as long
-    declare function IsEmpty( ) as boolean
+    declare const function Count( ) as long
+    declare const function IsEmpty( ) as boolean
     declare sub Clear( )
     declare sub Reserve( byval n as long )
-    declare function ToSortedArray( ) as Array( of T )
+    declare const function ToSortedArray( ) as Array( of T )
     declare function GetIterator( ) as ArrayIterator( of T )
     '' The queue becomes a's elements, heap-ordered in O(n) -- what MakeHeap builds on.
     declare sub Assign( byref a as Array( of T ) )
@@ -179,7 +179,10 @@ sub PriorityQueue( of T ).Reserve( byval n as long )
 end sub
 
 function PriorityQueue( of T ).ToSortedArray( ) as Array( of T )
-    dim as Array( of T ) r = this.heap_
+    '' Writable to the element type's own operators and copy constructor, which may take a plain
+    '' 'byref': a const table must not refuse what an ordinary one accepts. Nothing is changed.
+    dim as PriorityQueue( of T ) ptr me = cptr( PriorityQueue( of T ) ptr, @this )
+    dim as Array( of T ) r = me->heap_
     Sort( r )
     return r
 end function
@@ -212,11 +215,11 @@ public type PriorityQueueBy( of T, TLess )
     declare function Pop( ) as T
     declare function TryPop( byref outv as T ) as boolean
     declare function Peek( ) byref as T
-    declare function Count( ) as long
-    declare function IsEmpty( ) as boolean
+    declare const function Count( ) as long
+    declare const function IsEmpty( ) as boolean
     declare sub Clear( )
     declare sub Reserve( byval n as long )
-    declare function ToSortedArray( ) as Array( of T )
+    declare const function ToSortedArray( ) as Array( of T )
     declare function GetIterator( ) as ArrayIterator( of T )
 end type
 
@@ -267,8 +270,11 @@ sub PriorityQueueBy( of T, TLess ).Reserve( byval n as long )
 end sub
 
 function PriorityQueueBy( of T, TLess ).ToSortedArray( ) as Array( of T )
-    dim as Array( of T ) r = this.heap_
-    SortBy( r, this.less_ )
+    '' Writable to the element type's own operators and copy constructor, which may take a plain
+    '' 'byref': a const table must not refuse what an ordinary one accepts. Nothing is changed.
+    dim as PriorityQueueBy( of T, TLess ) ptr me = cptr( PriorityQueueBy( of T, TLess ) ptr, @this )
+    dim as Array( of T ) r = me->heap_
+    SortBy( r, me->less_ )
     return r
 end function
 

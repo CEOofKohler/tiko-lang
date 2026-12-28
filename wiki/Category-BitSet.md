@@ -73,10 +73,12 @@ UnionWith( byref o as BitSet )
 IntersectWith( byref o as BitSet )
 DifferenceWith( byref o as BitSet )
 SymmetricDifferenceWith( byref o as BitSet )
-IsSubsetOf( byref o as BitSet ) as boolean
-Equals( byref o as BitSet ) as boolean
+IsSubsetOf( byref o as const BitSet ) as boolean
+Equals( byref o as const BitSet ) as boolean
 GetIterator( ) as BitSetIterator                  set bits, ascending
 ```
+
+The members that only read -- `Test`, `Length`, `CountOnes`, `FirstSet`, `NextClear`, `IsEmpty`, `IsSubsetOf` and `Equals` -- are `const`, so a BitSet passed `byref as const` can be asked.
 
 ## See Also
 

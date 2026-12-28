@@ -40,21 +40,21 @@ public type BitSet
     declare sub Set( byval i as long, byval v as boolean = TRUE )
     declare sub Reset( byval i as long )
     declare sub Flip( byval i as long )
-    declare function Test( byval i as long ) as boolean
-    declare function Length( ) as long
+    declare const function Test( byval i as long ) as boolean
+    declare const function Length( ) as long
     declare sub Resize( byval nbits as long )
-    declare function CountOnes( ) as long
-    declare function FirstSet( byval from_ as long = 0 ) as long
-    declare function NextClear( byval from_ as long = 0 ) as long
+    declare const function CountOnes( ) as long
+    declare const function FirstSet( byval from_ as long = 0 ) as long
+    declare const function NextClear( byval from_ as long = 0 ) as long
     declare sub SetAll( )
     declare sub ClearAll( )
     declare sub UnionWith( byref o as BitSet )
     declare sub IntersectWith( byref o as BitSet )
     declare sub DifferenceWith( byref o as BitSet )
     declare sub SymmetricDifferenceWith( byref o as BitSet )
-    declare function IsSubsetOf( byref o as BitSet ) as boolean
-    declare function IsEmpty( ) as boolean
-    declare function Equals( byref o as BitSet ) as boolean
+    declare const function IsSubsetOf( byref o as const BitSet ) as boolean
+    declare const function IsEmpty( ) as boolean
+    declare const function Equals( byref o as const BitSet ) as boolean
     declare function GetIterator( ) as BitSetIterator
 end type
 
@@ -279,7 +279,7 @@ sub BitSet.SymmetricDifferenceWith( byref o as BitSet )
     next
 end sub
 
-function BitSet.IsSubsetOf( byref o as BitSet ) as boolean
+function BitSet.IsSubsetOf( byref o as const BitSet ) as boolean
     dim as long ow = ubound( o.words )
     for w as long = 0 to ubound( this.words )
         dim as ulongint theirs = 0
@@ -314,7 +314,7 @@ sub BitSetIterator.MoveNext( )
 end sub
 
 '' Same bits set, whatever the lengths.
-function BitSet.Equals( byref o as BitSet ) as boolean
+function BitSet.Equals( byref o as const BitSet ) as boolean
     dim as long la = ubound( this.words ), lb = ubound( o.words )
     dim as long n = la
     if( lb > n ) then

@@ -101,27 +101,27 @@ public type Map( of TK, TV )
     declare function InsertBlank( byval k as TK, byval h as ulongint, byval at as long ) as long
 
     public:
-    declare function Count( ) as long
-    declare function IsEmpty( ) as boolean
-    declare function Capacity( ) as long
+    declare const function Count( ) as long
+    declare const function IsEmpty( ) as boolean
+    declare const function Capacity( ) as long
 
     declare sub Reserve( byval n as long )
     declare sub Clear( )
 
-    declare function FindSlot( byref k as TK ) as long
+    declare const function FindSlot( byref k as TK ) as long
     declare function Put( byref k as TK, byval v as TV ) as boolean
     declare function Add( byref k as TK, byval v as TV ) as boolean
-    declare function Contains( byref k as TK ) as boolean
-    declare function TryGet( byref k as TK, byref outv as TV ) as boolean
+    declare const function Contains( byref k as TK ) as boolean
+    declare const function TryGet( byref k as TK, byref outv as TV ) as boolean
     declare function Remove( byref k as TK ) as boolean
     declare operator [] ( byref k as TK ) byref as TV
 
-    declare function Keys( ) as Array( of TK )
-    declare function Values( ) as Array( of TV )
+    declare const function Keys( ) as Array( of TK )
+    declare const function Values( ) as Array( of TV )
     declare function GetIterator( ) as MapIterator( of TK, TV )
     '' THE SLOT PROTOCOL MapIterator walks: slots 0 to Capacity( ) - 1, of which the used
     '' ones hold pairs. Public only because an iterator is another type; use 'for each'.
-    declare function SlotUsed( byval slot as long ) as boolean
+    declare const function SlotUsed( byval slot as long ) as boolean
     declare function SlotKey( byval slot as long ) byref as TK
     declare function SlotValue( byval slot as long ) byref as TV
     declare function Pairs( ) as MapPairView( of TK, TV )
@@ -265,11 +265,14 @@ end function
 
 '' The slot holding k, or -1.
 function Map( of TK, TV ).FindSlot( byref k as TK ) as long
-    if( this.cap_ = 0 ) then
+    '' Writable to the element type's own operators and copy constructor, which may take a plain
+    '' 'byref': a const table must not refuse what an ordinary one accepts. Nothing is changed.
+    dim as Map( of TK, TV ) ptr me = cptr( Map( of TK, TV ) ptr, @this )
+    if( me->cap_ = 0 ) then
         return -1
     end if
 
-    dim as long i = this.Locate( k, this.Mix( k ) )
+    dim as long i = me->Locate( k, me->Mix( k ) )
     if( i < 0 ) then
         return -1
     end if
@@ -481,11 +484,12 @@ end function
 
 '' Read without inserting.  Leaves outv alone on a miss.
 function Map( of TK, TV ).TryGet( byref k as TK, byref outv as TV ) as boolean
-    dim as long i = this.FindSlot( k )
+    dim as Map( of TK, TV ) ptr me = cptr( Map( of TK, TV ) ptr, @this )
+    dim as long i = me->FindSlot( k )
     if( i < 0 ) then
         return false
     end if
-    outv = this.vals_( i )
+    outv = me->vals_( i )
     return true
 end function
 
@@ -601,22 +605,24 @@ function Map( of TK, TV ).InsertBlank( byval k as TK, byval h as ulongint, byval
 end function
 
 function Map( of TK, TV ).Keys( ) as Array( of TK )
+    dim as Map( of TK, TV ) ptr me = cptr( Map( of TK, TV ) ptr, @this )
     dim r as Array( of TK )
-    r.Reserve( this.num )
-    for i as long = 0 to this.Capacity( )-1
-        if( this.ctrl( i ) <> MAP_EMPTY ) then
-            r.Push( this.keys_( i ) )
+    r.Reserve( me->num )
+    for i as long = 0 to me->Capacity( )-1
+        if( me->ctrl( i ) <> MAP_EMPTY ) then
+            r.Push( me->keys_( i ) )
         end if
     next
     return r
 end function
 
 function Map( of TK, TV ).Values( ) as Array( of TV )
+    dim as Map( of TK, TV ) ptr me = cptr( Map( of TK, TV ) ptr, @this )
     dim r as Array( of TV )
-    r.Reserve( this.num )
-    for i as long = 0 to this.Capacity( )-1
-        if( this.ctrl( i ) <> MAP_EMPTY ) then
-            r.Push( this.vals_( i ) )
+    r.Reserve( me->num )
+    for i as long = 0 to me->Capacity( )-1
+        if( me->ctrl( i ) <> MAP_EMPTY ) then
+            r.Push( me->vals_( i ) )
         end if
     next
     return r

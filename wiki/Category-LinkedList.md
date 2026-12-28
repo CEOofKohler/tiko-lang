@@ -59,6 +59,8 @@ Clear( )                                        O(n)
 GetIterator( ) as LinkedListIterator( of T )    O(1)
 ```
 
+`Count` and `IsEmpty` are `const`, so they can be called on a list passed `byref as const`.
+
 As a queue (FIFO):
 
 ```freebasic

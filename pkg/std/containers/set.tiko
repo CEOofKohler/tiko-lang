@@ -62,28 +62,28 @@ public type Set( of T )
     declare function InsertNew( byval v as T, byval h as ulongint, byval at as long ) as boolean
 
     public:
-    declare function Count( ) as long
-    declare function IsEmpty( ) as boolean
-    declare function Capacity( ) as long
+    declare const function Count( ) as long
+    declare const function IsEmpty( ) as boolean
+    declare const function Capacity( ) as long
 
     declare sub Reserve( byval n as long )
     declare sub Clear( )
 
-    declare function FindSlot( byref v as T ) as long
+    declare const function FindSlot( byref v as T ) as long
     declare function Add( byref v as T ) as boolean
-    declare function Contains( byref v as T ) as boolean
+    declare const function Contains( byref v as T ) as boolean
     declare function Remove( byref v as T ) as boolean
 
     declare sub UnionWith( byref other as Set( of T ) )
     declare sub IntersectWith( byref other as Set( of T ) )
     declare sub ExceptWith( byref other as Set( of T ) )
 
-    declare function Items( ) as Array( of T )
+    declare const function Items( ) as Array( of T )
     declare function GetIterator( ) as SetIterator( of T )
     '' THE SLOT PROTOCOL SetIterator walks: slots 0 to Capacity( ) - 1, of which the used
     '' ones hold elements. 'for each' is the way to use it; it is public only because an
     '' iterator is another type and cannot see this one's private fields.
-    declare function SlotUsed( byval slot as long ) as boolean
+    declare const function SlotUsed( byval slot as long ) as boolean
     declare function SlotValue( byval slot as long ) byref as T
 end type
 
@@ -158,11 +158,14 @@ end function
 
 '' The slot holding v, or -1.
 function Set( of T ).FindSlot( byref v as T ) as long
-    if( this.cap_ = 0 ) then
+    '' Writable to the element type's own operators and copy constructor, which may take a plain
+    '' 'byref': a const table must not refuse what an ordinary one accepts. Nothing is changed.
+    dim as Set( of T ) ptr me = cptr( Set( of T ) ptr, @this )
+    if( me->cap_ = 0 ) then
         return -1
     end if
 
-    dim as long i = this.Locate( v, this.Mix( v ) )
+    dim as long i = me->Locate( v, me->Mix( v ) )
     if( i < 0 ) then
         return -1
     end if
@@ -395,11 +398,12 @@ end sub
 
 '' A snapshot, in the set's own unspecified order.
 function Set( of T ).Items( ) as Array( of T )
+    dim as Set( of T ) ptr me = cptr( Set( of T ) ptr, @this )
     dim r as Array( of T )
-    r.Reserve( this.num )
-    for i as long = 0 to this.Capacity( )-1
-        if( this.ctrl( i ) <> SET_EMPTY ) then
-            r.Push( this.elems( i ) )
+    r.Reserve( me->num )
+    for i as long = 0 to me->Capacity( )-1
+        if( me->ctrl( i ) <> SET_EMPTY ) then
+            r.Push( me->elems( i ) )
         end if
     next
     return r
