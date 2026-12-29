@@ -261,8 +261,12 @@ function Instant.FromUnixMilliseconds( byval v as longint ) as Instant
     return Instant( v * DT_TICKS_PER_MILLISECOND + DT_TICKS_TO_UNIX_EPOCH )
 end function
 function Instant.FromUnixMicroseconds( byval v as longint ) as Instant
-    if v > 922337203685477ll then return Instant.Invalid( )
-    if v < -922337203685477ll then return Instant.Invalid( )
+    '' The bounds are the type's own range, year 1 to 9999, in microseconds: inside it the
+    '' product cannot wrap.
+    dim as longint hi = ( DT_MAX_TICKS - DT_TICKS_TO_UNIX_EPOCH ) \ DT_TICKS_PER_MICROSECOND
+    dim as longint lo = ( DT_MIN_TICKS - DT_TICKS_TO_UNIX_EPOCH ) \ DT_TICKS_PER_MICROSECOND
+    if v > hi then return Instant.Invalid( )
+    if v < lo then return Instant.Invalid( )
     return Instant( v * DT_TICKS_PER_MICROSECOND + DT_TICKS_TO_UNIX_EPOCH )
 end function
 

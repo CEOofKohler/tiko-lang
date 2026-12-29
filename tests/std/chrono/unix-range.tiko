@@ -1,0 +1,25 @@
+'' chrono: the Unix-epoch constructors of Instant take every count inside year 1 to 9999 and
+'' answer Invalid for every other one.
+#import "std/chrono"
+using chrono
+
+function Show( byref i as Instant ) as ustring
+    if i.IsValid = false then return "Invalid"
+    return i.ToIsoString( )
+end function
+
+dim as Instant i
+
+'' microseconds: a present-day stamp, and back from the property that gives one
+i = Instant.FromUnixMicroseconds( 1500000 )               : print "micro small: "; Show( i )
+i = Instant.FromUnixMicroseconds( 1767225600123000ll )    : print "micro 2026: "; Show( i )
+dim as Instant milli = Instant.FromUnixMilliseconds( 1767225600123ll )
+i = Instant.FromUnixMicroseconds( milli.UnixMicroseconds ) : print "micro round trip: "; Show( i )
+i = Instant.FromUnixMicroseconds( -922337203685478ll )    : print "micro 1940: "; Show( i )
+
+'' both ends of the range, and one microsecond past each
+i = Instant.FromUnixMicroseconds( -62135596800000000ll )  : print "micro first: "; Show( i )
+i = Instant.FromUnixMicroseconds( -62135596800000001ll )  : print "micro before: "; Show( i )
+i = Instant.FromUnixMicroseconds( 253402300799999999ll )  : print "micro last: "; Show( i )
+i = Instant.FromUnixMicroseconds( 253402300800000000ll )  : print "micro after: "; Show( i )
+i = Instant.FromUnixMicroseconds( 9223372036854775807ll ) : print "micro most: "; Show( i )
