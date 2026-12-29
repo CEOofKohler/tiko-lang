@@ -386,6 +386,16 @@ function TypeText( byref x as CImp, byval t0 as CXType, byref why as string ) as
         if (pu.kind = CXType_FunctionProto) orelse (pu.kind = CXType_FunctionNoProto) then
             return FnTypeText( x, pu, why )
         end if
+        '' ...AND SO IS A POINTER TO A TYPEDEF OF A FUNCTION TYPE. 'typedef int handler(int);'
+        '' is written as a procedure type, which is the pointer already: 'handler *cb' is
+        '' 'cb as handler' (the signature, where the typedef is not written), and a 'ptr'
+        '' after it declared a pointer to the pointer -- OpenSSL's 'pem_password_cb *cb'.
+        if pu.kind = CXType_Typedef then
+            dim as CXType pc = x.api->getCanonicalType( pu )
+            if (pc.kind = CXType_FunctionProto) orelse (pc.kind = CXType_FunctionNoProto) then
+                return TypeText( x, pt, why )
+            end if
+        end if
 
         '' A POINTER THROUGH TYPEDEFS NOT YET WRITTEN follows them to what they name:
         '' COM's 'typedef struct IUnknown IUnknown;' comes first, the vtable's 'IUnknown

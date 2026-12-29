@@ -1,0 +1,11 @@
+'' tiko c2t: a pointer to a typedef of a function type is the procedure type, with no 'ptr' added;
+'' a pointer to such a pointer keeps its one 'ptr'. The typedef itself stays a TODO.
+'' TEST: cli
+'' CLEAN: build/.c2t/fntypedef
+'' ARGS: c2t tests/c2t/src/fntypedef.h -o build/.c2t/fntypedef/fntypedef.ti
+'' EXPECT-EXIT: 2
+'' EXPECT-FILE-HAS: build/.c2t/fntypedef/fntypedef.ti :: cb as function cdecl( byval as int32 ) as int32\n
+'' EXPECT-FILE-HAS: build/.c2t/fntypedef/fntypedef.ti :: ) as function cdecl( byval as int32 ) as int32\n
+'' EXPECT-FILE-HAS: build/.c2t/fntypedef/fntypedef.ti :: byval h as function cdecl( byval as int32 ) as int32 )
+'' EXPECT-FILE-HAS: build/.c2t/fntypedef/fntypedef.ti :: ( byval n as int32 ) as typeof( sub cdecl(  ) ) ptr\n
+'' EXPECT-FILE-NOT-HAS: build/.c2t/fntypedef/fntypedef.ti :: cb as typeof(
