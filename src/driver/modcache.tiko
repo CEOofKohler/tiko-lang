@@ -621,10 +621,13 @@ function ModuleCacheDeps( byref ctx as Tko.CompilerContext, byref dl as string )
         dl &= sf->stamp & chr( 9 ) & p & Nl_( )
     next
     '' '#embed' FILES ARE READ WITHOUT BEING LEXED, so they are not in unitFilesRead, and
-    '' are stamped the same way: size and mtime (docs/tiko-embed RFC-0001 section 5.6).
-    for each ep_ as string in ctx.unit.unitEmbedPaths
+    '' are stamped the same way: size and mtime (docs/tiko-embed RFC-0001 section 5.6), and
+    '' FROM BEFORE LOWERING READ THE BYTES (unit.tiko), for the reason given above.
+    for i as int32 = 0 to ctx.unit.unitEmbedPaths.Count - 1
+        dim as string ep_ = ctx.unit.unitEmbedPaths[i]
         if done_.Add( ep_ ) = false then continue for
-        dim as string st = Tko.DiskCache.Stamp( ep_ )
+        dim as string st = ""
+        if i < ctx.unit.unitEmbedStamps.Count then st = ctx.unit.unitEmbedStamps[i]
         if len( st ) = 0 then return false
         dl &= st & chr( 9 ) & ep_ & Nl_( )
     next

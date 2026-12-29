@@ -12,6 +12,7 @@
 #include once "driver/modresolve.ti"
 #include once "symbols/modsym.ti"
 #include once "support/text.ti"
+#include once "support/diskcache.ti"
 #include once "pp/pp.ti"
 #include once "parser/expr.ti"
 #include once "parser/parser.ti"
@@ -383,9 +384,13 @@ function CompileUnit _
     for each m_ as string in pr.probesMissed
         ctx.unit.unitProbesMissed.Push( m_ )
     next
+    '' AN '#embed' FILE IS STAMPED HERE, BEFORE LOWERING READS ITS BYTES, as a lexed file is stamped
+    '' before it is loaded: a stamp taken after the compile would vouch for a file saved since.
     ctx.unit.unitEmbedPaths.Clear( )
+    ctx.unit.unitEmbedStamps.Clear( )
     for each ep_ as string in pr.embedPaths
         ctx.unit.unitEmbedPaths.Push( ep_ )
+        ctx.unit.unitEmbedStamps.Push( Tko.DiskCache.Stamp( ep_ ) )
     next
     ctx.unit.unitThreadRtl = false
     ctx.unit.unitUsesClock = pr.usesClock
