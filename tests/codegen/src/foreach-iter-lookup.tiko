@@ -1,0 +1,70 @@
+'' FOR EACH finds GetIterator, IsValid, Value and MoveNext as name lookup does. See the .test.
+type Iter
+    as long i, n
+    declare function IsValid( ) as boolean
+    declare function Value( ) as long
+    declare sub MoveNext( byval steps as long )
+    declare sub MoveNext( )
+end type
+function Iter.IsValid( ) as boolean
+    return i < n
+end function
+function Iter.Value( ) as long
+    return i * 10
+end function
+sub Iter.MoveNext( byval steps as long )
+    i += steps
+end sub
+sub Iter.MoveNext( )
+    i += 1
+end sub
+
+type Bag
+    as long n = 3
+    declare function GetIterator( ) as Iter
+end type
+function Bag.GetIterator( ) as Iter
+    dim as Iter it
+    it.n = n
+    return it
+end function
+
+'' GetIterator( ) is the base's...
+type NamedBag extends Bag
+    as long extra
+end type
+
+'' ...and the type's own, which hides the base's.
+type ShortBag extends Bag
+    declare function GetIterator( ) as Iter
+end type
+function ShortBag.GetIterator( ) as Iter
+    dim as Iter it
+    it.n = 2
+    return it
+end function
+
+dim as Bag b
+dim as NamedBag nb
+dim as ShortBag sb
+dim as long sum = 0, count = 0
+for each v in b
+    count += 1
+    sum += v
+    if count > 10 then exit for
+next
+print "own:"; count; sum
+sum = 0 : count = 0
+for each v in nb
+    count += 1
+    sum += v
+    if count > 10 then exit for
+next
+print "inherited:"; count; sum
+sum = 0 : count = 0
+for each v in sb
+    count += 1
+    sum += v
+    if count > 10 then exit for
+next
+print "hidden:"; count; sum

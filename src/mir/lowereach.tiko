@@ -595,21 +595,14 @@ function LowerForEachIter _
     return true
 end function
 
-'' A member of a UDT by name, folded. Returns nothing when the type has no such member,
-'' which is how the protocol is tested: structurally, one name at a time.
+'' A member of the iterator protocol by name, folded: the type's or a base's, and the overload that
+'' takes no arguments -- the one Check judged (Tko.Check.IterMember, symbols/checkeach.tiko). Returns
+'' nothing when there is no such member, which is how the protocol is tested: structurally, one name
+'' at a time.
 private function MemberNamed_ _
     ( byref c as Ctx, byval t as Tko.TypeId, byref nm as string ) as Tko.SymbolId
 
-    if t = Tko.TYPE_NONE then return Tko.SYMBOL_NONE
-    dim as Tko.InternId tn = c.types->NameOf( t )
-    if tn = 0 then return Tko.SYMBOL_NONE
-    dim as Tko.ScopeId ds = cast( Tko.ScopeId, c.types->DeclScopeOf( t ) )
-    dim as Tko.SymbolId ts = c.syms->LookupLocalTyped( ds, tn, true )
-    if ts = Tko.SYMBOL_NONE then ts = c.syms->LookupTyped( ds, tn, true )
-    dim as Tko.Symbol ptr s = c.syms->SymbolAt( ts )
-    if s = nullptr then return Tko.SYMBOL_NONE
-    if s->inner = Tko.SCOPE_NONE then return Tko.SYMBOL_NONE
-    return c.syms->LookupLocal( s->inner, c.names->Fold( c.names->GetString( nm ) ) )
+    return Tko.Check.IterMember( *c.ast, *c.syms, *c.types, *c.names, t, nm )
 end function
 
 

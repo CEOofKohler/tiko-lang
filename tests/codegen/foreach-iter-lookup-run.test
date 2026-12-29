@@ -1,0 +1,14 @@
+'' RUN: 'for each' finds the iterator protocol as name lookup does. A collection whose GetIterator( ) is its base's was
+'' TKO0606 ("it has no GetIterator( )"), and an iterator declaring 'MoveNext( byval steps as long )' above 'MoveNext( )'
+'' had the first one called with no argument (TKO0993). The loop now walks the bases, nearest first, and calls the
+'' overload that takes no parameters; a type's own GetIterator( ) still hides its base's.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/foreach-iter-lookup.tiko -o tests/codegen/foreachiterlookup.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/foreachiterlookup.exe
+'' RUN: tests/codegen/foreachiterlookup.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: own: 3 30
+'' EXPECT-RUN-OUT: inherited: 3 30
+'' EXPECT-RUN-OUT: hidden: 2 10

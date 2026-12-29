@@ -1020,11 +1020,11 @@ end sub
 function IterElemType_ _
     ( byref c as Ctx, byval seqT as Tko.TypeId ) as Tko.TypeId
 
-    dim as Tko.SymbolId gi = TypeMemberNamed_( c, seqT, "getiterator" )
+    dim as Tko.SymbolId gi = Tko.Check.IterMember( *c.ast, *c.syms, *c.types, *c.names, seqT, "getiterator" )   '' checkeach.tiko
     dim as Tko.Symbol ptr gs = c.syms->SymbolAt( gi )
     if gs = nullptr then return Tko.TYPE_NONE
     if gs->type_ = Tko.TYPE_NONE then return Tko.TYPE_NONE
-    dim as Tko.SymbolId vo = TypeMemberNamed_( c, gs->type_, "value" )
+    dim as Tko.SymbolId vo = Tko.Check.IterMember( *c.ast, *c.syms, *c.types, *c.names, gs->type_, "value" )
     dim as Tko.Symbol ptr vs = c.syms->SymbolAt( vo )
     if vs = nullptr then return Tko.TYPE_NONE
     return vs->type_
