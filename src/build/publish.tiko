@@ -945,6 +945,20 @@ end function
 
 '' ------------------------------------------------------------------ tiko new --lib
 
+'' ONE DIRECTORY, ONE FILE OF THE NEW PACKAGE. The first that cannot be made is kept in 'bad' and
+'' nothing after it is tried: the results were thrown away, and a name under a file, or in a
+'' folder that cannot be written, was reported as "created" with exit 0.
+private sub NewDir_( byref bad as string, byref d as string )
+    if len( bad ) > 0 then return
+    TKO_DISCARD fs.CreateDirAll( d )
+    if fs.IsDir( d ) = false then bad = d
+end sub
+
+private sub NewFile_( byref bad as string, byref path_ as string, byref text as string )
+    if len( bad ) > 0 then return
+    if Tko.DiskCache.Commit( path_, text, 0 ) = false then bad = path_
+end sub
+
 private function NewLib_( byref a as BuildArgs, byref ctx as Tko.CompilerContext ) as int32
     if (a.newLib = false) orelse (a.words.Count <> 1) then
         ctx.diags.ReportGlobal( Tko.TKO1375, "tiko new", "write 'tiko new --lib [--natives] <name>' (a library package; tiko makes no others yet)" )
@@ -967,9 +981,10 @@ private function NewLib_( byref a as BuildArgs, byref ctx as Tko.CompilerContext
         return Tko.EXIT_USER_ERROR
     end if
     dim as string nl = chr( 10 )
-    TKO_DISCARD fs.CreateDirAll( at_ & "/" & n )
-    TKO_DISCARD fs.CreateDirAll( at_ & "/t" )
-    TKO_DISCARD Tko.DiskCache.Commit( at_ & "/tiko.toml", _
+    dim as string bad = ""
+    NewDir_( bad, at_ & "/" & n )
+    NewDir_( bad, at_ & "/t" )
+    NewFile_( bad, at_ & "/tiko.toml", _
         "[package]" & nl & "name = """ & n & """" & nl & "version = ""0.1.0""" & nl & _
         "description = ""TODO: one line on what " & n & " does""" & nl & "license = ""MIT""" & nl & _
         "repository = ""https://github.com/YOUR-GITHUB-LOGIN/" & n & """" & nl & _
@@ -981,17 +996,17 @@ private function NewLib_( byref a as BuildArgs, byref ctx as Tko.CompilerContext
         "[lang]" & nl & "strict = true" & nl & nl & _
         "[dependencies]" & nl & "# csv = { pkg = ""paulsquires/csv"", version = ""1.0"" }   (tiko add paulsquires/csv)" & nl & _
         iif( a.newNatives, nl & "# What #import """ & n & "/" & n & """ link static|dynamic may choose (shared by default)." & nl & _
-             "[vendor." & n & "]" & nl & "links = [""static"", ""dynamic""]" & nl, "" ), 0 )
+             "[vendor." & n & "]" & nl & "links = [""static"", ""dynamic""]" & nl, "" ) )
     if a.newNatives then
         '' A C LIBRARY BESIDE THE TIKO (§10): csrc/ built per target into lib/, bound by the module.
-        TKO_DISCARD fs.CreateDirAll( at_ & "/csrc" )
-        TKO_DISCARD fs.CreateDirAll( at_ & "/.github/workflows" )
-        TKO_DISCARD Tko.DiskCache.Commit( at_ & "/csrc/" & n & ".c", _
+        NewDir_( bad, at_ & "/csrc" )
+        NewDir_( bad, at_ & "/.github/workflows" )
+        NewFile_( bad, at_ & "/csrc/" & n & ".c", _
             "/* " & n & ": the C the package's prebuilt libraries are made of. */" & nl & _
-            "int " & n & "_answer( void ) { return 42; }" & nl, 0 )
-        TKO_DISCARD Tko.DiskCache.Commit( at_ & "/csrc/build-natives.sh", TplBuildNatives( n ), 0 )
-        TKO_DISCARD Tko.DiskCache.Commit( at_ & "/.github/workflows/natives.yml", TplNativesYml( n ), 0 )
-        TKO_DISCARD Tko.DiskCache.Commit( at_ & "/" & n & "/" & n & ".tiko", _
+            "int " & n & "_answer( void ) { return 42; }" & nl )
+        NewFile_( bad, at_ & "/csrc/build-natives.sh", TplBuildNatives( n ) )
+        NewFile_( bad, at_ & "/.github/workflows/natives.yml", TplNativesYml( n ) )
+        NewFile_( bad, at_ & "/" & n & "/" & n & ".tiko", _
             "#module """ & n & """" & nl & nl & "'' " & n & ": the package's first module, imported as """ & n & "/" & n & """." & nl & _
             "'' Its C is in csrc/, built into lib/ by csrc/build-natives.sh: a shared library by default," & nl & _
             "'' linked in with '#import """ & n & "/" & n & """ link static'." & nl & nl & _
@@ -999,21 +1014,25 @@ private function NewLib_( byref a as BuildArgs, byref ctx as Tko.CompilerContext
             "#else" & nl & "    #foreignlib NATIVE dynamic ""../lib/" & n & """" & nl & "#endif" & nl & nl & _
             "extern ""C""" & nl & "declare function " & n & "_answer( ) as int32" & nl & "end extern" & nl & nl & _
             "public function Hello( byref who as string ) as string" & nl & _
-            "    return ""hello, "" & who & "" ("" & " & n & "_answer( ) & "")""" & nl & "end function" & nl, 0 )
+            "    return ""hello, "" & who & "" ("" & " & n & "_answer( ) & "")""" & nl & "end function" & nl )
     else
-    TKO_DISCARD Tko.DiskCache.Commit( at_ & "/" & n & "/" & n & ".tiko", _
+    NewFile_( bad, at_ & "/" & n & "/" & n & ".tiko", _
         "#module """ & n & """" & nl & nl & "'' " & n & ": the package's first module, imported as """ & n & "/" & n & """." & nl & nl & _
-        "public function Hello( byref who as string ) as string" & nl & "    return ""hello, "" & who" & nl & "end function" & nl, 0 )
+        "public function Hello( byref who as string ) as string" & nl & "    return ""hello, "" & who" & nl & "end function" & nl )
     end if
-    TKO_DISCARD Tko.DiskCache.Commit( at_ & "/t/" & n & "_test.tiko", _
+    NewFile_( bad, at_ & "/t/" & n & "_test.tiko", _
         "#import ""std/testing""" & nl & "#import """ & n & "/" & n & """" & nl & nl & "test ""Hello greets""" & nl & _
-        "    testing.Expect( " & n & ".Hello( ""tiko"" ) = ""hello, tiko" & iif( a.newNatives, " (42)", "" ) & """ )" & nl & "end test" & nl, 0 )
-    TKO_DISCARD Tko.DiskCache.Commit( at_ & "/.gitignore", "out/" & nl & iif( a.newNatives, "lib/" & nl, "" ), 0 )
+        "    testing.Expect( " & n & ".Hello( ""tiko"" ) = ""hello, tiko" & iif( a.newNatives, " (42)", "" ) & """ )" & nl & "end test" & nl )
+    NewFile_( bad, at_ & "/.gitignore", "out/" & nl & iif( a.newNatives, "lib/" & nl, "" ) )
     '' LF EVERYWHERE: a checkout with autocrlf would make this tree another than the tag's
     '' archive (publish --check compares them), and a CRLF build script fails under bash.
-    TKO_DISCARD Tko.DiskCache.Commit( at_ & "/.gitattributes", "* text=auto eol=lf" & nl, 0 )
-    TKO_DISCARD Tko.DiskCache.Commit( at_ & "/README.md", "# " & n & nl & nl & "A tiko package. Use it with:" & nl & nl & _
-        "    tiko add YOUR-GITHUB-LOGIN/" & n & nl & nl & "Publish a version: tag it vX.Y.Z, push the tag, then `tiko publish --check --open-pr`." & nl, 0 )
+    NewFile_( bad, at_ & "/.gitattributes", "* text=auto eol=lf" & nl )
+    NewFile_( bad, at_ & "/README.md", "# " & n & nl & nl & "A tiko package. Use it with:" & nl & nl & _
+        "    tiko add YOUR-GITHUB-LOGIN/" & n & nl & nl & "Publish a version: tag it vX.Y.Z, push the tag, then `tiko publish --check --open-pr`." & nl )
+    if len( bad ) > 0 then
+        ctx.diags.ReportGlobal( Tko.TKO1375, bad, "could not be written, so the package is not complete" )
+        return Tko.EXIT_USER_ERROR
+    end if
     print "created " & at_ & "/: tiko.toml, " & n & "/" & n & ".tiko, t/" & n & "_test.tiko" & _
           iif( a.newNatives, ", csrc/ (" & n & ".c, build-natives.sh), .github/workflows/natives.yml", "" )
     if a.newNatives then print "build lib/ for this machine: bash csrc/build-natives.sh " & n & " <target>  (e.g. windows-x86_64)"
