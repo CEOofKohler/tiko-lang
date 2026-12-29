@@ -435,7 +435,11 @@ end function
 
 function TlsEngEncrypt( byref c as TlsCore, byval buf as const ubyte ptr, byval n as longint ) as longint
     dim as TkoEng ptr e = c.hEng
-    if( n > &h40000000 ) then n = &h40000000
+    '' A FEW RECORDS A CALL, as the Windows engine takes one. SSL_write encrypts all it is given into
+    '' the write BIO and hFlush copies that into c.hOut before a byte is sent: a large n was held
+    '' three times over. A Write may take fewer bytes than asked (std/fs, rule 2) and every driver
+    '' calls again for the rest.
+    if( n > 65536 ) then n = 65536
     tko_ERR_clear_error( )
     dim as long rc = tko_SSL_write( e->ssl, cptr( any ptr, buf ), n )
     if( rc <= 0 ) then

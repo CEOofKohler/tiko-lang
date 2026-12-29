@@ -82,6 +82,13 @@ function Client( byval port as long, byref host as const ustring, byref cfg as c
             end if
         next
         Check( "echo bytes", same )
+        '' One Write takes a piece of a large buffer and says how much: at most a few records. On
+        '' Linux it took all of it, and held the ciphertext of all of it before sending any.
+        dim wr as fs.FsResultI64 = s.Write( big.Data( ), 200000 )
+        dim as longint took = 0
+        if wr.IsOk( ) then took = wr.Value( )
+        Check( "one Write takes a piece", ( took > 0 ) andalso ( took <= 65536 ) )
+        Check( "read the piece", s.ReadExact( b, took ).IsOk( ) )
         deallocate( b )
     end if
     Check( "Close", s.Close( ).IsOk( ) )

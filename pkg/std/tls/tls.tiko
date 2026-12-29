@@ -379,14 +379,18 @@ end destructor
 sub TlsOutAppend( byref c as TlsCore, byval p as const ubyte ptr, byval n as long )
     if( n <= 0 ) then exit sub
     dim as long k = c.hOut.Count( )
-    if( c.hOut.Capacity( ) < k + n ) then
-        dim as long cap = iif( c.hOut.Capacity( ) < 4096, 4096, c.hOut.Capacity( ) * 2 )
-        while( cap < k + n )
-            cap *= 2
-        wend
-        c.hOut.Reserve( cap )
+    '' THE DOUBLING IS Array.Reserve's, which works in 64 bits. The one that was here used a long:
+    '' past 2^30 the capacity went negative and then to 0, and its loop never ended.
+    '' An Array holds 2^31 - 1 bytes; an append past that is runtime error 4, as an Array's own push is.
+    dim as longint need = clngint( k ) + n
+    if( need > &h7FFFFFFFll ) then
+        error 4
+        exit sub
+    end if
+    if( c.hOut.Capacity( ) < need ) then
+        c.hOut.Reserve( iif( need < 4096, 4096, clng( need ) ) )
         '' No memory: hOut kept its old block, and the copy would go past it.
-        if( c.hOut.Capacity( ) < k + n ) then
+        if( c.hOut.Capacity( ) < need ) then
             error 4
             exit sub
         end if
