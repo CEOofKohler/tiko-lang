@@ -1595,6 +1595,10 @@ end function
 ' A child of 'ni' named 'nm', case-insensitively -- through a pointer's target when the
 ' pointer itself has no such member.
 private function FindChild_( byval ni as long, byref nm as const string ) as long
+    if (ni < 0) orelse (ni >= gDbgE.ndN) then return -1
+    ' An array has elements, not named members. Its children are its elements, each fetched from the
+    ' debugger by a request of its own: looking for a name among them read every one, twice.
+    if (gDbgE.nd(ni).kind = NK_FIXARR) orelse (gDbgE.nd(ni).kind = NK_DYNARR) then return -1
     dim as string want = lcase( nm )
     dim as long n = Engine_ChildCount( ni )
     for k as long = 0 to n - 1
