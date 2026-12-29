@@ -1,0 +1,13 @@
+'' RUN: a boolean constant computed while compiling is -1 when it is true, in every constant made
+'' from it. With no type written, 'const K = IsOdd( 3 )' was 1 there: 'cint( K )' gave 1, 'K = true'
+'' was false and 'not K' was -2, where the same conversion in the program gives -1.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/ctfe-boolean-const.bas -o tests/codegen/ctfebooleanconst.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/ctfebooleanconst.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: true-1-1-1-1
+'' EXPECT-RUN-OUT: false 0 0
+'' EXPECT-RUN-OUT: same-1 0
+'' EXPECT-RUN-OUT: not 0-1

@@ -65,6 +65,21 @@ private function ConstItemOf_( byref ast as Tko.AstArena, byval s as Tko.Symbol 
     return item
 end function
 
+'' Is 's' a BOOLEAN constant whose value the CTFE phase computed (SemanticInfo.ctfeNode, kind 1)?
+'' The table holds such a one as the byte the program stores, 1.
+private function ComputedBoolean_ _
+    ( byval s as Tko.Symbol ptr, byval init as Tko.NodeId, byval types as Tko.TypeContext ptr, _
+      byval info as Tko.SemanticInfo ptr ) as boolean
+    if (types = nullptr) orelse (info = nullptr) then return false
+    if (info->ctfeNode.Count = 0) orelse (s->type_ = Tko.TYPE_NONE) then return false
+    dim as int32 k = info->CtfeIndex( init )
+    if k < 0 then return false
+    if info->ctfeKind[k] <> 1 then return false
+    dim as Tko.TypeId t = types->Unqualify( s->type_ )
+    if types->Kind( t ) <> Tko.TK_BUILTIN then return false
+    return (types->BuiltinOf( t ) = Tko.TY_BOOLEAN)
+end function
+
 function NamedConst _
     ( byref ast as Tko.AstArena, byval s as Tko.Symbol ptr, byref src as Tko.SourceManager, _
       byref names as Tko.Interner, byval intBits as int32, byval syms as Tko.SymbolTable ptr, _
@@ -124,6 +139,17 @@ function NamedConst _
         end if
     end if
     v = ClampConstToTypeRef( ast, tref, v, intBits, @names, types, info )
+    '' A BOOLEAN COMPUTED WHILE COMPILING IS -1 OR 0 HERE, as every other true constant is. With no type
+    '' written nothing above clamps it, and over 'const K = IsOdd( 3 )' 'cint( K )' was 1, 'K = true'
+    '' false and 'not K' -2, where 'const K as boolean = IsOdd( 3 )' had -1, true and false.
+    if v.known andalso ComputedBoolean_( s, init, types, info ) then
+        dim as boolean yes = ConstIsTrue( v )
+        dim as ConstVal b
+        b.known = true
+        b.bits = 64
+        b.value = iif( yes, -1ll, 0ll )
+        v = b
+    end if
     FoldDone_( syms->folds, k, v, 0 )
     return v
 end function
