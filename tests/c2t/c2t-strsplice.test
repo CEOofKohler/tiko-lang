@@ -1,0 +1,10 @@
+'' tiko c2t: a backslash-newline inside a string literal is still a line. The declaration two
+'' lines below it is translated once, on its own line, and its C text is not copied into the .ti;
+'' the string is the joined one. --verify compiles the translation, so raw C text in it fails.
+'' TEST: cli
+'' CLEAN: build/.c2t/strsplice
+'' ARGS: c2t tests/c2t/src/strsplice.h --verify -o build/.c2t/strsplice/strsplice.ti
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE-HAS: build/.c2t/strsplice/strsplice.ti :: #define SPL_USAGE "first second"\n
+'' EXPECT-FILE-HAS: build/.c2t/strsplice/strsplice.ti :: declare function spl_after( byval v as int32 ) as int32
+'' EXPECT-FILE-NOT-HAS: build/.c2t/strsplice/strsplice.ti :: int spl_after(int v);

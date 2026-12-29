@@ -208,7 +208,12 @@ private function StrBytes_( byref c as CExpr, byref t as string, byref ok as boo
     dim as int32 i = 1
     dim as int32 e = len( t ) - 1
     while i < e
-        if t[i] = 92 then
+        '' A BACKSLASH-NEWLINE IS NO ESCAPE: C joined the two lines before it read the literal.
+        if (t[i] = 92) andalso (i + 1 < e) andalso (t[i + 1] = 10) then
+            i += 2
+        elseif (t[i] = 92) andalso (i + 2 < e) andalso (t[i + 1] = 13) andalso (t[i + 2] = 10) then
+            i += 3
+        elseif t[i] = 92 then
             r &= chr( Escape_( t, i, ok ) )
             if ok = false then return ""
         else

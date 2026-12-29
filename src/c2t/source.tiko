@@ -45,6 +45,9 @@ private sub Push_( byref src as C2tSource, byval kind as int32, byval ofs as int
     for i as int32 = ofs to e - 1
         if src.bytes[i] = 10 then t.endLine += 1
     next
+    '' A TOKEN THAT TAKES IN THE FILE'S LAST NEWLINE -- a '//' comment that ends backslash-newline
+    '' there -- still ends on the last line: nothing is on a line after it.
+    if t.endLine > src.lineStart.Count then t.endLine = src.lineStart.Count
     '' A COMMENT NEVER STARTS A LOGICAL LINE: '/* x */ #define' is still a directive.
     if kind <> CT_COMMENT then
         t.bol = atBol
@@ -111,14 +114,21 @@ private sub Lex_( byref src as C2tSource )
             while i < n
                 dim as int32 q = (*sp)[i]
                 if q = 92 then
-                    i += 2
+                    '' A BACKSLASH-NEWLINE INSIDE THE LITERAL joins two lines, with either line
+                    '' ending: the token takes it in, and ends on the later line.
+                    dim as int32 s2 = Splice_( *sp, i )
+                    i += iif( s2 > 0, s2, 2 )
                     continue while
                 end if
                 if (q = c) orelse (q = 10) then exit while
                 i += 1
             wend
+            if i > n then i = n
             if (i < n) andalso ((*sp)[i] = c) then i += 1
             Push_( src, iif( c = 34, CT_STRING, CT_CHAR ), st, i, line_, atBol )
+            '' ...AND THE LINES AFTER IT ARE COUNTED FROM THERE, as after a comment: a declaration
+            '' below a spliced string was placed one line up, and its own line copied as it stood.
+            line_ = src.toks[src.toks.Count - 1].endLine
         elseif IsIdStart_( c ) then
             while (i < n) andalso IsIdChar_( (*sp)[i] )
                 i += 1
@@ -132,14 +142,17 @@ private sub Lex_( byref src as C2tSource )
                 while i < n
                     dim as int32 q = (*sp)[i]
                     if q = 92 then
-                        i += 2
+                        dim as int32 s2 = Splice_( *sp, i )
+                        i += iif( s2 > 0, s2, 2 )
                         continue while
                     end if
                     if (q = qc) orelse (q = 10) then exit while
                     i += 1
                 wend
+                if i > n then i = n
                 if (i < n) andalso ((*sp)[i] = qc) then i += 1
                 Push_( src, iif( qc = 34, CT_STRING, CT_CHAR ), st, i, line_, atBol )
+                line_ = src.toks[src.toks.Count - 1].endLine
             else
                 Push_( src, CT_IDENT, st, i, line_, atBol )
             end if
