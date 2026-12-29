@@ -88,7 +88,16 @@ private function IsBuiltinValue_( byref lc as string ) as boolean
     return false
 end function
 
+'' A NAME THAT IS EXACTLY '_' IS NO NAME TO tiko. A '_' that no name character follows is the line
+'' continuation, in fbc and in tiko alike: the rest of its line is dropped and the next line
+'' joined on, so 'int _;' written '_ as long' lost the member, and 'byval _ as long' the rest of
+'' the declaration. It is renamed as a reserved word is, to '__', which is a name.
+private function IsContinuation_( byref n as string ) as boolean
+    return (n = "_")
+end function
+
 function NameReservedType( byref n as string ) as boolean
+    if IsContinuation_( n ) then return true
     dim as int32 k = KeywordClassOf_( n )
     if (k = KWCLASS_KEYWORD) orelse (k = KWCLASS_OPERATOR) then return true
     dim as string lc = lcase( n )
@@ -98,6 +107,7 @@ function NameReservedType( byref n as string ) as boolean
 end function
 
 function NameReservedValue( byref n as string ) as boolean
+    if IsContinuation_( n ) then return true
     if KeywordClassOf_( n ) >= 0 then return true
     return IsBuiltinValue_( lcase( n ) )
 end function
@@ -118,7 +128,7 @@ end function
 '' parser sees it.
 function NameReservedField( byref n as string ) as boolean
     dim as string lc = lcase( n )
-    return IsDeclWord_( lc ) orelse IsBuiltinMacro_( lc )
+    return IsContinuation_( n ) orelse IsDeclWord_( lc ) orelse IsBuiltinMacro_( lc )
 end function
 
 '' A field's name before collisions. AN ARRAY FIELD READS AS A CALL -- 'name(0 to 259)' --
@@ -127,7 +137,7 @@ end function
 '' is 'rgb__', as fbc-modern writes both. A scalar field of either name is fine as it is.
 function NameField( byref cname as string, byval isArray as boolean ) as string
     dim as string lc = lcase( cname )
-    if IsDeclWord_( lc ) then return cname & "_"
+    if IsDeclWord_( lc ) orelse IsContinuation_( cname ) then return cname & "_"
     dim as string cand = cname
     if IsBuiltinMacro_( lc ) then cand &= "_"
     if isArray andalso NameReservedValue( cname ) then cand &= "_"

@@ -673,6 +673,12 @@ sub MacroPass( byref x as CImp )
     '' ToAscii. fbc-modern's reason, word for word.
     for i as int32 = 0 to n - 1
         if len( target( i ) ) = 0 then continue for
+        '' AN ALIAS NAMED '_' cannot be written: a lone '_' is the line continuation (names.tiko),
+        '' and an alias keeps its C name or is not written at all.
+        if x.macroNames[i] = "_" then
+            Skip( x, "define", x.macroNames[i], "a lone '_' is FreeBASIC's line continuation, not a name" )
+            continue for
+        end if
         dim as string li = lcase( x.macroNames[i] )
         dim as boolean clash = NameTaken( x, x.macroNames[i] )
         for j as int32 = 0 to n - 1

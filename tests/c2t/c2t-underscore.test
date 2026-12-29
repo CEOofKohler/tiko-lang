@@ -1,0 +1,10 @@
+'' tiko c2t: a macro named '_' is renamed '__', since a lone '_' is tiko's line continuation and
+'' '#define _(s)' joined the next line on; a macro with a parameter named '_' is a TODO.
+'' TEST: cli
+'' CLEAN: build/.c2t/underscore
+'' ARGS: c2t tests/c2t/src/underscore.h -o build/.c2t/underscore/underscore.ti
+'' EXPECT-EXIT: 2
+'' EXPECT-FILE-HAS: build/.c2t/underscore/underscore.ti :: _ -> __
+'' EXPECT-FILE-HAS: build/.c2t/underscore/underscore.ti :: #define __(s) under_text((s))
+'' EXPECT-FILE-HAS: build/.c2t/underscore/underscore.ti :: C2T-TODO(function-like-macro) underscore.h:5 -- a parameter named '_', which is tiko's line continuation
+'' EXPECT-FILE-NOT-HAS: build/.c2t/underscore/underscore.ti :: \n#define _(s)

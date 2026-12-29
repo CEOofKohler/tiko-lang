@@ -425,6 +425,13 @@ private sub Define_( byref e as C2tEmit, byref env as CxEnv, byref dirs as C2tDi
                 Set_( e, k, 2, "", "function-like-macro", "variadic: tiko has no __VA_ARGS__" )
                 return
             end if
+            '' A PARAMETER NAMED '_' has no tiko spelling: a lone '_' is the line continuation, and a
+            '' macro's parameter cannot be renamed without rewriting its body.
+            if w = "_" then
+                Set_( e, k, 2, "", "function-like-macro", _
+                      "a parameter named '_', which is tiko's line continuation" )
+                return
+            end if
             if (w <> ",") andalso (e.src->toks[t].kind = CT_IDENT) then ps.Push( w )
             t += 1
         loop

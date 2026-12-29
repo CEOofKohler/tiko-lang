@@ -184,7 +184,7 @@ A callback whose **parameters** differ from the C type is also `TKO0833`. Treat 
 
 The C name is kept wherever tiko allows it, and every change is listed at the top of the binding with its reason.
 
-- **A word tiko already uses gets a `_`.** `abs`, `exit` and `system` in `stdlib.h`, and `sin`, `cos`, `exp` and `log` in `math.h`, become `abs_`, `exit_` and so on. A macro named like a tiko keyword is renamed the same way.
+- **A word tiko already uses gets a `_`.** `abs`, `exit` and `system` in `stdlib.h`, and `sin`, `cos`, `exp` and `log` in `math.h`, become `abs_`, `exit_` and so on. A macro named like a tiko keyword is renamed the same way, and so is a name that is exactly `_` (a member, a parameter, a function): alone, `_` is tiko's line continuation, so it becomes `__`.
 - **Names that differ only in case collide**, because tiko ignores case. The second gets a number: `_Exit` beside `exit` becomes `_Exit_2`.
 - **A type and a procedure may share a name.** The struct `INITCOMMONCONTROLSEX` and the function `InitCommonControlsEx` both keep their names, as do POSIX's `struct stat` and `stat()`.
 

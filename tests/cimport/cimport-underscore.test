@@ -1,0 +1,13 @@
+'' A name that is exactly '_' is renamed '__': tiko's lexer reads a lone '_' as a line continuation
+'' and drops the rest of the line. The binding parses (the layout check parses it), the record keeps
+'' its three members, and the ledger names the constant's change.
+'' TEST: cli
+'' ARGS: -cimport tests/cimport/src/underscore.h -cimport-out -
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: _ -> __  (FreeBASIC reserved)
+'' EXPECT-OUT: type under_rec extern "c"
+'' EXPECT-OUT: __ as long
+'' EXPECT-OUT: declare function under_sum cdecl alias "under_sum" ( byval __ as long, byval n as long ) as long
+'' EXPECT-OUT: const __ = 7
+'' EXPECT-NOT: byval _ as long
+'' EXPECT-NOT: tiko lays it out

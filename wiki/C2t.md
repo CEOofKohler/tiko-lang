@@ -174,7 +174,7 @@ A record used before it is defined is named through a hidden alias, `type Foo__f
 ## Remarks
 
 - `tiko c2t` and [`#cinclude`](modern-Cinclude) share tiko's C importer, so a type comes across the same way in both. `#cinclude` is the right tool for a header used as it is; `tiko c2t` for one you want to own.
-- Names: a tiko word is renamed with `_`; a name that collides with another case-insensitively gets `_2`. Each header is its own run, so a collision **between** two headers (a macro `SDL_MALLOC` in one, a function `SDL_malloc` in another) is not seen.
+- Names: a tiko word is renamed with `_`, and so is a name that is exactly `_` (alone it is tiko's line continuation; gettext's `_( )` becomes `__( )`); a macro with a parameter named `_` is a TODO; a name that collides with another case-insensitively gets `_2`. Each header is its own run, so a collision **between** two headers (a macro `SDL_MALLOC` in one, a function `SDL_malloc` in another) is not seen.
 - A header that cannot be parsed on its own (one that only makes sense included from another) cannot be translated on its own either. An included header that holds only decoration macros (SDL's `SDL_begin_code.h` and `SDL_close_code.h`) is not included at all: its macros are stripped where they are used.
 - A typedef whose name is a tiko type's in another case (`typedef uint8_t Uint8;`) declares nothing: to tiko the name already is that type.
 
