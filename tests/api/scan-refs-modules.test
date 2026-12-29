@@ -1,0 +1,22 @@
+'' REFERENCES THROUGH AN '#import': the importer binds the interface's copy of each name, and a use
+'' is listed under the module's own record -- a method, a field, a type, a generic, an enum's member
+'' with its enum and without. refmid is itself imported, and its uses of refleaf are listed too.
+'' Nothing is listed at a place that is the interface's and not the user's.
+'' TEST: cli
+'' ARGS: --dump-scan --scan-refs -i tests/api/src/scanrefsmod tests/api/src/scanrefsmod/main.tiko
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: [0] enum Color  @1:2:13
+'' EXPECT-OUT: [1] type Widget  @1:5:13
+'' EXPECT-OUT: [2] type Box  @1:11:13
+'' EXPECT-OUT: [3] enumval Red as Color  @1:3:5
+'' EXPECT-OUT: [4] field Caption as ustring  @1:6:5
+'' EXPECT-OUT: [5] sub Paint  @1:9:12
+'' EXPECT-OUT: refs: 18
+'' EXPECT-OUT: -> [5]  @2:4:7+5
+'' EXPECT-OUT: -> [3]  @2:4:22+3
+'' EXPECT-OUT: -> [1]  @2:3:36+6
+'' EXPECT-OUT: -> [4]  @0:4:3+7  write
+'' EXPECT-OUT: -> [5]  @0:5:3+5
+'' EXPECT-OUT: -> [3]  @0:5:24+3
+'' EXPECT-OUT: -> [1]  @0:3:16+6
+'' EXPECT-OUT: -> [2]  @0:6:16+3

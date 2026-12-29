@@ -1,0 +1,41 @@
+'' scanharvest.ti -- what scan.tiko and scanrefs.tiko share: one unit's harvest while it runs.
+#pragma once
+
+#include once "driver/scan.ti"
+
+namespace Tko.Scan
+
+    '' ONE UNIT'S HARVEST IN PROGRESS. The arrays are indexed by the front end's own ids and
+    '' hold a record index + 1 (0 = none), so a lookup is one load and never a search.
+    type Harvest_
+        as Tko.CompilerContext ptr ctx
+        as Tko.AstArena ptr        ast
+        as Tko.SymbolTable ptr     syms
+        as Tko.SemanticInfo ptr    info
+        as ScanResult ptr          r
+        as int32    fileMap( any )      '' FileId -> files index + 1
+        as int32    symRec( any )       '' SymbolId -> record index + 1
+        as uint32   defNode( any )      '' SymbolId -> its definition's N_PROC node
+        as uint32   endLoc( any )       '' N_PROC node -> where its END is
+        as int32    scopeParent( any )  '' ScopeId -> record index + 1 of its owner; 0 = top
+        as boolean scopeOk( any )      '' ScopeId -> harvested at all
+        as boolean scopeLocal( any )   '' ScopeId -> inside a procedure body
+        as string  typeName( any )     '' TypeId -> its spelling, once found
+        as boolean typeNamed( any )
+        as boolean instances           '' HarvestInstances_ is running
+        as containers.Map( of uint32, int32 ) enumAt    '' an enum member's location -> its record
+        as containers.Map( of uint32, uint32 ) instAt   '' a generic instance's TypeId -> its symbol
+        as containers.Map( of uint64, int32 ) refSeen   '' (file, line, column) of each ref -> its index
+    end type
+
+    declare function Spell_( byref h as Harvest_, byval nm as Tko.InternId ) as string
+    declare function IsWordByte_( byval b as uint8 ) as boolean
+    declare function FindWord_( byref ln as string, byref folded as string, byval from_ as int32 ) as int32
+    declare function FileOf_( byref h as Harvest_, byref d as Tko.DecodedLoc ) as int32
+    declare function StmtAt_( byref h as Harvest_, byval n as Tko.NodeId ) as Tko.StmtPayload ptr
+    '' With wantRefs, before CountRefs_: the unit's records, from 'first_', by name (ScanResult.refKey).
+    declare sub RecKeys_( byref h as Harvest_, byval first_ as int32 )
+    '' How often each record is read and written; with wantRefs, where.
+    declare sub CountRefs_( byref h as Harvest_ )
+
+end namespace

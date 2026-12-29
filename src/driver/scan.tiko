@@ -18,6 +18,7 @@
 #import "std/containers"
 #import "std/fs"
 #include once "driver/scan.ti"
+#include once "driver/scanharvest.ti"
 #include once "driver/unit.ti"
 #include once "driver/cimportmode.ti"
 #include once "driver/cincnet.ti"
@@ -42,31 +43,11 @@ function ScanResult.FileIndex( byref absPath as string ) as int32
     return this.files.Count - 1
 end function
 
-'' ONE UNIT'S HARVEST IN PROGRESS. The arrays are indexed by the front end's own ids and
-'' hold a record index + 1 (0 = none), so a lookup is one load and never a search.
-type Harvest_
-    as Tko.CompilerContext ptr ctx
-    as Tko.AstArena ptr        ast
-    as Tko.SymbolTable ptr     syms
-    as Tko.SemanticInfo ptr    info
-    as ScanResult ptr          r
-    as int32    fileMap( any )      '' FileId -> files index + 1
-    as int32    symRec( any )       '' SymbolId -> record index + 1
-    as uint32   defNode( any )      '' SymbolId -> its definition's N_PROC node
-    as uint32   endLoc( any )       '' N_PROC node -> where its END is
-    as int32    scopeParent( any )  '' ScopeId -> record index + 1 of its owner; 0 = top
-    as boolean scopeOk( any )      '' ScopeId -> harvested at all
-    as boolean scopeLocal( any )   '' ScopeId -> inside a procedure body
-    as string  typeName( any )     '' TypeId -> its spelling, once found
-    as boolean typeNamed( any )
-    as boolean instances           '' HarvestInstances_ is running
-end type
-
-private function Spell_( byref h as Harvest_, byval nm as Tko.InternId ) as string
+function Spell_( byref h as Harvest_, byval nm as Tko.InternId ) as string
     return h.ctx->names.Spelling( nm )
 end function
 
-private function IsWordByte_( byval b as uint8 ) as boolean
+function IsWordByte_( byval b as uint8 ) as boolean
     if (b >= asc( "a" )) andalso (b <= asc( "z" )) then return true
     if (b >= asc( "A" )) andalso (b <= asc( "Z" )) then return true
     if (b >= asc( "0" )) andalso (b <= asc( "9" )) then return true
@@ -76,7 +57,7 @@ end function
 
 '' The 1-based position of 'folded' in 'ln' at or after 'from_', as a whole word and
 '' ignoring ASCII case; 0 if it is not there.
-private function FindWord_( byref ln as string, byref folded as string, byval from_ as int32 ) as int32
+function FindWord_( byref ln as string, byref folded as string, byval from_ as int32 ) as int32
     dim as int32 n = len( folded )
     if n = 0 then return 0
     for i as int32 = from_ to len( ln ) - n + 1
@@ -113,7 +94,7 @@ end function
 
 '' The record file index of a decoded location. An interface file presents its module's
 '' source through '#line', so the PRESENTED name wins when there is one.
-private function FileOf_( byref h as Harvest_, byref d as Tko.DecodedLoc ) as int32
+function FileOf_( byref h as Harvest_, byref d as Tko.DecodedLoc ) as int32
     if d.shownName <> Tko.INTERN_NONE then
         return h.r->FileIndex( Spell_( h, d.shownName ) )
     end if
@@ -252,7 +233,7 @@ private function NodeIs_( byref h as Harvest_, byval n as int64, byval k as Tko.
     return (h.ast->Kind( cast( Tko.NodeId, n ) ) = k)
 end function
 
-private function StmtAt_( byref h as Harvest_, byval n as Tko.NodeId ) as Tko.StmtPayload ptr
+function StmtAt_( byref h as Harvest_, byval n as Tko.NodeId ) as Tko.StmtPayload ptr
     return h.ast->StmtOf( n )
 end function
 
@@ -598,6 +579,7 @@ private sub HarvestSymbol_ _
     if folded = "__dtor" then shown = "Destructor"
     dim as int32 ri = AddRec_( h, kind, shown, parent, at, folded )
     if cast( int32, sid ) <= ubound( h.symRec ) then h.symRec( sid ) = ri + 1
+    if kind = SK_ENUMVAL then h.enumAt.Put( cast( uint32, s->loc ), ri )
 
     dim as int32 fl = 0
     select case sk
@@ -692,88 +674,6 @@ private sub HarvestSymbol_ _
             AddThis_( h, ri, parent, at )
         end if
     end if
-end sub
-
-'' HOW OFTEN EACH HARVESTED SYMBOL IS READ AND WRITTEN -- see the header.
-''
-'' ...AND, WITH wantRefs, WHERE (contract v6 TKP_REF): one record per identifier whose text is
-'' at its location -- read back from the line, so a name a macro or a desugaring wrote, which
-'' has no text there, is not listed and an editor never renames what the user did not write.
-private sub AddRef_( byref h as Harvest_, byval n as Tko.NodeId, byval ri as int32, _
-                     byref refAt as containers.Map( of uint32, int32 ), byval search as boolean = false )
-    dim as Tko.SourceLoc at = h.ast->Loc( n )
-    if at = Tko.LOC_NONE then return
-    if h.ctx->sources.IsBuiltin( at ) then return
-    dim as Tko.DecodedLoc d = h.ctx->sources.Decode( at )
-    if d.file = Tko.FILE_NONE then return
-    dim as string folded = Tko.Text.LowerAscii( h.r->syms[ri].name )
-    dim as int32 nlen = len( folded )
-    if nlen = 0 then return
-    dim as string ln = h.ctx->sources.LineText( d.file, d.physLine )
-    dim as int32 col = d.offset - h.ctx->sources.LineStart( d.file, d.physLine ) + 1
-    '' A TYPE NAME's node is at the typeref, which may start at 'const' or a namespace: the
-    '' name is the first whole word at or after it on that line.
-    if search andalso (col >= 1) then col = FindWord_( ln, folded, col )
-    if (col < 1) orelse (col + nlen - 1 > len( ln )) then return
-    if Tko.Text.LowerAscii( mid( ln, col, nlen ) ) <> folded then return
-    if (col > 1) andalso IsWordByte_( ln[col - 2] ) then return
-    if (col + nlen <= len( ln )) andalso IsWordByte_( ln[col + nlen - 1] ) then return
-    dim as ScanRef rf
-    rf.sym = ri
-    rf.file = FileOf_( h, d )
-    if rf.file < 0 then return
-    rf.line = d.physLine
-    rf.col = col
-    rf.length = nlen
-    refAt.Add( cast( uint32, n ), h.r->refs.Count )
-    h.r->refs.Push( rf )
-end sub
-
-private sub CountRefs_( byref h as Harvest_ )
-    dim as int32 nNodes = h.ast->Count( )
-    dim as containers.Map( of uint32, int32 ) refAt     '' N_IDENT -> its refs index
-    for n as int32 = 1 to nNodes
-        if h.ast->Kind( cast( Tko.NodeId, n ) ) <> Tko.N_IDENT then continue for
-        dim as int32 sid = cast( int32, h.info->RefOf( cast( Tko.NodeId, n ) ) )
-        if (sid <= 0) orelse (sid > ubound( h.symRec )) then continue for
-        if h.symRec( sid ) > 0 then
-            h.r->syms[h.symRec( sid ) - 1].reads += 1
-            if h.r->wantRefs then AddRef_( h, cast( Tko.NodeId, n ), h.symRec( sid ) - 1, refAt )
-        end if
-    next
-    '' A NAMED TYPE where it is used -- 'as Widget ptr' -- is a reference too, but not a read.
-    if h.r->wantRefs then
-        for n as int32 = 1 to nNodes
-            if h.ast->Kind( cast( Tko.NodeId, n ) ) <> Tko.N_TYPEREF then continue for
-            dim as int32 sid = cast( int32, h.info->RefOf( cast( Tko.NodeId, n ) ) )
-            if (sid <= 0) orelse (sid > ubound( h.symRec )) then continue for
-            if h.symRec( sid ) > 0 then AddRef_( h, cast( Tko.NodeId, n ), h.symRec( sid ) - 1, refAt, true )
-        next
-    end if
-    for n as int32 = 1 to nNodes
-        dim as Tko.NodeId id = cast( Tko.NodeId, n )
-        if h.ast->Kind( id ) <> Tko.N_AMBIGUOUS then continue for
-        if h.info->AmbiguousOf( id ) <> Tko.AMB_ASSIGN then continue for
-        dim as Tko.StmtPayload ptr sp = StmtAt_( h, id )
-        dim as Tko.NodeId tgt = sp->a
-        if tgt = Tko.NODE_NONE then continue for
-        if h.ast->Kind( tgt ) = Tko.N_MEMBER then
-            tgt = h.ast->BinaryOf( tgt )->rhs
-        end if
-        if tgt = Tko.NODE_NONE then continue for
-        if h.ast->Kind( tgt ) <> Tko.N_IDENT then continue for
-        dim as int32 sid = cast( int32, h.info->RefOf( tgt ) )
-        if (sid <= 0) orelse (sid > ubound( h.symRec )) then continue for
-        if h.symRec( sid ) = 0 then continue for
-        dim as int32 ri = h.symRec( sid ) - 1
-        h.r->syms[ri].writes += 1
-        dim as int32 rix = -1
-        if refAt.TryGet( cast( uint32, tgt ), rix ) then h.r->refs[rix].flags or= RF_WRITE
-        '' A PLAIN '=' only writes; 'x += 1' reads x as well, and keeps its read.
-        if sp->op = Tko.TK_EQ then
-            if h.r->syms[ri].reads > 0 then h.r->syms[ri].reads -= 1
-        end if
-    next
 end sub
 
 '' AN EXPORTED MACRO'S BODY AS WRITTEN -- 'FB.PathJoin' -- when it is on one line; "".
@@ -880,6 +780,7 @@ private sub HarvestInstances_( byref h as Harvest_ )
         dim as Tko.TypeId bt = h.ctx->types.BaseOf( os->type_ )
         if bt <> Tko.TYPE_NONE then h.r->syms[ri].typeText = TypeText_( h, bt, ignore )
         h.symRec( own ) = ri + 1
+        h.instAt.Put( cast( uint32, os->type_ ), cast( uint32, own ) )
         h.scopeOk( sc ) = true
         h.scopeParent( sc ) = ri + 1
         h.scopeLocal( sc ) = false
@@ -923,6 +824,7 @@ private sub Harvest_Unit _
 
     dim as ScanResult ptr r = cast( ScanResult ptr, ctx.scan )
     if r = nullptr then return
+    dim as int32 firstRec = r->syms.Count
     dim as Harvest_ h
     h.ctx = @ctx
     h.ast = @ast
@@ -979,6 +881,7 @@ private sub Harvest_Unit _
     HarvestExports_( h, pr )
 
     HarvestInstances_( h )
+    if r->wantRefs then RecKeys_( h, firstRec )
     CountRefs_( h )
 end sub
 
@@ -1259,9 +1162,12 @@ sub Finish( byref ctx as Tko.CompilerContext )
 
     '' WHAT THE ROOT CANNOT SEE goes: a module's record still at top level (private, or of
     '' a module only a module imports), and everything under one.
-    for i as int32 = 0 to n - 1
-        if (len( r->syms[i].chain ) > 0) andalso (r->syms[i].parent < 0) then r->syms[i].dropped = true
-    next
+    '' WITH wantRefs IT STAYS: a use in one imported module of another's name is listed under it.
+    if r->wantRefs = false then
+        for i as int32 = 0 to n - 1
+            if (len( r->syms[i].chain ) > 0) andalso (r->syms[i].parent < 0) then r->syms[i].dropped = true
+        next
+    end if
     dim as boolean moved = true
     while moved
         moved = false
@@ -1400,6 +1306,7 @@ function Dump( byref r as ScanResult ) as string
             dim as ScanRef ptr f = @r.refs[i]
             o &= "  -> [" & f->sym & "]  @" & f->file & ":" & f->line & ":" & f->col & "+" & f->length
             if (f->flags and RF_WRITE) <> 0 then o &= "  write"
+            if (f->flags and RF_DECL) <> 0 then o &= "  decl"
             o &= chr( 10 )
         next
     end if

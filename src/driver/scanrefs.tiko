@@ -1,0 +1,238 @@
+'' scanrefs.tiko -- THE EDITOR SCAN's uses: how often each record is read and written, and, asked
+'' for (contract v6 TKP_REF), where each name is written -- what find-references and rename stand on.
+
+#import "std/containers"
+#include once "driver/scanharvest.ti"
+#include once "driver/unit.ti"
+#include once "symbols/modsym.ti"
+#include once "support/text.ti"
+
+namespace Tko.Scan
+
+'' A generic instance's name as its generic is written: 'Box' of 'box<6>' and of 'Box( of long )'.
+private function GenericName_( byref nm as string ) as string
+    dim as int32 cut = instr( nm, any "<(" )
+    if cut > 1 then return Tko.Text.StripArity( rtrim( left( nm, cut - 1 ) ) )
+    return Tko.Text.StripArity( nm )
+end function
+
+'' Whether 'at' is in an imported module's interface: text the compiler wrote, not the user.
+private function InInterface_( byref h as Harvest_, byval at as Tko.SourceLoc ) as boolean
+    dim as uint32 p = cast( uint32, at )
+    for each f as uint32 in h.ctx->ifaceFiles
+        if f = cast( uint32, Tko.FILE_NONE ) then continue for
+        dim as Tko.SourceFile ptr sf = h.ctx->sources.FileAt( cast( Tko.FileId, f ) )
+        if sf = nullptr then continue for
+        dim as uint32 lo = cast( uint32, sf->locBase )
+        if (p >= lo) andalso (p <= lo + cast( uint32, sf->text.Count )) then return true
+    next
+    return false
+end function
+
+'' EACH RECORD OF THE UNIT JUST HARVESTED, BY THE NAME AN IMPORTER BINDS. An importer's names are the
+'' interface's copies, whose places are only near the truth, so a use joins its record by name:
+'' "chain|type.member", a type marked apart from a value of its name. An overload set's first is its
+'' head, as a call binds it. An enum's member is also itself without the enum.
+sub RecKeys_( byref h as Harvest_, byval first_ as int32 )
+    dim as string pre = ""
+    if h.r->importing then pre = Tko.Text.LowerAscii( h.ctx->unit.modChain )
+    for i as int32 = first_ to h.r->syms.Count - 1
+        if (h.r->syms[i].flags and SF_GENERIC) <> 0 then continue for
+        dim as string path = Tko.Text.LowerAscii( h.r->syms[i].name ), short_ = ""
+        dim as int32 pa = h.r->syms[i].parent
+        if (h.r->syms[i].kind = SK_ENUMVAL) andalso (pa >= 0) then short_ = path
+        dim as boolean first = true
+        while pa >= 0
+            dim as string up = Tko.Text.LowerAscii( h.r->syms[pa].name ) & "."
+            path = up & path
+            if (len( short_ ) > 0) andalso (first = false) then short_ = up & short_
+            first = false
+            pa = h.r->syms[pa].parent
+        wend
+        dim as int32 was = -1
+        select case h.r->syms[i].kind
+        case SK_TYPE, SK_UNION, SK_ENUM, SK_SUM, SK_TYPEDEF
+            '' Two types of one name -- Box( of T ) and Box( of K, V ) -- can't be told apart here.
+            path &= ":t"
+            if h.r->refKey.TryGet( pre & "|" & path, was ) then h.r->refKey.Put( pre & "|" & path, -1 )
+        end select
+        if h.r->refKey.Contains( pre & "|" & path ) = false then h.r->refKey.Put( pre & "|" & path, i )
+        if len( short_ ) = 0 then continue for
+        if h.r->refKey.Contains( pre & "|" & short_ ) = false then h.r->refKey.Put( pre & "|" & short_, i )
+    next
+end sub
+
+'' THE RECORD A USE OF 'sid' IS LISTED UNDER, -1 when there is none: its own; an imported name's in
+'' its module; a generic type's for one of its instances; an enum member's for the copy of it
+'' beside the enum.
+private function RefRec_( byref h as Harvest_, byval sid as Tko.SymbolId ) as int32
+    dim as Tko.Symbol ptr s = h.syms->SymbolAt( sid )
+    if s = nullptr then return -1
+    dim as int32 own = -1
+    if cast( int32, sid ) <= ubound( h.symRec ) then own = h.symRec( cast( int32, sid ) ) - 1
+    dim as string nm = Spell_( h, s->name )
+    dim as boolean inst = (instr( nm, "<" ) > 0)
+    if (inst = false) andalso ((s->flags and Tko.SYMF_IMPORTED) = 0) then
+        if own >= 0 then
+            if (h.r->syms[own].flags and SF_GENERIC) = 0 then return own
+        elseif cast( Tko.SymbolKind, s->kind ) = Tko.SYM_ENUMCONST then
+            if h.enumAt.TryGet( cast( uint32, s->loc ), own ) then return own
+        end if
+    end if
+    dim as string path = GenericName_( nm )
+    select case cast( Tko.SymbolKind, s->kind )
+    case Tko.SYM_UDT, Tko.SYM_ENUM, Tko.SYM_TYPEDEF : path &= ":t"
+    end select
+    dim as string pre = ""
+    if h.r->importing then pre = Tko.Text.LowerAscii( h.ctx->unit.modChain )
+    dim as boolean imported = false
+    dim as Tko.ScopeId sc = s->parent
+    while sc <> Tko.SCOPE_NONE
+        dim as Tko.SymScope ptr scp = h.syms->ScopeAt( sc )
+        if scp = nullptr then exit while
+        if scp->owner <> Tko.SYMBOL_NONE then
+            dim as int32 k = h.syms->ImportIndexOf( scp->owner )
+            if k >= 0 then
+                pre = Tko.Text.LowerAscii( h.syms->importChains[k] )
+                imported = true
+                exit while
+            end if
+            path = GenericName_( Spell_( h, h.syms->SymbolAt( scp->owner )->name ) ) & "." & path
+        end if
+        sc = scp->parent
+    wend
+    '' An instance's member keeps the record of its own it always had, but an imported one's
+    '' place is the interface's.
+    if (own >= 0) andalso (imported = false) andalso (inst = false) then return own
+    dim as int32 ri = -1
+    if h.r->refKey.TryGet( pre & "|" & path, ri ) then return ri
+    return own
+end function
+
+'' HOW OFTEN EACH HARVESTED SYMBOL IS READ AND WRITTEN -- see the header.
+''
+'' ...AND, WITH wantRefs, WHERE (contract v6 TKP_REF): one record per identifier whose text is
+'' at its location -- read back from the line, so a name a macro or a desugaring wrote, which
+'' has no text there, is not listed and an editor never renames what the user did not write.
+private sub AddRef_( byref h as Harvest_, byval n as Tko.NodeId, byval ri as int32, _
+                     byref refAt as containers.Map( of uint32, int32 ), byval search as boolean = false, _
+                     byval flags as int32 = 0 )
+    dim as Tko.SourceLoc at = h.ast->Loc( n )
+    if at = Tko.LOC_NONE then return
+    if h.ctx->sources.IsBuiltin( at ) then return
+    if InInterface_( h, at ) then return
+    dim as Tko.DecodedLoc d = h.ctx->sources.Decode( at )
+    if d.file = Tko.FILE_NONE then return
+    dim as string folded = GenericName_( Tko.Text.LowerAscii( h.r->syms[ri].name ) )
+    dim as int32 nlen = len( folded )
+    if nlen = 0 then return
+    dim as string ln = h.ctx->sources.LineText( d.file, d.physLine )
+    dim as int32 col = d.offset - h.ctx->sources.LineStart( d.file, d.physLine ) + 1
+    '' A TYPE NAME's node is at the typeref, which may start at 'const' or a namespace: the
+    '' name is the first whole word at or after it on that line.
+    if search andalso (col >= 1) then col = FindWord_( ln, folded, col )
+    if (col < 1) orelse (col + nlen - 1 > len( ln )) then return
+    if Tko.Text.LowerAscii( mid( ln, col, nlen ) ) <> folded then return
+    if (col > 1) andalso IsWordByte_( ln[col - 2] ) then return
+    if (col + nlen <= len( ln )) andalso IsWordByte_( ln[col + nlen - 1] ) then return
+    dim as ScanRef rf
+    rf.sym = ri
+    rf.file = FileOf_( h, d )
+    if rf.file < 0 then return
+    rf.line = d.physLine
+    rf.col = col
+    rf.length = nlen
+    rf.flags = flags
+    '' The record's own place is not a use of it; and a place is listed once.
+    if ((flags and RF_DECL) <> 0) andalso (h.r->syms[ri].file = rf.file) andalso (h.r->syms[ri].line = rf.line) _
+       andalso (h.r->syms[ri].col = rf.col) then return
+    dim as uint64 place = (cast( uint64, rf.file ) shl 48) or (cast( uint64, rf.line ) shl 20) or cast( uint64, rf.col )
+    if search andalso h.refSeen.Contains( place ) then return
+    h.refSeen.Put( place, h.r->refs.Count )
+    if h.ast->Kind( n ) = Tko.N_IDENT then refAt.Add( cast( uint32, n ), h.r->refs.Count )
+    h.r->refs.Push( rf )
+end sub
+
+'' WHAT A PROCEDURE'S HEADER NAMES, which no expression does: the procedure, at a DECLARE and at a
+'' definition elsewhere than its record; and the type in 'sub Widget.Paint' or 'constructor Widget'.
+private sub ProcNames_( byref h as Harvest_, byref refAt as containers.Map( of uint32, int32 ) )
+    for n as int32 = 1 to h.ast->Count( )
+        dim as Tko.NodeId id = cast( Tko.NodeId, n )
+        if h.ast->Kind( id ) <> Tko.N_PROC then continue for
+        dim as Tko.SymbolId sid = h.info->RefOf( id )
+        dim as Tko.Symbol ptr s = h.syms->SymbolAt( sid )
+        if s = nullptr then continue for
+        dim as string nm = Spell_( h, s->name )
+        if (len( nm ) > 0) andalso IsWordByte_( nm[0] ) andalso (left( nm, 2 ) <> "__") then
+            dim as int32 ri = RefRec_( h, sid )
+            if ri >= 0 then AddRef_( h, id, ri, refAt, true, RF_DECL )
+        end if
+        if StmtAt_( h, id )->b = Tko.NODE_NONE then continue for
+        dim as Tko.SymScope ptr scp = h.syms->ScopeAt( s->parent )
+        if (scp = nullptr) orelse (scp->owner = Tko.SYMBOL_NONE) then continue for
+        if cast( Tko.ScopeKind, scp->kind ) <> Tko.SCOPEK_TYPE then continue for
+        dim as int32 ti = RefRec_( h, scp->owner )
+        if ti >= 0 then AddRef_( h, id, ti, refAt, true )
+    next
+end sub
+
+sub CountRefs_( byref h as Harvest_ )
+    dim as int32 nNodes = h.ast->Count( )
+    dim as containers.Map( of uint32, int32 ) refAt     '' N_IDENT -> its refs index
+    for n as int32 = 1 to nNodes
+        if h.ast->Kind( cast( Tko.NodeId, n ) ) <> Tko.N_IDENT then continue for
+        dim as int32 sid = cast( int32, h.info->RefOf( cast( Tko.NodeId, n ) ) )
+        if (sid <= 0) orelse (sid > ubound( h.symRec )) then continue for
+        if h.symRec( sid ) > 0 then h.r->syms[h.symRec( sid ) - 1].reads += 1
+        if h.r->wantRefs then
+            dim as int32 ri = RefRec_( h, cast( Tko.SymbolId, sid ) )
+            if ri >= 0 then AddRef_( h, cast( Tko.NodeId, n ), ri, refAt )
+        end if
+    next
+    '' A NAMED TYPE where it is used -- 'as Widget ptr' -- is a reference too, but not a read.
+    if h.r->wantRefs then
+        for n as int32 = 1 to nNodes
+            if h.ast->Kind( cast( Tko.NodeId, n ) ) <> Tko.N_TYPEREF then continue for
+            dim as int32 sid = cast( int32, h.info->RefOf( cast( Tko.NodeId, n ) ) )
+            if sid <= 0 then
+                '' 'Box( of long )' names its generic, and its type is the instance.
+                dim as Tko.TypeId t = h.info->TypeOf_( cast( Tko.NodeId, n ) )
+                while h.ctx->types.Kind( h.ctx->types.Unqualify( t ) ) = Tko.TK_POINTER
+                    t = h.ctx->types.Inner( h.ctx->types.Unqualify( t ) )
+                wend
+                dim as uint32 inst = 0
+                if h.instAt.TryGet( cast( uint32, h.ctx->types.Unqualify( t ) ), inst ) then sid = cast( int32, inst )
+            end if
+            if (sid <= 0) orelse (sid > ubound( h.symRec )) then continue for
+            dim as int32 ri = RefRec_( h, cast( Tko.SymbolId, sid ) )
+            if ri >= 0 then AddRef_( h, cast( Tko.NodeId, n ), ri, refAt, true )
+        next
+        ProcNames_( h, refAt )
+    end if
+    for n as int32 = 1 to nNodes
+        dim as Tko.NodeId id = cast( Tko.NodeId, n )
+        if h.ast->Kind( id ) <> Tko.N_AMBIGUOUS then continue for
+        if h.info->AmbiguousOf( id ) <> Tko.AMB_ASSIGN then continue for
+        dim as Tko.StmtPayload ptr sp = StmtAt_( h, id )
+        dim as Tko.NodeId tgt = sp->a
+        if tgt = Tko.NODE_NONE then continue for
+        if h.ast->Kind( tgt ) = Tko.N_MEMBER then
+            tgt = h.ast->BinaryOf( tgt )->rhs
+        end if
+        if tgt = Tko.NODE_NONE then continue for
+        if h.ast->Kind( tgt ) <> Tko.N_IDENT then continue for
+        dim as int32 sid = cast( int32, h.info->RefOf( tgt ) )
+        if (sid <= 0) orelse (sid > ubound( h.symRec )) then continue for
+        dim as int32 rix = -1
+        if refAt.TryGet( cast( uint32, tgt ), rix ) then h.r->refs[rix].flags or= RF_WRITE
+        if h.symRec( sid ) = 0 then continue for
+        dim as int32 ri = h.symRec( sid ) - 1
+        h.r->syms[ri].writes += 1
+        '' A PLAIN '=' only writes; 'x += 1' reads x as well, and keeps its read.
+        if sp->op = Tko.TK_EQ then
+            if h.r->syms[ri].reads > 0 then h.r->syms[ri].reads -= 1
+        end if
+    next
+end sub
+
+end namespace

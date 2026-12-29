@@ -103,6 +103,7 @@ namespace Tko.Scan
     '' by what the name RESOLVED to rather than how it is spelled. A name a macro wrote has
     '' no text of its own at its location and is not listed.
     const RF_WRITE = &h0001      '' the target of an assignment
+    const RF_DECL  = &h0002      '' the name in a DECLARE, or in a definition that is not the record's own place
     type ScanRef
         as int32   sym           '' index into ScanResult.syms
         as int32   file          '' index into ScanResult.files
@@ -122,6 +123,8 @@ namespace Tko.Scan
         as ScanDiagVec diags
         as ScanRefVec  refs     '' only when wantRefs
         as boolean     wantRefs
+        '' ...and each record by the name an importer knows it by (RecKeys_): "chain|type.member".
+        as containers.Map( of string, int32 ) refKey
         as int32       hostVersion  '' the host's TKP_VERSION, 0 = the newest (the CLI's dump)
         '' ---- input: the root's text, when the caller scans an unsaved buffer ----
         as boolean     hasRootText
