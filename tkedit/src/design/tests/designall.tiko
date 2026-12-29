@@ -1779,12 +1779,22 @@ sub ListTreeSuite( )
     Check( instr( g, "    dim as boolean Allow = true" & LF & "    dim as Form ptr f = tkForms_ObjectOf( d->hList )" & LF ) > 0, "listtree: CanDrop allows unless told" )
     Check( instr( g, "private function Thunk_lst_EndLabelEdit( byval hList as TK_WIDGET ptr, byval row as integer, byval newText as ustring ) as boolean" & LF _
         & "    dim as boolean Accept = true" & LF ) > 0, "listtree: EndLabelEdit accepts unless told" )
-    Check( instr( g, "    dim as integer BestWidth" & LF & "    dim as Form ptr f = tkForms_ObjectOf( hHeader )" & LF ) > 0, "listtree: ColumnAutoSize answers BestWidth, found through the header" )
+    Check( instr( g, "    dim as integer BestWidth" & LF & "    dim as Form ptr f = tkForms_ObjectOf( tkWidget_Parent( hHeader ) )" & LF ) > 0, "listtree: ColumnAutoSize answers BestWidth, found through the header's list" )
     Check( (instr( g, "#import ""vendor/tkControls/tkColumnHeader""" ) > 0) andalso (instr( g, LF & "using tkColumnHeader" & LF ) > 0), "listtree: a header type's module is in scope" )
     dim as Array( of ustring ) im = reconcile.ImportsFor( "byval p as TKCOLUMNHEADER_PAINTINFO ptr", "tkListTree" )
     Check( (im.Count( ) = 1) andalso (im[0] = "tkColumnHeader"), "listtree: a header handler's file imports tkColumnHeader", str( im.Count( ) ) )
     im = reconcile.ImportsFor( "byval d as TKLISTTREE_DROPINFO ptr, byref Allow as boolean", "tkListTree" )
     Check( (im.Count( ) = 1) andalso (im[0] = "tkListTree"), "listtree: its own types import tkListTree" )
+    ' an array's thunk asks which element the callback is about: that is the list, not its header
+    dim as ustring srcA = "format = 2" & LF & LF & "[form]" & LF & "caption = ""L""" & LF & "width = 300" & LF & "height = 200" & LF _
+        & Ctl( "lst[0]", "ListTree" ) & LF & "[control.events]" & LF & "ColumnClick = ""lst_ColumnClick""" & LF & "ColumnResize = ""lst_ColumnResize""" & LF _
+        & "HeaderPaint = ""lst_HeaderPaint""" & LF & "HeaderTooltip = ""lst_HeaderTip""" & LF & "ColumnAutoSize = ""lst_AutoSize""" & LF
+    dim as FormDoc da
+    Check( ReadForm( srcA, da ), "listtree: an array's form parses" )
+    dim as ustring ga = codegen.Generate( da, "frmL", "frmL.tkform", srcA )
+    Check( instr( ga, "f->lst.IndexOf( tkWidget_Parent( hHeader ) )" ) > 0, "listtree: in an array a header event is its list's" )
+    Check( instr( ga, "f->lst.IndexOf( tkWidget_Parent( p->hHeader ) )" ) > 0, "listtree: and so is HeaderPaint" )
+    Check( (instr( ga, ".IndexOf( hHeader )" ) = 0) andalso (instr( ga, ".IndexOf( p->hHeader )" ) = 0), "listtree: no element is looked up by the header" )
 end sub
 
 ' A ComboBox's selected item (after its entries), tooltip rows, and its Paint and Message events.
@@ -2023,6 +2033,13 @@ sub ScrollPanelSuite( )
     ' SCP_PAINTINFO is the ScrollPanel's own type, though not spelled TK*: a handler file imports it
     dim as Array( of ustring ) im = reconcile.ImportsFor( "byval p as SCP_PAINTINFO ptr", "tkScrollPanel" )
     Check( (im.Count( ) = 1) andalso (im[0] = "tkScrollPanel"), "scrollpanel: a Paint handler's file imports tkScrollPanel" )
+    ' an array's thunk asks which element the callback is about: Layout's hPanel is the inner page
+    dim as ustring srcA = "format = 2" & LF & LF & "[form]" & LF & "caption = ""S""" & LF & "width = 300" & LF & "height = 200" & LF _
+        & Ctl( "scp[0]", "ScrollPanel" ) & LF & "[control.events]" & LF & "Layout = ""scp_Layout""" & LF
+    dim as FormDoc da
+    Check( ReadForm( srcA, da ), "scrollpanel: an array's form parses" )
+    dim as ustring ga = codegen.Generate( da, "frmS", "frmS.tkform", srcA )
+    Check( instr( ga, "f->scp.IndexOf( tkWidget_Parent( hPanel ) )" ) > 0, "scrollpanel: in an array Layout is its scroll panel's" )
 end sub
 
 ' A VScrollBar's and an HScrollBar's Paint: the paint info names the bar, so the form is found.

@@ -1194,7 +1194,7 @@ events = [
   { name="Scroll", set="tkScrollPanel_SetScrollCallback", type="SCP_ScrollCallbackSub", sig="byval hScrollPanel as TK_WIDGET ptr, byval newPos as int32", params="byval newPos as int32", args="newPos" },
   { name="Paint", set="tkScrollPanel_SetPaintCallback", type="SCP_PaintCallbackSub", sig="byval p as SCP_PAINTINFO ptr", params="byval p as SCP_PAINTINFO ptr", args="p", widget="p->hScrollPanel" },
   { name="Message", set="tkScrollPanel_SetMessageCallback", type="SCP_MessageCallbackFunc", sig="byval m as SCP_MESSAGEINFO ptr", params="byval m as SCP_MESSAGEINFO ptr, byref Handled as boolean", args="m, Handled", widget="m->hScrollPanel", returns="boolean", result="Handled" },
-  { name="Layout", set="tkScrollPanel_SetLayoutCallback", type="SCP_LayoutCallbackFunc", sig="byval hPanel as TK_WIDGET ptr, byval cxPanel as int32", params="byval cxPanel as int32, byref ContentHeight as int32", args="cxPanel, ContentHeight", returns="int32", result="ContentHeight" },
+  { name="Layout", set="tkScrollPanel_SetLayoutCallback", type="SCP_LayoutCallbackFunc", sig="byval hPanel as TK_WIDGET ptr, byval cxPanel as int32", params="byval cxPanel as int32, byref ContentHeight as int32", args="cxPanel, ContentHeight", widget="tkWidget_Parent( hPanel )", returns="int32", result="ContentHeight" },
 ]
 
 [[control]]
@@ -1276,8 +1276,8 @@ props = [
 ]
 events = [
   { name="Activate", set="tkListTree_SetActivateCallback", type="LT_ActivateCallbackSub", sig="byval hList as TK_WIDGET ptr, byval row as integer", params="byval row as integer", args="row" },
-  { name="ColumnClick", set="tkListTree_SetColumnClickCallback", type="HDR_ClickCallbackSub", sig="byval hHeader as TK_WIDGET ptr, byval idx as integer", params="byval idx as integer", args="idx" },
-  { name="ColumnResize", set="tkListTree_SetColumnResizeCallback", type="HDR_WidthChangedCallbackSub", sig="byval hHeader as TK_WIDGET ptr, byval idx as integer, byval nWidth as integer, byval bLive as boolean", params="byval idx as integer, byval nWidth as integer, byval bLive as boolean", args="idx, nWidth, bLive" },
+  { name="ColumnClick", set="tkListTree_SetColumnClickCallback", type="HDR_ClickCallbackSub", sig="byval hHeader as TK_WIDGET ptr, byval idx as integer", params="byval idx as integer", args="idx", widget="tkWidget_Parent( hHeader )" },
+  { name="ColumnResize", set="tkListTree_SetColumnResizeCallback", type="HDR_WidthChangedCallbackSub", sig="byval hHeader as TK_WIDGET ptr, byval idx as integer, byval nWidth as integer, byval bLive as boolean", params="byval idx as integer, byval nWidth as integer, byval bLive as boolean", args="idx, nWidth, bLive", widget="tkWidget_Parent( hHeader )" },
   { name="DragDrop", set="tkListTree_SetDragDropCallback", type="LT_DragDropCallbackSub", sig="byval hList as TK_WIDGET ptr, byval newFirstRow as integer, byval count as integer", params="byval newFirstRow as integer, byval count as integer", args="newFirstRow, count" },
   { name="ExpandCollapse", set="tkListTree_SetExpandCollapseCallback", type="LT_ExpandCollapseCallbackSub", sig="byval hList as TK_WIDGET ptr, byval row as integer, byval bExpanded as boolean", params="byval row as integer, byval bExpanded as boolean", args="row, bExpanded" },
   { name="ItemCheck", set="tkListTree_SetItemCheckCallback", type="LT_ItemCheckCallbackFunc", sig="byval hList as TK_WIDGET ptr, byval row as integer, byval oldState as int32, byref newState as int32", params="byval row as integer, byval oldState as int32, byref newState as int32, byref Allow as boolean", args="row, oldState, newState, Allow", returns="boolean", result="Allow", result_init="true" },
@@ -1289,9 +1289,9 @@ events = [
   { name="CanDrop", set="tkListTree_SetCanDropCallback", type="LT_CanDropCallbackFunc", sig="byval d as TKLISTTREE_DROPINFO ptr", params="byval d as TKLISTTREE_DROPINFO ptr, byref Allow as boolean", args="d, Allow", widget="d->hList", returns="boolean", result="Allow", result_init="true" },
   { name="BeginLabelEdit", set="tkListTree_SetBeginLabelEditCallback", type="LT_BeginLabelEditCallbackFunc", sig="byval hList as TK_WIDGET ptr, byval row as integer", params="byval row as integer, byref Allow as boolean", args="row, Allow", returns="boolean", result="Allow", result_init="true" },
   { name="EndLabelEdit", set="tkListTree_SetEndLabelEditCallback", type="LT_EndLabelEditCallbackFunc", sig="byval hList as TK_WIDGET ptr, byval row as integer, byval newText as ustring", params="byval row as integer, byval newText as ustring, byref Accept as boolean", args="row, newText, Accept", returns="boolean", result="Accept", result_init="true" },
-  { name="HeaderPaint", set="tkListTree_SetHeaderPaintCallback", type="HDR_PaintCallbackSub", sig="byval p as TKCOLUMNHEADER_PAINTINFO ptr", params="byval p as TKCOLUMNHEADER_PAINTINFO ptr", args="p", widget="p->hHeader" },
-  { name="HeaderTooltip", set="tkListTree_SetHeaderTooltipCallback", type="HDR_TooltipCallbackFunc", sig="byval hHeader as TK_WIDGET ptr, byval idx as integer", params="byval idx as integer, byref Text as ustring", args="idx, Text", returns="ustring", result="Text" },
-  { name="ColumnAutoSize", set="tkListTree_SetColumnAutoSizeCallback", type="HDR_AutoSizeCallbackFunc", sig="byval hHeader as TK_WIDGET ptr, byval idx as integer", params="byval idx as integer, byref BestWidth as integer", args="idx, BestWidth", returns="integer", result="BestWidth" },
+  { name="HeaderPaint", set="tkListTree_SetHeaderPaintCallback", type="HDR_PaintCallbackSub", sig="byval p as TKCOLUMNHEADER_PAINTINFO ptr", params="byval p as TKCOLUMNHEADER_PAINTINFO ptr", args="p", widget="tkWidget_Parent( p->hHeader )" },
+  { name="HeaderTooltip", set="tkListTree_SetHeaderTooltipCallback", type="HDR_TooltipCallbackFunc", sig="byval hHeader as TK_WIDGET ptr, byval idx as integer", params="byval idx as integer, byref Text as ustring", args="idx, Text", widget="tkWidget_Parent( hHeader )", returns="ustring", result="Text" },
+  { name="ColumnAutoSize", set="tkListTree_SetColumnAutoSizeCallback", type="HDR_AutoSizeCallbackFunc", sig="byval hHeader as TK_WIDGET ptr, byval idx as integer", params="byval idx as integer, byref BestWidth as integer", args="idx, BestWidth", widget="tkWidget_Parent( hHeader )", returns="integer", result="BestWidth" },
 ]
 
 [[control]]
