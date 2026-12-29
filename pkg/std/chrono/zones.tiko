@@ -301,14 +301,27 @@ function DateTime.FromUnixMilliseconds( byval v as longint ) as DateTime
     if i.IsValid = false then return DateTime.Invalid( )
     return DateTime.FromInstant( i, 0 )
 end function
+
+'' The moment a DateTime names, for the Unix and FILETIME counts, which are both counted in
+'' UTC.  A value that carries an offset is converted by it, so that one moment has one count
+'' whatever offset it is written in.  A naive value is read as UTC, the only reading that
+'' gives it a count at all.
+function dtUtcInstant( byref d as DateTime ) as Instant
+    if d.HasOffset = false then return d.AssumeUtc( )
+    return d.ToInstant( )
+end function
+
 property DateTime.UnixSeconds( ) as longint
-    return this.AssumeUtc( ).UnixSeconds
+    dim as Instant i = dtUtcInstant( this )
+    return i.UnixSeconds
 end property
 property DateTime.UnixMilliseconds( ) as longint
-    return this.AssumeUtc( ).UnixMilliseconds
+    dim as Instant i = dtUtcInstant( this )
+    return i.UnixMilliseconds
 end property
 property DateTime.UnixMicroseconds( ) as longint
-    return this.AssumeUtc( ).UnixMicroseconds
+    dim as Instant i = dtUtcInstant( this )
+    return i.UnixMicroseconds
 end property
 
 '' The migration pair.  datetime.bi's serial double shares the OLE epoch
@@ -334,8 +347,9 @@ function DateTime.FromFileTime( byval ft as longint ) as DateTime
     return DateTime.FromTicks( ft + DT_TICKS_TO_FILETIME, 0 )
 end function
 property DateTime.FileTime( ) as longint
-    if this.IsValid = false then return DT_INVALID_TICKS
-    return this.AssumeUtc( ).Ticks - DT_TICKS_TO_FILETIME
+    dim as Instant i = dtUtcInstant( this )
+    if i.IsValid = false then return DT_INVALID_TICKS
+    return i.Ticks - DT_TICKS_TO_FILETIME
 end property
 
 function DateTime.FromOleDate( byval d as double ) as DateTime

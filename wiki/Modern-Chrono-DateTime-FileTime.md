@@ -21,6 +21,11 @@ dim as DateTime d = DateTime( 2026, 8, 13, 14, 30, 5, 123 )
 print d.WithOffset( 0 ).FileTime > 0             '' -1 (true)
 
 print DateTime.FromFileTime( d.WithOffset( 0 ).FileTime ).Day        '' 13
+
+'' A date-time that carries an offset is counted from the moment it names:
+'' 14:30 at +02:00 is 12:30 UTC, two hours of ticks earlier. One with no
+'' offset is read as UTC.
+print d.WithOffset( 0 ).FileTime - d.WithOffset( 120 ).FileTime      '' 72000000000
 ```
 
 ---

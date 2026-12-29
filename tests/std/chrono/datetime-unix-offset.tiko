@@ -1,0 +1,31 @@
+'' chrono: one moment has one Unix time and one FILETIME, whatever offset the DateTime that
+'' names it is written in.
+#import "std/chrono"
+using chrono
+
+dim as Instant i = Instant.FromUnixSeconds( 1767225600 )     '' 2026-01-01T00:00:00Z
+dim as DateTime utc = DateTime.FromInstant( i, 0 )
+dim as DateTime paris = utc.ToOffset( 60 )                   '' 01:00 at +01:00
+dim as DateTime ny = utc.ToOffset( -300 )                    '' 19:00 the day before at -05:00
+
+print "same moment: "; iif( ( paris = utc ) andalso ( ny = utc ), "yes", "no" )
+print "utc: "; str( utc.UnixSeconds )
+print "paris: "; str( paris.UnixSeconds ); " "; str( paris.ToInstant( ).UnixSeconds )
+print "ny: "; str( ny.UnixSeconds ); " "; str( ny.ToInstant( ).UnixSeconds )
+print "milliseconds: "; str( utc.UnixMilliseconds ); " "; str( paris.UnixMilliseconds )
+print "microseconds: "; str( utc.UnixMicroseconds ); " "; str( ny.UnixMicroseconds )
+print "filetime: "; str( utc.FileTime ); " "; str( paris.FileTime ); " "; str( ny.FileTime )
+
+'' a naive value carries no offset and is read as UTC, as before
+dim as DateTime naive = DateTime( 2026, 1, 1, 0, 0, 0, 0 )
+print "naive: "; str( naive.UnixSeconds ); " "; str( naive.FileTime )
+
+'' and the same reading placed at +01:00 is an hour earlier
+dim as DateTime placed = naive.WithOffset( 60 )
+print "placed: "; str( placed.UnixSeconds ); " "; str( placed.FileTime )
+
+'' an Invalid value still answers the sentinel
+dim as DateTime bad = DateTime.Invalid( )
+dim as boolean sentinel = ( bad.UnixSeconds = DT_INVALID_TICKS )
+sentinel = sentinel andalso ( bad.FileTime = DT_INVALID_TICKS )
+print "invalid: "; iif( sentinel, "sentinel", "a count" )
