@@ -777,7 +777,7 @@ function CharRefArg_ _
 
     if (argNode = Tko.NODE_NONE) orelse (pt = Tko.TYPE_NONE) then return false
     dim as Tko.TypeId u = c.types->Unqualify( pt )
-    if c.types->Kind( u ) = Tko.TK_REFERENCE then u = c.types->Unqualify( c.types->Inner( u ) )
+    u = c.types->Unqualify( c.types->ByrefTarget( iif( c.types->Kind( u ) = Tko.TK_REFERENCE, c.types->Inner( u ), u ) ) )   '' 'byref as Z8', a named 'zstring * 8', is a zstring's
     if c.types->Kind( u ) <> Tko.TK_BUILTIN then return false
     if c.types->BuiltinOf( u ) = Tko.TY_ZSTRING then return ZRefArg_( c, argNode, outv )
     if c.types->BuiltinOf( u ) <> Tko.TY_WSTRING then return false

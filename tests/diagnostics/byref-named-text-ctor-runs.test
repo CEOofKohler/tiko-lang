@@ -1,0 +1,16 @@
+'' RUN: a constructor's 'byref a as Z8', Z8 a name for a 'zstring * 8', is a plain zstring's reference, and a STRING given to
+'' it passes its characters, as it does at a sub's. 'new T( s )' and 'T( s )' passed the string's descriptor, and the
+'' constructor read part of an address as the text. A Z8 variable passes its own characters, as before. fbc 1.10.1 prints
+'' the same.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/diagnostics/src/byref-named-text-ctor-runs.bas -o tests/diagnostics/byref-named-text-ctor-runs.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/diagnostics/byref-named-text-ctor-runs.exe
+'' RUN: tests/diagnostics/byref-named-text-ctor-runs.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: sub: ok
+'' EXPECT-RUN-OUT: new: ok
+'' EXPECT-RUN-OUT: call: ok
+'' EXPECT-RUN-OUT: fixed: ok
+'' EXPECT-RUN-NOT: wrong text
