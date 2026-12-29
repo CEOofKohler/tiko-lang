@@ -10,7 +10,7 @@
 # WSL, on the Mac in ~/dev/tiko-lang or TIKO_MAC_ROOT, and in the Mac's arm64 VM at
 # TIKO_ARM_ROOT), at the SAME commit. Then this:
 #
-#   1. refuses unless every toolchain's MANIFEST.txt names the commit (default HEAD);
+#   1. refuses unless every toolchain's MANIFEST.txt names the commit (default HEAD), and not as "<commit>+dirty";
 #   EVERY ARCHIVE HOLDS ONE FOLDER, tiko-lang/, on every OS (author 2026-10-29), with the one-file
 #   tkedit in its root: tiko-lang/tkedit.exe next to tiko.exe; tiko-lang/tkedit above bin/tiko; on
 #   macOS tiko-lang/tkEdit.app. The archive names are unchanged. (--no-tkedit: the
@@ -74,6 +74,10 @@ note( ) { echo "release: $*"; }
 [ -n "$NOTES" ] && [ -f "$NOTES" ] || die "--notes <file> is required: write them from the previous release's"
 SHA=$(git rev-parse "${SHA:-HEAD}") || die "no such commit"
 SHORT=${SHA:0:8}
+# The manifest's commit line, with nothing after the hash. package.sh writes "<hash>+dirty" when the tree
+# had uncommitted or untracked files, and what was packaged then is not this commit. The hash alone,
+# anywhere in the file, proves less: the file also holds a seed archive's name and SHA-256 sums.
+ATCOMMIT="^commit  *${SHORT}[0-9a-f]*[[:space:]]*\$"
 WIN=toolchains/tiko-windows
 LNX=toolchains/tiko-linux
 TKWIN=toolchains/tkedit-windows
@@ -114,14 +118,14 @@ on_vm( ) {
 # 1. both hosts packaged at this commit
 for t in "$WIN" "$LNX"; do
     [ -f "$t/MANIFEST.txt" ] || die "$t has no MANIFEST.txt -- run build/package.sh --verify for it"
-    grep -q "$SHORT" "$t/MANIFEST.txt" || die "$t/MANIFEST.txt does not name $SHORT -- repackage it at this commit"
+    grep -q "$ATCOMMIT" "$t/MANIFEST.txt" || die "$t/MANIFEST.txt does not name $SHORT, or names it +dirty -- repackage it at this commit, from a clean tree"
     grep -q " FAIL" "$t/MANIFEST.txt" && die "$t/MANIFEST.txt records a FAIL -- read its verification section"
 done
 note "both MANIFESTs name $SHORT"
 if [ "$MAC" = "1" ]; then
     cat > "$OUT/mac-check.sh" <<EOF
 cd $MACROOT/toolchains/tiko-macos || exit 2
-grep -q "$SHORT" MANIFEST.txt || exit 3
+grep -q '$ATCOMMIT' MANIFEST.txt || exit 3
 grep -q " FAIL" MANIFEST.txt && exit 4
 if [ "$TKEDIT" = "1" ]; then
 [ -f ../tkedit-macos/tkEdit.app/Contents/MacOS/tkedit ] || exit 5
@@ -132,13 +136,13 @@ fi
 exit 0
 EOF
     on_mac "$OUT/mac-check.sh"; rc=$?
-    [ $rc = 0 ] || die "the Mac's toolchains/tiko-macos: none (2), MANIFEST not at $SHORT (3), a FAIL in it (4), no tkedit-macos/tkEdit.app (5), no tkedit line (6; or pass --no-tkedit) or no ~/dev/tiko-lsp/dist/tiko-lsp-macos-arm64.tar.gz (7; build it there with release/build-macos.sh, or pass --no-lsp) -- rc $rc"
+    [ $rc = 0 ] || die "the Mac's toolchains/tiko-macos: none (2), MANIFEST not at $SHORT, or +dirty (3), a FAIL in it (4), no tkedit-macos/tkEdit.app (5), no tkedit line (6; or pass --no-tkedit) or no ~/dev/tiko-lsp/dist/tiko-lsp-macos-arm64.tar.gz (7; build it there with release/build-macos.sh, or pass --no-lsp) -- rc $rc"
     note "the Mac's MANIFEST names $SHORT"
 fi
 if [ "$ARM" = "1" ]; then
     cat > "$OUT/arm-check.sh" <<EOF
 cd $ARMROOT/toolchains/tiko-linux-arm64 || exit 2
-grep -q "$SHORT" MANIFEST.txt || exit 3
+grep -q '$ATCOMMIT' MANIFEST.txt || exit 3
 grep -q " FAIL" MANIFEST.txt && exit 4
 if [ "$TKEDIT" = "1" ]; then
 [ -f ../tkedit-linux-arm64/tkedit ] || exit 5
@@ -149,7 +153,7 @@ fi
 exit 0
 EOF
     on_vm "$OUT/arm-check.sh"; rc=$?
-    [ $rc = 0 ] || die "$ARMVM's toolchains/tiko-linux-arm64: none (2), MANIFEST not at $SHORT (3), a FAIL in it (4), no tkedit-linux-arm64/tkedit (5), no tkedit line (6; or pass --no-tkedit) or no $ARMLSP/dist/tiko-lsp-linux-arm64.tar.gz (7; build it there with release/build-linux.sh, or pass --no-lsp) -- rc $rc"
+    [ $rc = 0 ] || die "$ARMVM's toolchains/tiko-linux-arm64: none (2), MANIFEST not at $SHORT, or +dirty (3), a FAIL in it (4), no tkedit-linux-arm64/tkedit (5), no tkedit line (6; or pass --no-tkedit) or no $ARMLSP/dist/tiko-lsp-linux-arm64.tar.gz (7; build it there with release/build-linux.sh, or pass --no-lsp) -- rc $rc"
     note "$ARMVM's linux-arm64 MANIFEST names $SHORT"
 fi
 if [ "$TKEDIT" = "1" ]; then
