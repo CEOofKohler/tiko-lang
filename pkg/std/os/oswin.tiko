@@ -49,6 +49,7 @@ extern "Windows"
     declare function tkos_SetEvent alias "SetEvent" ( byval h as any ptr ) as long
     declare function tkos_ResetEvent alias "ResetEvent" ( byval h as any ptr ) as long
     declare function tkos_WaitForSingleObject alias "WaitForSingleObject" ( byval h as any ptr, byval ms as ulong ) as ulong
+    declare sub tkos_Sleep alias "Sleep" ( byval ms as ulong )
 end extern
 
 '' ---- UTF-16 in and out
@@ -338,6 +339,11 @@ end sub
 '' The handler runs on a thread Windows creates for it.  It records the kind,
 '' counts, and sets a manual-reset event; nothing else.  The count's atomic
 '' add is the barrier that publishes the kind.
+''
+'' FOR A CLOSE, LOGOFF OR SHUTDOWN IT DOES NOT RETURN.  Windows ends the process
+'' as soon as a handler returns TRUE for one of those, and after about five
+'' seconds when none has returned.  Those seconds are the program's time to see
+'' the interrupt and leave by itself, which ends this thread with the others.
 
 dim shared as long tkos_intKind, tkos_intCount, tkos_intForce, tkos_intOn
 dim shared as any ptr tkos_intEvent
@@ -362,6 +368,11 @@ private function hCtrlHandler stdcall ( byval ctrl as ulong ) as long
         tkos_ExitProcess( 130 )
     end if
     tkos_SetEvent( tkos_intEvent )
+    if( k = INT_TERMINATE ) then
+        do
+            tkos_Sleep( &hFFFFFFFFul )
+        loop
+    end if
     return 1
 end function
 
