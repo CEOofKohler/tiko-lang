@@ -102,7 +102,7 @@ private function TkoImageNew( _
     addr_ = addr_ and (not 15)
     dim as TkoAbi.PUT_HEADER ptr img = cptr( TkoAbi.PUT_HEADER ptr, addr_ )
 
-    '' The free pointer lives immediately before the header.
+    '' The free pointer lives immediately before the header, and the size before that.
     cptr( any ptr ptr, img )[-1] = raw
     *ImageMarkAt( img ) = IMAGE_MARK or (bytes + IMAGE_HEADER_SIZE)
 
@@ -174,21 +174,38 @@ private sub SurfaceFromImage( byref s as Surface, byval img as TkoAbi.PUT_HEADER
     SurfaceInit( s, TkoImagePixels( img ), img->width, img->height, img->pitch, img->bpp )
 end sub
 
-'' IMAGEINFO. Returns 0 on success, non-zero for a malformed image -- gfxlib2
-'' reports FB_RTERROR_ILLEGALFUNCTIONCALL and fills everything with -1.
+'' What a picture says of itself, for PUT's source and every drawing target. Returns 0 on
+'' success, non-zero for a malformed image, everything -1.
+''
+'' A FIRST WORD OTHER THAN 7 IS THE OLD 4-BYTE HEADER, QuickBASIC's: bytes per pixel in bits 0-2
+'' (0: the screen's, 'screenBpp'), width in 3-15, height in 16-31, and the pixels right after
+'' it, rows not padded. Read as a new one, the four numbers were the picture's own pixels.
 private function TkoImageQuery( _
         byval img as TkoAbi.PUT_HEADER ptr, _
         byref w as long, byref h as long, byref bpp as long, byref pitch as long, _
-        byref pixels as any ptr, byref size as long ) as long
+        byref pixels as any ptr, byref size as long, _
+        byval screenBpp as long ) as long
 
-    if (img = nullptr) orelse (img->htype = 0) then
+    dim as ulong oh = 0
+    if img <> nullptr then oh = img->htype
+    dim as long oldBpp = oh and 7
+    if oldBpp = 0 then oldBpp = screenBpp
+    if (oh = 0) orelse ((oh <> TkoAbi.PUT_HEADER_NEW) andalso (oldBpp <> 1) andalso (oldBpp <> 2) andalso (oldBpp <> 4)) then
         w = -1 : h = -1 : bpp = -1 : pitch = -1 : size = -1
         pixels = nullptr
         return 1
     end if
 
-    '' Only the new-style header is produced here; the old 4-byte form is a
-    '' read-only compatibility case handled by the GET/PUT path.
+    if oh <> TkoAbi.PUT_HEADER_NEW then
+        w      = (oh shr 3) and &h1FFF
+        h      = (oh shr 16) and &hFFFF
+        bpp    = oldBpp
+        pitch  = w * bpp
+        pixels = cptr( ubyte ptr, img ) + 4
+        size   = pitch * h + 4
+        return 0
+    end if
+
     w      = img->width
     h      = img->height
     bpp    = img->bpp
