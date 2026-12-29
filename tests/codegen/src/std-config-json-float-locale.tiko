@@ -1,0 +1,85 @@
+'' A float in TOML or JSON text reads the same whatever the C library's number locale is. See
+'' tests/codegen/std-config-json-float-locale-run.test.
+'' The program asks for a locale whose decimal separator is a comma, by the names Windows, glibc
+'' and macOS know one by. Where none is installed it reads the numbers in the "C" locale, and
+'' prints the same lines.
+#import "std/config"
+#import "std/json"
+#import "std/outcome"
+#import "std/containers"
+#include once "crt/locale.bi"
+
+'' macOS numbers its categories differently from glibc: "all" is 0 there.
+#ifdef __FB_DARWIN__
+const ALL_ = 0
+#else
+const ALL_ = LC_ALL
+#endif
+
+function TryLocale( byval name_ as const zstring ptr ) as boolean
+    return setlocale( ALL_, name_ ) <> 0
+end function
+
+function TomlX( byref s as ustring ) as double
+    dim r as config.ConfigResultToml = config.ParseToml( s )
+    if r.IsOk( ) = false then return -1
+    dim as config.TomlValue v = r.Value( )
+    return v.Path( "x" ).ValueOr( config.TomlValue( ) ).AsFloat( ).ValueOr( -1 )
+end function
+
+function JsonX( byref s as ustring ) as double
+    dim as json.JsonResult r = json.Parse( s )
+    if r.IsOk( ) = false then return -1
+    dim as json.JsonValue doc = r.Value( )
+    return doc.FloatOr( -1 )
+end function
+
+'' x, after the document is written as text again and that text is read.
+function TomlBack( byref s as ustring ) as double
+    dim r as config.ConfigResultToml = config.ParseToml( s )
+    if r.IsOk( ) = false then return -1
+    dim as config.TomlValue v = r.Value( )
+    dim as config.ConfigResultText t = config.ToTomlText( v )
+    if t.IsOk( ) = false then return -1
+    dim as ustring written = t.Value( )
+    return TomlX( written )
+end function
+
+function JsonBack( byref s as ustring ) as double
+    dim as json.JsonResult r = json.Parse( s )
+    if r.IsOk( ) = false then return -1
+    dim as json.JsonValue doc = r.Value( )
+    dim as ustring written = doc.ToJson( )
+    return JsonX( written )
+end function
+
+sub Say( byref what as const string, byval got as double, byval want as double )
+    print what; ": ";
+    if got = want then print "ok" else print "WRONG"
+end sub
+
+dim as boolean comma = TryLocale( "German_Germany" )
+if comma = false then comma = TryLocale( "de_DE.UTF-8" )
+if comma = false then comma = TryLocale( "de_DE.utf8" )
+if comma = false then comma = TryLocale( "fr_FR.UTF-8" )
+if comma = false then comma = TryLocale( "de_DE" )
+if comma then print "decimal comma: yes" else print "decimal comma: no"
+
+Say( "toml 0.5", TomlX( !"x = 0.5\n" ), 0.5 )
+Say( "toml 1.5e3", TomlX( !"x = 1.5e3\n" ), 1500 )
+Say( "toml -2.25", TomlX( !"x = -2.25\n" ), -2.25 )
+Say( "toml 1_000.125", TomlX( !"x = 1_000.125\n" ), 1000.125 )
+Say( "toml 6.25E-2", TomlX( !"x = 6.25E-2\n" ), 0.0625 )
+Say( "toml 5e-1", TomlX( !"x = 5e-1\n" ), 0.5 )
+Say( "toml 0.1 written and read", TomlBack( !"x = 0.1\n" ), 0.1 )
+
+Say( "json 0.5", JsonX( "0.5" ), 0.5 )
+Say( "json 1.5e3", JsonX( "1.5e3" ), 1500 )
+Say( "json -2.25", JsonX( "-2.25" ), -2.25 )
+Say( "json 6.25E-2", JsonX( "6.25E-2" ), 0.0625 )
+Say( "json 5e-1", JsonX( "5e-1" ), 0.5 )
+Say( "json 0.1 written and read", JsonBack( "0.1" ), 0.1 )
+'' out of range is still an error, not 1
+Say( "json 1.5e400 refused", JsonX( "1.5e400" ), -1 )
+Say( "json 0.0e400", JsonX( "0.0e400" ), 0 )
+print "end"

@@ -337,6 +337,37 @@ function TpDigits_( byref t as const string, byref pos_ as long, byval b as long
     return ( pos_ > st ) andalso ( lastUs = FALSE )
 end function
 
+'' A FLOAT READS THE SAME UNDER EVERY NUMBER LOCALE. strtod takes the decimal separator from the
+'' process's locale: where that is a comma, "1.5" stopped at the point and was 1, with no error.
+'' numText is the checked text of a TOML float, [-] digits [. digits] [e [+-] digits]. Its
+'' point is taken out and the exponent lowered by the number of fraction digits, "1.5e3" as
+'' "15e2": the same number, with no separator left for strtod to look for.
+function TpFloat_( byref numText as const string ) as double
+    dim as long pt = instr( numText, "." )
+    if( pt = 0 ) then return cfg_strtod_( strptr( numText ), 0 )
+    dim as long n = len( numText )
+    dim as long fe = pt                          '' from 0: the first fraction digit, then past the last
+    while( ( fe < n ) andalso TpIsDigit_( numText[fe] ) )
+        fe += 1
+    wend
+    '' The exponent. Past 10^17 its digits change nothing: no text is that long.
+    dim as longint ex = 0
+    dim as boolean minus = FALSE
+    dim as long k = fe + 1
+    if( k < n ) then
+        if( numText[k] = 45 ) then minus = TRUE
+        if( TpIsDigit_( numText[k] ) = FALSE ) then k += 1
+    end if
+    while( k < n )
+        if( ex < 100000000000000000ll ) then ex = ex * 10 + ( numText[k] - 48 )
+        k += 1
+    wend
+    if( minus ) then ex = -ex
+    ex -= fe - pt
+    dim as string flat = left( numText, pt - 1 ) & mid( numText, pt + 1, fe - pt ) & "e" & str( ex )
+    return cfg_strtod_( strptr( flat ), 0 )
+end function
+
 function TpNumber_( byref p as TomlParser_, byref t as const string, byval at as long, byref v as TomlValue ) as boolean
     dim as long n = len( t )
     dim as string body = t
@@ -407,7 +438,7 @@ function TpNumber_( byref p as TomlParser_, byref t as const string, byval at as
     if( pos_ <> len( body ) ) then return TpFail_( p, CFG_SYNTAX, "malformed number '" & t & "'", at )
     if( isFloat ) then
         v.hKind = TOML_FLOAT
-        v.hFlt = cfg_strtod_( strptr( num ), 0 )
+        v.hFlt = TpFloat_( num )
         return TRUE
     end if
     dim as ulongint acc = 0

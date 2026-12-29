@@ -1,0 +1,28 @@
+'' RUN: std/config's TOML reader and std/json's reader under a number locale with a decimal comma.
+'' strtod stopped at the point there: 0.5 read as 0, 1.5e3 as 1 and 1.5e400 as 1 with no range
+'' error, so a file the program's own writer made did not read back. German_Germany on Windows; on
+'' Linux a de_DE or fr_FR locale when one is installed, else the same lines in the "C" locale.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/std-config-json-float-locale.tiko -o tests/codegen/stdcfgjsonfloatlocale.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/stdcfgjsonfloatlocale.exe
+'' RUN: tests/codegen/stdcfgjsonfloatlocale.exe
+'' EXPECT-RUN-OUT[windows]: decimal comma: yes
+'' EXPECT-RUN-OUT: toml 0.5: ok
+'' EXPECT-RUN-OUT: toml 1.5e3: ok
+'' EXPECT-RUN-OUT: toml -2.25: ok
+'' EXPECT-RUN-OUT: toml 1_000.125: ok
+'' EXPECT-RUN-OUT: toml 6.25E-2: ok
+'' EXPECT-RUN-OUT: toml 5e-1: ok
+'' EXPECT-RUN-OUT: toml 0.1 written and read: ok
+'' EXPECT-RUN-OUT: json 0.5: ok
+'' EXPECT-RUN-OUT: json 1.5e3: ok
+'' EXPECT-RUN-OUT: json -2.25: ok
+'' EXPECT-RUN-OUT: json 6.25E-2: ok
+'' EXPECT-RUN-OUT: json 5e-1: ok
+'' EXPECT-RUN-OUT: json 0.1 written and read: ok
+'' EXPECT-RUN-OUT: json 1.5e400 refused: ok
+'' EXPECT-RUN-OUT: json 0.0e400: ok
+'' EXPECT-RUN-OUT: end
+'' EXPECT-RUN-NOT: WRONG
