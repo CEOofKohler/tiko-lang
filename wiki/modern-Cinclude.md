@@ -154,7 +154,7 @@ C's `int` arrives as `long` (32 bits, the same type as `int32`), `long long` as 
 
 ## Calling conventions
 
-An imported function or function pointer carries the convention the header states **for the target being built**. On x86-64 there is one C calling convention, so `windows.h`'s `WINAPI` comes across as `cdecl`.
+An imported function or function pointer carries the convention the header states **for the target being built**. On x86-64 there is one C calling convention, so `windows.h`'s `WINAPI` comes across as `cdecl`. A function or function pointer marked for the *other* target's convention, `__attribute__((ms_abi))` when the target is not Windows or `__attribute__((sysv_abi))` when it is, is skipped with that reason: tiko has one convention per target and no spelling for a second.
 
 tiko treats `cdecl`, `stdcall` and no convention at all as the same call on its 64-bit targets. A callback can be written any of the three ways and matches an imported pointer with no warning:
 

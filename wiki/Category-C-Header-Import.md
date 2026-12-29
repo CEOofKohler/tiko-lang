@@ -124,6 +124,8 @@ An imported procedure or function pointer carries whatever convention the header
 
 On 64-bit Windows `cdecl` and `stdcall` describe the same call.
 
+A function or function pointer marked for the *other* target's convention, `__attribute__((ms_abi))` when the target is not Windows or `__attribute__((sysv_abi))` when it is, is skipped with that reason: tiko has one convention per target and no spelling for a second.
+
 **tiko treats `cdecl`, `stdcall` and `stdcall_ms` as interchangeable on a 64-bit target**, so you do not have to write one to match an imported pointer:
 
 ```freebasic

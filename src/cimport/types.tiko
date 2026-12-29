@@ -499,15 +499,25 @@ end function
 '' type. Parameters are unnamed, because a function TYPE carries no names: fbc-modern and
 '' tiko both write 'function cdecl( byval as const any ptr, ... ) as long'.
 ''
-'' ONE CALLING CONVENTION ON x86-64. Default, C, Win64 and SysV all mean the target's one
-'' convention and all are written CDECL; anything else -- stdcall, fastcall, vectorcall,
-'' pascal -- is refused rather than approximated, because on x86-64 pascal still reverses
-'' the arguments.
+'' ONE CALLING CONVENTION PER TARGET. Default and C mean the target's own and are written CDECL;
+'' anything else -- stdcall, fastcall, vectorcall, pascal -- is refused rather than approximated,
+'' because on x86-64 pascal still reverses the arguments.
+''
+'' Win64 AND SysV ARE THE OTHER TARGET'S CONVENTION, NEVER THIS ONE'S. clang reports Win64 for
+'' '__attribute__((ms_abi))' only where the target is not Windows, and X86_64SysV for 'sysv_abi'
+'' only where it is (SemaDeclAttr.cpp: on the target whose convention it is, the attribute is
+'' plain C). Written CDECL, such a call passed its arguments in the wrong registers; tiko has no
+'' spelling for a second convention, so the declaration is refused.
 function FnTypeText( byref x as CImp, byval t as CXType, byref why as string ) as string
     dim as int32 cc = x.api->getFunctionTypeCallingConv( t )
     select case cc
-    case CXCallingConv_Default, CXCallingConv_C, CXCallingConv_Win64, CXCallingConv_X86_64SysV, _
-         CXCallingConv_AAPCS, CXCallingConv_AAPCS_VFP
+    case CXCallingConv_Default, CXCallingConv_C, CXCallingConv_AAPCS, CXCallingConv_AAPCS_VFP
+    case CXCallingConv_Win64
+        why = "ms_abi is the Windows calling convention, not this target's, and has no FreeBASIC spelling"
+        return ""
+    case CXCallingConv_X86_64SysV
+        why = "sysv_abi is the System V calling convention, not this target's, and has no FreeBASIC spelling"
+        return ""
     case 2 : why = "__stdcall is an x86-only convention and 32-bit x86 is not a target" : return ""
     case 3 : why = "__fastcall is an x86-only convention and 32-bit x86 is not a target" : return ""
     case 4 : why = "__thiscall is an x86-only convention and 32-bit x86 is not a target" : return ""

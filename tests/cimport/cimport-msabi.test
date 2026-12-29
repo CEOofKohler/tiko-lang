@@ -1,0 +1,20 @@
+'' A function of the OTHER target's calling convention is refused with its reason, not written
+'' 'cdecl': ms_abi where the target is not Windows (clang reports convention 10 only there), sysv_abi
+'' where it is (11). On the target whose convention it is, the attribute means nothing and the
+'' declaration is imported as before.
+'' TEST: cli
+'' ARGS: -cimport tests/cimport/src/msabi.h -cimport-out -
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: declare function plain_sum cdecl alias "plain_sum" ( byval a as long, byval b as long ) as long
+'' EXPECT-OUT[windows-x86_64]: declare function msabi_sum cdecl alias "msabi_sum" ( byval a as long, byval b as long ) as long
+'' EXPECT-OUT[windows-x86_64]: type msabi_fn as function cdecl( byval as any ptr, byval as long ) as long
+'' EXPECT-OUT[windows-x86_64]: function  sysv_sum                    sysv_abi is the System V calling convention, not this target's, and has no FreeBASIC spelling
+'' EXPECT-OUT[win64]: declare function msabi_sum cdecl alias "msabi_sum" ( byval a as long, byval b as long ) as long
+'' EXPECT-OUT[win64]: type msabi_fn as function cdecl( byval as any ptr, byval as long ) as long
+'' EXPECT-OUT[win64]: function  sysv_sum                    sysv_abi is the System V calling convention, not this target's, and has no FreeBASIC spelling
+'' EXPECT-OUT[linux-x86_64]: declare function sysv_sum cdecl alias "sysv_sum" ( byval a as long, byval b as long ) as long
+'' EXPECT-OUT[linux-x86_64]: function  msabi_sum                   ms_abi is the Windows calling convention, not this target's, and has no FreeBASIC spelling
+'' EXPECT-OUT[linux-x86_64]: typedef   msabi_fn                    ms_abi is the Windows calling convention, not this target's, and has no FreeBASIC spelling
+'' EXPECT-OUT[macos-arm64]: declare function sysv_sum cdecl alias "sysv_sum" ( byval a as long, byval b as long ) as long
+'' EXPECT-OUT[macos-arm64]: function  msabi_sum                   ms_abi is the Windows calling convention, not this target's, and has no FreeBASIC spelling
+'' EXPECT-OUT[macos-arm64]: typedef   msabi_fn                    ms_abi is the Windows calling convention, not this target's, and has no FreeBASIC spelling
