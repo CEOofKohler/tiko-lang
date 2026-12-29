@@ -18,14 +18,19 @@ declare function CacheKey _
       byref importKey as string ) as string
 
 '' A hit: the entry exists, its key is this one, and every file clang read is unchanged.
-'' Hands back the binding's path and text and the state it seeds.
+'' Hands back the binding's path and text, the state it seeds, and its deps.txt.
 declare function CacheLookup _
     ( byref ctx as Tko.CompilerContext, byref root as string, byref key as string, byref bindingPath as string, _
-      byref text as string, byref state as string ) as boolean
+      byref text as string, byref state as string, byref deps as string ) as boolean
 
-'' Commit an entry; returns the binding's path, or "" when it could not be written.
+'' The files clang read, as deps.txt holds them: 'size <tab> mtime <tab> path', a line each.
+'' "" when one of them cannot be stamped -- an import reads at least the header it names.
+declare function DepStamps( byref deps as Tko.StrVec ) as string
+
+'' Commit an entry, with DepStamps' lines as its deps.txt; returns the binding's path, or ""
+'' when it could not be written.
 declare function CacheStore _
     ( byref root as string, byref key as string, byref text as string, _
-      byref state as string, byref deps as Tko.StrVec ) as string
+      byref state as string, byref dl as string ) as string
 
 end namespace

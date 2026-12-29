@@ -32,6 +32,7 @@ type CIncludeSession_
     as containers.Array( of int32 ) fileIds
     as Tko.StrVec  states          '' what each decided, to seed the next delta
     as Tko.StrVec  texts           '' each binding's own text
+    as Tko.StrVec  deps            '' the files clang read for each, as its deps.txt holds them
     '' The unit being preprocessed.
     as Tko.FileId  unitRoot
     as Tko.StrVec  unitHeaders
@@ -181,8 +182,8 @@ private function Import_ _
         if Tko.DiskCache.CompilerStamp( ) = "" then croot = ""   '' no stamp, no cache (F-38)
         if len( croot ) then
             ckey = CacheKey( *ctx, s->api, key )
-            dim as string bpath, btext, bstate
-            if CacheLookup( *ctx, croot, ckey, bpath, btext, bstate ) then
+            dim as string bpath, btext, bstate, bdeps
+            if CacheLookup( *ctx, croot, ckey, bpath, btext, bstate, bdeps ) then
                 dim as ustring why
                 dim as Tko.FileId cfid = ctx->sources.LoadFile( bpath, why )
                 if cfid <> Tko.FILE_NONE then
@@ -190,6 +191,7 @@ private function Import_ _
                     s->fileIds.Push( cast( int32, cfid ) )
                     s->states.Push( bstate )
                     s->texts.Push( btext )
+                    s->deps.Push( bdeps )
                     hit = s->keys.Count - 1
                 end if
             end if
@@ -231,9 +233,12 @@ private function Import_ _
             if res.clangDiags.Count > 0 then s->lastWhy &= ": " & res.clangDiags[0]
             return Tko.FILE_NONE
         end if
+        '' WHAT clang READ, stamped once: for this binding's cache entry, and for the entry of
+        '' every unit that enters the binding, cached or not (BindingDeps).
+        dim as string dl = DepStamps( res.deps )
         dim as Tko.FileId fid = Tko.FILE_NONE
         if len( croot ) then
-            dim as string bpath = CacheStore( croot, ckey, res.text, res.state, res.deps )
+            dim as string bpath = CacheStore( croot, ckey, res.text, res.state, dl )
             if len( bpath ) then
                 dim as ustring why
                 fid = ctx->sources.LoadFile( bpath, why )
@@ -246,6 +251,7 @@ private function Import_ _
         s->fileIds.Push( cast( int32, fid ) )
         s->states.Push( res.state )
         s->texts.Push( res.text )
+        s->deps.Push( dl )
         hit = s->keys.Count - 1
     end if
 
@@ -290,6 +296,19 @@ private function Hook_ cdecl _
     s->recBinding.Push( bpath )
     s->recError.Push( why )
     return fid
+end function
+
+function BindingDeps _
+    ( byref ctx as Tko.CompilerContext, byval fid as Tko.FileId, byref dl as string ) as boolean
+    dl = ""
+    dim as CIncludeSession_ ptr s = ctx.cinclude
+    if s = nullptr then return true
+    for i as int32 = 0 to s->fileIds.Count - 1
+        if s->fileIds[i] <> cast( int32, fid ) then continue for
+        dl = s->deps[i]
+        return len( dl ) > 0
+    next
+    return true
 end function
 
 function PrintJson( byref ctx as Tko.CompilerContext ) as string

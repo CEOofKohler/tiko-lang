@@ -7,8 +7,9 @@
 ''     obj.o       the module's object
 ''     libs.txt    what the module adds to the link, one 'kind <tab> value' a line
 ''     deps.txt    every file the unit read that is not one of its sources -- headers,
-''                 #cinclude bindings -- as 'size <tab> mtime <tab> path'. WRITTEN LAST:
-''                 an entry without it does not exist.
+''                 #cinclude bindings and the C headers behind them -- as
+''                 'size <tab> mtime <tab> path'. WRITTEN LAST: an entry without it does
+''                 not exist.
 ''
 '' THE KEY NAMES THE INTERFACE OF EVERY MODULE IN THE IMPORT CLOSURE, not its sources: a
 '' body edit in a dependency changes its object and not its interface, so what imports it
@@ -37,6 +38,7 @@
 #include once "driver/modcache.ti"
 #include once "driver/modresolve.ti"
 #include once "driver/modscan.ti"
+#include once "driver/cinclude.ti"
 #include once "support/diskcache.ti"
 #include once "codegen/target.ti"
 #include once "codegen/toolchain.ti"
@@ -558,6 +560,39 @@ function UnitKey _
     return k
 end function
 
+'' THE C HEADERS BEHIND A '#cinclude' BINDING, as the unit's own dependencies. The unit read them
+'' through the binding, and only the binding was recorded: a unit that is a hit imports nothing,
+'' so nothing looked at the headers again, and an edited one left the old object in the program.
+'' Each goes in under the stamp the binding was made with, and by an absolute path, as every
+'' line of deps.txt is. clang names a header the way it found it: a path it gave whole is kept
+'' as given, one relative to the working directory is completed.
+private function CHeaderDeps_ _
+    ( byref ctx as Tko.CompilerContext, byval fid as Tko.FileId, _
+      byref done_ as containers.Set( of string ), byref dl as string ) as boolean
+
+    dim as string lines_
+    if Tko.CImportDriver.BindingDeps( ctx, fid, lines_ ) = false then return false
+    dim as int32 p = 1
+    while p <= len( lines_ )
+        dim as int32 e = instr( p, lines_, Nl_( ) )
+        if e = 0 then e = len( lines_ ) + 1
+        dim as string ln = mid( lines_, p, e - p )
+        p = e + 1
+        if len( ln ) = 0 then continue while
+        dim as int32 t1 = instr( ln, chr( 9 ) )
+        dim as int32 t2 = 0
+        if t1 > 0 then t2 = instr( t1 + 1, ln, chr( 9 ) )
+        if t2 = 0 then return false
+        dim as string hp = mid( ln, t2 + 1 )
+        dim as boolean whole = (instr( hp, ":" ) > 0) orelse (left( hp, 1 ) = "/") orelse _
+                               (left( hp, 1 ) = chr( 92 ))
+        if whole = false then hp = AbsPath( hp )
+        if done_.Add( hp ) = false then continue while
+        dl &= left( ln, t2 ) & hp & Nl_( )
+    wend
+    return true
+end function
+
 function ModuleCacheDeps( byref ctx as Tko.CompilerContext, byref dl as string ) as boolean
     '' What the unit read that is not its own source nor an interface held in memory.
     dl = ""
@@ -568,10 +603,16 @@ function ModuleCacheDeps( byref ctx as Tko.CompilerContext, byref dl as string )
         own_.Add( m )
     next
     dim as containers.Set( of string ) done_
+    dim as containers.Set( of uint32 ) asked_
     for each f as uint32 in ctx.unit.unitFilesRead
         if own_.Contains( f ) then continue for
         dim as Tko.SourceFile ptr sf = ctx.sources.FileAt( cast( Tko.FileId, f ) )
         if sf = nullptr then continue for
+        '' A BINDING FIRST, whether it is a file of the binding cache or, with none (-cnocache),
+        '' text in memory: its headers are files either way.
+        if asked_.Add( f ) then
+            if CHeaderDeps_( ctx, cast( Tko.FileId, f ), done_, dl ) = false then return false
+        end if
         if sf->isVirtual then continue for
         dim as string p = ctx.sources.AbsPathOf( cast( Tko.FileId, f ) )
         if done_.Add( p ) = false then continue for

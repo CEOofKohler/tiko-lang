@@ -1,0 +1,20 @@
+'' A C HEADER EDIT REBUILDS THE FILE THAT IMPORTS IT ('tiko build'). main.bas reads cfg.h through
+'' '#cinclude', and its cache entry named only the binding: after an edit of cfg.h the build was
+'' a hit and the program kept the old value. The header is in the entry's deps.txt now. Unchanged,
+'' the second build hits; changed from 10 to 200, the third misses and prints the new value.
+'' Needs libclang, as tests/cimport does.
+'' TEST: cli
+'' ENV: TIKO_MODCACHE=build/.che/cache
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.che
+'' WRITE: build/.che/src/cfg.h :: #define CFG_LIMIT 10\n
+'' WRITE: build/.che/src/main.bas :: #cinclude "cfg.h"\nprint "limit " & CFG_LIMIT\n
+'' STEP: build -target windows-x86_64 --options "-ccachedir build/.che/ci" build/.che/src/main.bas -o build/.che/app.exe
+'' STEP: build -target windows-x86_64 --options "-ccachedir build/.che/ci" build/.che/src/main.bas -o build/.che/app.exe -v
+'' STEP-OUT: unit build/.che/src/main.bas: hit
+'' WRITE: build/.che/src/cfg.h :: #define CFG_LIMIT 200\n
+'' ARGS: build -target windows-x86_64 --options "-ccachedir build/.che/ci" build/.che/src/main.bas -o build/.che/app.exe -v
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: unit build/.che/src/main.bas: miss (a file it read changed)
+'' RUN: build/.che/app.exe
+'' EXPECT-RUN-OUT: limit 200

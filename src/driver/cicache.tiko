@@ -82,10 +82,10 @@ end function
 
 function CacheLookup _
     ( byref ctx as Tko.CompilerContext, byref root as string, byref key as string, byref bindingPath as string, _
-      byref text as string, byref state as string ) as boolean
+      byref text as string, byref state as string, byref deps as string ) as boolean
     if len( root ) = 0 then return false
     dim as string d = root & "/" & Tko.DiskCache.Hash( key )
-    dim as string deps, k
+    dim as string k
     if Tko.DiskCache.ReadAll( d & "/deps.txt", deps ) = false then return false
     if Tko.DiskCache.ReadAll( d & "/key.txt", k ) = false then return false
     if k <> key then return false
@@ -108,21 +108,25 @@ function CacheLookup _
     return Tko.DiskCache.ReadAll( bindingPath, text )
 end function
 
-function CacheStore _
-    ( byref root as string, byref key as string, byref text as string, _
-      byref state as string, byref deps as Tko.StrVec ) as string
-    if len( root ) = 0 then return ""
-    dim as string d = root & "/" & Tko.DiskCache.Hash( key )
-    if fs.IsDir( d ) = false then
-        TKO_DISCARD fs.CreateDirAll( d )
-        if fs.IsDir( d ) = false then return ""
-    end if
+function DepStamps( byref deps as Tko.StrVec ) as string
     dim as string dl
     for i as int32 = 0 to deps.Count - 1
         dim as string st = Tko.DiskCache.Stamp( deps[i] )
         if len( st ) = 0 then return ""
         dl &= st & chr( 9 ) & deps[i] & chr( 10 )
     next
+    return dl
+end function
+
+function CacheStore _
+    ( byref root as string, byref key as string, byref text as string, _
+      byref state as string, byref dl as string ) as string
+    if (len( root ) = 0) orelse (len( dl ) = 0) then return ""
+    dim as string d = root & "/" & Tko.DiskCache.Hash( key )
+    if fs.IsDir( d ) = false then
+        TKO_DISCARD fs.CreateDirAll( d )
+        if fs.IsDir( d ) = false then return ""
+    end if
     if Tko.DiskCache.Commit( d & "/key.txt", key, 1 ) = false then return ""
     if Tko.DiskCache.Commit( d & "/binding.bi", text, 2 ) = false then return ""
     if Tko.DiskCache.Commit( d & "/state.txt", state, 3 ) = false then return ""

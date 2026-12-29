@@ -1,0 +1,21 @@
+'' A C HEADER EDIT REBUILDS THE MODULE THAT IMPORTS IT. acme.cfglim reads cfg.h through '#cinclude'
+'' and is stored in the module cache. With cfg.h unchanged the second build hits; after cfg.h
+'' changes from 10 to 200 the module misses and the program prints the new value: it kept the old
+'' one, since the module's entry named the binding and not the header.
+'' Needs libclang, as tests/cimport does.
+'' TEST: cli
+'' ENV: TIKO_MODCACHE=build/.chm/cache
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.chm
+'' WRITE: build/.chm/libs/acme/cfglim/cfg.h :: #define CFG_LIMIT 10\n
+'' WRITE: build/.chm/libs/acme/cfglim/cfglim.bas :: #module "cfglim"\n#cinclude "cfg.h"\npublic function Limit( ) as long\n    return CFG_LIMIT\nend function\n
+'' WRITE: build/.chm/app/main.bas :: #import "acme/cfglim"\nprint "limit " & cfglim.Limit( )\n
+'' STEP: -target windows-x86_64 -ccachedir build/.chm/ci -i build/.chm/libs build/.chm/app/main.bas -o build/.chm/app.exe
+'' STEP: -v -target windows-x86_64 -ccachedir build/.chm/ci -i build/.chm/libs build/.chm/app/main.bas -o build/.chm/app.exe
+'' STEP-OUT: module acme.cfglim: hit
+'' WRITE: build/.chm/libs/acme/cfglim/cfg.h :: #define CFG_LIMIT 200\n
+'' ARGS: -v -target windows-x86_64 -ccachedir build/.chm/ci -i build/.chm/libs build/.chm/app/main.bas -o build/.chm/app.exe
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: module acme.cfglim: miss (a file it read changed)
+'' RUN: build/.chm/app.exe
+'' EXPECT-RUN-OUT: limit 200

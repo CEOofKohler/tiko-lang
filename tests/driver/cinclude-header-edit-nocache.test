@@ -1,0 +1,17 @@
+'' ...AND WITHOUT A BINDING CACHE ('-cnocache'). The binding is then text in memory, which a cache
+'' entry cannot name at all, so nothing of the import was in main.bas's deps.txt. The C header
+'' is: its edit from 10 to 200 is a miss, and the program prints the new value.
+'' Needs libclang, as tests/cimport does.
+'' TEST: cli
+'' ENV: TIKO_MODCACHE=build/.chn/cache
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.chn
+'' WRITE: build/.chn/src/cfg.h :: #define CFG_LIMIT 10\n
+'' WRITE: build/.chn/src/main.bas :: #cinclude "cfg.h"\nprint "limit " & CFG_LIMIT\n
+'' STEP: build -target windows-x86_64 --options "-cnocache" build/.chn/src/main.bas -o build/.chn/app.exe
+'' WRITE: build/.chn/src/cfg.h :: #define CFG_LIMIT 200\n
+'' ARGS: build -target windows-x86_64 --options "-cnocache" build/.chn/src/main.bas -o build/.chn/app.exe -v
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: unit build/.chn/src/main.bas: miss (a file it read changed)
+'' RUN: build/.chn/app.exe
+'' EXPECT-RUN-OUT: limit 200
