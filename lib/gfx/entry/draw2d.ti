@@ -94,6 +94,9 @@ end sub
 '' and for a SCREEN mode what makes a circle round on a 4:3 monitor. See
 '' ModeAspect in core/mode.ti.
 ''
+'' ONLY 0. A negative aspect is not "auto": it goes to the ellipse as it is, where the y radius
+'' is radius * aspect and only its square is used, so -0.5 draws what 0.5 draws.
+''
 '' UNDER A WINDOW THE RADIUS IS IN ITS X UNITS, and is scaled by view_w / win_w.
 '' Not (view_w - 1), which is what places the centre -- see core/viewport.ti.
 sub TkoGfxEllipse alias "fb_GfxEllipse" ( _
@@ -114,7 +117,7 @@ sub TkoGfxEllipse alias "fb_GfxEllipse" ( _
     dim as ulong col = TkoGfx.ResolveColor( *c, colour, flags )
 
     dim as single asp = aspect
-    if asp <= 0.0 then asp = TkoGfx.ModeAspect( TkoGfx.TheScreen.mode )
+    if asp = 0.0 then asp = TkoGfx.ModeAspect( TkoGfx.TheScreen.mode )
 
     if (c->vp.flags and TkoGfx.CTX_WINDOW_ACTIVE) <> 0 then
         radius *= csng( c->vp.view_w / c->vp.win_w )
