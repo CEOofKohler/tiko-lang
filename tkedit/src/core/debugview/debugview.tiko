@@ -178,6 +178,27 @@ public function ExprFromLine( byref text_ as const ustring, byval col as long ) 
     return e
 end function
 
+' ---------------------------------------------------------------- a watch's subscript
+
+' The whole number a subscript of a watch stands for, when it is written as one: digits, with a
+' sign or without. FALSE for anything else -- a name, a calculation, nothing at all -- which is not
+' subscript 0.
+public function SubscriptValue( byref text_ as const ustring, byref v as longint ) as boolean
+    dim as ustring t = trim( text_ )
+    dim as boolean neg = (left( t, 1 ) = "-")
+    if neg orelse (left( t, 1 ) = "+") then t = mid( t, 2 )
+    ' (more digits than any bound has, and than a longint holds)
+    if (len( t ) = 0) orelse (len( t ) > 18) then return false
+    dim as longint n = 0
+    for i as long = 1 to len( t )
+        dim as long c = asc( mid( t, i, 1 ) )
+        if (c < 48) orelse (c > 57) then return false
+        n = n * 10 + (c - 48)
+    next
+    v = iif( neg, -n, n )
+    return true
+end function
+
 ' ---------------------------------------------------------------- why a session did not start
 
 ' macOS refused to let the debugger control the program: debugserver says it cannot get permission

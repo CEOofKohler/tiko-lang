@@ -37,6 +37,7 @@
 #import "std/process"
 #import "std/tasks"
 #import "tkp/platform"
+#import "tkc/debugview"
 #import "tks/dapjson"
 #import "tks/dapclient"
 
@@ -1670,7 +1671,18 @@ public function Engine_Evaluate( byref expr as const string, byval fi as long ) 
             dim as long k = 0
             do while len( argList ) > 0
                 dim as long cm = instr( argList, "," )
-                dim as longint sv = vallng( trim( left( argList, cm - 1 ) ) )
+                ' A subscript is a whole number as written, or a name that resolves to one in the
+                ' same frame ('rs(i)'). Anything else is refused: read with vallng it was 0, and
+                ' the watch showed element 0 under the name the person typed.
+                dim as string one = trim( left( argList, cm - 1 ) )
+                dim as ustring oneText = one
+                dim as longint sv
+                if debugview.SubscriptValue( oneText, sv ) = false then
+                    dim as long si = Engine_Evaluate( one, fi )
+                    if si < 0 then return -1
+                    dim as ustring siValue = gDbgE.nd(si).value
+                    if debugview.SubscriptValue( siValue, sv ) = false then return -1
+                end if
                 argList = mid( argList, cm + 1 )
                 if k >= gDbgE.nd(cur).dims then return -1
                 if (sv < gDbgE.nd(cur).lo(k)) orelse (sv > gDbgE.nd(cur).hi(k)) then return -1
