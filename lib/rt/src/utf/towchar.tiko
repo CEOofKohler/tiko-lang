@@ -78,7 +78,9 @@ const UTF_REPLACEMENT = &h0000FFFDu
 private function hUTF8ToUTF16( byval src as uint8 ptr, byval dst as uint16 ptr, _
                                byval chars as integer ptr ) as uint16 ptr
 
-	dim as uint32 c = any
+	'' c20 is the code point less &h10000, the 20 bits a pair is cut from. NOT kept in c: U+10000
+	'' makes it 0, and c = 0 is the end of the text.
+	dim as uint32 c = any, c20 = any
 	dim as integer charsleft = any
 	dim as uint16 ptr buffer = dst
 
@@ -107,9 +109,9 @@ private function hUTF8ToUTF16( byval src as uint8 ptr, byval dst as uint16 ptr, 
 			if( c <= UTF16_MAX_BMP ) then
 				*dst = cast( uint16, c ) : dst += 1
 			else
-				c -= UTF16_HALFBASE
-				*dst = cast( uint16, (c shr UTF16_HALFSHIFT) + UTF16_SUR_HIGH_START ) : dst += 1
-				*dst = cast( uint16, (c and UTF16_HALFMASK) + UTF16_SUR_LOW_START ) : dst += 1
+				c20 = c - UTF16_HALFBASE
+				*dst = cast( uint16, (c20 shr UTF16_HALFSHIFT) + UTF16_SUR_HIGH_START ) : dst += 1
+				*dst = cast( uint16, (c20 and UTF16_HALFMASK) + UTF16_SUR_LOW_START ) : dst += 1
 				charsleft -= 1
 			end if
 
@@ -126,12 +128,12 @@ private function hUTF8ToUTF16( byval src as uint8 ptr, byval dst as uint16 ptr, 
 			if( c <= UTF16_MAX_BMP ) then
 				*dst = cast( uint16, c ) : dst += 1
 			else
-				c -= UTF16_HALFBASE
-				*dst = cast( uint16, (c shr UTF16_HALFSHIFT) + UTF16_SUR_HIGH_START ) : dst += 1
+				c20 = c - UTF16_HALFBASE
+				*dst = cast( uint16, (c20 shr UTF16_HALFSHIFT) + UTF16_SUR_HIGH_START ) : dst += 1
 				'' WITH ONE UNIT LEFT THE PAIR IS TRUNCATED, leaving an unpaired
 				'' high surrogate -- see the file header.
 				if( charsleft > 1 ) then
-					*dst = cast( uint16, (c and UTF16_HALFMASK) + UTF16_SUR_LOW_START ) : dst += 1
+					*dst = cast( uint16, (c20 and UTF16_HALFMASK) + UTF16_SUR_LOW_START ) : dst += 1
 					charsleft -= 1
 				end if
 			end if

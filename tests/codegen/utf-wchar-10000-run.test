@@ -1,0 +1,24 @@
+'' RUN: UTFToWChar converts the whole of a UTF-8 text that holds U+10000. Where a wide character is
+'' 16 bits the conversion stopped at that character: the text after it was dropped.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/utf-wchar-10000.bas -o tests/codegen/utfwchar10000.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_INCLUDE=toolchains/tiko-windows/inc
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/utfwchar10000.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT[windows]: in the middle: 4 61 D800 DC00 62 0
+'' EXPECT-RUN-OUT[windows]: at the end: 4 61 62 D800 DC00 0
+'' EXPECT-RUN-OUT[windows]: twice: 5 D800 DC00 D800 DC00 63 0
+'' EXPECT-RUN-OUT[windows]: the one after it: 4 61 D800 DC01 62 0
+'' EXPECT-RUN-OUT[windows]: into a buffer: 4 61 D800 DC00 62 0
+'' EXPECT-RUN-OUT[linux]: in the middle: 3 61 10000 62 0
+'' EXPECT-RUN-OUT[linux]: at the end: 3 61 62 10000 0
+'' EXPECT-RUN-OUT[linux]: twice: 3 10000 10000 63 0
+'' EXPECT-RUN-OUT[linux]: the one after it: 3 61 10001 62 0
+'' EXPECT-RUN-OUT[linux]: into a buffer: 3 61 10000 62 0
+'' EXPECT-RUN-OUT[macos]: in the middle: 3 61 10000 62 0
+'' EXPECT-RUN-OUT[macos]: at the end: 3 61 62 10000 0
+'' EXPECT-RUN-OUT[macos]: twice: 3 10000 10000 63 0
+'' EXPECT-RUN-OUT[macos]: the one after it: 3 61 10001 62 0
+'' EXPECT-RUN-OUT[macos]: into a buffer: 3 61 10000 62 0
