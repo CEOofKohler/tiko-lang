@@ -1,0 +1,15 @@
+'' A LONG LINK LINE WITH A BACKSLASH IN A PATH. link-response-file shows that a link line past
+'' Windows' limit goes through a response file; every path there is written with '/'. This is
+'' the same build with the output named the way a Windows shell completes it. clang reads a
+'' response file by GNU rules, where a backslash escapes the next character, so the objects
+'' named after 'build\.lrb\long.exe' lost their separators and the link failed (TKO0116). It is
+'' told '--rsp-quoting=windows' now, the quoting the file is written in.
+'' TEST: cli
+'' HOSTS: windows
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.lrb
+'' ARGS: -target windows-x86_64 tests/driver/src/long-link-line.bas -o build\.lrb\long.exe
+'' EXPECT-EXIT: 0
+'' EXPECT-NOT: TKO0116
+'' RUN: build/.lrb/long.exe
+'' EXPECT-RUN-OUT: linked

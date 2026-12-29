@@ -497,8 +497,12 @@ end function
 '' A LINE PAST WINDOWS' LIMIT GOES IN A RESPONSE FILE. CreateProcess takes at most 32,767
 '' characters: 126 objects at absolute paths made a 43,911-character link line, the link
 '' never started, and all that was said was TKO0116 'exit -1' (tiko-build B0, 2026-10-11).
-'' clang and llvm-ar read '@file' with the Windows quoting Q( ) already writes, and as
-'' UTF-8. Linux's limit is ARG_MAX, megabytes, so its lines are left on the command line.
+'' The file holds the line as it is, in the Windows quoting Q( ) writes, as UTF-8. llvm-ar
+'' reads '@file' that way. clang reads it BY GNU RULES, where a backslash escapes the next
+'' character, unless '--rsp-quoting=windows' is on its command line: without it a path
+'' written with '\' lost its separators ('-o build\app.exe' linked 'buildapp.exe.0.o', no
+'' such file), though the same line, shorter, links from the command line.
+'' Linux's limit is ARG_MAX, megabytes, so its lines are left on the command line.
 const RSP_AT_ = 30000
 
 private function Exec_ _
@@ -520,7 +524,7 @@ private function Exec_ _
                 print #fh, args;
                 close #fh
                 if t.verbose then print "  (through the response file " & rsp & ")"
-                dim as int32 rc = exec( exe, "@" & Q( rsp ) )
+                dim as int32 rc = exec( exe, iif( exe = t.clangExe, "--rsp-quoting=windows ", "" ) & "@" & Q( rsp ) )
                 kill( rsp )
                 return rc
             end if
