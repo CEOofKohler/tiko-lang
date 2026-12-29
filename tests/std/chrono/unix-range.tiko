@@ -23,3 +23,29 @@ i = Instant.FromUnixMicroseconds( -62135596800000001ll )  : print "micro before:
 i = Instant.FromUnixMicroseconds( 253402300799999999ll )  : print "micro last: "; Show( i )
 i = Instant.FromUnixMicroseconds( 253402300800000000ll )  : print "micro after: "; Show( i )
 i = Instant.FromUnixMicroseconds( 9223372036854775807ll ) : print "micro most: "; Show( i )
+
+'' seconds: both ends, then counts whose product wraps back into the range. The first is a
+'' present-day millisecond stamp handed to the seconds form.
+i = Instant.FromUnixSeconds( -62135596800ll )             : print "sec first: "; Show( i )
+i = Instant.FromUnixSeconds( -62135596801ll )             : print "sec before: "; Show( i )
+i = Instant.FromUnixSeconds( 253402300799ll )             : print "sec last: "; Show( i )
+i = Instant.FromUnixSeconds( 253402300800ll )             : print "sec after: "; Show( i )
+i = Instant.FromUnixSeconds( 1798500000000ll )            : print "sec wrong unit: "; Show( i )
+i = Instant.FromUnixSeconds( 1844674407371ll )            : print "sec wraps: "; Show( i )
+i = Instant.FromUnixSeconds( -1844674407371ll )           : print "sec wraps below: "; Show( i )
+
+'' milliseconds
+i = Instant.FromUnixMilliseconds( -62135596800000ll )     : print "milli first: "; Show( i )
+i = Instant.FromUnixMilliseconds( -62135596800001ll )     : print "milli before: "; Show( i )
+i = Instant.FromUnixMilliseconds( 253402300799999ll )     : print "milli last: "; Show( i )
+i = Instant.FromUnixMilliseconds( 253402300800000ll )     : print "milli after: "; Show( i )
+i = Instant.FromUnixMilliseconds( 1798500000000000ll )    : print "milli wrong unit: "; Show( i )
+i = Instant.FromUnixMilliseconds( 1844674407370956ll )    : print "milli wraps: "; Show( i )
+
+'' DateTime's two forms go through the same checks
+dim as DateTime d = DateTime.FromUnixSeconds( 1798500000000ll )
+print "DateTime s: "; iif( d.IsValid, "valid", "Invalid" )
+d = DateTime.FromUnixMilliseconds( 1798500000000000ll )
+print "DateTime ms: "; iif( d.IsValid, "valid", "Invalid" )
+d = DateTime.FromUnixMilliseconds( 1767225600123ll )
+print "DateTime 2026: "; d.ToIsoString( )

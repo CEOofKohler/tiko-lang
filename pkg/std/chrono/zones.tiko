@@ -250,19 +250,23 @@ end function
 '' one of these is a single addition (and at most one division), which is the
 '' whole reason this epoch and tick size were chosen.
 
+'' The bounds of all three are the type's own range, year 1 to 9999, in the unit asked for:
+'' inside it the product cannot wrap, and a count outside it is Invalid whatever it wraps to.
 function Instant.FromUnixSeconds( byval v as longint ) as Instant
-    if v > 2147483647000ll then return Instant.Invalid( )
-    if v < -2147483647000ll then return Instant.Invalid( )
+    dim as longint hi = ( DT_MAX_TICKS - DT_TICKS_TO_UNIX_EPOCH ) \ DT_TICKS_PER_SECOND
+    dim as longint lo = ( DT_MIN_TICKS - DT_TICKS_TO_UNIX_EPOCH ) \ DT_TICKS_PER_SECOND
+    if v > hi then return Instant.Invalid( )
+    if v < lo then return Instant.Invalid( )
     return Instant( v * DT_TICKS_PER_SECOND + DT_TICKS_TO_UNIX_EPOCH )
 end function
 function Instant.FromUnixMilliseconds( byval v as longint ) as Instant
-    if v > 2147483647000000ll then return Instant.Invalid( )
-    if v < -2147483647000000ll then return Instant.Invalid( )
+    dim as longint hi = ( DT_MAX_TICKS - DT_TICKS_TO_UNIX_EPOCH ) \ DT_TICKS_PER_MILLISECOND
+    dim as longint lo = ( DT_MIN_TICKS - DT_TICKS_TO_UNIX_EPOCH ) \ DT_TICKS_PER_MILLISECOND
+    if v > hi then return Instant.Invalid( )
+    if v < lo then return Instant.Invalid( )
     return Instant( v * DT_TICKS_PER_MILLISECOND + DT_TICKS_TO_UNIX_EPOCH )
 end function
 function Instant.FromUnixMicroseconds( byval v as longint ) as Instant
-    '' The bounds are the type's own range, year 1 to 9999, in microseconds: inside it the
-    '' product cannot wrap.
     dim as longint hi = ( DT_MAX_TICKS - DT_TICKS_TO_UNIX_EPOCH ) \ DT_TICKS_PER_MICROSECOND
     dim as longint lo = ( DT_MIN_TICKS - DT_TICKS_TO_UNIX_EPOCH ) \ DT_TICKS_PER_MICROSECOND
     if v > hi then return Instant.Invalid( )

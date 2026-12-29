@@ -1,5 +1,7 @@
 '' Instant's Unix-epoch constructors cover year 1 to 9999. FromUnixMicroseconds was Invalid for
-'' every moment after 1999-03-25: its bounds were those of the millisecond form.
+'' every moment after 1999-03-25: its bounds were those of the millisecond form. The seconds and
+'' millisecond forms let a count through whose product wrapped: 1798500000000 seconds was a
+'' valid moment in the year 506.
 '' TEST: cli
 '' ARGS: -target windows-x86_64 tests/std/chrono/unix-range.tiko -o tests/std/chrono/unix-range.exe
 '' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
@@ -15,3 +17,19 @@
 '' EXPECT-RUN-OUT: micro last: 9999-12-31T23:59:59.9999990Z
 '' EXPECT-RUN-OUT: micro after: Invalid
 '' EXPECT-RUN-OUT: micro most: Invalid
+'' EXPECT-RUN-OUT: sec first: 0001-01-01T00:00:00Z
+'' EXPECT-RUN-OUT: sec before: Invalid
+'' EXPECT-RUN-OUT: sec last: 9999-12-31T23:59:59Z
+'' EXPECT-RUN-OUT: sec after: Invalid
+'' EXPECT-RUN-OUT: sec wrong unit: Invalid
+'' EXPECT-RUN-OUT: sec wraps: Invalid
+'' EXPECT-RUN-OUT: sec wraps below: Invalid
+'' EXPECT-RUN-OUT: milli first: 0001-01-01T00:00:00Z
+'' EXPECT-RUN-OUT: milli before: Invalid
+'' EXPECT-RUN-OUT: milli last: 9999-12-31T23:59:59.9990000Z
+'' EXPECT-RUN-OUT: milli after: Invalid
+'' EXPECT-RUN-OUT: milli wrong unit: Invalid
+'' EXPECT-RUN-OUT: milli wraps: Invalid
+'' EXPECT-RUN-OUT: DateTime s: Invalid
+'' EXPECT-RUN-OUT: DateTime ms: Invalid
+'' EXPECT-RUN-OUT: DateTime 2026: 2026-01-01T00:00:00.1230000Z
