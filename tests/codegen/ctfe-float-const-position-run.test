@@ -1,0 +1,13 @@
+'' RUN: a floating-point constant computed while compiling reaches the positions that need a constant
+'' before computing runs -- an enum member's value, a field's array bound. On the pass that carries
+'' the values in, the floating folder did not find it: 'e1 = cint( KF * 2 )' over
+'' 'const KF = Half( 9 )' was 0 and the next member 1, with no message.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/ctfe-float-const-position.bas -o tests/codegen/ctfefloatconstposition.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/ctfefloatconstposition.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: enum 9 10 25 14
+'' EXPECT-RUN-OUT: same 9 25 14
+'' EXPECT-RUN-OUT: bound 4 4

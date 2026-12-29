@@ -128,6 +128,29 @@ function NamedConst _
     return v
 end function
 
+'' A VALUE THE CTFE PHASE COMPUTED for the initialiser 'init' (SemanticInfo.ctfeNode), in a floating
+'' fold: a float as it is, an integer by its own signedness. False when the table has none.
+private function ComputedFloat_ _
+    ( byval info as Tko.SemanticInfo ptr, byval init as Tko.NodeId, byref outd as float64 ) as boolean
+    if info = nullptr then return false
+    if info->ctfeNode.Count = 0 then return false
+    dim as int32 k = info->CtfeIndex( init )
+    if k < 0 then return false
+    if info->ctfeKind[k] = 2 then
+        outd = info->ctfeFlt[k]
+        return true
+    end if
+    if info->ctfeKind[k] <> 1 then return false
+    dim as ConstVal n
+    n.known = true
+    n.uns = (info->ctfeUns[k] <> 0)
+    n.bits = info->ctfeBits[k]
+    n.value = info->ctfeLo[k]
+    n.hi = info->ctfeHi[k]
+    outd = ConstAsFloat_( n )
+    return true
+end function
+
 function NamedFloat _
     ( byref ast as Tko.AstArena, byval s as Tko.Symbol ptr, byref outd as float64, _
       byval syms as Tko.SymbolTable ptr, byval names as Tko.Interner ptr, _
@@ -143,6 +166,13 @@ function NamedFloat _
             if n.known then outd = ConstAsFloat_( n )
             return n.known
         end if
+    end if
+    '' ONE COMPUTED WHILE COMPILING (ctfe/) IS IN THE TABLE, where ConstOf128 finds an integer and nothing
+    '' found a float: its initialiser is a call, which does not fold. So on the pass that carries the
+    '' values in, 'e1 = cint( KF * 2 )' over 'const KF = Half( 9 )' still had no value, the position was
+    '' no longer waiting for one, and the enum member took 0 without a word.
+    if sized <> nullptr then
+        if ComputedFloat_( sized->info, ast.StmtOf( item )->b, outd ) then return true
     end if
     dim as uint32 key = cast( uint32, item ) or FOLD_FLOAT_KEY
     dim as int32 k = 0
