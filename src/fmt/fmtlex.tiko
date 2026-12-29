@@ -229,15 +229,35 @@ sub LexLines _
                 wend
                 if At_( ln, i ) = 36 then i += 1                  '' chr$
                 dim as string w = mid( ln, s + 1, i - s )
-                '' A lone '_' with nothing but a comment after it continues the line.
+                '' A lone '_' continues the line, and the compiler's lexer throws away the rest of
+                '' this one whatever it is: that rest is a comment here too. Next to a '##' the
+                '' '_' is a piece of a pasted name ('V##_'), as it is there.
                 if w = "_" then
-                    Push_( toks, ln, FT_CONT, s, i )
-                    continue while
+                    dim as boolean pasted = (At_( ln, s - 1 ) = 35) andalso (At_( ln, s - 2 ) = 35)
+                    if (At_( ln, i ) = 35) andalso (At_( ln, i + 1 ) = 35) then pasted = true
+                    if pasted = false then
+                        Push_( toks, ln, FT_CONT, s, i )
+                        while (i < m) andalso ((ln[i] = 32) orelse (ln[i] = 9))
+                            i += 1
+                        wend
+                        if i < m then Push_( toks, ln, FT_COMMENT, i, m )
+                        exit while
+                    end if
                 end if
-                if stmtStart andalso (Tko.Text.LowerAscii( w ) = "rem") andalso _
-                   ((i >= m) orelse (ln[i] = 32) orelse (ln[i] = 9)) then
-                    Push_( toks, ln, FT_COMMENT, s, m )
-                    exit while
+                '' REM starts a comment wherever the word stands, not only first in a statement
+                '' and not only before a blank ('x = 1 rem note', 'rem=== note ==='), as for the
+                '' compiler's lexer -- but after '.' or '->' it is a member's name.
+                dim as string wl = Tko.Text.LowerAscii( w )
+                if (wl = "rem") orelse (wl = "rem$") then
+                    dim as boolean member_ = false
+                    if toks.Count > L.firstTok then
+                        member_ = (toks[toks.Count - 1].kind = FT_OP) andalso _
+                                  ((toks[toks.Count - 1].text = ".") orelse (toks[toks.Count - 1].text = "->"))
+                    end if
+                    if member_ = false then
+                        Push_( toks, ln, FT_COMMENT, s, m )
+                        exit while
+                    end if
                 end if
                 Push_( toks, ln, FT_WORD, s, i )
             elseif (c = 35) andalso stmtStart andalso (L.isContinuation = false) andalso IsAlpha_( At_( ln, i + 1 ) ) then
