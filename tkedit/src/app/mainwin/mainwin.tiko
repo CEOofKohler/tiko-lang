@@ -3904,11 +3904,15 @@ function Window.SaveDoc( byval d as DocRef, byval newName as boolean ) as boolea
     return true
 end function
 
+' Every buffer with changes. Those with a file first, so a cancelled name leaves none of them
+' unsaved; then the untitled ones, each asking for its name. FALSE = one was not saved: it stops there.
 function Window.SaveAll( ) as boolean
-    for each d as DocRef in Docs
-        if d->IsModified( ) andalso (len( d->Path ) > 0) then
-            if this.SaveDoc( d, false ) = false then return false
-        end if
+    for untitled as long = 0 to 1
+        for each d as DocRef in Docs
+            if d->IsModified( ) andalso ((len( d->Path ) = 0) = (untitled = 1)) then
+                if this.SaveDoc( d, false ) = false then return false
+            end if
+        next
     next
     return true
 end function

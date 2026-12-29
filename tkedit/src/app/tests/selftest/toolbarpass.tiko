@@ -88,7 +88,7 @@ public sub ToolbarPass( byref t as Tally, byval sc as single )
     dim as TK_WIDGET ptr tb = mw.toolBar
 
     ' ---- the buttons, None = a separator
-    dim as Cmd want( 0 to 14 ) = { Cmd.FileNew, Cmd.FileOpen, Cmd.FileSave, Cmd.None, Cmd.Cut, Cmd.Copy, Cmd.Paste, Cmd.Find, _
+    dim as Cmd want( 0 to 14 ) = { Cmd.FileNew, Cmd.FileOpen, Cmd.FileSaveAll, Cmd.None, Cmd.Cut, Cmd.Copy, Cmd.Paste, Cmd.Find, _
                                    Cmd.None, Cmd.Undo, Cmd.Redo, Cmd.None, Cmd.Compile, Cmd.BuildExecute, Cmd.StartDebugging }
     dim as boolean order = (tkToolbar_GetCount( tb ) = 15)
     dim as ustring blank_
@@ -105,7 +105,7 @@ public sub ToolbarPass( byref t as Tally, byval sc as single )
         tkToolbar_GetItemIconRect( tb, i, rc )
         if tkTest_TonesIn( h, tb->x + rc.left, tb->y + rc.top, rc.right - rc.left, rc.bottom - rc.top, bg ) < 3 then blank_ &= i & " "
     next
-    t.Check( order, P( sc, "toolbar: New Open Save | Cut Copy Paste Find | Undo Redo | Compile Run Debug" ) )
+    t.Check( order, P( sc, "toolbar: New Open Save-All | Cut Copy Paste Find | Undo Redo | Compile Run Debug" ) )
     t.Check( len( blank_ ) = 0, P( sc, "toolbar: every button draws its glyph; blank: " & blank_ ) )
 
     ' ---- on in a new settings.toml: under the menu bar, the window's width, the start panel below
@@ -113,15 +113,15 @@ public sub ToolbarPass( byref t as Tally, byval sc as single )
     dim as long mh = mw.MenuHeight( ), th = tkForm_Scale( mw.form, 32 )
     t.Check( tkWidget_IsVisible( tb ) andalso (tb->x = 0) andalso (tb->y = mh) andalso (tb->cw = h->root->cw) andalso (tb->ch = th) andalso _
              (mw.Start.frame->y = mh + th), P( sc, strings.Format( "toolbar: at {},{} {}x{}", tb->x, tb->y, tb->cw, tb->ch ) ) )
-    t.Check( tkToolbar_GetTooltipText( tb, 2 ) = "Save (" & mw.ShortcutText( Cmd.FileSave ) & ")", P( sc, "toolbar: Save's tooltip: " & tkToolbar_GetTooltipText( tb, 2 ) ) )
+    t.Check( tkToolbar_GetTooltipText( tb, 2 ) = "Save All (" & mw.ShortcutText( Cmd.FileSaveAll ) & ")", P( sc, "toolbar: Save All's tooltip: " & tkToolbar_GetTooltipText( tb, 2 ) ) )
     t.Check( tkToolbar_GetTooltipText( tb, 0 ) = "New (" & mw.ShortcutText( Cmd.FileNew ) & ")", P( sc, "toolbar: New's tooltip: " & tkToolbar_GetTooltipText( tb, 0 ) ) )
 
     ' ---- no file open: only what would do something
-    t.Check( TbOn_( mw, Cmd.FileNew ) andalso TbOn_( mw, Cmd.FileOpen ) andalso (TbOn_( mw, Cmd.FileSave ) = false) andalso _
+    t.Check( TbOn_( mw, Cmd.FileNew ) andalso TbOn_( mw, Cmd.FileOpen ) andalso (TbOn_( mw, Cmd.FileSaveAll ) = false) andalso _
              (TbOn_( mw, Cmd.Paste ) = false) andalso (TbOn_( mw, Cmd.Compile ) = false) andalso (TbOn_( mw, Cmd.StartDebugging ) = false), _
              P( sc, "toolbar: on the start panel only New and Open" ) )
     t.Check( TbTipShows_( mw, Cmd.FileNew ), P( sc, "toolbar: the mouse resting on New shows its tooltip" ) )
-    t.Check( TbTipShows_( mw, Cmd.FileSave ), P( sc, "toolbar: and on Save, greyed" ) )
+    t.Check( TbTipShows_( mw, Cmd.FileSaveAll ), P( sc, "toolbar: and on Save All, greyed" ) )
     TbClick_( mw, Cmd.FileNew )
     t.Check( mw.Chooser.IsOpen( ) andalso (mw.Choosing = mainwin.PickKind.NewItem), P( sc, "toolbar: New opens the New list" ) )
     mw.Chooser.Close( )
@@ -129,8 +129,8 @@ public sub ToolbarPass( byref t as Tally, byval sc as single )
     ' ---- editing: greyed until there is something to do, and the clicks do it
     mw.NewBlank( )
     tkTest_PumpFor( h, 60 )
-    t.Check( TbOn_( mw, Cmd.FileSave ) andalso TbOn_( mw, Cmd.Compile ) andalso (TbOn_( mw, Cmd.Undo ) = false) andalso _
-             (TbOn_( mw, Cmd.Redo ) = false) andalso (TbOn_( mw, Cmd.Cut ) = false), P( sc, "toolbar: a new file: Save, Compile; no Undo, Redo, Cut" ) )
+    t.Check( TbOn_( mw, Cmd.FileSaveAll ) andalso TbOn_( mw, Cmd.Compile ) andalso (TbOn_( mw, Cmd.Undo ) = false) andalso _
+             (TbOn_( mw, Cmd.Redo ) = false) andalso (TbOn_( mw, Cmd.Cut ) = false), P( sc, "toolbar: a new file: Save All, Compile; no Undo, Redo, Cut" ) )
     dim as ustring typed = "abc"
     tkTest_PushText( h, typed )
     tkTest_PumpFor( h, 80 )
@@ -150,6 +150,34 @@ public sub ToolbarPass( byref t as Tally, byval sc as single )
     t.Check( mw.DocOfWidget( tkHost_GetFocus( h ) ) <> 0, P( sc, "toolbar: the editor keeps the keyboard" ) )
     TbClick_( mw, Cmd.Find )
     t.Check( mw.Finder.isOpen andalso (mw.DocOfWidget( tkHost_GetFocus( h ) ) = 0), P( sc, "toolbar: Find opens the strip, the keyboard in it" ) )
+
+    ' ---- Save All: every file with changes, not only the one in front; the untitled ones ask for a
+    ' name, after the rest, and a cancel stops there
+    dim as DocRef un1 = mw.Active( )
+    dim as ustring two( 0 to 1 )
+    for i as long = 0 to 1
+        two( i ) = fs.PathJoin( mw.ConfigDir, "saveall" & i & ".tiko" )
+        discard fs.WriteAllText( two( i ), "' old" & chr( 10 ) )
+        discard mw.OpenFile( two( i ) )
+        tkTest_PumpFor( h, 60 )
+        mw.Execute( Cmd.SelectAll )
+        mw.Execute( Cmd.Paste )
+    next
+    mw.NewBlank( )
+    tkTest_PumpFor( h, 60 )
+    mw.Execute( Cmd.Paste )
+    dim as DocRef un2 = mw.Active( )
+    dim as ustring named1 = fs.PathJoin( mw.ConfigDir, "named1.tiko" ), named2 = fs.PathJoin( mw.ConfigDir, "named2.tiko" )
+    gPickPath = named1                          ' the second ask gets no name: cancelled
+    TbClick_( mw, Cmd.FileSaveAll )
+    t.Check( (fs.ReadAllText( two( 0 ) ).ValueOr( "" ) = "abc") andalso (fs.ReadAllText( two( 1 ) ).ValueOr( "" ) = "abc"), _
+             P( sc, "toolbar: Save All wrote both files" ) )
+    t.Check( (fs.ReadAllText( named1 ).ValueOr( "" ) = "abcabc") andalso (un1->IsModified( ) = false), P( sc, "toolbar: Save All saved an untitled file under the name it asked for" ) )
+    t.Check( (gPickSuggest = un2->DisplayName( )) andalso (len( un2->Path ) = 0) andalso un2->IsModified( ), _
+             P( sc, "toolbar: and asked for the next one's; cancelled, it stays unsaved: " & gPickSuggest ) )
+    gPickPath = named2
+    TbClick_( mw, Cmd.FileSaveAll )
+    t.Check( (fs.ReadAllText( named2 ).ValueOr( "" ) = "abc") andalso (un2->IsModified( ) = false), P( sc, "toolbar: Save All again saves it" ) )
 
     ' ---- Settings > Appearance: off, what was below it moves up; on again
     TbSetting_( mw, false )
