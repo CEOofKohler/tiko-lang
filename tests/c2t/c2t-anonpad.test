@@ -1,0 +1,20 @@
+'' tiko c2t writes a record only when its layout is C's, with --verify or, as here, without: an
+'' anonymous struct in a struct whose padding a flat member list would lose, and a record aligned
+'' beyond its members (up to 8 as well as past it), are TODOs. A flat list that is C's layout, and a
+'' record that is 8-aligned by its own member, are written as before.
+'' TEST: cli
+'' CLEAN: build/.c2t/anonpad
+'' ARGS: c2t tests/c2t/src/anonpad.h -o build/.c2t/anonpad/anonpad.ti
+'' EXPECT-EXIT: 2
+'' EXPECT-FILE-HAS: build/.c2t/anonpad/anonpad.ti :: record 'anon_a': an anonymous struct inside a struct, whose alignment or padding a flat member list would lose
+'' EXPECT-FILE-HAS: build/.c2t/anonpad/anonpad.ti :: record 'anon_b': an anonymous struct inside a struct, whose alignment or padding a flat member list would lose
+'' EXPECT-FILE-HAS: build/.c2t/anonpad/anonpad.ti :: record 'al_c': over-aligned record (alignment 8) has no tiko spelling
+'' EXPECT-FILE-HAS: build/.c2t/anonpad/anonpad.ti :: record 'al_d': over-aligned record (alignment 8) has no tiko spelling
+'' EXPECT-FILE-HAS: build/.c2t/anonpad/anonpad.ti :: type anon_ok\n    n as int32\n
+'' EXPECT-FILE-HAS: build/.c2t/anonpad/anonpad.ti :: x as int32
+'' EXPECT-FILE-HAS: build/.c2t/anonpad/anonpad.ti :: z as byte
+'' EXPECT-FILE-HAS: build/.c2t/anonpad/anonpad.ti :: type al_ok\n    c as byte\n    d as float64\nend type
+'' EXPECT-FILE-NOT-HAS: build/.c2t/anonpad/anonpad.ti :: type anon_a
+'' EXPECT-FILE-NOT-HAS: build/.c2t/anonpad/anonpad.ti :: type anon_b
+'' EXPECT-FILE-NOT-HAS: build/.c2t/anonpad/anonpad.ti :: type al_c
+'' EXPECT-FILE-NOT-HAS: build/.c2t/anonpad/anonpad.ti :: type al_d
