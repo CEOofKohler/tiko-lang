@@ -1,0 +1,11 @@
+'' A comment line written under the comment at the end of the line above stays under it when
+'' tiko fmt puts spaces into that line, and the lines under that one follow. The second run
+'' (--check) then finds nothing to change: before, it moved the note again.
+'' TEST: cli
+'' CLEAN: build/.fmt/aligned
+'' COPY: tests/fmt/src/aligned-comment.tiko => build/.fmt/aligned/aligned-comment.tiko
+'' STEP: fmt build/.fmt/aligned
+'' ARGS: fmt --check build/.fmt/aligned
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE-HAS: build/.fmt/aligned/aligned-comment.tiko :: x = 1 + 2 * 3    ' first line of the note\n                     ' second line of the note\n                     ' and a third\n
+'' EXPECT-FILE-HAS: build/.fmt/aligned/aligned-comment.tiko :: print x    ' already spaced: nothing moves\n               ' ...nor this\n

@@ -1147,6 +1147,15 @@ function FormatText _
         end if
         lineDelta( li ) = len( newLead ) - len( lead )
         if o.useTabs = false then lineDelta( li ) = len( newLead ) - L->indentCols
+        '' ...and a comment at the line's end moved further, by the spaces put in before it: a
+        '' comment line written under that one follows it (alignPrev), and a second run finds the
+        '' two in one column still.
+        if (md = 0) andalso (L->tokCount > 1) then
+            dim as FmtTok ptr ct = @toks[L->firstTok + L->tokCount - 1]
+            if ct->kind = FT_COMMENT then
+                lineDelta( li ) = lineDelta( li ) + (len( body ) - len( ct->text )) - (ct->s - L->leadBytes)
+            end if
+        end if
         '' trailing whitespace, never inside a string -- a line ends a literal, so any is outside
         dim as string ln = newLead & body
         dim as int32 e = len( ln )
