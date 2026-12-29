@@ -843,11 +843,13 @@ end function
 ' WINDOWS: the program created suspended in a console of its own, lldb-dap attached, resumed.
 private function Launch_( ) as boolean
     dim as string dirOf = left( gDbgE.exe, instrrev( gDbgE.exe, any "\/" ) )
-    ' the command line as Run's .cmd writes it: the program and each argument in quotes
+    ' the command line as Run's .cmd gives it to the program: the program in quotes, and each
+    ' argument quoted so that the program's C runtime splits it back into what was typed (a quote
+    ' or a last backslash inside plain quotes ran two arguments together)
     dim as ustring q = chr( 34 )
     dim as ustring wCmd = q & gDbgE.exe & q
     for each a as ustring in gDbgE.args
-        wCmd &= " " & q & a & q
+        wCmd &= " " & platform.WinQuote( a )
     next
     dim as TKD_STARTUPINFOW si
     si.cb = sizeof( TKD_STARTUPINFOW )

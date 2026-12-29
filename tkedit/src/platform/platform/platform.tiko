@@ -236,11 +236,10 @@ private function CmdQuoted_( byref s as const ustring ) as ustring
     return chr( 34 ) & strings.Replace( s, "%", "%%" ) & chr( 34 )
 end function
 
-' One argument in a .cmd line. First as the program's C runtime splits it (project.SplitArgs'
-' rules): in quotes, a quote inside as \", the backslashes before one and at the end doubled. Then
-' for cmd: it counts every quote, \" too, and past an odd one reads & | < > as its own, so the
-' quotes are escaped with the rest and it sees none.
-private function CmdArg_( byref a as const ustring ) as ustring
+' Text as one argument of a Windows command line, as the program's C runtime splits it
+' (project.SplitArgs' rules): in quotes, a quote inside as \", the backslashes before one and at the
+' end doubled. For a line that goes to CreateProcess as it is; a .cmd's line is CmdArg_'s.
+public function WinQuote( byref a as const ustring ) as ustring
     dim as ustring bs = chr( 92 ), q = chr( 34 ), w = q
     dim as long slashes = 0
     for i as long = 1 to len( a )
@@ -259,6 +258,14 @@ private function CmdArg_( byref a as const ustring ) as ustring
         w &= bs
     next
     w &= q
+    return w
+end function
+
+' One argument in a .cmd line. First as the program's C runtime splits it (WinQuote). Then for
+' cmd: it counts every quote, \" too, and past an odd one reads & | < > as its own, so the quotes
+' are escaped with the rest and it sees none.
+private function CmdArg_( byref a as const ustring ) as ustring
+    dim as ustring q = chr( 34 ), w = WinQuote( a )
     dim as ustring out_
     for i as long = 1 to len( w )
         dim as ustring ch = mid( w, i, 1 )

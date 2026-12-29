@@ -167,4 +167,12 @@ public sub Run( byref c as tally.Checker )
     c.Same( Joined( project.SplitArgs( "C:\a\b ""c\""d""" ) ), "[C:\a\b][c""d]", "a backslash is literal; before a quote it escapes" )
     c.Same( Joined( project.SplitArgs( "x\\""y z""" ) ), "[x\y z]", "two backslashes before a quote: one, and the quote groups" )
     c.Same( Joined( project.SplitArgs( "" ) ), "", "nothing" )
+    ' Start Debugging hands the arguments to CreateProcess in one line, each quoted by
+    ' platform.WinQuote: the line splits back into what was typed
+    dim as ustring bs = chr( 92 ), qt = chr( 34 )
+    c.Same( Joined( project.SplitArgs( platform.WinQuote( "C:\data" & bs ) & " " & platform.WinQuote( "out.txt" ) ) ), "[C:\data" & bs & "][out.txt]", _
+            "quoted for a Windows line: a last backslash stays in its argument" )
+    c.Same( Joined( project.SplitArgs( platform.WinQuote( "say " & qt & "hi" & qt ) & " " & platform.WinQuote( "a" & bs & qt & "b" ) ) ), _
+            "[say " & qt & "hi" & qt & "][a" & bs & qt & "b]", "quoted for a Windows line: a quote, and a backslash before one, come back" )
+    c.Same( platform.WinQuote( "two words" ) & platform.WinQuote( "" ), qt & "two words" & qt & qt & qt, "quoted for a Windows line: plain text only gets its quotes" )
 end sub
