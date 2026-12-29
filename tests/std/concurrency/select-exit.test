@@ -1,0 +1,16 @@
+'' A 'select channel' case body that leaves the statement with EXIT DO, RETURN or GOTO still
+'' releases what the statement holds. The value a send case held was never destroyed: five
+'' objects were left alive after five such exits.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 -mt -i toolchains/tiko-windows/inc tests/std/concurrency/select-exit.tiko -o tests/std/concurrency/select-exit.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/std/concurrency/select-exit.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: body runs to its end: 0
+'' EXPECT-RUN-OUT: exit do in a send case: 0
+'' EXPECT-RUN-OUT: exit do in a discard case: 0
+'' EXPECT-RUN-OUT: return in a case: 0
+'' EXPECT-RUN-OUT: goto out of a case: 0
+'' EXPECT-RUN-NOT: the channel was full
+'' EXPECT-RUN-NOT: goto did not leave

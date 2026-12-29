@@ -1,0 +1,59 @@
+'' 'select channel' in an async procedure: a case body that returns from the procedure still
+'' releases what the statement holds. Item counts its live objects; a send case holds a copy of
+'' its value. -mt.
+
+#import "std/async"
+#import "std/tasks"
+
+using tasks
+
+dim shared as long live          '' Item objects alive now
+dim shared as long left_         '' ...and how many the five selects left behind
+
+type Item
+    as long n
+    declare constructor( )
+    declare constructor( byref rhs as const Item )
+    declare destructor( )
+end type
+
+constructor Item( )
+    live += 1
+end constructor
+
+constructor Item( byref rhs as const Item )
+    this.n = rhs.n
+    live += 1
+end constructor
+
+destructor Item( )
+    live -= 1
+end destructor
+
+async function SendOne( byval c as Channel( of Item ) ) as int32
+    dim as Item v
+    select channel
+    case send v to c
+        return 1
+    case timeout 1000
+        return 0
+    end select
+    return -1
+end function
+
+async function Main( ) as int32
+    dim as Channel( of Item ) c = Channel( of Item )( 1 )
+    dim as Item got
+    dim as int32 sent = 0
+    dim as long before = live
+    for i as int32 = 1 to 5
+        dim as int32 r = await SendOne( c )
+        sent += r
+        discard c.TryReceive( got )
+    next
+    left_ = live - before
+    return sent
+end function
+
+discard async.Run( Main( ) )
+print "return in an async case:"; left_

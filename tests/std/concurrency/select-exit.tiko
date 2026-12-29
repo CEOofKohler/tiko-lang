@@ -1,0 +1,112 @@
+'' std/tasks: a 'select channel' case body may leave the statement -- 'exit do', 'return', 'goto' --
+'' and what the statement holds is still released. Item counts its live objects: a send case
+'' holds a copy of its value and a discard case a place to receive into.
+#import "std/tasks"
+using tasks
+
+dim shared as long live          '' Item objects alive now
+
+type Item
+    as long n
+    declare constructor( )
+    declare constructor( byref rhs as const Item )
+    declare destructor( )
+end type
+
+constructor Item( )
+    live += 1
+end constructor
+
+constructor Item( byref rhs as const Item )
+    this.n = rhs.n
+    live += 1
+end constructor
+
+destructor Item( )
+    live -= 1
+end destructor
+
+'' The control: the case's body runs to its end, and the loop is left after 'end select'.
+sub RunToEnd( )
+    dim as Channel( of Item ) c = Channel( of Item )( 1 )
+    dim as Item v, got
+    for i as long = 1 to 5
+        dim as boolean sent = FALSE
+        do
+            select channel
+                case send v to c : sent = TRUE
+            end select
+            if sent then exit do
+        loop
+        c.Receive( got )
+    next
+end sub
+
+'' The same work, but the loop is left from inside the case body.
+sub ExitFromSend( )
+    dim as Channel( of Item ) c = Channel( of Item )( 1 )
+    dim as Item v, got
+    for i as long = 1 to 5
+        do
+            select channel
+                case send v to c : exit do
+            end select
+        loop
+        c.Receive( got )
+    next
+end sub
+
+'' The discard form.
+sub ExitFromDiscard( )
+    dim as Channel( of Item ) c = Channel( of Item )( 1 )
+    dim as Item v
+    for i as long = 1 to 5
+        c.Send( v )
+        do
+            select channel
+                case receive from c : exit do
+            end select
+        loop
+    next
+end sub
+
+'' A function that returns from inside the case.
+function SendOne( byval c as Channel( of Item ), byref v as Item ) as boolean
+    select channel
+        case send v to c : return TRUE
+        case else        : return FALSE
+    end select
+    return FALSE
+end function
+
+sub ReturnFromCase( )
+    dim as Channel( of Item ) c = Channel( of Item )( 1 )
+    dim as Item v, got
+    for i as long = 1 to 5
+        if SendOne( c, v ) = FALSE then print "the channel was full"
+        c.Receive( got )
+    next
+end sub
+
+'' GOTO to a label after the statement.
+sub GotoFromCase( )
+    dim as Channel( of Item ) c = Channel( of Item )( 1 )
+    dim as Item v
+    select channel
+        case send v to c : goto after_select
+    end select
+    print "goto did not leave the statement"
+after_select:
+    v.n = 1
+end sub
+
+RunToEnd( )
+print "body runs to its end:"; live
+ExitFromSend( )
+print "exit do in a send case:"; live
+ExitFromDiscard( )
+print "exit do in a discard case:"; live
+ReturnFromCase( )
+print "return in a case:"; live
+GotoFromCase( )
+print "goto out of a case:"; live

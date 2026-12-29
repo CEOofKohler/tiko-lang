@@ -103,6 +103,7 @@ public type SelectCtx
     as boolean     polled
 
     declare constructor( )
+    declare destructor( )
     declare sub SetTimeout( byval ms as ulong )
     declare sub SetElse( )
     declare function PolledReady( ) as boolean
@@ -464,3 +465,14 @@ sub SelFree_( byref sc as SelectCtx, byval idx as long )
     sc.cases( idx ).rec = nullptr
 end sub
 
+'' A CASE BODY THAT LEAVES THE STATEMENT -- 'exit do', 'return', 'goto' -- jumps over the generated
+'' releases, and the context is destroyed with the statement's scope on every way out: so this
+'' frees what they did not. After the releases ran it finds nothing.
+''
+'' A record still in a channel's queue is left alone. That is a task cancelled at its 'await',
+'' whose awaiter takes the records out of the queues and frees them itself (selasync.tiko).
+destructor SelectCtx( )
+    for i as long = 0 to this.n - 1
+        if( this.cases( i ).enqueued = FALSE ) then SelFree_( this, i )
+    next
+end destructor
