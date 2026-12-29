@@ -34,6 +34,13 @@ extern "c"   '' NON-FBCALL: fb_error.h declares the thrower plain.
 		  byval resnext_label as any ptr ) as FB_ERRHANDLER
 end extern
 
+'' The position after a piece of the message, kept inside the buffer: snprintf answers with the
+'' length the piece WOULD have had, and a piece that did not fit leaves it past the end. See
+'' hErrMsgFit in err/throw.tiko.
+private sub hBoundMsgFit( byref pos_ as integer )
+	if( pos_ > FB_ERRMSG_SIZE - 1 ) then pos_ = FB_ERRMSG_SIZE - 1
+end sub
+
 '' The three messages, assembled in the order fbc assembles them: a leading
 '' newline, then either the variable's name in quotes or the bare word "array",
 '' then the complaint.
@@ -48,26 +55,32 @@ private function hThrowError( byval errnum as int32, byval idx as int64, _
 	dim as zstring * FB_ERRMSG_SIZE msg = any
 
 	pos_ += tkrt_snprintf( @msg + pos_, FB_ERRMSG_SIZE - pos_, @!"\n" )
+	hBoundMsgFit( pos_ )
 
 	if( variablename <> nullptr ) then
 		pos_ += tkrt_snprintf( @msg + pos_, FB_ERRMSG_SIZE - pos_, @"'%s' ", variablename )
+		hBoundMsgFit( pos_ )
 	else
 		pos_ += tkrt_snprintf( @msg + pos_, FB_ERRMSG_SIZE - pos_, @"array " )
+		hBoundMsgFit( pos_ )
 	end if
 
 	if( errnum = FB_RTERROR_NOTDIMENSIONED ) then
 		pos_ += tkrt_snprintf( @msg + pos_, FB_ERRMSG_SIZE - pos_, _
 		                       @"not dimensioned and array elements are not allocated" )
+		hBoundMsgFit( pos_ )
 	elseif( errnum = FB_RTERROR_WRONGDIMENSIONS ) then
 		'' idx carries the count GIVEN and ubound the count EXPECTED -- the
 		'' two parameters are reused for a different pair of numbers here.
 		pos_ += tkrt_snprintf( @msg + pos_, FB_ERRMSG_SIZE - pos_, _
 		                       @"accessed with wrong number of dimensions, %lld given but expected %lld", _
 		                       idx, ubound_ )
+		hBoundMsgFit( pos_ )
 	else
 		pos_ += tkrt_snprintf( @msg + pos_, FB_ERRMSG_SIZE - pos_, _
 		                       @"accessed with invalid index = %lld, must be between %lld and %lld", _
 		                       idx, lbound_, ubound_ )
+		hBoundMsgFit( pos_ )
 	end if
 
 	msg[FB_ERRMSG_SIZE - 1] = 0

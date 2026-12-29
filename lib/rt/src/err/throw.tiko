@@ -116,6 +116,14 @@ private function hErrMessage( byval n as int32 ) as zstring ptr
 	return @""
 end function
 
+'' snprintf answers with the length a piece WOULD have had. After a piece that did not fit -- a
+'' module name of a thousand characters does it -- the position is brought back to the buffer's
+'' last byte, so the message is cut at the buffer's end: every later piece gets one byte there.
+'' Left past the end, the next piece was given a size below zero.
+private sub hErrMsgFit( byref pos_ as integer )
+	if( pos_ > FB_ERRMSG_SIZE - 1 ) then pos_ = FB_ERRMSG_SIZE - 1
+end sub
+
 '' Builds the abort message into __fb_errmsg and returns it. Shared by hDie and by the signal
 '' handler's way out after the runtime has shut down (tkort_SigDie).
 private function hFormat( byval err_num as int32, byval line_num as int32, _
@@ -129,16 +137,19 @@ private function hFormat( byval err_num as int32, byval line_num as int32, _
 
 	pos_ += tkrt_snprintf( em + pos_, FB_ERRMSG_SIZE - pos_, _
 	                       @!"\nAborting due to runtime error %d", err_num )
+	hErrMsgFit( pos_ )
 
 	'' The range test is what keeps an unknown code from indexing the table.
 	if( (err_num >= 0) andalso (err_num < FB_RTERROR_MAX) ) then
 		pos_ += tkrt_snprintf( em + pos_, FB_ERRMSG_SIZE - pos_, _
 		                       @" (%s)", hErrMessage( err_num ) )
+		hErrMsgFit( pos_ )
 	end if
 
 	if( line_num > 0 ) then
 		pos_ += tkrt_snprintf( em + pos_, FB_ERRMSG_SIZE - pos_, _
 		                       @" at line %d", line_num )
+		hErrMsgFit( pos_ )
 	end if
 
 	if( mod_name <> nullptr ) then
@@ -146,17 +157,21 @@ private function hFormat( byval err_num as int32, byval line_num as int32, _
 		if( fun_name <> nullptr ) then
 			pos_ += tkrt_snprintf( em + pos_, FB_ERRMSG_SIZE - pos_, _
 			                       @" %s %s::%s()", prep, mod_name, fun_name )
+			hErrMsgFit( pos_ )
 		else
 			pos_ += tkrt_snprintf( em + pos_, FB_ERRMSG_SIZE - pos_, _
 			                       @" %s %s()", prep, mod_name )
+			hErrMsgFit( pos_ )
 		end if
 	end if
 
 	if( msg <> nullptr ) then
 		pos_ += tkrt_snprintf( em + pos_, FB_ERRMSG_SIZE - pos_, @", %s", msg )
+		hErrMsgFit( pos_ )
 	end if
 
 	pos_ += tkrt_snprintf( em + pos_, FB_ERRMSG_SIZE - pos_, @!"\n\n" )
+	hErrMsgFit( pos_ )
 
 	em[FB_ERRMSG_SIZE - 1] = 0
 	return em
