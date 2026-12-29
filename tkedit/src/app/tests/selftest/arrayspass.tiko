@@ -120,6 +120,16 @@ public sub ArraysPass( byref t as Tally, byval sc as single )
     Type_( h, *ps, "@Index", v )
     t.Check( d->Text( ) & "|" & code->Text( ) = was, P( sc, "arrays: the index cleared, form and code are as they were" ) )
 
+    ' ---- the Name row, the element's name typed whole: the same as its index typed
+    v = "Button1[0]"
+    Type_( h, *ps, "@Name", v )
+    t.Check( (FindControl( c->Doc, "Button1[0]" ) >= 0) andalso (c->Selected[0] = "Button1[0]"), P( sc, "arrays: an element's name typed makes it an array too" ) )
+    t.Check( (instr( code->Text( ), "sub Form.Button1_Click( byval Index as int32 )" ) > 0) andalso (instr( code->Text( ), "Button1[0].Enabled = false" ) > 0), _
+             P( sc, "arrays: and its code follows as for an index: " & code->Text( ) ) )
+    v = ""
+    Type_( h, *ps, "@Index", v )
+    t.Check( d->Text( ) & "|" & code->Text( ) = was, P( sc, "arrays: its index cleared, form and code are as they were" ) )
+
     ' ---- the prompt: Button2 named Button1. No, then Yes
     c->SelectOnly( "Button2" )
     tkTest_PumpFor( h, 40 )
