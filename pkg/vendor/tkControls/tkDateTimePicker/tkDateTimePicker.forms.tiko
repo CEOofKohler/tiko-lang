@@ -2,8 +2,10 @@
 #module "tkDateTimePicker"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The DateTimePicker control as a typed value. Handle reaches the whole tkDateTimePicker API.
 public type DateTimePicker
@@ -51,6 +53,8 @@ public type DateTimePicker
     declare sub MinDateTime( byval a0 as int32, byval a1 as int32, byval a2 as int32, byval a3 as int32, byval a4 as int32, byval a5 as int32 )
     declare sub MaxDateTime( byval a0 as int32, byval a1 as int32, byval a2 as int32, byval a3 as int32, byval a4 as int32, byval a5 as int32 )
     declare sub DateTime( byval a0 as int32, byval a1 as int32, byval a2 as int32, byval a3 as int32, byval a4 as int32, byval a5 as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
 end type
@@ -226,6 +230,14 @@ end sub
 sub DateTimePicker.DateTime( byval a0 as int32, byval a1 as int32, byval a2 as int32, byval a3 as int32, byval a4 as int32, byval a5 as int32 )
     tkDateTimePicker_SetDateTimeParts( Handle, a0, a1, a2, a3, a4, a5 )
 end sub
+
+property DateTimePicker.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property DateTimePicker.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
+end property
 
 property DateTimePicker.ShowTooltips( ) as boolean
     return tkWidget_GetShowTooltips( Handle )

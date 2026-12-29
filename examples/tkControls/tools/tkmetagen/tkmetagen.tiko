@@ -341,6 +341,35 @@ sub Save_( byref path as const ustring, byref text as const ustring )
     end if
 end sub
 
+' A control's properties: its own, and each of common_props it has none of its own for (not a
+' component's). TooltipText goes beside ShowTooltips when there is one.
+dim shared as TomlValue ptr gCommonProps
+
+sub AllProps_( byref ctl as TomlValue, list() as TomlValue ptr )
+    dim as TomlValue ptr own = ctl.Find( "props" )
+    dim as long n = 0
+    for i as long = 0 to own->Count( ) - 1
+        redim preserve list( 0 to n )
+        list( n ) = @own->Item( i )
+        n += 1
+    next
+    if (gCommonProps = 0) orelse (Flag_( ctl, "visual", true ) = false) then exit sub
+    for c as long = 0 to gCommonProps->Count( ) - 1
+        dim as TomlValue ptr p = @gCommonProps->Item( c )
+        dim as long at = n
+        dim as boolean has_ = false
+        for i as long = 0 to n - 1
+            if Str_( *list( i ), "name" ) = Str_( *p, "name" ) then has_ = true
+            if (Str_( *p, "name" ) = "TooltipText") andalso (Str_( *list( i ), "name" ) = "ShowTooltips") then at = i
+        next
+        if has_ then continue for
+        redim preserve list( 0 to n )
+        for i as long = n to at + 1 step -1 : list( i ) = list( i - 1 ) : next
+        list( at ) = p
+        n += 1
+    next
+end sub
+
 ' ---- one control's wrapper ----------------------------------------------------------------
 sub GenWrapper( byref ctl as TomlValue, byref root as const ustring )
     dim as ustring name_ = Str_( ctl, "name" ), mod_ = Str_( ctl, "module" )
@@ -357,7 +386,13 @@ sub GenWrapper( byref ctl as TomlValue, byref root as const ustring )
     end if
 
     dim as ustring o = GENERATED & NL & "#module " & Quote_( mod_ ) & NL & NL
-    o &= "#import ""../tkHost""" & NL & "using tkHost" & NL & "using tkPaint" & NL & NL
+    dim as TomlValue ptr props( any )
+    AllProps_( ctl, props() )
+    dim as boolean tips = false              ' tkWidget_SetTooltipText is tkTooltip's
+    for i as long = 0 to ubound( props )
+        if Str_( *props( i ), "set" ) = "tkWidget_SetTooltipText" then tips = true
+    next
+    o &= "#import ""../tkHost""" & NL & iif( tips, "#import ""../tkTooltip""" & NL, "" ) & "using tkHost" & NL & "using tkPaint" & NL & iif( tips, "using tkTooltip" & NL, "" ) & NL
     o &= "' The " & name_ & " control as a typed value. Handle reaches the whole " & mod_ & " API." & NL
     o &= "public type " & name_ & NL
     o &= "    Handle as TK_WIDGET ptr" & NL
@@ -367,9 +402,8 @@ sub GenWrapper( byref ctl as TomlValue, byref root as const ustring )
         o &= "    declare property Visible( ) as boolean" & NL & "    declare property Visible( byval v as boolean )" & NL
         o &= "    declare sub SetFocus( )" & NL
     end if
-    dim as TomlValue ptr props = ctl.Find( "props" )
-    for i as long = 0 to props->Count( ) - 1
-        dim as TomlValue ptr p = @props->Item( i )
+    for i as long = 0 to ubound( props )
+        dim as TomlValue ptr p = props( i )
         dim as ustring pn = Str_( *p, "name" ), kind = Str_( *p, "kind" )
         if kind = "list" then
             o &= "    declare sub " & pn & "( " & ListParams_( Str_( *p, "enum" ) ) & " )" & NL
@@ -389,8 +423,8 @@ sub GenWrapper( byref ctl as TomlValue, byref root as const ustring )
         o &= "property " & name_ & ".Visible( byval v as boolean )" & NL & "    tkWidget_Show( Handle, v )" & NL & "end property" & NL & NL
         o &= "sub " & name_ & ".SetFocus( )" & NL & "    tkHost_SetFocus( Handle->pHost, Handle )" & NL & "end sub" & NL
     end if
-    for i as long = 0 to props->Count( ) - 1
-        dim as TomlValue ptr p = @props->Item( i )
+    for i as long = 0 to ubound( props )
+        dim as TomlValue ptr p = props( i )
         dim as ustring pn = Str_( *p, "name" ), kind = Str_( *p, "kind" ), g = Str_( *p, "get" )
         if kind = "list" then
             o &= NL & "sub " & name_ & "." & pn & "( " & ListParams_( Str_( *p, "enum" ) ) & " )" & NL
@@ -529,9 +563,10 @@ sub GenMeta( byref root_ as TomlValue, byref root as const ustring )
             next
         end if
 
-        dim as TomlValue ptr props = ctl->Find( "props" )
-        for i as long = 0 to props->Count( ) - 1
-            dim as TomlValue ptr p = @props->Item( i )
+        dim as TomlValue ptr props( any )
+        AllProps_( *ctl, props() )
+        for i as long = 0 to ubound( props )
+            dim as TomlValue ptr p = props( i )
             dim as ustring pn = Str_( *p, "name" ), kind = Str_( *p, "kind" ), s_ = Str_( *p, "set" ), g = Str_( *p, "get" )
             dim as ustring shape = Str_( *p, "theme" )
             select case shape
@@ -595,7 +630,7 @@ sub GenMeta( byref root_ as TomlValue, byref root as const ustring )
             next
         end if
     next
-    o &= "#import ""../tkHost""" & NL & imports & "using tkHost" & NL & "using tkPaint" & NL & usings & "using tkTheme" & NL & NL & thunks
+    o &= "#import ""../tkHost""" & NL & "#import ""../tkTooltip""" & NL & imports & "using tkHost" & NL & "using tkPaint" & NL & "using tkTooltip" & NL & usings & "using tkTheme" & NL & NL & thunks
     o &= "sub Fill_( )" & NL & fill & "end sub" & NL
     Save_( root & "/tkMeta/tkMeta.gen.tiko", o )
     ' the same colour fields for tkThemeFile, which must not link every control as tkMeta does
@@ -615,6 +650,7 @@ if r.IsOk( ) = false then
 end if
 dim as TomlValue doc = r.Value( )
 dim as TomlValue ptr ctls = doc.Find( "control" )
+gCommonProps = doc.Find( "common_props" )
 for c as long = 0 to ctls->Count( ) - 1
     CheckColors_( ctls->Item( c ), root )
     CheckBind_( ctls->Item( c ), root )

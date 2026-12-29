@@ -2,8 +2,10 @@
 #module "tkTokenBox"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The TokenBox control as a typed value. Handle reaches the whole tkTokenBox API.
 public type TokenBox
@@ -25,6 +27,8 @@ public type TokenBox
     declare property CommitOnBlur( byval v as boolean )
     declare property MaxSuggestions( byval v as int32 )
     declare property Font( byval v as TTF_Font ptr )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
 end type
@@ -95,6 +99,14 @@ end property
 
 property TokenBox.Font( byval v as TTF_Font ptr )
     tkTokenBox_SetFont( Handle, v )
+end property
+
+property TokenBox.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property TokenBox.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property
 
 property TokenBox.ShowTooltips( ) as boolean

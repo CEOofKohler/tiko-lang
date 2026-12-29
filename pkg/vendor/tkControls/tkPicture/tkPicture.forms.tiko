@@ -2,8 +2,10 @@
 #module "tkPicture"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The Picture control as a typed value. Handle reaches the whole tkPicture API.
 public type Picture
@@ -22,6 +24,8 @@ public type Picture
     declare property BackColor( byval v as uint32 )
     declare property Transparent( ) as boolean
     declare property Transparent( byval v as boolean )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub Picture.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -78,4 +82,12 @@ end property
 
 property Picture.Transparent( byval v as boolean )
     tkPicture_SetTransparent( Handle, v )
+end property
+
+property Picture.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property Picture.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

@@ -2,8 +2,10 @@
 #module "tkTimePicker"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The TimePicker control as a typed value. Handle reaches the whole tkTimePicker API.
 public type TimePicker
@@ -53,6 +55,8 @@ public type TimePicker
     declare sub MinTime( byval a0 as int32, byval a1 as int32, byval a2 as int32 )
     declare sub MaxTime( byval a0 as int32, byval a1 as int32, byval a2 as int32 )
     declare sub Time( byval a0 as int32, byval a1 as int32, byval a2 as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
 end type
@@ -236,6 +240,14 @@ end sub
 sub TimePicker.Time( byval a0 as int32, byval a1 as int32, byval a2 as int32 )
     tkTimePicker_SetTimeParts( Handle, a0, a1, a2 )
 end sub
+
+property TimePicker.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property TimePicker.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
+end property
 
 property TimePicker.ShowTooltips( ) as boolean
     return tkWidget_GetShowTooltips( Handle )

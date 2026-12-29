@@ -152,7 +152,7 @@ the button parts) · `TKNAV_TEXT` (the position part, no action) · `TKNAVIGATOR
 `TKNAVIGATOR_COLORS`; the callback type `NAV_NavigateCallbackFunc`
 (`function( byval hNav as TK_WIDGET ptr, byval action as int32, byval target as int32 ) as boolean`);
 `Navigator`, the typed value of the forms layer (`Handle`, `Create`, `Enabled`, `Visible`,
-`SetFocus`, `Font`, `ShowNew`, `ShowDelete`, `PositionText`).
+`SetFocus`, `TooltipText`, `Font`, `ShowNew`, `ShowDelete`, `PositionText`).
 
 ### Procedures
 

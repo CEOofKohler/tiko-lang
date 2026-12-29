@@ -2,8 +2,10 @@
 #module "tkDataGrid"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The DataGrid control as a typed value. Handle reaches the whole tkDataGrid API.
 public type DataGrid
@@ -73,6 +75,8 @@ public type DataGrid
     declare property Font( ) as TTF_Font ptr
     declare property Font( byval v as TTF_Font ptr )
     declare property HeaderFont( byval v as TTF_Font ptr )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
     declare property HoverTime( byval v as int32 )
@@ -336,6 +340,14 @@ end property
 
 property DataGrid.HeaderFont( byval v as TTF_Font ptr )
     tkDataGrid_SetHeaderFont( Handle, v )
+end property
+
+property DataGrid.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property DataGrid.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property
 
 property DataGrid.ShowTooltips( ) as boolean

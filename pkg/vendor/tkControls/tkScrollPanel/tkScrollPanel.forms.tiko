@@ -2,8 +2,10 @@
 #module "tkScrollPanel"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The ScrollPanel control as a typed value. Handle reaches the whole tkScrollPanel API.
 public type ScrollPanel
@@ -23,6 +25,8 @@ public type ScrollPanel
     declare property ScrollBarWidth( byval v as int32 )
     declare sub Colors( byval a0 as uint32, byval a1 as uint32 )
     declare sub ScrollBarColors( byval a0 as uint32, byval a1 as uint32, byval a2 as uint32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub ScrollPanel.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -84,3 +88,11 @@ end sub
 sub ScrollPanel.ScrollBarColors( byval a0 as uint32, byval a1 as uint32, byval a2 as uint32 )
     tkScrollPanel_SetScrollBarColors( Handle, a0, a1, a2 )
 end sub
+
+property ScrollPanel.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property ScrollPanel.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
+end property

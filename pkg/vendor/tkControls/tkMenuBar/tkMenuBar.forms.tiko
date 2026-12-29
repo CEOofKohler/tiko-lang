@@ -2,8 +2,10 @@
 #module "tkMenuBar"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The MenuBar control as a typed value. Handle reaches the whole tkMenuBar API.
 public type MenuBar
@@ -17,6 +19,8 @@ public type MenuBar
     declare property Padding( ) as int32
     declare property Padding( byval v as int32 )
     declare property Font( byval v as TTF_Font ptr )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub MenuBar.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -53,4 +57,12 @@ end property
 
 property MenuBar.Font( byval v as TTF_Font ptr )
     tkMenuBar_SetFont( Handle, v )
+end property
+
+property MenuBar.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property MenuBar.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

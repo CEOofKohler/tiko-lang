@@ -49,13 +49,19 @@
 # visual = false: a component, not a control (a Timer). It is created on the form and set up like a
 # control, but never shown or laid out; a designer draws it as a width x height box of its own.
 #
-# ShowTooltips: every control that can show a tooltip has it, its own or one inside it (a CheckedList's
+# common_props: properties every visual control has, through a setter that works on any widget. A control
+# with a property of that name in its own props keeps its own (tkButton_SetTooltipText).
+#
+# ShowTooltips: every control that makes tooltips of its own has it, or one inside it (a CheckedList's
 # list); tkmetagen refuses a control whose module makes a tip (tkTipHost_Ensure) without it. TabControl
 # has its own setter: tkWidget_SetShowTooltips also covers a control's children, the pages' controls.
 #
 # common_events: events every visual control has, after its own, through a tkHost setter that works
 # on any widget. MouseMove: the nearest widget with a watcher is told, so a container's (or the
 # form's) handler also sees moves over children that have none.
+common_props = [
+  { name="TooltipText", kind="text", set="tkWidget_SetTooltipText", get="tkWidget_GetTooltipText" },
+]
 common_events = [
   { name="MouseMove", set="tkWidget_SetMouseMoveCallback", type="TK_MouseMoveSub", sig="byval hWidget as TK_WIDGET ptr, byval x as int32, byval y as int32, byval buttons as int32, byval mods as int32", params="byval x as int32, byval y as int32, byval buttons as int32, byval mods as int32", args="x, y, buttons, mods" },
 ]

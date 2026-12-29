@@ -170,6 +170,9 @@ public type TK_TIP_
     bVisible         as boolean
     bSuppressed      as boolean
     nClockMs         as long             ' 0 = clock stopped
+    bWidgetText      as boolean          ' made by tkWidget_SetTooltipText: it gives way (TIP_Yields)
+    bTracked         as boolean          ' its text came from tkTipHost_TrackShow: it speaks only while up
+    pHotAt           as TK_WIDGET ptr    ' bWidgetText: the hot widget it was last asked over (compared only)
     PaintCallback    as TIP_PaintCallbackSub
     TooltipCallback  as TIP_TooltipCallbackFunc
     ShowCallback     as TIP_ShowCallbackFunc
@@ -179,7 +182,7 @@ end type
 
 
 ' ---- registry, defaults, the one visible tip ------------------------------------------------
-dim shared as TK_TIP ptr gTips(0 to 255)
+dim shared as TK_TIP ptr gTips( any )        ' grows: a form may give every control one
 dim shared as long gnTips
 dim shared as TK_TIP ptr gVisible
 dim shared as boolean gHooked
@@ -683,6 +686,31 @@ private function TIP_Over( byval pTip as TK_TIP ptr ) as boolean
     return false
 end function
 
+' A widget's text (tkWidget_SetTooltipText) covers the whole widget and what is inside it, so it
+' gives way to anything nearer the mouse that has text of its own: an item's tip in the same control
+' (a toolbar button, a list row), a control inside it, a widget with its tooltips turned off.
+' This runs those tips' callbacks, so it is asked only when the tip is about to show or the mouse
+' has gone to another widget under it.
+private function TIP_Yields( byval pTip as TK_TIP ptr ) as boolean
+    if pTip->bWidgetText = false then return false
+    dim as TK_WIDGET ptr hot = pTip->hAttached->pHost->pHot
+    pTip->pHotAt = hot
+    if hot = 0 then return false
+    if tkWidget_TooltipsAllowed( hot ) = false then return true
+    for i as long = 0 to gnTips - 1
+        dim as TK_TIP ptr t = gTips(i)
+        if (t = pTip) orelse (t->hAttached = 0) then continue for
+        if tkWidget_IsAncestorOf( pTip->hAttached, t->hAttached ) = false then continue for
+        if tkWidget_IsAncestorOf( t->hAttached, hot ) = false then continue for
+        if t->bTracked then
+            if t->bVisible then return true
+        elseif len( TIP_ResolveText( t ) ) then
+            return true
+        end if
+    next
+    return false
+end function
+
 ' ONE TICK OF THE STATE MACHINE -- vendor's TIP_TickOne. Every input is a parameter, which is
 ' what tkTooltip_TickForTest drives.
 sub TIP_TickOne( byval pTip as TK_TIP ptr, byval cx as long, byval cy as long, _
@@ -722,6 +750,13 @@ sub TIP_TickOne( byval pTip as TK_TIP ptr, byval cx as long, byval cy as long, _
     end if
 
     if pTip->bVisible then
+        if pTip->bWidgetText andalso (pTip->hAttached->pHost->pHot <> pTip->pHotAt) then
+            if TIP_Yields( pTip ) then
+                pTip->tRestSince = 0
+                TIP_HideCore( pTip, true )
+                exit sub
+            end if
+        end if
         if (pTip->nAutoPopDelay > 0) andalso (tNow - pTip->tShownAt >= pTip->nAutoPopDelay) then
             TIP_HideCore( pTip, true )
             pTip->bSuppressed = true
@@ -740,6 +775,9 @@ sub TIP_TickOne( byval pTip as TK_TIP ptr, byval cx as long, byval cy as long, _
     if (pTip->tHiddenAt <> 0) andalso (tNow - pTip->tHiddenAt < pTip->nInitialDelay * 2) then nDelay = pTip->nReshowDelay
     dim as boolean bResting = (tNow - pTip->tRestSince >= nDelay)
     if tkTooltip_ShouldShow( bOver, bResting, TIP_HasText( pTip ), bBtn, pTip->bSuppressed ) = false then exit sub
+
+    ' not refused, only not now: the mouse may move on to where nothing nearer speaks
+    if TIP_Yields( pTip ) then pTip->tRestSince = tNow : exit sub
 
     ' A REFUSED SHOW SUPPRESSES THE REST OF THIS HOVER
     dim as TKRECT rcAnchor
@@ -786,6 +824,7 @@ end sub
 public declare sub tkTooltip_Rescale( byval hTooltip as TK_TIP ptr, byval fOld as single, byval fNew as single )
 public declare sub tkTooltip_ApplyTheme( byval hTooltip as TK_TIP ptr, byref t as TKTHEME_COLORS )
 public declare sub tkTooltip_Detach( byval hTooltip as TK_TIP ptr )
+public declare sub tkTooltip_Destroy( byval hTooltip as TK_TIP ptr )
 
 ' The hidden child of the attached control: the clock, the broadcasts, the control's death.
 private function ListenerProc( byval w as TK_WIDGET ptr, byval m as TK_MSG ptr ) as boolean
@@ -806,6 +845,7 @@ private function ListenerProc( byval w as TK_WIDGET ptr, byval m as TK_MSG ptr )
         pTip->nClockMs = 0
         if pTip->bVisible then TIP_HideCore( pTip, false )
         pTip->hAttached = 0
+        if pTip->bWidgetText then w->pData = 0 : tkTooltip_Destroy( pTip )     ' nobody else owns it
         return true
     end select
     return false
@@ -837,7 +877,9 @@ public function tkTooltip_Create( byval hAttach as TK_WIDGET ptr ) as TK_TIP ptr
     ' comctl32's derivation from the double-click time (500 ms: SDL has no query for it)
     pTip->nInitialDelay = 500 : pTip->nAutoPopDelay = 5000 : pTip->nReshowDelay = 100
     tkTooltip_ApplyDefaults( pTip )
-    if gnTips <= ubound( gTips ) then gTips(gnTips) = pTip : gnTips += 1
+    if gnTips > ubound( gTips ) then redim preserve gTips( 0 to gnTips + 63 )
+    gTips(gnTips) = pTip
+    gnTips += 1
     tkTooltip_Attach( pTip, hAttach )
     return pTip
 end function
@@ -883,6 +925,43 @@ public function tkTooltip_GetAttached( byval hTooltip as TK_TIP ptr ) as TK_WIDG
     if hTooltip = 0 then return 0
     return hTooltip->hAttached
 end function
+
+
+' ---- a widget's own tooltip text ------------------------------------------------------------
+' Any widget's tooltip, made when it is given text and gone with the widget (or with ""). The nearest
+' text to the mouse wins (TIP_Yields), so a container's shows over the controls in it that have none.
+' 0 while the widget has no text. For tkTooltip_SetTitle, SetGlyph, SetStyle ...; not yours to destroy.
+public function tkWidget_GetTooltipHandle( byval w as TK_WIDGET ptr ) as TK_TIP ptr
+    if w = 0 then return 0
+    for i as long = 0 to gnTips - 1
+        if (gTips(i)->hAttached = w) andalso gTips(i)->bWidgetText then return gTips(i)
+    next
+    return 0
+end function
+
+public function tkWidget_GetTooltipText( byval w as TK_WIDGET ptr ) as ustring
+    dim as TK_TIP ptr t = tkWidget_GetTooltipHandle( w )
+    if t = 0 then return ""
+    return t->wszText
+end function
+
+public sub tkWidget_SetTooltipText( byval w as TK_WIDGET ptr, byval Text as ustring )
+    dim as TK_TIP ptr t = tkWidget_GetTooltipHandle( w )
+    if len( Text ) = 0 then
+        if t then tkTooltip_Destroy( t )
+        exit sub
+    end if
+    if t = 0 then
+        t = tkTooltip_Create( w )
+        if t = 0 then exit sub
+        t->bWidgetText = true
+    elseif t->wszText = Text then
+        exit sub
+    end if
+    TIP_HideCore( t, false )
+    t->wszText = Text
+    TIP_InvalidateText( t )
+end sub
 
 
 ' ---- content ---------------------------------------------------------------------------------
@@ -1367,6 +1446,7 @@ public sub tkTipHost_TrackShow( byval pHost as TKTIPHOST_STATE ptr, byref rcAnch
     if (pHost = 0) orelse (pHost->pTip = 0) then exit sub
     if len( wszText ) = 0 then TIP_HideCore( pHost->pTip, false ) : exit sub
     pHost->pTip->wszText = wszText
+    pHost->pTip->bTracked = true
     TIP_InvalidateText( pHost->pTip )
     tkTooltip_ShowForRect( pHost->pTip, rcAnchor, nAlign )
 end sub

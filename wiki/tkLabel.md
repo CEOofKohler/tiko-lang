@@ -78,7 +78,7 @@ tkLabel_SetLinkClickCallback( about, @Label_Link )
 
 The module also provides `Label`, a typed value for designed forms (see [tkForms](tkForms) and the [Form Designer](Form-Designer)). `Label.Handle` is the `TK_WIDGET ptr` and reaches the whole API above. It has `Create( hParent, id )`, `SetFocus( )`, and these properties, each read and write:
 
-`Enabled`, `Visible`, `Text`, `Align`, `VAlign`, `WordWrap`, `Ellipsis`, `AutoSize`, `TextColor`, `BackColor`, `Transparent`, `Font`.
+`Enabled`, `Visible`, `TooltipText`, `Text`, `Align`, `VAlign`, `WordWrap`, `Ellipsis`, `AutoSize`, `TextColor`, `BackColor`, `Transparent`, `Font`.
 
 ```freebasic
 dim as Label lbl

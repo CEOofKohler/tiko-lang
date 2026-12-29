@@ -412,6 +412,10 @@ and its containers that has a MouseMove handler, so a form's handler follows the
 form unless a control handles it itself. `buttons` is SDL's mouse-button mask (`SDL_BUTTON_LMASK` and
 so on), `mods` the modifier keys, as KeyDown's.
 
+Every control (not a Timer or a PopupMenu) has a **TooltipText** property: the text shown when the mouse
+rests on it, a Label's included. A control with none shows its container's. An item with a tooltip of
+its own, such as a toolbar button, shows that instead. [tkTooltip](tkTooltip) has the full rules.
+
 ## Data binding
 
 The [Orders Tutorial](Orders-Tutorial) builds a program around everything in this section: bound

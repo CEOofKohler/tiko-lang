@@ -2,8 +2,10 @@
 #module "tkColorPicker"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The ColorPicker control as a typed value. Handle reaches the whole tkColorPicker API.
 public type ColorPicker
@@ -26,6 +28,8 @@ public type ColorPicker
     declare property ShowAlpha( byval v as boolean )
     declare property ActiveTab( ) as int32
     declare property ActiveTab( byval v as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub ColorPicker.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -98,4 +102,12 @@ end property
 
 property ColorPicker.ActiveTab( byval v as int32 )
     tkColorPicker_SetTab( Handle, v )
+end property
+
+property ColorPicker.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property ColorPicker.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

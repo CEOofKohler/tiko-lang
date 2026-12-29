@@ -2,8 +2,10 @@
 #module "tkVScrollBar"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The VScrollBar control as a typed value. Handle reaches the whole tkVScrollBar API.
 public type VScrollBar
@@ -21,6 +23,8 @@ public type VScrollBar
     declare property WheelStep( byval v as int32 )
     declare sub Colors( byval a0 as uint32, byval a1 as uint32, byval a2 as uint32 )
     declare sub DividerColor( byval a0 as uint32, byval a1 as boolean )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub VScrollBar.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -74,3 +78,11 @@ end sub
 sub VScrollBar.DividerColor( byval a0 as uint32, byval a1 as boolean )
     tkVScrollBar_SetDividerColor( Handle, a0, a1 )
 end sub
+
+property VScrollBar.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property VScrollBar.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
+end property

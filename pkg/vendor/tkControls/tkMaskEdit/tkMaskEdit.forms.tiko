@@ -2,8 +2,10 @@
 #module "tkMaskEdit"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The MaskEdit control as a typed value. Handle reaches the whole tkMaskEdit API.
 public type MaskEdit
@@ -48,6 +50,8 @@ public type MaskEdit
     declare property BorderWidth( byval v as int32 )
     declare property CornerRadius( ) as int32
     declare property CornerRadius( byval v as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub MaskEdit.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -208,4 +212,12 @@ end property
 
 property MaskEdit.CornerRadius( byval v as int32 )
     tkMaskEdit_SetCornerRadius( Handle, tkWidget_ToPixels( Handle, v ) )
+end property
+
+property MaskEdit.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property MaskEdit.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

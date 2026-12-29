@@ -2,8 +2,10 @@
 #module "tkTabControl"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The TabControl control as a typed value. Handle reaches the whole tkTabControl API.
 public type TabControl
@@ -24,6 +26,8 @@ public type TabControl
     declare property GlyphFont( byval v as TTF_Font ptr )
     declare property SelectedIndex( ) as int32
     declare property SelectedIndex( byval v as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
 end type
@@ -90,6 +94,14 @@ end property
 
 property TabControl.SelectedIndex( byval v as int32 )
     tkTabControl_SetCurSel( Handle, v )
+end property
+
+property TabControl.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property TabControl.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property
 
 property TabControl.ShowTooltips( ) as boolean

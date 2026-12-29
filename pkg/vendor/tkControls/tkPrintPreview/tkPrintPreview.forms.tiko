@@ -2,8 +2,10 @@
 #module "tkPrintPreview"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The PrintPreview control as a typed value. Handle reaches the whole tkPrintPreview API.
 public type PrintPreview
@@ -24,6 +26,8 @@ public type PrintPreview
     declare property ZoomMode( byval v as int32 )
     declare property CacheSize( ) as int32
     declare property CacheSize( byval v as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub PrintPreview.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -88,4 +92,12 @@ end property
 
 property PrintPreview.CacheSize( byval v as int32 )
     tkPrintPreview_SetCacheSize( Handle, v )
+end property
+
+property PrintPreview.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property PrintPreview.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

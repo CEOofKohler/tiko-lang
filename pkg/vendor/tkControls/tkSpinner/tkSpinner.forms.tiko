@@ -2,8 +2,10 @@
 #module "tkSpinner"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The Spinner control as a typed value. Handle reaches the whole tkSpinner API.
 public type Spinner
@@ -28,6 +30,8 @@ public type Spinner
     declare property HideWhenStopped( byval v as boolean )
     declare property Transparent( ) as boolean
     declare property Transparent( byval v as boolean )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub Spinner.Create( byval hParent as TK_WIDGET ptr, byval id as int32, byval Style as int32 = SPN_STYLE_RING )
@@ -108,4 +112,12 @@ end property
 
 property Spinner.Transparent( byval v as boolean )
     tkSpinner_SetTransparent( Handle, v )
+end property
+
+property Spinner.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property Spinner.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

@@ -49,7 +49,7 @@ tkWidget_SetPos( kid, tkHost_Scale( host, 10 ), tkHost_Scale( host, 10 ), _
 
 The module also provides `Panel`, a typed value for designed forms (see [tkForms](tkForms) and the [Form Designer](Form-Designer)). `Panel.Handle` is the `TK_WIDGET ptr`. It has `Create( hParent, id )`, `SetFocus( )`, and these properties, each read and write:
 
-`Enabled`, `Visible`, `BackColor`, `BorderColor`, `BorderStyle`, `Transparent`.
+`Enabled`, `Visible`, `TooltipText`, `BackColor`, `BorderColor`, `BorderStyle`, `Transparent`.
 
 ## Behaviour notes
 

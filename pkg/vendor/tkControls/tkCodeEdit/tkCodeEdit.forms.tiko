@@ -2,8 +2,10 @@
 #module "tkCodeEdit"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The CodeEdit control as a typed value. Handle reaches the whole tkCodeEdit API.
 public type CodeEdit
@@ -43,6 +45,8 @@ public type CodeEdit
     declare property ViewEOL( byval v as boolean )
     declare property Zoom( ) as int32
     declare property Zoom( byval v as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub CodeEdit.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -183,4 +187,12 @@ end property
 
 property CodeEdit.Zoom( byval v as int32 )
     tkCodeEdit_SetZoom( Handle, v )
+end property
+
+property CodeEdit.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property CodeEdit.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

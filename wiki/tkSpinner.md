@@ -53,7 +53,7 @@ tkSpinner_Stop( busy )           ' and it's done: the spinner disappears
 
 The module also provides `Spinner`, a typed value for designed forms (see [tkForms](tkForms) and the [Form Designer](Form-Designer)). `Spinner.Handle` is the `TK_WIDGET ptr`. It has `Create( hParent, id, Style )`, `SetFocus( )`, and these properties, each read and write:
 
-`Enabled`, `Visible`, `Running`, `Period`, `FrameMs`, `Count`, `Thickness`, `HideWhenStopped`, `Transparent`.
+`Enabled`, `Visible`, `TooltipText`, `Running`, `Period`, `FrameMs`, `Count`, `Thickness`, `HideWhenStopped`, `Transparent`.
 
 On the design surface a spinner shows its first frame still, whatever `Running` says.
 

@@ -2,8 +2,10 @@
 #module "tkReportViewer"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The ReportViewer control as a typed value. Handle reaches the whole tkReportViewer API.
 public type ReportViewer
@@ -20,6 +22,8 @@ public type ReportViewer
     declare property ShowToolbar( byval v as boolean )
     declare property ShowStatus( ) as boolean
     declare property ShowStatus( byval v as boolean )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
 end type
@@ -70,6 +74,14 @@ end property
 
 property ReportViewer.ShowStatus( byval v as boolean )
     tkReportViewer_SetShowStatus( Handle, v )
+end property
+
+property ReportViewer.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property ReportViewer.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property
 
 property ReportViewer.ShowTooltips( ) as boolean

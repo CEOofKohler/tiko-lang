@@ -65,7 +65,7 @@ tkWidget_SetPos( tabs, tkHost_Scale( host, 20 ), tkHost_Scale( host, 20 ), _
 
 The module also provides `TabControl`, a typed value for designed forms (see [tkForms](tkForms) and the [Form Designer](Form-Designer)). `TabControl.Handle` is the `TK_WIDGET ptr`. It has `Create( hParent, id )`, `SetFocus( )`, and these properties, each read and write:
 
-`Enabled`, `Visible`, `TabHeight`, `Font`, `Closable`, `GlyphFont`, `SelectedIndex`.
+`Enabled`, `Visible`, `TooltipText`, `TabHeight`, `Font`, `Closable`, `GlyphFont`, `SelectedIndex`.
 
 Pages are added through the procedures, with `TabControl.Handle`.
 

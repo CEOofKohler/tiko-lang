@@ -30,6 +30,7 @@
 #import "vendor/tkControls/tkCheckBox"
 #import "vendor/tkControls/tkLabel"
 #import "vendor/tkControls/tkMenuBar"
+#import "vendor/tkControls/tkMeta"
 #import "vendor/tkControls/tkLayout"
 #import "vendor/tkControls/tkScrollPanel"
 #import "vendor/tkControls/tkToolbar"
@@ -47,6 +48,7 @@ using tkComboBox
 using tkCheckBox
 using tkLabel
 using tkLayout
+using tkMeta
 using tkScrollPanel
 using tkToolbar
 using tkTheme
@@ -389,6 +391,20 @@ public sub PanelsPass( byref t as Tally, byval sc as single )
     ClickOn( h, en )
     t.Check( FindSetting( Ctl2( c, "lblB" ).Props, "Enabled" ) < 0, P( sc, "ticking it back removes the line" ) )
     t.Check( (RowIndex( *ps, "TextColor" ) < 0) andalso (RowIndex( *ps, "Text" ) >= 0), P( sc, "a Label's colours stay out of the inspector (the Colors dialog has them)" ) )
+
+    ' TooltipText: a Label has the row, and its text reaches the real control
+    dim as TK_WIDGET ptr tt = EditOf( *ps, "TooltipText" )
+    t.Check( tt <> 0, P( sc, "a Label's TooltipText row" ) )
+    if tt then
+        tkScrollPanel_SetPos( ps->Scroll, tt->y - tkHost_Scale( h, 8 ) )
+        tkTest_PumpFor( h, 20 )
+        ClickOn( h, tt )
+        tkTest_PushText( h, "Why" )
+        Chord( h, SDLK_RETURN, SDL_SCANCODE_RETURN, 0 )
+        tkTest_PumpFor( h, 50 )
+        t.Check( (SettingOr( Ctl2( c, "lblB" ).Props, "TooltipText" ) = "Why") andalso (tkMeta_FindProp( catalog.Find( "Label" ), "TooltipText" )->Read_( c->WidgetOf( "lblB" ) ) = "Why"), _
+                 P( sc, "typed: stored, and on the control" ) )
+    end if
 
     ' ShowTooltips: a check box, on by default; unticked, the file says so and the real control shows none
     ClickOn( h, c->WidgetOf( "btnGo" ) )

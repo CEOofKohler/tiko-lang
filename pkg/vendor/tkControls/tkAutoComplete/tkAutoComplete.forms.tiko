@@ -2,8 +2,10 @@
 #module "tkAutoComplete"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The AutoComplete control as a typed value. Handle reaches the whole tkAutoComplete API.
 public type AutoComplete
@@ -48,6 +50,8 @@ public type AutoComplete
     declare property ListWidth( byval v as int32 )
     declare property Font( ) as TTF_Font ptr
     declare property Font( byval v as TTF_Font ptr )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub AutoComplete.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -208,4 +212,12 @@ end property
 
 property AutoComplete.Font( byval v as TTF_Font ptr )
     tkAutoComplete_SetFont( Handle, v )
+end property
+
+property AutoComplete.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property AutoComplete.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

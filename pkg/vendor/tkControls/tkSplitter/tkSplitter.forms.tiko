@@ -2,8 +2,10 @@
 #module "tkSplitter"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The Splitter control as a typed value. Handle reaches the whole tkSplitter API.
 public type Splitter
@@ -18,6 +20,8 @@ public type Splitter
     declare property Position( ) as int32
     declare property Position( byval v as int32 )
     declare sub Colors( byval a0 as uint32, byval a1 as uint32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub Splitter.Create( byval hParent as TK_WIDGET ptr, byval id as int32, byval Orientation as int32 = TKSPLITTER_VERTICAL )
@@ -59,3 +63,11 @@ end property
 sub Splitter.Colors( byval a0 as uint32, byval a1 as uint32 )
     tkSplitter_SetColors( Handle, a0, a1 )
 end sub
+
+property Splitter.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property Splitter.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
+end property

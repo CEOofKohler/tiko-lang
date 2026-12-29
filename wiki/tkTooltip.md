@@ -12,8 +12,12 @@ or a button is pressed. Only one tip is on screen at a time.
 
 Every tkControls control that has tooltips already owns a tip, created with the control. Set its
 text with the control's own setter (`tkButton_SetTooltipText`, for example) and reach the tip for
-anything else (title, glyph, style, colours) with the control's `..._GetTooltipHandle`. Create a
-tip yourself with `tkTooltip_Create` only for a widget of your own.
+anything else (title, glyph, style, colours) with the control's `..._GetTooltipHandle`.
+
+**Any** widget takes a tooltip with `tkWidget_SetTooltipText( w, "text" )`: a Label, a TextBox, a
+Panel, a whole Toolbar. `""` removes it, and it goes with the widget, so there is nothing to destroy.
+In a designed form it is the control's **TooltipText** property, which every visible control has.
+Create a tip yourself with `tkTooltip_Create` only when you need a tooltip callback of your own.
 
 `tkWidget_SetShowTooltips( w, false )` turns every tooltip off for a control and everything inside
 it (a ListTree's rows and its header, a CheckedList's list, a drop-down's popup); `true` turns them
@@ -127,6 +131,19 @@ The tip cannot see your widget's *items*. A per-item tip calls `tkTooltip_SetToo
 as the hovered item changes (-1 for a whole-widget tip); a set to the current value costs nothing,
 so it is safe from every mouse move. A real change hides a visible tip at once and makes the next
 one a new offer.
+
+### The nearest text wins
+
+A text set with `tkWidget_SetTooltipText` covers the whole widget and everything inside it, and gives
+way to whatever is nearer the mouse and has text of its own:
+
+- an item's tip in the same control (a toolbar button, a list row) shows instead of the control's;
+- a control's text shows instead of its container's, and a control with none shows its container's;
+- over a control with `tkWidget_SetShowTooltips` off, neither its own nor its container's shows.
+
+To know that, it asks those nearer tips for their text, so a tooltip callback can run without its tip
+being shown. A disabled control shows its tooltip too. The area is the control's rectangle: give a
+thin line drawn with a Shape a few pixels of extra height, or it is hard to hover.
 
 ### Text resolution order
 
@@ -395,6 +412,9 @@ sub tkTooltip_Detach( byval hTooltip as TK_TIP ptr )
 function tkTooltip_GetAttached( byval hTooltip as TK_TIP ptr ) as TK_WIDGET ptr
 sub tkTooltip_SetText( byval hTooltip as TK_TIP ptr, byval wszText as ustring )
 function tkTooltip_GetText( byval hTooltip as TK_TIP ptr ) as ustring
+sub tkWidget_SetTooltipText( byval w as TK_WIDGET ptr, byval Text as ustring )
+function tkWidget_GetTooltipText( byval w as TK_WIDGET ptr ) as ustring
+function tkWidget_GetTooltipHandle( byval w as TK_WIDGET ptr ) as TK_TIP ptr
 sub tkTooltip_SetTitle( byval hTooltip as TK_TIP ptr, byval wszTitle as ustring )
 function tkTooltip_GetTitle( byval hTooltip as TK_TIP ptr ) as ustring
 sub tkTooltip_SetGlyph( byval hTooltip as TK_TIP ptr, byval wszGlyph as ustring )

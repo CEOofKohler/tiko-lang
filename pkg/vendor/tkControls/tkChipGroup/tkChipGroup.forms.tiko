@@ -2,8 +2,10 @@
 #module "tkChipGroup"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The ChipGroup control as a typed value. Handle reaches the whole tkChipGroup API.
 public type ChipGroup
@@ -31,6 +33,8 @@ public type ChipGroup
     declare property Shape( byval v as int32 )
     declare property Appearance( byval v as int32 )
     declare property MaxLabelWidth( byval v as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
 end type
@@ -125,6 +129,14 @@ end property
 
 property ChipGroup.MaxLabelWidth( byval v as int32 )
     tkChipGroup_SetMaxLabelWidth( Handle, v )
+end property
+
+property ChipGroup.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property ChipGroup.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property
 
 property ChipGroup.ShowTooltips( ) as boolean

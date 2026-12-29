@@ -2,8 +2,10 @@
 #module "tkSelectBar"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The SelectBar control as a typed value. Handle reaches the whole tkSelectBar API.
 public type SelectBar
@@ -16,6 +18,8 @@ public type SelectBar
     declare sub SetFocus( )
     declare property Font( ) as TTF_Font ptr
     declare property Font( byval v as TTF_Font ptr )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
     declare property HoverTime( byval v as int32 )
@@ -57,6 +61,14 @@ end property
 
 property SelectBar.Font( byval v as TTF_Font ptr )
     tkSelectBar_SetFont( Handle, v )
+end property
+
+property SelectBar.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property SelectBar.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property
 
 property SelectBar.ShowTooltips( ) as boolean

@@ -2,8 +2,10 @@
 #module "tkLabel"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The Label control as a typed value. Handle reaches the whole tkLabel API.
 public type Label
@@ -40,6 +42,8 @@ public type Label
     declare property LinkColor( byval v as uint32 )
     declare property LinkColorHot( ) as uint32
     declare property LinkColorHot( byval v as uint32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub Label.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -168,4 +172,12 @@ end property
 
 property Label.LinkColorHot( byval v as uint32 )
     tkLabel_SetLinkColorHot( Handle, v )
+end property
+
+property Label.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property Label.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

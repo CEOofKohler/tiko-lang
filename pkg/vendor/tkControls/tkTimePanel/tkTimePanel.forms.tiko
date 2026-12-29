@@ -2,8 +2,10 @@
 #module "tkTimePanel"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The TimePanel control as a typed value. Handle reaches the whole tkTimePanel API.
 public type TimePanel
@@ -26,6 +28,8 @@ public type TimePanel
     declare property Font( byval v as TTF_Font ptr )
     declare property BorderThickness( ) as int32
     declare property BorderThickness( byval v as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub TimePanel.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -98,4 +102,12 @@ end property
 
 property TimePanel.BorderThickness( byval v as int32 )
     tkTimePanel_SetBorderThickness( Handle, v )
+end property
+
+property TimePanel.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property TimePanel.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

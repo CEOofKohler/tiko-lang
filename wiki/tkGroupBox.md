@@ -46,7 +46,7 @@ tkWidget_SetPos( chk, rc.left, rc.top, rc.right - rc.left, tkHost_Scale( host, 2
 
 The module also provides `GroupBox`, a typed value for designed forms (see [tkForms](tkForms) and the [Form Designer](Form-Designer)). `GroupBox.Handle` is the `TK_WIDGET ptr`. It has `Create( hParent, id )`, `SetFocus( )`, and these properties, each read and write:
 
-`Enabled`, `Visible`, `Text`, `Font`.
+`Enabled`, `Visible`, `TooltipText`, `Text`, `Font`.
 
 ## Behaviour notes
 

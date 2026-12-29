@@ -1242,6 +1242,12 @@ sub WindowSuite( )
     Accepted( srcB, "mousemove: a button's MouseMove" )
     dim as ustring gB = codegen.Generate( dB, "frmB", "frmB.tkform", srcB )
     HasLine( gB, "tkWidget_SetMouseMoveCallback( btn.Handle, @Thunk_btn_MouseMove )", "mousemove: a button's hooked" )
+    ' TooltipText: a Label's comes from the shared list, written and translated like any text
+    dim as ustring srcL = Header( ) & Ctl( "lbl", "Label" ) & "[control.props]" & LF & "TooltipText = ""Why""" & LF
+    dim as FormDoc dL
+    Check( ReadForm( srcL, dL ), "tooltip: a label's parses" )
+    Accepted( srcL, "tooltip: a label's TooltipText" )
+    HasLine( codegen.Generate( dL, "frmL", "frmL.tkform", srcL ), "lbl.TooltipText = ""Why""", "tooltip: a label's set" )
     Check( catalog.Find( "Timer" ) <> 0 andalso (tkMeta_FindEvent( catalog.Find( "Timer" ), "MouseMove" ) = 0), "mousemove: not a Timer's" )
     dim as ustring g0 = codegen.Generate( plain, "frmW", "frmW.tkform", head )
     Check( (instr( g0, "tkForm_Set" ) = 0) andalso (instr( g0, "Hook" ) = 0) andalso (instr( g0, "Thunk_Form" ) = 0), "window: nothing unless asked" )

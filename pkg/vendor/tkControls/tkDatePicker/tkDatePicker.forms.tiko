@@ -2,8 +2,10 @@
 #module "tkDatePicker"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The DatePicker control as a typed value. Handle reaches the whole tkDatePicker API.
 public type DatePicker
@@ -39,6 +41,8 @@ public type DatePicker
     declare sub MinDate( byval a0 as int32, byval a1 as int32, byval a2 as int32 )
     declare sub MaxDate( byval a0 as int32, byval a1 as int32, byval a2 as int32 )
     declare sub Date( byval a0 as int32, byval a1 as int32, byval a2 as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
 end type
@@ -166,6 +170,14 @@ end sub
 sub DatePicker.Date( byval a0 as int32, byval a1 as int32, byval a2 as int32 )
     tkDatePicker_SetDateParts( Handle, a0, a1, a2 )
 end sub
+
+property DatePicker.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property DatePicker.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
+end property
 
 property DatePicker.ShowTooltips( ) as boolean
     return tkWidget_GetShowTooltips( Handle )

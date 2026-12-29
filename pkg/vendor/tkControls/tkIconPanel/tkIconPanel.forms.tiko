@@ -2,8 +2,10 @@
 #module "tkIconPanel"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The IconPanel control as a typed value. Handle reaches the whole tkIconPanel API.
 public type IconPanel
@@ -22,6 +24,8 @@ public type IconPanel
     declare property Font( byval v as TTF_Font ptr )
     declare property SeparatorWidth( ) as int32
     declare property SeparatorWidth( byval v as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
     declare property HoverTime( byval v as int32 )
@@ -86,6 +90,14 @@ end property
 
 property IconPanel.SeparatorWidth( byval v as int32 )
     tkIconPanel_SetSeparatorWidth( Handle, tkWidget_ToPixels( Handle, v ) )
+end property
+
+property IconPanel.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property IconPanel.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property
 
 property IconPanel.ShowTooltips( ) as boolean

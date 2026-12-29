@@ -39,6 +39,80 @@ function PlainProc( byval w as TK_WIDGET ptr, byval m as TK_MSG ptr ) as boolean
     return false
 end function
 
+' Which of a widget's tips is up after the mouse has rested at the centre of `at_` for a while.
+sub Rest_( byval h as TK_HOST ptr, byval at_ as TK_WIDGET ptr )
+    tkTest_PushMotion( h, tkTest_CX( at_ ), tkTest_CY( at_ ) )
+    tkTest_PumpFor( h, 450 )
+end sub
+
+' tkWidget_SetTooltipText: any widget's text; the nearest to the mouse wins.
+sub WidgetText()
+    tkTest_Begin( "widget text" )
+    dim as TK_HOST ptr h = tkHost_Create( "tkTooltip widget text", 640, 480, tkHost_FontDir() & TK_FONT_UI, 1.0 )
+    tkTooltip_SetDefaultDelays( 100, 5000, 100 )
+    dim as TK_WIDGET ptr box = tkWidget_Create( h, 1, @PlainProc, 0 )
+    tkWidget_SetPos( box, 20, 20, 400, 300 )
+    dim as TK_WIDGET ptr bare = tkWidget_CreateChild( box, 2, @PlainProc, 0 )
+    tkWidget_SetPos( bare, 10, 10, 100, 40 )
+    dim as TK_WIDGET ptr own = tkWidget_CreateChild( box, 3, @PlainProc, 0 )
+    tkWidget_SetPos( own, 10, 80, 100, 40 )
+    dim as TK_WIDGET ptr away = tkWidget_Create( h, 4, @PlainProc, 0 )
+    tkWidget_SetPos( away, 500, 400, 60, 40 )
+    tkHost_Show( h )
+    tkTest_PumpFor( h, 200 )
+
+    tkTest_Check( "none: no text, no tip made", (len( tkWidget_GetTooltipText( own ) ) = 0) andalso (tkWidget_GetTooltipHandle( own ) = 0) )
+    tkWidget_SetTooltipText( own, "own" )
+    tkWidget_SetTooltipText( box, "box" )
+    tkTest_Check( "text reads back", tkWidget_GetTooltipText( own ) = "own" )
+    dim as TK_TIP ptr tOwn = tkWidget_GetTooltipHandle( own ), tBox = tkWidget_GetTooltipHandle( box )
+    Rest_( h, own )
+    tkTest_Check( "a control's own text beats its container's", tkTooltip_IsVisible( tOwn ) andalso (tkTooltip_IsVisible( tBox ) = false) )
+    Rest_( h, bare )
+    tkTest_Check( "a control with none shows its container's", tkTooltip_IsVisible( tBox ) andalso (tkTooltip_IsVisible( tOwn ) = false) )
+    Rest_( h, own )
+    tkTest_Check( "and back: the container's tip gives way while up", tkTooltip_IsVisible( tOwn ) andalso (tkTooltip_IsVisible( tBox ) = false) )
+
+    ' a tip the control makes itself, with an item's text and then with none
+    dim as TK_TIP ptr item = tkTooltip_Create( own )
+    tkTooltip_SetTooltipCallback( item, @TipText )
+    Rest_( h, away )
+    gCbText = "item"
+    Rest_( h, own )
+    tkTest_Check( "an item's tip beats the control's text", tkTooltip_IsVisible( item ) andalso (tkTooltip_IsVisible( tOwn ) = false) )
+    Rest_( h, away )
+    gCbText = ""
+    Rest_( h, own )
+    tkTest_Check( "no item text: the control's shows", tkTooltip_IsVisible( tOwn ) andalso (tkTooltip_IsVisible( item ) = false) )
+    tkTooltip_Destroy( item )
+
+    tkWidget_Enable( own, false )
+    Rest_( h, away )
+    Rest_( h, own )
+    tkTest_Check( "a disabled control shows it", tkTooltip_IsVisible( tOwn ) )
+    tkWidget_SetShowTooltips( own, false )
+    Rest_( h, away )
+    Rest_( h, own )
+    tkTest_Check( "ShowTooltips off: neither its own nor its container's", (tkTooltip_IsVisible( tOwn ) = false) andalso (tkTooltip_IsVisible( tBox ) = false) )
+    tkWidget_SetTooltipText( own, "" )
+    tkTest_Check( "cleared: the tip is gone", tkWidget_GetTooltipHandle( own ) = 0 )
+
+    ' more widgets than the registry first holds: the last one still wakes on hover
+    dim as TK_WIDGET ptr last_
+    for i as long = 1 to 300
+        last_ = tkWidget_Create( h, 100 + i, @PlainProc, 0 )
+        tkWidget_SetTooltipText( last_, "n" & i )
+    next
+    tkWidget_SetPos( last_, 500, 100, 80, 40 )
+    Rest_( h, last_ )
+    tkTest_Check( "the 300th control's tip shows", tkTooltip_IsVisible( tkWidget_GetTooltipHandle( last_ ) ) )
+    tkWidget_Destroy( last_ )
+    Rest_( h, away )
+    tkTest_Check( "destroyed with its tip up: the tip went with it", tkWidget_GetTooltipHandle( last_ ) = 0 )
+    tkTooltip_ClearDefaults()
+    tkHost_Destroy( h )
+end sub
+
 function RectStr( byref r as TKRECT ) as string
     return tkRect_Str( r )
 end function
@@ -333,6 +407,7 @@ if tkTest_Init() = false then end 99
 PureFunctions()
 RunPass( 1.0 )
 RunPass( 1.75 )
+WidgetText()
 dim as long nFail = tkTest_Report( "tkTooltip" )
 tkTest_Quit()
 end nFail

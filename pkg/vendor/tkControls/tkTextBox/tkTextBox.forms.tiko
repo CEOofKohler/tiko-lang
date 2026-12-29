@@ -2,8 +2,10 @@
 #module "tkTextBox"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The TextBox control as a typed value. Handle reaches the whole tkTextBox API.
 public type TextBox
@@ -64,6 +66,8 @@ public type TextBox
     declare sub Sel( byval a0 as int32, byval a1 as int32 )
     declare sub Margins( byval a0 as int32, byval a1 as int32 )
     declare sub MenuText( byref a0 as const ustring, byref a1 as const ustring, byref a2 as const ustring, byref a3 as const ustring )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub TextBox.Create( byval hParent as TK_WIDGET ptr, byval id as int32, byval Multiline as boolean = false )
@@ -289,3 +293,11 @@ end sub
 sub TextBox.MenuText( byref a0 as const ustring, byref a1 as const ustring, byref a2 as const ustring, byref a3 as const ustring )
     tkTextBox_SetMenuText( Handle, a0, a1, a2, a3 )
 end sub
+
+property TextBox.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property TextBox.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
+end property

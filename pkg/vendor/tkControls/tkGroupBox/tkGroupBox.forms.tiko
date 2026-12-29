@@ -2,8 +2,10 @@
 #module "tkGroupBox"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The GroupBox control as a typed value. Handle reaches the whole tkGroupBox API.
 public type GroupBox
@@ -18,6 +20,8 @@ public type GroupBox
     declare property Text( byref v as const ustring )
     declare property Font( ) as TTF_Font ptr
     declare property Font( byval v as TTF_Font ptr )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub GroupBox.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -58,4 +62,12 @@ end property
 
 property GroupBox.Font( byval v as TTF_Font ptr )
     tkGroupBox_SetFont( Handle, v )
+end property
+
+property GroupBox.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property GroupBox.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

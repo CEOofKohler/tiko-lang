@@ -2,8 +2,10 @@
 #module "tkColumnHeader"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The ColumnHeader control as a typed value. Handle reaches the whole tkColumnHeader API.
 public type ColumnHeader
@@ -21,6 +23,8 @@ public type ColumnHeader
     declare property Padding( byval v as int32 )
     declare property BackColor( ) as uint32
     declare property BackColor( byval v as uint32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
     declare property HoverTime( byval v as int32 )
@@ -78,6 +82,14 @@ end property
 
 property ColumnHeader.BackColor( byval v as uint32 )
     tkColumnHeader_SetBackColor( Handle, v )
+end property
+
+property ColumnHeader.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property ColumnHeader.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property
 
 property ColumnHeader.ShowTooltips( ) as boolean

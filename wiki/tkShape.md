@@ -123,7 +123,7 @@ The module also provides `Shape`, a typed value for designed forms (see [tkForms
 [Form Designer](Form-Designer)). `Shape.Handle` is the `TK_WIDGET ptr`. It has
 `Create( hParent, id )`, `SetFocus( )`, and these properties, each read and write:
 
-`Enabled`, `Visible`, `Kind`, `LineWidth`, `LineStyle`, `FillStyle`, `CornerRadius`, `LineColor`,
+`Enabled`, `Visible`, `TooltipText`, `Kind`, `LineWidth`, `LineStyle`, `FillStyle`, `CornerRadius`, `LineColor`,
 `FillColor`, `FillColor2`.
 
 ## Public declarations

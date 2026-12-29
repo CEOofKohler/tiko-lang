@@ -2,8 +2,10 @@
 #module "tkAvatarGroup"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The AvatarGroup control as a typed value. Handle reaches the whole tkAvatarGroup API.
 public type AvatarGroup
@@ -25,6 +27,8 @@ public type AvatarGroup
     declare property Shape( byval v as int32 )
     declare property ColorMode( byval v as int32 )
     declare property Interactive( byval v as boolean )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
 end type
@@ -95,6 +99,14 @@ end property
 
 property AvatarGroup.Interactive( byval v as boolean )
     tkAvatarGroup_SetInteractive( Handle, v )
+end property
+
+property AvatarGroup.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property AvatarGroup.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property
 
 property AvatarGroup.ShowTooltips( ) as boolean

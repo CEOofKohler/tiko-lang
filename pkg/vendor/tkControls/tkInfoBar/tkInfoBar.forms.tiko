@@ -2,8 +2,10 @@
 #module "tkInfoBar"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The InfoBar control as a typed value. Handle reaches the whole tkInfoBar API.
 public type InfoBar
@@ -42,6 +44,8 @@ public type InfoBar
     declare property Font( byval v as TTF_Font ptr )
     declare property TitleFont( ) as TTF_Font ptr
     declare property TitleFont( byval v as TTF_Font ptr )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub InfoBar.Create( byval hParent as TK_WIDGET ptr, byval id as int32, byval IsOpen as boolean = true )
@@ -178,4 +182,12 @@ end property
 
 property InfoBar.TitleFont( byval v as TTF_Font ptr )
     tkInfoBar_SetTitleFont( Handle, v )
+end property
+
+property InfoBar.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property InfoBar.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

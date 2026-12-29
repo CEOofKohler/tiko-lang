@@ -53,7 +53,7 @@ tkPicture_SetImage( pic, @gIcon )
 
 The module also provides `Picture`, a typed value for designed forms (see [tkForms](tkForms) and the [Form Designer](Form-Designer)). `Picture.Handle` is the `TK_WIDGET ptr`. It has `Create( hParent, id )`, `SetFocus( )`, and these properties, each read and write:
 
-`Enabled`, `Visible`, `File`, `Fit`, `BackColor`, `Transparent`.
+`Enabled`, `Visible`, `TooltipText`, `File`, `Fit`, `BackColor`, `Transparent`.
 
 ## Behaviour notes
 

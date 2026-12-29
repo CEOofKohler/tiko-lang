@@ -2,8 +2,10 @@
 #module "tkPanel"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The Panel control as a typed value. Handle reaches the whole tkPanel API.
 public type Panel
@@ -22,6 +24,8 @@ public type Panel
     declare property BorderStyle( byval v as int32 )
     declare property Transparent( ) as boolean
     declare property Transparent( byval v as boolean )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub Panel.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -78,4 +82,12 @@ end property
 
 property Panel.Transparent( byval v as boolean )
     tkPanel_SetTransparent( Handle, v )
+end property
+
+property Panel.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property Panel.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

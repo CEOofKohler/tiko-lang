@@ -2,8 +2,10 @@
 #module "tkShape"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The Shape control as a typed value. Handle reaches the whole tkShape API.
 public type Shape
@@ -30,6 +32,8 @@ public type Shape
     declare property FillColor( byval v as uint32 )
     declare property FillColor2( ) as uint32
     declare property FillColor2( byval v as uint32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub Shape.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -118,4 +122,12 @@ end property
 
 property Shape.FillColor2( byval v as uint32 )
     tkShape_SetFillColor2( Handle, v )
+end property
+
+property Shape.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property Shape.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property

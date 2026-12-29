@@ -2,8 +2,10 @@
 #module "tkHScrollBar"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The HScrollBar control as a typed value. Handle reaches the whole tkHScrollBar API.
 public type HScrollBar
@@ -20,6 +22,8 @@ public type HScrollBar
     declare property WheelStep( ) as int32
     declare property WheelStep( byval v as int32 )
     declare sub Colors( byval a0 as uint32, byval a1 as uint32, byval a2 as uint32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
 end type
 
 sub HScrollBar.Create( byval hParent as TK_WIDGET ptr, byval id as int32 )
@@ -69,3 +73,11 @@ end property
 sub HScrollBar.Colors( byval a0 as uint32, byval a1 as uint32, byval a2 as uint32 )
     tkHScrollBar_SetColors( Handle, a0, a1, a2 )
 end sub
+
+property HScrollBar.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property HScrollBar.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
+end property

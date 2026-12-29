@@ -2,8 +2,10 @@
 #module "tkListTree"
 
 #import "../tkHost"
+#import "../tkTooltip"
 using tkHost
 using tkPaint
+using tkTooltip
 
 ' The ListTree control as a typed value. Handle reaches the whole tkListTree API.
 public type ListTree
@@ -62,6 +64,8 @@ public type ListTree
     declare property EnterEdits( byval v as boolean )
     declare property EditSelectAll( byval v as boolean )
     declare property EditTextInset( byval v as int32 )
+    declare property TooltipText( ) as ustring
+    declare property TooltipText( byref v as const ustring )
     declare property ShowTooltips( ) as boolean
     declare property ShowTooltips( byval v as boolean )
     declare property HoverTime( byval v as int32 )
@@ -290,6 +294,14 @@ end property
 
 property ListTree.EditTextInset( byval v as int32 )
     tkListTree_SetEditTextInset( Handle, tkWidget_ToPixels( Handle, v ) )
+end property
+
+property ListTree.TooltipText( ) as ustring
+    return tkWidget_GetTooltipText( Handle )
+end property
+
+property ListTree.TooltipText( byref v as const ustring )
+    tkWidget_SetTooltipText( Handle, v )
 end property
 
 property ListTree.ShowTooltips( ) as boolean
