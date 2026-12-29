@@ -188,7 +188,7 @@ The C name is kept wherever tiko allows it, and every change is listed at the to
 - **Names that differ only in case collide**, because tiko ignores case. The second gets a number: `_Exit` beside `exit` becomes `_Exit_2`.
 - **A type and a procedure may share a name.** The struct `INITCOMMONCONTROLSEX` and the function `InitCommonControlsEx` both keep their names, as do POSIX's `struct stat` and `stat()`.
 
-Every function and variable carries `alias "<exact C name>"`, so a rename never changes the symbol the linker sees.
+Every function and variable carries `alias "<exact C name>"`, so a rename never changes the symbol the linker sees. A declaration with an asm label, `int f(int) __asm__("g");` (how glibc sends `strerror_r` to `__xpg_strerror_r`), links the label, so its `alias` is the label. On macOS the label's leading `_` is dropped, because every C symbol gets one there; a label without it cannot be written, and the declaration is skipped with that reason.
 
 ## The binding cache
 

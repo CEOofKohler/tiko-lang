@@ -1,0 +1,22 @@
+'' A declaration with an asm label links the label, not the C name: 'alias' carries it. On macOS
+'' every C symbol has a leading '_' that the back end adds, so a label gives its own up there, and
+'' one without it cannot be written and is skipped with its reason.
+'' TEST: cli
+'' ARGS: -cimport tests/cimport/src/asmlabel.h -cimport-out -
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: declare function asm_plain cdecl alias "asm_plain" ( byval v as long ) as long
+'' EXPECT-OUT[windows-x86_64]: declare function asm_real cdecl alias "asm_linked" ( byval v as long ) as long
+'' EXPECT-OUT[windows-x86_64]: extern asm_var alias "asm_linked_var" as long
+'' EXPECT-OUT[windows-x86_64]: declare function asm_mac cdecl alias "_asm_mac_linked"
+'' EXPECT-OUT[win64]: declare function asm_real cdecl alias "asm_linked" ( byval v as long ) as long
+'' EXPECT-OUT[win64]: extern asm_var alias "asm_linked_var" as long
+'' EXPECT-OUT[win64]: declare function asm_mac cdecl alias "_asm_mac_linked"
+'' EXPECT-OUT[linux-x86_64]: declare function asm_real cdecl alias "asm_linked" ( byval v as long ) as long
+'' EXPECT-OUT[linux-x86_64]: extern asm_var alias "asm_linked_var" as long
+'' EXPECT-OUT[linux-x86_64]: declare function asm_mac cdecl alias "_asm_mac_linked"
+'' EXPECT-OUT[macos-arm64]: declare function asm_mac cdecl alias "asm_mac_linked"
+'' EXPECT-OUT[macos-arm64]: function  asm_real                    its asm label 'asm_linked' has no leading '_', and every symbol tiko links on macOS has one
+'' EXPECT-OUT[macos-arm64]: variable  asm_var                     its asm label 'asm_linked_var' has no leading '_', and every symbol tiko links on macOS has one
+'' EXPECT-NOT: alias "asm_real"
+'' EXPECT-NOT: alias "asm_var"
+'' EXPECT-NOT: alias "asm_mac"

@@ -20,6 +20,7 @@ const CXType_Record__ = 105, CXType_Enum__ = 106, CXType_Void__ = 2
 const CXType_ConstantArray__ = 112, CXType_IncompleteArray__ = 114, CXType_VariableArray__ = 115
 const CX_SC_Static = 3
 const CXCursor_DLLImport = 419
+const CXCursor_AsmLabelAttr = 407       '' clang-c/Index.h
 
 sub Skip( byref x as CImp, byref kind as string, byref name_ as string, byref why as string )
     x.skipKind.Push( kind )
@@ -400,6 +401,65 @@ private function Params_( byref x as CImp, byval c as CXCursor, byref why as str
     return "( " & ps & " )"
 end function
 
+type AsmScan_
+    as CImp ptr x
+    as boolean found
+    as string sym
+end type
+
+private function AsmScanVisit_ cdecl _
+    ( byval c as CXCursor, byval parent as CXCursor, byval client as any ptr ) as int32
+    dim as AsmScan_ ptr sc = client
+    if sc->x->api->getCursorKind( c ) = CXCursor_AsmLabelAttr then
+        sc->found = true
+        sc->sym = ClangText( *sc->x->api, sc->x->api->getCursorSpelling( c ) )
+        return CXChildVisit_Break
+    end if
+    return CXChildVisit_Continue
+end function
+
+'' THE NAME A FUNCTION OR A VARIABLE LINKS UNDER, for 'alias'. It is the C name unless the
+'' declaration carries an asm label -- 'int f(int) __asm__("g");' -- which is how glibc sends
+'' strerror_r to __xpg_strerror_r and scanf to __isoc99_scanf: 'alias "f"' linked another
+'' function, with another result type. The label is the symbol as the object file has it. On
+'' Mach-O the back end adds the '_' every C symbol carries (codegen/target.tiko), so a label
+'' gives its own up there, and one without it has no spelling. "" and 'why' when the label is
+'' not a name that can stand between the quotes.
+function LinkSymbol( byref x as CImp, byval c as CXCursor, byref why as string ) as string
+    dim as AsmScan_ sc
+    sc.x = @x
+    x.api->visitChildren( c, @AsmScanVisit_, @sc )
+    if sc.found = false then return CursorName( x, c )
+    dim as string s = sc.sym
+    if left( s, 1 ) = chr( 1 ) then s = mid( s, 2 )
+    dim as boolean ok = (len( s ) > 0)
+    for i as int32 = 0 to len( s ) - 1
+        dim as uint8 ch = s[i]
+        dim as boolean part = (ch = asc( "_" )) orelse (ch = asc( "$" )) orelse (ch = asc( "." )) _
+                              orelse (ch = asc( "@" ))
+        if (ch >= asc( "0" )) andalso (ch <= asc( "9" )) then part = true
+        if (ch >= asc( "A" )) andalso (ch <= asc( "Z" )) then part = true
+        if (ch >= asc( "a" )) andalso (ch <= asc( "z" )) then part = true
+        if part = false then ok = false
+    next
+    if ok = false then
+        why = "its asm label is not a symbol name tiko can write"
+        return ""
+    end if
+    if x.opts->osKind = Tko.OS_DARWIN then
+        if left( s, 1 ) <> "_" then
+            why = "its asm label '" & s & "' has no leading '_', and every symbol tiko links on macOS has one"
+            return ""
+        end if
+        s = mid( s, 2 )
+        if len( s ) = 0 then
+            why = "its asm label is not a symbol name tiko can write"
+            return ""
+        end if
+    end if
+    return s
+end function
+
 private sub EmitFunction_( byref x as CImp, byval c as CXCursor )
     if NoSymbol_( x, c ) then
         dim as int32 sid = UsrId( x, CursorUsr( x, c ) )
@@ -427,6 +487,12 @@ private sub EmitFunction_( byref x as CImp, byval c as CXCursor )
     end if
     dim as string ps = Params_( x, c, why )
     if len( ps ) = 0 then
+        UsrSet( x, id, US_REFUSED )
+        Skip( x, "function", nm, why )
+        return
+    end if
+    cname = LinkSymbol( x, c, why )
+    if len( cname ) = 0 then
         UsrSet( x, id, US_REFUSED )
         Skip( x, "function", nm, why )
         return
@@ -492,6 +558,12 @@ private sub EmitVar_( byref x as CImp, byval c as CXCursor )
     end if
     dim as string tt = TypeText( x, vt, why )
     if len( tt ) = 0 then
+        UsrSet( x, id, US_REFUSED )
+        Skip( x, "variable", nm, why )
+        return
+    end if
+    cname = LinkSymbol( x, c, why )
+    if len( cname ) = 0 then
         UsrSet( x, id, US_REFUSED )
         Skip( x, "variable", nm, why )
         return

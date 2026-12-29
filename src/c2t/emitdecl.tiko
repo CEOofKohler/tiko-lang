@@ -272,6 +272,13 @@ private function Function_( byref e as C2tEmit, byval c as Tko.CImport.CXCursor,
         why = "'" & cname & "' uses a calling convention tiko has no spelling for"
         return false
     end select
+    '' THE SYMBOL IT LINKS: the C name, or its asm label (cimport's LinkSymbol).
+    dim as string lname = Tko.CImport.LinkSymbol( *e.x, c, why )
+    if len( lname ) = 0 then
+        reason = "unsupported"
+        why = "'" & cname & "': " & why
+        return false
+    end if
 
     dim as string nm = FbName_( e, c )
     Ren_( e, "procedure", cname, nm )
@@ -317,7 +324,7 @@ private function Function_( byref e as C2tEmit, byval c as Tko.CImport.CXCursor,
 
     dim as string ind = BaseIndent_( e, l1 )
     dim as string head = ind & "declare " & iif( isSub, "sub ", "function " ) & nm
-    if nm <> cname then head &= " alias """ & cname & """"
+    if nm <> lname then head &= " alias """ & lname & """"
     head &= "( "
     '' A CONTINUATION LINE ALIGNED UNDER C's '(' is aligned under tiko's; any other indent
     '' is kept as written.
@@ -394,6 +401,13 @@ private function Var_( byref e as C2tEmit, byval c as Tko.CImport.CXCursor, byre
         why = "static variable '" & cname & "': no symbol to link against"
         return false
     end if
+    '' THE SYMBOL IT LINKS: the C name, or its asm label (cimport's LinkSymbol).
+    dim as string lname = Tko.CImport.LinkSymbol( *e.x, c, why )
+    if len( lname ) = 0 then
+        reason = "unsupported"
+        why = "'" & cname & "': " & why
+        return false
+    end if
     dim as Tko.CImport.CXType t = Tko.CImport.Unwrap( *e.x, api->getCursorType( c ) )
     '' AN ARRAY OF NO STATED SIZE -- 'const char sqlite3_version[]'. A char one is a string, and
     '' 'zstring * 1' names the same symbol and reads it to its NUL: measured on fbc-modern and
@@ -423,7 +437,7 @@ private function Var_( byref e as C2tEmit, byval c as Tko.CImport.CXCursor, byre
         dim as string nm0 = FbName_( e, c )
         Ren_( e, "variable", cname, nm0 )
         text = note & "extern " & iif( dll0, "import ", "" ) & nm0
-        if nm0 <> cname then text &= " alias """ & cname & """"
+        if nm0 <> lname then text &= " alias """ & lname & """"
         text &= " as " & iif( isConst, "const ", "" ) & "zstring * 1"
         Written_( e, c )
         return true
@@ -447,7 +461,7 @@ private function Var_( byref e as C2tEmit, byval c as Tko.CImport.CXCursor, byre
     Ren_( e, "variable", cname, nm )
     text = "extern " & iif( dll, "import ", "" ) & nm
     if len( dims ) then text &= "(" & dims & ")"
-    if nm <> cname then text &= " alias """ & cname & """"
+    if nm <> lname then text &= " alias """ & lname & """"
     text &= " as " & ty
     Written_( e, c )
     return true
