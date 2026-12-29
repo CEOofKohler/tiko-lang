@@ -5,16 +5,19 @@
 '    License, v. 2.0. If a copy of the MPL was not distributed with this
 '    file, You can obtain one at https://mozilla.org/MPL/2.0/.
 '
-' helppass -- the Help menu in the real window (author 2026-11-27): the last menu, its four rows and
+' helppass -- the Help menu in the real window (author 2026-11-27): the last menu, its rows and
 ' F1; Keyword Help's address from the selection or the word at the caret (pressed as F1); the web
 ' site and wiki rows; About's dialog laid out (the bird, the version, the two link lines, OK).
+' Linux: Add to Applications Menu, into a folder of the test's own.
 ' NoBrowser: every address is only recorded (mw.LastUrl), no browser opens.
 #module "selftest"
 
 #import "std/containers"
+#import "std/fs"
 #import "std/strings"
 #import "tkc/appinfo"
 #import "tkc/cmdids"
+#import "tkp/platform"
 #import "tkc/wikihelp"
 #import "tka/aboutdlg"
 #import "tka/documents"
@@ -54,14 +57,17 @@ public sub HelpPass( byref t as Tally, byval sc as single )
     tkTest_PumpFor( h, 150 )
 
     ' ---- the last menu: Keyword Help (F1), a separator, the web site, the wiki, a separator, About
+    ' (Linux: Add to Applications Menu and its separator before About)
+    dim as boolean onLinux = (platform.CurrentOs( ) = platform.Os.Linux)
+    dim as long more_ = iif( onLinux, 2, 0 )
     dim as long gHelp = clng( MenuGroup.Help )
     t.Check( (tkMenuBar_GetItemCount( mw.menuBar ) = gHelp + 1) andalso (tkMenuBar_GetItemText( mw.menuBar, gHelp ) = "Help"), _
              P( sc, strings.Format( "help: Help is the last of {} menus", tkMenuBar_GetItemCount( mw.menuBar ) ) ) )
     ClickMenuTitle( mw, gHelp )
     dim as TK_MENU ptr hm = tkMenuBar_GetDropDown( mw.menuBar, gHelp )
     dim as long ki = iif( hm <> 0, hm->FindItem( clng( Cmd.HelpKeyword ) ), -1 )
-    t.Check( (hm <> 0) andalso tkPopupMenu_IsOpen( hm ) andalso (tkPopupMenu_GetItemCount( hm ) = 6) andalso (ki = 0) andalso _
-             (hm->items(ki).wszAccel = "F1") andalso (MenuRow( Cmd.HelpWebsite ) = 2) andalso (MenuRow( Cmd.HelpAbout ) = 5), _
+    t.Check( (hm <> 0) andalso tkPopupMenu_IsOpen( hm ) andalso (tkPopupMenu_GetItemCount( hm ) = 6 + more_) andalso (ki = 0) andalso _
+             (hm->items(ki).wszAccel = "F1") andalso (MenuRow( Cmd.HelpWebsite ) = 2) andalso (MenuRow( Cmd.HelpAbout ) = 5 + more_), _
              P( sc, "help: the menu holds Keyword Help (F1), a separator, Website, Wiki, a separator, About" ) )
     t.Check( tkPopupMenu_GetItemEnabled( hm, Cmd.HelpKeyword ) andalso tkPopupMenu_GetItemEnabled( hm, Cmd.HelpWebsite ) andalso _
              tkPopupMenu_GetItemEnabled( hm, Cmd.HelpWiki ) andalso tkPopupMenu_GetItemEnabled( hm, Cmd.HelpAbout ), _
@@ -72,6 +78,23 @@ public sub HelpPass( byref t as Tally, byval sc as single )
     t.Check( mw.LastUrl = "https://tiko-lang.net", P( sc, "help: Website opens tiko-lang.net (" & mw.LastUrl & ")" ) )
     mw.Execute( Cmd.HelpKeyword )
     t.Check( mw.LastUrl = wikihelp.WIKI_URL, P( sc, "help: F1 on the start panel: the wiki's home (" & mw.LastUrl & ")" ) )
+
+    ' ---- Add to Applications Menu: a Linux row, which writes the .desktop file and says so
+    t.Check( (hm->FindItem( clng( Cmd.InstallDesktop ) ) >= 0) = onLinux, P( sc, "help: Add to Applications Menu is a row on Linux only" ) )
+    mw.DataDir = fs.PathJoin( mw.ConfigDir, "share" )
+    dim as ustring entry = fs.PathJoin( mw.DataDir, "applications", "tkedit.desktop" )
+    dim as long asked0 = gAsked
+    if onLinux then
+        ClickMenuTitle( mw, gHelp )
+        t.Check( tkPopupMenu_GetItemEnabled( hm, Cmd.InstallDesktop ), P( sc, "help: and works on the start panel" ) )
+        ClickMenuRow( mw, hm, Cmd.InstallDesktop )
+        t.Check( (instr( fs.ReadAllText( entry ).ValueOr( "" ), fs.PathFileName( fs.ExecutablePath( ).ValueOr( "?" ) ) & " %F" ) > 0) andalso _
+                 fs.IsFile( fs.PathJoin( mw.DataDir, "icons/hicolor/256x256/apps", "tkedit.png" ) ) andalso (gAsked = asked0 + 1), _
+                 P( sc, "help: it wrote this program's entry and icon, and said so" ) )
+    else
+        mw.Execute( Cmd.InstallDesktop )
+        t.Check( (fs.Exists( entry ) = false) andalso (gAsked = asked0), P( sc, "help: off Linux the command does nothing" ) )
+    end if
 
     ' ---- F1 in a buffer: the word at the caret, a member's library page, the selection
     mw.Execute( Cmd.FileNew )

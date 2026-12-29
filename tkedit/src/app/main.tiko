@@ -10,6 +10,8 @@
 '                         exit code = failures, last line " selftest: N passed, M failed"
 '   tkEdit --export-resources DIR   write every file tkEdit carries (themes, languages, keyword
 '                         lists, fonts, licences) below DIR, to read or to copy into the config folder
+'   tkEdit --install-desktop   Linux: put tkEdit and its icon in the desktop's applications menu
+'                         (tkc/desktopentry); again after moving the program
 '   tkEdit --licences     print the licences of tkEdit's fonts and of the libraries inside it
 '   tkEdit --generate-forms DIR   write the .design.tiko of every .tkform below DIR that needs it
 '   tkEdit --check-forms DIR      list the ones that don't match; exit code = problems
@@ -21,6 +23,7 @@
 #import "std/strings"
 #import "tkp/platform"
 #import "tkc/bundled"
+#import "tkc/desktopentry"
 #import "tkc/project"
 #import "tkd/formtree"
 #import "vendor/SDL3" link static
@@ -47,6 +50,13 @@ if command( 1 ) = "--export-resources" then
     dim as long nDone = bundled.ExportAll( command( 2 ), nBad )
     print "tkEdit: "; nDone; " files written below "; command( 2 ); iif( nBad > 0, ", " & nBad & " could not be", "" )
     end iif( nBad > 0, 1, 0 )
+end if
+if command( 1 ) = "--install-desktop" then
+    if platform.CurrentOs( ) <> platform.Os.Linux then print "tkEdit --install-desktop: only on Linux" : end 2
+    dim as desktopentry.InstallResult r = desktopentry.InstallHere( )
+    if r.IsOk( ) = false then print "tkEdit: could not write "; r.Failure( ) : end 1
+    print "tkEdit: wrote "; r.Value( )
+    end 0
 end if
 if (command( 1 ) = "--generate-forms") orelse (command( 1 ) = "--check-forms") then
     if len( command( 2 ) ) = 0 then print "tkEdit "; command( 1 ); " DIR" : end 2
@@ -85,6 +95,9 @@ if command( 1 ) <> "--selftest" then
     if mainwin.HandedOff( instanceLock, named ) then end 0
 end if
 
+' the window's app id (Wayland) and class (X11), whatever the program's file is called: the name of
+' the .desktop file that gives it an icon
+SDL_SetHint( SDL_HINT_APP_ID, desktopentry.APP_ID )
 dim as TKAPP_OPTIONS opts = mainwin.AppOptions( )
 if tkApp_Init( opts ) = false then
     print "tkEdit: SDL could not start: "; *SDL_GetError( )

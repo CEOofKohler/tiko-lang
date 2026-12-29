@@ -1,0 +1,59 @@
+'    tkEdit - a minimalist keyboard-driven editor for the tiko compiler
+'    Copyright (C) 2026 Paul Squires, PlanetSquires Software
+'
+'    This Source Code Form is subject to the terms of the Mozilla Public
+'    License, v. 2.0. If a copy of the MPL was not distributed with this
+'    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+'
+' desktopsuite -- tkc/desktopentry: the Exec key's quoting, both files written below a data folder
+' with the icon's bytes unchanged, a second install replacing the first, a folder that can't be used.
+#module "desktopsuite"
+
+#import "std/fs"
+#import "std/outcome"
+#import "tkc/bundled"
+#import "tkc/desktopentry"
+#import "../tally"
+using outcome
+
+dim shared as string gPng
+
+public sub Run( byref c as tally.Checker )
+    c.Begin( "desktop" )
+    dim as ustring nl = chr( 10 )
+    c.Same( desktopentry.ExecWord( "/opt/tiko/tkedit" ), "/opt/tiko/tkedit", "Exec: a plain path as it is" )
+    c.Same( desktopentry.ExecWord( "/my apps/tkedit" ), """/my apps/tkedit""", "Exec: a space is quoted" )
+    c.Same( desktopentry.ExecWord( "/100%/tkedit" ), "/100%%/tkedit", "Exec: % is doubled" )
+    c.Same( desktopentry.ExecWord( "/a$b/tkedit" ), """/a\\$b/tkedit""", "Exec: $ escaped in the quotes, its \ as a value's" )
+    c.Same( desktopentry.ExecWord( "/a\b" ), """/a\\\\b""", "Exec: a backslash is four" )
+
+    ' not text: a byte above 127 and a zero must come through
+    gPng = chr( 137 ) & "PNG" & chr( 13, 10, 26, 10, 0, 255 )
+    bundled.Add( "icons/tkedit.png", strptr( gPng ), len( gPng ) )
+    dim as fs.FsResultUStr tmp = fs.CreateTempDir( "desktopsuite" )
+    c.Check( tmp.IsOk( ), "a temporary folder" )
+    if tmp.IsOk( ) = false then return
+    dim as ustring data_ = fs.PathJoin( tmp.Value( ), "share" )
+    dim as desktopentry.InstallResult r = desktopentry.Install( data_, "/opt/tiko/tkedit" )
+    dim as ustring entry = fs.PathJoin( data_, "applications", "tkedit.desktop" )
+    dim as ustring icon = fs.PathJoin( data_, "icons/hicolor/256x256/apps", "tkedit.png" )
+    c.Check( r.IsOk( ), "Install, the folders not there yet" )
+    if r.IsOk( ) then c.Same( r.Value( ), entry, "it answers the .desktop file" )
+    dim as ustring got = fs.ReadAllText( entry ).ValueOr( "" )
+    c.Check( instr( got, "[Desktop Entry]" & nl & "Type=Application" & nl & "Name=tkEdit" & nl ) = 1, "the entry's group, type and name" )
+    c.Check( instr( got, nl & "Exec=/opt/tiko/tkedit %F" & nl ) > 0, "it starts that program" )
+    c.Check( instr( got, nl & "StartupWMClass=tkedit" & nl ) > 0, "it names the window's app id" )
+#if defined( TIKO_OS_WINDOWS ) = 0
+    c.Check( instr( got, nl & "Icon=" & icon & nl ) > 0, "it names the icon written" )
+#endif
+    c.SameNum( fs.Stat( icon ).Value( ).Size, len( gPng ), "the icon's size" )
+    c.Check( desktopentry.Install( data_, "/new/tkedit" ).IsOk( ), "again" )
+    got = fs.ReadAllText( entry ).ValueOr( "" )
+    c.Check( (instr( got, "Exec=/new/tkedit %F" ) > 0) andalso (instr( got, "/opt/" ) = 0), "it replaces the entry" )
+
+    ' the data folder is a file: nothing can go below it
+    dim as ustring blocked = fs.PathJoin( tmp.Value( ), "blocked" )
+    discard fs.WriteAllText( blocked, "x" )
+    c.Check( desktopentry.Install( blocked, "/opt/tiko/tkedit" ).IsOk( ) = false, "a folder that can't be made fails" )
+    discard fs.RemoveDirAll( tmp.Value( ) )
+end sub

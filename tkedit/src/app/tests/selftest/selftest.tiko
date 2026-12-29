@@ -442,9 +442,10 @@ public sub ConfigPass( byref t as Tally, byval sc as single )
     t.Check( (instr( kt, nl & "FileSave = 'Primary+S'" & nl ) > 0) andalso (instr( kt, "# FileSave" ) = 0), _
              P( sc, "first run wrote keybindings.toml, every command at its chord" ) )
 
-    ' ---- every command implemented, its shortcut text from the key map
+    ' ---- every command implemented (InstallDesktop: Linux only), its shortcut text from the key map
     dim as long greyed = 0
     for i as long = 1 to clng( Cmd.Last_ ) - 1
+        if (cast( Cmd, i ) = Cmd.InstallDesktop) andalso (platform.CurrentOs( ) <> platform.Os.Linux) then continue for
         if mw.IsImplemented( cast( Cmd, i ) ) = false then greyed += 1
     next
     t.Check( greyed = 0, P( sc, strings.Format( "every command is implemented ({} not)", greyed ) ) )

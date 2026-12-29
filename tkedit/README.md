@@ -39,6 +39,10 @@ brings the window to the front) and exits; `[ui] single_instance = false` gives 
 - **File dialogs on Linux:** the desktop's (xdg-desktop-portal or zenity), or tkEdit's own when it has
   neither. If Open or New does nothing, the portal is there but broken: `[ui] file_dialogs = "builtin"`,
   or the checkbox in Settings, always uses tkEdit's own.
+- **Linux: an icon in the taskbar and an entry in the applications menu:** Help > Add to Applications
+  Menu, or `tkedit --install-desktop`. It writes `tkedit.desktop` and the icon below `~/.local/share`
+  (`$XDG_DATA_HOME`), replacing any there. Do it again after moving tkEdit; restart the panel if it
+  still shows a generic icon.
 
 ## Layout
 

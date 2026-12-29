@@ -7,18 +7,22 @@
 '
 ' helpwire -- the Help menu (author 2026-11-27): Keyword Help (F1) opens the wiki page of the word
 ' at the caret or the selection (tkc/wikihelp, keywords/wikihelp.txt), the web site and the wiki open
-' in the browser, About shows tka/aboutdlg.
+' in the browser, Add to Applications Menu (Linux) writes tkEdit's .desktop file and icon
+' (tkc/desktopentry), About shows tka/aboutdlg.
 #module "mainwin"
 
 #import "std/strings"
 #import "tkc/bundled"
+#import "tkc/desktopentry"
 #import "tkc/i18n"
 #import "tkc/wikihelp"
 #import "tka/aboutdlg"
 #import "tka/editor"
 #import "vendor/tkControls/tkApp"
+#import "vendor/tkControls/tkMessageBox"
 using tkApp
 using tkHost
+using tkMessageBox
 
 ' What F1 asks about: the selection (its first line), else the word at the caret. Nothing on the
 ' start panel or a designer's surface: no text has the caret there.
@@ -55,6 +59,17 @@ sub Window.OpenWebPage( byref url as const ustring )
     dim as string u8 = url
     if SDL_OpenURL( strptr( u8 ) ) = false then
         this.SetMessage( strings.Format( i18n.Tr( "message.open_url_failed", "Could not open {}" ), url ) )
+    end if
+end sub
+
+' Help > Add to Applications Menu, and what came of it.
+sub Window.InstallDesktopEntry( )
+    dim as desktopentry.InstallResult r = desktopentry.InstallHere( DataDir )
+    if r.IsOk( ) then
+        Ask( form, strings.Format( i18n.Tr( "ask.desktop_installed", "tkEdit is in the applications menu now: {}" ), r.Value( ) ) & wchr( 10 ) & wchr( 10 ) & _
+                   i18n.Tr( "ask.desktop_restart", "A panel that still shows a generic icon needs a restart. If you move tkEdit, do this again." ), MBX_BTN_OK )
+    else
+        Ask( form, strings.Format( i18n.Tr( "ask.desktop_failed", "Could not write {}" ), r.Failure( ) ), MBX_BTN_OK )
     end if
 end sub
 

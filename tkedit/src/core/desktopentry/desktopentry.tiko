@@ -1,0 +1,88 @@
+'    tkEdit - a minimalist keyboard-driven editor for the tiko compiler
+'    Copyright (C) 2026 Paul Squires, PlanetSquires Software
+'
+'    This Source Code Form is subject to the terms of the Mozilla Public
+'    License, v. 2.0. If a copy of the MPL was not distributed with this
+'    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+'
+' desktopentry -- tkEdit in a Linux desktop's applications menu, with its icon (discussion #129):
+' `tkEdit --install-desktop` and Help > Add to Applications Menu write
+'   <data>/applications/tkedit.desktop
+'   <data>/icons/hicolor/256x256/apps/tkedit.png
+' where <data> is $XDG_DATA_HOME or ~/.local/share. A Wayland window carries no icon of its own unless
+' the compositor has xdg-toplevel-icon: a panel looks for the .desktop file named after the window's
+' app id, so the file's name and the app id are both APP_ID (main.tiko gives it to SDL).
+'
+' Only on request, never at startup. Again replaces both files: after the program was moved, say.
+#module "desktopentry"
+
+#import "std/fs"
+#import "std/outcome"
+#import "std/strings"
+#import "tkp/platform"
+#import "tkc/bundled"
+using outcome
+
+public const APP_ID = "tkedit"
+
+' the .desktop file written, or what could not be
+public type InstallResult as Result( of ustring, ustring )
+
+' A string value: the spec's own escapes, over whatever the key's syntax is.
+private function ValueText( byref s as const ustring ) as ustring
+    return strings.Replace( strings.Replace( s, "\", "\\" ), chr( 10 ), "\n" )
+end function
+
+' A program's path as the first word of an Exec key: quoted when it holds a reserved character, with
+' " ` $ and \ escaped inside the quotes, and % doubled (a lone one starts a field code).
+public function ExecWord( byref path as const ustring ) as ustring
+    const RESERVED = " '\><~|&;$*?#()`"
+    dim as ustring out_
+    dim as boolean quote_ = false
+    for i as long = 1 to len( path )
+        dim as ustring ch = mid( path, i, 1 )
+        if (instr( RESERVED, ch ) > 0) orelse (ch = """") orelse (ch = chr( 9 )) orelse (ch = chr( 10 )) then quote_ = true
+        select case ch
+        case """", "`", "$", "\" : out_ &= "\" & ch
+        case "%" : out_ &= "%%"
+        case else : out_ &= ch
+        end select
+    next
+    if quote_ then out_ = """" & out_ & """"
+    return ValueText( out_ )
+end function
+
+public function EntryText( byref exe as const ustring, byref icon as const ustring ) as ustring
+    dim as ustring nl = chr( 10 )
+    return "[Desktop Entry]" & nl & _
+           "Type=Application" & nl & _
+           "Name=" & platform.APP_NAME & nl & _
+           "GenericName=Code Editor" & nl & _
+           "Comment=Editor and form designer for the tiko language" & nl & _
+           "Exec=" & ExecWord( exe ) & " %F" & nl & _
+           "Icon=" & ValueText( icon ) & nl & _
+           "Terminal=false" & nl & _
+           "Categories=Development;IDE;" & nl & _
+           "StartupWMClass=" & APP_ID & nl
+end function
+
+' Writes both files below dataDir, starting `exe`. The icon first: an entry never names a missing one.
+public function Install( byref dataDir as const ustring, byref exe as const ustring ) as InstallResult
+    dim as ustring icon = fs.PathJoin( dataDir, "icons/hicolor/256x256/apps", APP_ID & ".png" )
+    dim as ustring entry = fs.PathJoin( dataDir, "applications", APP_ID & ".desktop" )
+    discard fs.CreateDirAll( fs.PathParent( icon ) )
+    if bundled.CopyTo( bundled.PREFIX & "icons/tkedit.png", icon ) = false then return Fail( of ustring, ustring )( icon )
+    discard fs.CreateDirAll( fs.PathParent( entry ) )
+    if fs.WriteAllText( entry, EntryText( exe, icon ) ).IsOk( ) = false then return Fail( of ustring, ustring )( entry )
+    return Ok( of ustring, ustring )( entry )
+end function
+
+' For the running program, in the user's own data folder.
+public function InstallHere( byref dataDir as const ustring = "" ) as InstallResult
+    dim as ustring d = dataDir
+    if len( d ) = 0 then d = fs.DataDir( ).ValueOr( "" )
+    if len( d ) = 0 then return Fail( of ustring, ustring )( "~/.local/share" )
+    dim as fs.FsResultUStr exe = fs.ExecutablePath( )
+    if exe.IsOk( ) = false then return Fail( of ustring, ustring )( APP_ID & ".desktop" )
+    return Install( d, exe.Value( ) )
+end function

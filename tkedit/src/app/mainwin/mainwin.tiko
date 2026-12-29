@@ -738,6 +738,8 @@ public type Window
     declare function KeywordHelpQuery( ) as wikihelp.HelpQuery
     declare function KeywordHelpUrl( ) as ustring
     declare sub OpenWebPage( byref url as const ustring )
+    DataDir as ustring                  ' where InstallDesktopEntry writes; "" = the user's (the self-test names one)
+    declare sub InstallDesktopEntry( )
     declare sub OpenAbout( )                                     ' Help > About, not yet modal
     declare sub CloseAbout( )
     declare sub OpenThemeCenter( )
@@ -2104,6 +2106,8 @@ function Window.IsImplemented( byval id as Cmd ) as boolean
         return true
     case Cmd.HelpKeyword, Cmd.HelpWebsite, Cmd.HelpWiki, Cmd.HelpAbout
         return true
+    case Cmd.InstallDesktop
+        return platform.CurrentOs( ) = platform.Os.Linux
     end select
     return false
 end function
@@ -2138,7 +2142,7 @@ function Window.CanRun( byval id as Cmd ) as boolean
     select case id
     case Cmd.FileNew, Cmd.FileOpen, Cmd.Settings, Cmd.SettingsFile, Cmd.KeyboardShortcuts, Cmd.ThemeFile, Cmd.AppExit, _
          Cmd.ShowMenu, Cmd.ShowExplorer, Cmd.OutputPane, Cmd.OutputFloat, Cmd.FormNewForm, Cmd.FormNewReport, Cmd.BuildConfig, _
-         Cmd.HelpKeyword, Cmd.HelpWebsite, Cmd.HelpWiki, Cmd.HelpAbout
+         Cmd.HelpKeyword, Cmd.HelpWebsite, Cmd.HelpWiki, Cmd.InstallDesktop, Cmd.HelpAbout
         return true
     case Cmd.FormTheme, Cmd.FormResources, Cmd.FormLanguages, Cmd.ProjectFile : return ProjOpen
     case Cmd.ProjectSaveAs, Cmd.SearchSymbol, Cmd.FindInProject, Cmd.Compile, Cmd.BuildExecute, Cmd.RebuildAll, Cmd.RunArguments
@@ -2331,6 +2335,7 @@ function Window.Execute( byval id as Cmd ) as boolean
     case Cmd.HelpKeyword : this.OpenWebPage( this.KeywordHelpUrl( ) )
     case Cmd.HelpWebsite : this.OpenWebPage( wikihelp.SITE_URL )
     case Cmd.HelpWiki : this.OpenWebPage( wikihelp.WIKI_URL )
+    case Cmd.InstallDesktop : this.InstallDesktopEntry( )
     case Cmd.HelpAbout
         this.OpenAbout( )
         if AboutDlg then AboutDlg->RunModal( )
@@ -2503,6 +2508,7 @@ end function
 public function InMenu( byval id as Cmd ) as boolean
     select case id
     case Cmd.FormPreviewVariant, Cmd.FormFloatToolbox, Cmd.FormFloatProperties, Cmd.OutputFloat : return false
+    case Cmd.InstallDesktop : return platform.CurrentOs( ) = platform.Os.Linux
     end select
     return true
 end function
