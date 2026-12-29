@@ -190,5 +190,46 @@ public sub ProjectPass( byref t as Tally, byval sc as single )
         t.Check( (len( np->HasProject ) > 0) andalso mw.FinishNewProject( np->Result ) andalso (lcase( mw.Proj.Path ) = lcase( pf )), _
                  P( sc, "project: a folder with a project: " & caption & " opened it" ) )
     end if
+
+    ' ---- [files] projects_dir: where the new projects and File > Open start
+    mw.CloseProject( )
+    dim as ustring pd = fs.PathJoin( root_, "projects" )
+    mw.Prefs.ProjectsDir = pd
+    gPickSuggest = "?"
+    mw.Execute( Cmd.FileOpen )
+    t.Check( gPickSuggest = "", P( sc, "projects_dir: not there yet, File > Open doesn't start in it: " & gPickSuggest ) )
+    mw.OpenNewProjectDialog( )
+    np = mw.NewProjDlg
+    if np then
+        t.Check( (np->Folder.Path( ) = fs.PathJoin( pd, "myapp" )) andalso (tkTextBox_GetText( np->BoxName ) = "myapp"), _
+                 P( sc, "projects_dir: New Project offers a folder in it: " & np->Folder.Path( ) ) )
+        np->Folder.Browse( )
+        t.Check( gPickSuggest = "myapp", P( sc, "projects_dir: its picker doesn't start in a folder that isn't there: " & gPickSuggest ) )
+        np->Finish( true )
+        t.Check( mw.FinishNewProject( np->Result ) andalso fs.IsFile( fs.PathJoin( pd, "myapp", "project.toml" ) ), _
+                 P( sc, "projects_dir: Create makes it and the project" ) )
+    end if
+    mw.CloseProject( )
+    mw.OpenNewProjectDialog( )
+    np = mw.NewProjDlg
+    if np then
+        t.Check( np->Folder.Path( ) = fs.PathJoin( pd, "myapp2" ), P( sc, "projects_dir: the next one gets a free name: " & np->Folder.Path( ) ) )
+        gPickPath = fs.PathJoin( pd, "other" )
+        np->Folder.Browse( )
+        t.Check( tkTextBox_GetText( np->BoxName ) = "other", P( sc, "New Project: Name follows the folder" ) )
+        tkTextBox_SetText( np->BoxName, "mine" )
+        gPickPath = fs.PathJoin( pd, "third" )
+        np->Folder.Browse( )
+        t.Check( tkTextBox_GetText( np->BoxName ) = "mine", P( sc, "New Project: ... until it's changed" ) )
+        np->Finish( false )
+        discard mw.FinishNewProject( np->Result )
+    end if
+    mw.Execute( Cmd.FileOpen )
+    t.Check( gPickSuggest = pd, P( sc, "projects_dir: File > Open starts there with no file in front: " & gPickSuggest ) )
+    t.Check( (mw.NewConsoleProject( "" ) = false) andalso (gPickSuggest = fs.PathJoin( pd, "myapp2" )), _
+             P( sc, "projects_dir: so does New > Console Project: " & gPickSuggest ) )
+    mw.Prefs.ProjectsDir = "projects"
+    mw.Execute( Cmd.FileOpen )
+    t.Check( gPickSuggest = "", P( sc, "projects_dir: not a full path, not used" ) )
     mw.Destroy( )
 end sub

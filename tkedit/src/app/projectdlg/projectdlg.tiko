@@ -261,6 +261,7 @@ public type NewProjectDialog
     OutName as ustring
     OutMain as ustring
     OutKind as long                       ' 0 console program, 1 GUI program, 2 DLL, 3 library
+    AutoName as ustring                   ' the folder's name as last seen: Name follows it until it's changed
     HasProject as ustring                 ' the folder's project file, when it has one: Open, not Create
 
     declare sub Open( byval owner as TK_FORM ptr, byref folder_ as const ustring, byref name_ as const ustring, byref main_ as const ustring )
@@ -286,7 +287,11 @@ end sub
 
 private sub OnNewFolder( byval part as any ptr, byval tag as long )
     dim as NewProjectDialog ptr d = part
-    if d then d->Refresh( )
+    if d = 0 then exit sub
+    dim as ustring leaf = fs.PathFileName( trim( d->Folder.Path( ) ) )
+    if trim( tkTextBox_GetText( d->BoxName ) ) = d->AutoName then tkTextBox_SetText( d->BoxName, leaf )
+    d->AutoName = leaf
+    d->Refresh( )
 end sub
 
 
@@ -324,6 +329,7 @@ sub NewProjectDialog.Open( byval owner as TK_FORM ptr, byref folder_ as const us
     tkButton_SetText( BtnCancel, i18n.Tr( "button.cancel", "Cancel" ) )
     tkButton_SetClickCallback( BtnCancel, @OnNewButton )
     Folder.SetPath( folder_ )
+    AutoName = name_
     tkTextBox_SetText( BoxName, name_ )
     tkTextBox_SetText( BoxMain, main_ )
     tkForm_OnSize( Win, sub( byval f as TK_FORM ptr, byval cx as long, byval cy as long )

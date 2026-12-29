@@ -694,6 +694,8 @@ public type Window
     declare function IsFormFile( byref path as const ustring ) as boolean
     declare function FormInFront( ) as ustring
     declare function NewProjectForForm( byref formPath as const ustring ) as boolean
+    declare function ProjectsDir( ) as ustring
+    declare function FreshProjectDir( ) as ustring
     declare function NewProjectFolder( byref folder as const ustring, byref dir_ as ustring, byref manifest as ustring ) as boolean
     declare function NewConsoleProject( byref folder as const ustring ) as boolean
     declare function NewFormProject( byref folder as const ustring ) as boolean
@@ -2280,6 +2282,7 @@ function Window.Execute( byval id as Cmd ) as boolean
     case Cmd.FileOpen
         dim as ustring dir_ = ""
         if len( this.ActivePath( ) ) then dir_ = fs.PathParent( this.ActivePath( ) )
+        if (len( dir_ ) = 0) andalso fs.IsDir( this.ProjectsDir( ) ) then dir_ = this.ProjectsDir( )
         ' several files at once (author 2026-10-27); a project first, as opening one closes the
         ' buffers open before it
         dim as Array( of ustring ) picked = strings.Split( Pick( form, PICK_OPEN_MANY, dir_ ), wchr( 10 ) )
@@ -5282,7 +5285,12 @@ dim shared as Window ptr gProjectHost
 private function ProjectPick_( byval f as TK_FORM ptr, byval kind as long, byref current as const ustring ) as ustring
     dim as Window ptr w = gProjectHost
     if (w = 0) orelse (w->Pick = 0) then return ""
-    if kind = projectdlg.PICK_FOLDER then return w->Pick( f, TKFD_SAVE, current )
+    if kind = projectdlg.PICK_FOLDER then
+        ' a folder that isn't there yet can't be the dialog's start: its name alone
+        dim as ustring start_ = current
+        if (len( start_ ) > 0) andalso (fs.IsDir( fs.PathParent( start_ ) ) = false) then start_ = fs.PathFileName( start_ )
+        return w->Pick( f, TKFD_SAVE, start_ )
+    end if
     ' the Output file name: a file to save as, from the project's folder when it is relative
     dim as ustring cur = current
     if (len( cur ) > 0) andalso w->ProjOpen andalso (fs.PathIsAbsolute( cur ) = false) then cur = fs.PathJoin( fs.PathParent( w->Proj.Path ), cur )
@@ -5373,7 +5381,8 @@ sub Window.FinishProjectDialog( byval how as projectdlg.Outcome )
     this.FocusEditor( )
 end sub
 
-' New Project, from the source file in front: its folder, the folder's name, its name as main.
+' New Project, from the source file in front: its folder, the folder's name, its name as main. With
+' no file, a new folder in [files] projects_dir.
 sub Window.OpenNewProjectDialog( )
     if NewProjDlg then exit sub
     dim as ustring folder_, name_, main_ = "main.tiko"
@@ -5382,6 +5391,9 @@ sub Window.OpenNewProjectDialog( )
         folder_ = fs.PathParent( d->Path )
         name_ = fs.PathFileName( folder_ )
         main_ = fs.PathFileName( d->Path )
+    else
+        folder_ = this.FreshProjectDir( )
+        name_ = fs.PathFileName( folder_ )
     end if
     gProjectHost = @this
     NewProjDlg = new projectdlg.NewProjectDialog

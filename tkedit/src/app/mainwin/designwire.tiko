@@ -1407,12 +1407,33 @@ function Window.NewProjectForForm( byref formPath as const ustring ) as boolean
     return this.OpenFile( formPath )
 end function
 
+' [files] projects_dir, "" when it isn't set or isn't a full path.
+function Window.ProjectsDir( ) as ustring
+    if fs.PathIsAbsolute( Prefs.ProjectsDir ) = false then return ""
+    return Prefs.ProjectsDir
+end function
+
+' A folder in projects_dir that isn't there yet: myapp, myapp2, ... "" = no projects_dir.
+function Window.FreshProjectDir( ) as ustring
+    dim as ustring base_ = this.ProjectsDir( )
+    if len( base_ ) = 0 then return ""
+    dim as ustring d = fs.PathJoin( base_, "myapp" )
+    dim as long n = 2
+    do while fs.Exists( d )
+        d = fs.PathJoin( base_, "myapp" & n )
+        n += 1
+    loop
+    return d
+end function
+
 ' The folder a new project goes in, made. folder: that folder, or "" to ask. False: cancelled, or
 ' there's a project there already.
 function Window.NewProjectFolder( byref folder as const ustring, byref dir_ as ustring, byref manifest as ustring ) as boolean
     dir_ = folder
     if len( dir_ ) = 0 then
-        dir_ = Pick( form, TKFD_SAVE, "myapp" )
+        dim as ustring suggest = "myapp"
+        if fs.IsDir( this.ProjectsDir( ) ) then suggest = this.FreshProjectDir( )
+        dir_ = Pick( form, TKFD_SAVE, suggest )
         if len( dir_ ) = 0 then return false
     end if
     manifest = fs.PathJoin( dir_, project.MANIFEST_FILE )
