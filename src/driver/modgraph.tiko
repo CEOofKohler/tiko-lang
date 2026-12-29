@@ -443,9 +443,10 @@ private function BuildGraph_ _
         if g.color[k] = 0 then Visit_( ctx, g, k, -1 )
     next
 
-    if ctx.diags.ErrorCount( ) > errorsBefore then return false
+    '' ORDERED EVEN AFTER AN ERROR, for a scan (BuildImports): an import that did not resolve
+    '' left no edge, and a module on a cycle, or importing one, is left out of the order.
     Order_( g, g.order )
-    return true
+    return (ctx.diags.ErrorCount( ) <= errorsBefore)
 end function
 
 '' Every part of the graph emptied, but what the caller set: scanRoot.

@@ -114,11 +114,14 @@ function BuildImports _
     ctx.runtimeFiles.Clear( )
     '' A BUILD READS THE SCAN RECORDS (modscan.tiko); a scan, which stores nothing, does not.
     if scanOnly = false then g.scanRoot = ScanRecordRoot( ctx )
-    if BuildGraph( ctx, rootCount, true, g ) = false then return false
+    '' A SCAN GOES ON WITH WHAT THE GRAPH COULD ORDER: one import that is not found, or a
+    '' cycle, cost an editor the types of every module the root imports.
+    dim as boolean built = BuildGraph( ctx, rootCount, true, g )
+    if (built = false) andalso (scanOnly = false) then return false
     '' HOW MANY UNITS THIS BUILD HAS, now that the graph says: every module and every root.
     '' A 'tiko build' tells its caller, for a progress count (src/build/events.ti).
     if scanOnly = false then Tko.Build.OnPlan( ctx.build, g.chains.Count + rootCount )
-    if g.chains.Count = 0 then return true
+    if built andalso (g.chains.Count = 0) then return true
 
     '' --emit-ir AND --emit-asm WRITE THE ROOT'S FILE ONLY, as clang's '-S' does for one
     '' translation unit: the modules it imports are built into the cache as for '--dump-ir',

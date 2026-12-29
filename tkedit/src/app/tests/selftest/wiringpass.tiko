@@ -420,6 +420,11 @@ public sub WiringPass( byref t as Tally, byval sc as single )
         next
         dim as Array( of ustring ) names = mw.Db.Completions( "custom1", code->Path, goLine )
         t.Check( (goLine > 0) andalso (names.Count( ) = 1), P( sc, strings.Format( "Ctrl+Space in a handler offers the control ({})", names.Count( ) ) ) )
+        ' ... and "../gauges", which isn't there, costs the other controls nothing
+        dim as Array( of ustring ) chain
+        chain.Push( "this" )
+        chain.Push( "btnGo" )
+        t.Check( mw.Db.ChainTypeRef( chain, code->Path, goLine ).IsValid( ), P( sc, "a missing import leaves the other controls their types" ) )
     end if
     Chord( h, SDLK_F7, SDL_SCANCODE_F7, SDL_KMOD_SHIFT )
     tkTest_PumpFor( h, 60 )
