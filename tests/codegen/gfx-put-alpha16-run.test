@@ -1,0 +1,16 @@
+'' RUN: PUT with ALPHA and a number blends at 16 bits a pixel: 255 draws the source's pixels and 0
+'' draws nothing. It added the source to the picture, so 255 gave F8DF where the source is F800.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/gfx-put-alpha16.bas -o tests/codegen/gfxputalpha16.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_INCLUDE=toolchains/tiko-windows/inc
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/gfxputalpha16.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: 255: 00FF F800 F800 00FF F800 00FF | 00FF
+'' EXPECT-RUN-OUT: 0: 00FF 00FF 00FF 00FF 00FF 00FF | 00FF
+'' EXPECT-RUN-OUT: 128: 00FF 786F 786F 00FF 786F 00FF | 00FF
+'' EXPECT-RUN-OUT: 64: 00FF 38B7 38B7 00FF 38B7 00FF | 00FF
+'' EXPECT-RUN-OUT: 1: 00FF 00DE 00DE 00FF 00DE 00FF | 00FF
+'' EXPECT-RUN-OUT: 248: 00FF F000 F000 00FF F000 00FF | 00FF
+'' EXPECT-RUN-OUT: 32 bits: FF0000FF FFFF0000

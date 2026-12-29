@@ -153,11 +153,15 @@ sub TkoPutBlend alias "fb_hPutBlend" ( _
         byval src_pitch as long, byval dst_pitch as long, _
         byval alpha as long, byval blender as any ptr, byval param as any ptr )
     if (blender <> nullptr) orelse (param <> nullptr) then : end if
+    '' An alpha of 0 draws nothing, at any depth.
+    if alpha = 0 then exit sub
     select case TkoGfx.PutBlendBpp
     case 1
         '' TRANS, or nothing for an alpha of 0 -- raster/put.ti's table.
         if (alpha and &hFF) <> 0 then TkoGfx.PutTrans8( src, dst, w, h, src_pitch, dst_pitch )
-    case 2 : TkoGfx.PutAdd16( src, dst, w, h, src_pitch, dst_pitch, alpha )
+    case 2
+        '' A blend of the 565 channels, NOT the saturating ADD. Only the alpha's low byte counts.
+        TkoGfx.PutBlend16( src, dst, w, h, src_pitch, dst_pitch, alpha and &hFF )
     case else : TkoGfx.PutBlend32( src, dst, w, h, src_pitch, dst_pitch, alpha )
     end select
 end sub

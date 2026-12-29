@@ -430,4 +430,35 @@ private sub PutAdd16( byval src as any ptr, byval dst as any ptr, _
     wend
 end sub
 
+'' ALPHA, n at 16bpp is a blend, not ADD: each 565 channel moves from the destination towards
+'' the source by alpha / 32, with `alpha` rescaled to 0..32 as ADD's is. So 255 draws the
+'' source's pixel exactly and 0 leaves the destination as it was. Red and blue share one word
+'' and green has its own: a channel's difference can be negative, and the unused bits above
+'' each channel take the borrow before the mask drops them. The transparent colour is
+'' skipped, as BLEND skips it at 32bpp.
+private sub PutBlend16( byval src as any ptr, byval dst as any ptr, _
+        byval w as long, byval h as long, byval src_pitch as long, byval dst_pitch as long, _
+        byval alpha as long )
+    alpha = (alpha + 7) shr 3
+    dim as integer row = 0
+    while row < h
+        dim as ushort ptr s = cptr( ushort ptr, cptr( ubyte ptr, src ) + row * src_pitch )
+        dim as ushort ptr d = cptr( ushort ptr, cptr( ubyte ptr, dst ) + row * dst_pitch )
+        dim as integer i = 0
+        while i < w
+            dim as ulong sc = s[i]
+            if sc <> MASK_COLOR_16 then
+                dim as ulong dc = d[i]
+                dim as ulong drb = dc and &hF81F
+                dim as ulong dg = dc and &h07E0
+                dim as ulong srb = (((sc and &hF81F) - drb) * alpha) shr 5
+                dim as ulong sg = (((sc and &h07E0) - dg) * alpha) shr 5
+                d[i] = cast( ushort, ((drb + srb) and &hF81F) or ((dg + sg) and &h07E0) )
+            end if
+            i += 1
+        wend
+        row += 1
+    wend
+end sub
+
 end namespace
