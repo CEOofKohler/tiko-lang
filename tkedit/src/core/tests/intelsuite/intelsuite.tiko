@@ -38,6 +38,10 @@ private function Calls( byref s as const ustring ) as ustring
     return o
 end function
 
+private function ChainTip( byref db as symboldb.Database, byref name_ as const ustring, byref before as const ustring ) as ustring
+    return db.ChainCallTip( name_, symboldb.ChainBefore( before ), "c:\p\chain.tiko", 12 )
+end function
+
 private function ArgOf( byref tip as const ustring, byval arg as long ) as ustring
     dim as long a, z
     if symboldb.TipArgRange( tip, arg, a, z ) = false then return ""
@@ -162,6 +166,31 @@ public sub Run( byref c as tally.Checker )
     c.Same( db.CallTip( "Twice" ),"Twice(n as long, [k as long]) as long", "the calltip" )
     c.Same( db.CallTip( "Draw" ), "Draw(byref p as Point)", "a sub's calltip" )
     c.Same( db.CallTip( "LIMIT" ), "", "a constant has no calltip" )
+    ' a call through a chain: sub Fill( byref f as Form ), type Form (lst as List), sub List.AddItem( s ),
+    ' function List.Row( i ) as List; and a global lst of another type, never the chain's
+    dim as symboldb.SymbolSet ch
+    ch.Root = "c:\p\chain.tiko"
+    ch.Syms.Push( Mk( symboldb.SymKind.TypeDef, "List", "", -1, 1 ) )                          ' 0
+    ch.Syms.Push( Mk( symboldb.SymKind.SubProc, "AddItem", "", 0, 2 ) )                        ' 1
+    ch.Syms.Push( Mk( symboldb.SymKind.Param, "s", "ustring", 1, 2 ) )                         ' 2
+    ch.Syms.Push( Mk( symboldb.SymKind.FunctionProc, "Row", "List", 0, 3 ) )                   ' 3
+    ch.Syms.Push( Mk( symboldb.SymKind.Param, "i", "long", 3, 3 ) )                            ' 4
+    ch.Syms.Push( Mk( symboldb.SymKind.TypeDef, "Form", "", -1, 5 ) )                          ' 5
+    ch.Syms.Push( Mk( symboldb.SymKind.Field, "lst", "List", 5, 6 ) )                          ' 6
+    ch.Syms.Push( Mk( symboldb.SymKind.SubProc, "Fill", "", -1, 10, 10, 14 ) )                 ' 7
+    ch.Syms.Push( Mk( symboldb.SymKind.Param, "f", "Form", 7, 10, 0, 0, symboldb.FLAG_BYREF ) ) ' 8
+    ch.Syms.Push( Mk( symboldb.SymKind.TypeDef, "Other", "", -1, 16 ) )                        ' 9
+    ch.Syms.Push( Mk( symboldb.SymKind.SubProc, "Wrong", "", 9, 17 ) )                         ' 10
+    ch.Syms.Push( Mk( symboldb.SymKind.Variable, "lst", "Other", -1, 19 ) )                    ' 11
+    for i as long = 0 to ch.Syms.Count( ) - 1
+        ch.Syms[i].File = "C:\P\CHAIN.TIKO"
+    next
+    dim as symboldb.Database cdb
+    cdb.Install( ch )
+    c.Same( ChainTip( cdb, "AddItem", "f.lst" ), "AddItem(s as ustring)", "ChainCallTip: f.lst.AddItem( in a free sub" )
+    c.Same( ChainTip( cdb, "AddItem", "f.lst.Row( 1 )" ) & "|" & ChainTip( cdb, "additem", "f->lst" ), "AddItem(s as ustring)|AddItem(s as ustring)", "ChainCallTip: through a call, through ->" )
+    c.Same( ChainTip( cdb, "Wrong", "f.lst" ) & "|" & ChainTip( cdb, "Wrong", "f.nope.lst" ), "|", "ChainCallTip: never by the last name alone" )
+    c.Same( ChainTip( cdb, "Wrong", "lst" ) & "|" & ChainTip( cdb, "Fill", "" ), "Wrong()|", "ChainCallTip: one name; none (a WITH block's .Fill)" )
     ' the calls around the caret: name|argument, the innermost first
     c.Same( Calls( "x = Foo( a, Bar( 1, " ), "Bar:1|Foo:1", "OpenCalls: nested" )
     c.Same( Calls( "Foo( a, Bar( 1, 2 ), " ), "Foo:2", "OpenCalls: a closed call's commas are its own" )

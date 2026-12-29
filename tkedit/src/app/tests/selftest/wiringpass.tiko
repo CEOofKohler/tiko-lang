@@ -354,6 +354,31 @@ public sub WiringPass( byref t as Tally, byval sc as single )
     t.Check( instr( code->Text( ), "print isChecked" ) > 0, P( sc, "a handler with code stays" ) )
     t.Check( (c->Doc.Orphans.Count( ) = 1) andalso (c->Doc.Orphans[0].Handler = "CheckBox1_CheckChanged"), P( sc, "and is kept as an orphan" ) )
 
+    ' ---- the code's calltips, before anything on the form is unknown to the scan
+    if mw.Scanner.running then
+        mw.ShowDoc( code )
+        tkTest_PumpFor( h, 40 )
+        ' a free sub's f.<control>.<method>( shows the method's tip, through the real scan
+        dim as ustring keepFree = code->Text( )
+        dim as long seen = mw.ScansInstalled
+        code->Main.ReplaceAllText( keepFree & nl & "sub FreeFill( byref f as Form )" & nl & "    f.btnGo.Create" & nl & "end sub" & nl )
+        mw.QueueScan( code )
+        WaitScans( mw, seen + 1 )
+        dim as long freeLine = 0
+        for i as long = 0 to code->Main.LineCount( ) - 1
+            if instr( code->Main.LineTextAt( i ), "f.btnGo.Create" ) > 0 then freeLine = i
+        next
+        code->Main.GoToLine( freeLine, 18 )
+        tkTest_PushText( h, "( " )
+        tkTest_PumpFor( h, 80 )
+        t.Check( code->Main.CallTipShown( ) andalso (left( mw.TipText, 7 ) = "Create("), P( sc, "f.btnGo.Create( in a free sub shows its tip: " & mw.TipText ) )
+        mw.DropTip( )
+        code->Main.ReplaceAllText( keepFree )
+        tkTest_PumpFor( h, 40 )
+        mw.ShowDoc( d )
+        tkTest_PumpFor( h, 60 )
+    end if
+
     ' ---- a custom control
     dim as long customRow = -1
     for r as long = 0 to tkListTree_GetCount( ps->ToolList ) - 1

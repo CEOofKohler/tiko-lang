@@ -298,6 +298,9 @@ public type Database
     declare function MemberNames( byref qualifier as const ustring, byref file as const ustring, byval ln as long ) as Array( of ustring )
     declare function CallTip( byref name_ as const ustring, byref qualifier as const ustring = "", _
                               byref file as const ustring = "", byval ln as long = 0 ) as ustring
+    declare function ChainCallTip( byref name_ as const ustring, byref parts as const Array( of ustring ), _
+                                   byref file as const ustring, byval ln as long ) as ustring
+    declare function TipOf( byref r as const SymRef ) as ustring
     declare function TypeNames( byref prefix as const ustring ) as Array( of ustring )
     ' the same three lists as rows with a kind, a detail and HasParams
     declare function CompletionItems( byref prefix as const ustring, byref file as const ustring, byval ln as long ) as Array( of Completion )
@@ -843,10 +846,37 @@ function Database.TypeNames( byref prefix as const ustring ) as Array( of ustrin
     return CompletionNames( this.TypeItems( prefix ) )
 end function
 
-' The old BuildCalltip: "Name(a as long, byref s as string, [n as long]) as long".
 function Database.CallTip( byref name_ as const ustring, byref qualifier as const ustring, _
                            byref file as const ustring, byval ln as long ) as ustring
-    dim as SymRef r = this.Definition( name_, file, ln, qualifier )
+    return this.TipOf( this.Definition( name_, file, ln, qualifier ) )
+end function
+
+' The calltip of a name after a chain's "." (ChainBefore's parts): "f.lst.AddItem(", "a.b( 1 ).c(".
+' A chain from a namespace is looked up by its last name, as CallTip does.
+function Database.ChainCallTip( byref name_ as const ustring, byref parts as const Array( of ustring ), _
+                                byref file as const ustring, byval ln as long ) as ustring
+    if parts.Count( ) = 0 then return ""
+    dim as ustring nm, applied
+    SplitPart( parts.Item( 0 ), nm, applied )
+    if (parts.Count( ) = 1) andalso (len( applied ) = 0) then return this.CallTip( name_, nm, file, ln )
+    dim as SymRef t = this.ChainTypeRef( parts, file, ln )
+    if t.IsValid( ) then
+        for each m as SymRef in this.Members( t )
+            if Key( this.Item( m ).Name ) = Key( name_ ) then return this.TipOf( m )
+        next
+        return ""
+    end if
+    dim as SymRef root = this.Definition( nm, file, ln, "" )
+    if root.IsValid( ) then
+        if this.Item( root ).Kind <> SymKind.NamespaceDef then return ""
+    end if
+    SplitPart( parts.Item( parts.Count( ) - 1 ), nm, applied )
+    if len( applied ) then return ""
+    return this.CallTip( name_, nm, file, ln )
+end function
+
+' A procedure's calltip, "" for anything else. The old BuildCalltip: "Name(a as long, byref s as string, [n as long]) as long".
+function Database.TipOf( byref r as const SymRef ) as ustring
     if (r.SetNo < 0) orelse (r.Index < 0) then return ""
     dim byref as Sym pr = this.Item( r )
     if (pr.Kind <> SymKind.SubProc) andalso (pr.Kind <> SymKind.FunctionProc) then return ""

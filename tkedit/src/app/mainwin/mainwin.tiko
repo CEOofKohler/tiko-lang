@@ -6582,8 +6582,20 @@ function Window.ShowParameterInfo( byval d as DocRef ) as boolean
         dim as ustring word, qual
         SplitQualified( left( s, c.NameEnd ), word, qual )
         if len( word ) = 0 then continue for
-        dim as ustring tip = Db.CallTip( word, qual, d->Path, v->CaretLine( ) )
-        if (len( tip ) = 0) andalso (len( qual ) = 0) then tip = Intr.CallTip( word )   ' Left, Mid ...
+        ' after a "." or "->" (qual is empty there too, when a ")" or "]" stands before it)
+        dim as long ws = c.NameEnd - len( word ), sepLen = 0
+        if (ws > 0) andalso (mid( s, ws, 1 ) = ".") then
+            sepLen = 1
+        elseif (ws > 1) andalso (mid( s, ws - 1, 2 ) = "->") then
+            sepLen = 2
+        end if
+        dim as ustring tip
+        if sepLen > 0 then
+            tip = Db.ChainCallTip( word, symboldb.ChainBefore( left( s, ws - sepLen ) ), d->Path, v->CaretLine( ) )
+        else
+            tip = Db.CallTip( word, "", d->Path, v->CaretLine( ) )
+            if len( tip ) = 0 then tip = Intr.CallTip( word )               ' Left, Mid ...
+        end if
         if len( tip ) = 0 then continue for
         tip = symboldb.FormatCallTip( tip )
         ' under the "(", or under the caret's line when the call began on one above
