@@ -383,8 +383,12 @@ private function TkUserAdd( byval p as TKTOKENBOX_STATE ptr, byval piece as ustr
     if len( t ) = 0 then return false
     if fromItem < 0 then fromItem = TkItemByText( p, t )
     dim as ustring k
+    ' the item's id and data are taken now: the TokenAdding handler may replace the items
+    dim as long pickedId = 0
+    dim as integer pickedData = 0
     if fromItem >= 0 then
         t = p->items(fromItem).Text : k = TkItemKey( p, fromItem )
+        pickedId = p->items(fromItem).id : pickedData = p->items(fromItem).itemData
     elseif p->nEntryMode = TKTB_ENTRY_ITEMS then
         return false
     else
@@ -400,8 +404,8 @@ private function TkUserAdd( byval p as TKTOKENBOX_STATE ptr, byval piece as ustr
     redim preserve p->tokens( 0 to p->nTokens )
     with p->tokens(p->nTokens)
         .Text = t : .Key = k : .bFree = (fromItem < 0) : .bInvalid = false
-        .id = iif( fromItem >= 0, p->items(fromItem).id, 0 )
-        .itemData = iif( fromItem >= 0, p->items(fromItem).itemData, 0 )
+        .id = pickedId
+        .itemData = pickedData
     end with
     p->nTokens += 1
     return true
@@ -410,7 +414,13 @@ end function
 private function TkUserRemove( byval p as TKTOKENBOX_STATE ptr, byval idx as long ) as boolean
     if (idx < 0) orelse (idx >= p->nTokens) orelse (p->isEnabled = false) then return false
     if p->TokenRemovingCallback then
+        ' the handler may remove or clear tokens itself: idx then names another token, or none, and
+        ' the one it was asked about is already gone
+        dim as ustring wasText = p->tokens(idx).Text
+        dim as ustring wasKey = p->tokens(idx).Key
         if p->TokenRemovingCallback( p->hWin, idx ) = false then return false
+        if idx >= p->nTokens then return false
+        if (p->tokens(idx).Text <> wasText) orelse (p->tokens(idx).Key <> wasKey) then return false
     end if
     for i as long = idx to p->nTokens - 2
         p->tokens(i) = p->tokens(i + 1)
@@ -466,6 +476,11 @@ private sub TkPopPick( byval pCtx as any ptr, byval idx as long )
     dim as TKTOKENBOX_STATE ptr p = pCtx
     if (p = 0) orelse (idx < 0) orelse (idx >= p->nSug) then exit sub
     dim as long item = p->sug(idx)
+    ' the items may have been replaced since the list was filled (AddItem / ClearItems outside the
+    ' Suggest callback): a row that no longer shows its item picks nothing
+    if (item >= p->nItems) orelse (p->items(item).Text <> p->pop.items(idx).Text) then
+        tkItemPopup_Close( p->pop, false ) : exit sub
+    end if
     dim as boolean bAdded = TkUserAdd( p, p->items(item).Text, item )
     if bAdded then TkSetInput( p, "" )
     tkItemPopup_Close( p->pop, false )

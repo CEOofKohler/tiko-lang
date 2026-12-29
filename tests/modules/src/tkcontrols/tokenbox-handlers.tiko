@@ -1,0 +1,118 @@
+'' A TokenRemoving or TokenAdding handler that changes the tokens or the items itself.
+#import "vendor/tkControls/tkTokenBox"
+#import "vendor/tkControls/tkTextBox"
+using tkTokenBox
+using tkTextBox
+using tkHost
+using tkPaint
+
+'' "When any token goes, the whole filter is reset."
+function ClearsAll( byval h as TK_WIDGET ptr, byval idx as long ) as boolean
+    tkTokenBox_ClearTokens( h )
+    return true
+end function
+
+'' Removes the token itself, and allows the removal as well.
+function RemovesIt( byval h as TK_WIDGET ptr, byval idx as long ) as boolean
+    tkTokenBox_RemoveToken( h, idx )
+    return true
+end function
+
+'' Puts another token in its place.
+function Replaces( byval h as TK_WIDGET ptr, byval idx as long ) as boolean
+    tkTokenBox_AddToken( h, "D" )
+    return true
+end function
+
+function Allows( byval h as TK_WIDGET ptr, byval idx as long ) as boolean
+    return true
+end function
+
+function Refuses( byval h as TK_WIDGET ptr, byval idx as long ) as boolean
+    return false
+end function
+
+'' The items are fetched again while a token is added.
+function Refills( byval hBox as TK_WIDGET ptr, byref Text as ustring, byref Key as ustring ) as boolean
+    tkTokenBox_ClearItems( hBox )
+    tkTokenBox_AddItem( hBox, "Other", "o", 9, 90 )
+    return true
+end function
+
+'' The box holding A B C, asking userfunc before the user removes one.
+sub FillABC( byval tb as TK_WIDGET ptr, byval userfunc as TKB_TokenRemovingCallbackFunc )
+    tkTokenBox_ClearTokens( tb )
+    tkTokenBox_AddToken( tb, "A" )
+    tkTokenBox_AddToken( tb, "B" )
+    tkTokenBox_AddToken( tb, "C" )
+    tkTokenBox_SetTokenRemovingCallback( tb, userfunc )
+end sub
+
+'' A key pressed in the input (the user's gesture).
+sub PressKey( byval ed as TK_WIDGET ptr, byval sdlKey as long )
+    dim as TK_MSG m
+    m.msg = TKM_KEYDOWN
+    m.key = sdlKey
+    tkWidget_Send( ed, @m )
+end sub
+
+sub ShowTokens( byval tb as TK_WIDGET ptr, byref what as const ustring )
+    dim as ustring s = what & ":"
+    for i as long = 0 to tkTokenBox_GetTokenCount( tb ) - 1
+        s &= " " & tkTokenBox_GetTokenText( tb, i )
+    next
+    print s & " (" & tkTokenBox_GetTokenCount( tb ) & ")"
+end sub
+
+if SDL_Init( SDL_INIT_VIDEO ) = false then print "SDL_Init failed" : end 1
+if TTF_Init( ) = false then print "TTF_Init failed" : end 1
+dim as TK_HOST ptr h = tkHost_Create( "tokenbox-handlers", 640, 480, tkHost_FontDir( ) & TK_FONT_UI, 1.0 )
+if h = 0 then print "no window" : end 1
+tkHost_Show( h )
+dim as TK_WIDGET ptr tb = tkTokenBox_Create( tkHost_Root( h ), 101 )
+tkWidget_SetPos( tb, 10, 10, 300, 30 )
+dim as TK_WIDGET ptr ed = tkTokenBox_GetInput( tb )
+tkHost_SetFocus( h, ed )
+
+'' Backspace in the empty input asks about the last token
+tkTokenBox_ClearTokens( tb )
+tkTokenBox_AddToken( tb, "A" )
+tkTokenBox_SetTokenRemovingCallback( tb, @ClearsAll )
+PressKey( ed, SDLK_BACKSPACE )
+ShowTokens( tb, "one token, cleared by the handler" )
+
+FillABC( tb, @ClearsAll )
+PressKey( ed, SDLK_BACKSPACE )
+ShowTokens( tb, "three tokens, cleared by the handler" )
+
+FillABC( tb, @RemovesIt )
+PressKey( ed, SDLK_BACKSPACE )
+ShowTokens( tb, "the handler removes the last" )
+
+'' Left twice goes to the chip of B, Delete asks about it
+FillABC( tb, @RemovesIt )
+PressKey( ed, SDLK_LEFT )
+PressKey( ed, SDLK_LEFT )
+PressKey( ed, SDLK_DELETE )
+ShowTokens( tb, "the handler removes the middle" )
+
+FillABC( tb, @Replaces )
+PressKey( ed, SDLK_BACKSPACE )
+ShowTokens( tb, "the handler adds another" )
+
+FillABC( tb, @Allows )
+PressKey( ed, SDLK_BACKSPACE )
+ShowTokens( tb, "allowed" )
+
+FillABC( tb, @Refuses )
+PressKey( ed, SDLK_BACKSPACE )
+ShowTokens( tb, "refused" )
+
+'' a typed item becomes a token with the id of the item it named
+tkTokenBox_ClearTokens( tb )
+tkTokenBox_AddItem( tb, "Alpha", "a", 7, 70 )
+tkTokenBox_SetTokenAddingCallback( tb, @Refills )
+tkTextBox_SetText( ed, "Alpha," )
+PressKey( ed, SDLK_RETURN )
+ShowTokens( tb, "added" )
+print "key " & tkTokenBox_GetTokenKey( tb, 0 ) & ", id " & tkTokenBox_GetTokenID( tb, 0 ) & ", items " & tkTokenBox_GetItemCount( tb )

@@ -1,0 +1,26 @@
+'' vendor/tkControls/tkTokenBox: a TokenRemoving or TokenAdding handler may change the tokens or the
+'' items itself. The control went on with the index it had checked before: a handler that cleared the
+'' tokens left a count of -1, one that removed the token itself lost a second token, and a token
+'' added while the items were replaced took the id of another item.
+'' TEST: cli
+'' HOSTS: windows
+'' NEEDS: pkg/vendor/SDL3/lib/SDL3_ttf.dll
+'' NEEDS: pkg/vendor/tkControls/fonts/Inter-Regular.ttf
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_PKG=pkg
+'' ENV: TIKO_MODCACHE=build/.tkcontrols/mc
+'' ENV: SDL_VIDEO_DRIVER=dummy
+'' ENV: SDL_RENDER_DRIVER=software
+'' ARGS: -target windows-x86_64 tests/modules/src/tkcontrols/tokenbox-handlers.tiko -o build/.tkcontrols/tokenbox-handlers.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.tkcontrols/tokenbox-handlers.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: one token, cleared by the handler: (0)
+'' EXPECT-RUN-OUT: three tokens, cleared by the handler: (0)
+'' EXPECT-RUN-OUT: the handler removes the last: A B (2)
+'' EXPECT-RUN-OUT: the handler removes the middle: A C (2)
+'' EXPECT-RUN-OUT: the handler adds another: A B D (3)
+'' EXPECT-RUN-OUT: allowed: A B (2)
+'' EXPECT-RUN-OUT: refused: A B C (3)
+'' EXPECT-RUN-OUT: added: Alpha (1)
+'' EXPECT-RUN-OUT: key a, id 7, items 1
