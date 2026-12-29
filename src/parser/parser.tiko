@@ -235,10 +235,12 @@ private function ParseIf( byref p as Tko.ParserState ) as Tko.NodeId
             '' token of an expansion carries the invocation's location, so three
             '' consecutive 'assert_( ... )' lines looked like one line and the
             '' second and third were swallowed into the first's then-branch.
-            dim as int32 slGuard = 0
+            '' ...AS MANY AS THE LINE HAS. The loop stops when a statement read nothing; it stopped at a count
+            '' of 10,000, and the statements after that fell out of the IF without a word.
+            dim as int32 slAt = -1
             do
-                slGuard += 1
-                if slGuard > 10000 then exit do
+                if p.pos <= slAt then exit do
+                slAt = p.pos
                 dim as Tko.NodeId s = Statement( p )
                 if s <> Tko.NODE_NONE then one.Push( cast( uint32, s ) )
                 if s = Tko.NODE_NONE then exit do
@@ -303,14 +305,14 @@ private function ParseIf( byref p as Tko.ParserState ) as Tko.NodeId
             '' the corpus's own idiom -- compound/if.bas's test_singleline_scope
             '' writes all three arms that way over line continuations.
             dim as Tko.NodeIdVec eone
-            dim as int32 elGuard = 0
+            dim as int32 elAt = -1
             '' ...AND THE SAME STOP, so an 'end if' after the else-statement is left for
             '' this IF below rather than walked past and discarded -- see EndOfStatement.
             dim as boolean elSavedSAE = p.stopAtElse
             p.stopAtElse = true
             do
-                elGuard += 1
-                if elGuard > 10000 then exit do
+                if p.pos <= elAt then exit do
+                elAt = p.pos
                 dim as Tko.NodeId es = Statement( p )
                 if es <> Tko.NODE_NONE then eone.Push( cast( uint32, es ) )
                 if es = Tko.NODE_NONE then exit do
