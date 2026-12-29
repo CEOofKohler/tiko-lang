@@ -268,7 +268,12 @@ function ConvertComment( byref t as string ) as string
     end if
     dim as string inner = mid( s, 3 )
     if right( inner, 2 ) = "*/" then inner = left( inner, len( inner ) - 2 )
-    return "/'" & Defuse_( inner ) & "'/"
+    inner = Defuse_( inner )
+    '' A TEXT THAT ENDS IN '/' -- '/* see include/*/', or the '/*/' that toggles a block -- would
+    '' make an opener of its last character and the closer's quote, and the tiko comment never
+    '' ended. A space keeps the two apart, as Defuse_ does inside the text.
+    if right( inner, 1 ) = "/" then inner &= " "
+    return "/'" & inner & "'/"
 end function
 
 function ConvertComments( byref src as C2tSource, byval n1 as int32, byval n2 as int32 ) as string
