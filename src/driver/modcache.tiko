@@ -284,7 +284,7 @@ private function OptionLines_( byref ctx as Tko.CompilerContext ) as string
          " w=" & iif( o->warningsAsErrors, 1, 0 ) & " maxinstdepth=" & o->maxInstDepth & _
          " pic=" & iif( o->pic orelse (o->outKind = Tko.OUT_DLL), 1, 0 ) & _
          " asan=" & iif( o->sanitizeAddress, 1, 0 ) & " tc=" & o->tikoChecks & _
-         iif( o->profile, " prof=1", "" ) & nl
+         iif( o->profile, " prof=1", "" ) & iif( o->guiSubsystem, " gui=1", "" ) & nl
     '' ...pic= because clang compiles a module's IR with -fPIC under '-pic' or '-dll' on
     '' ELF (CompileIr): an object cached by a program build is PIE code, and a shared
     '' library given it is refused by ld. Keyed on both, so neither reuses the other's.
@@ -293,6 +293,9 @@ private function OptionLines_( byref ctx as Tko.CompilerContext ) as string
     '' ...prof= because -profile puts an mcount call in every procedure: reused by a plain build
     '' it fails to link (no gcrt1.o, no mcount), and a plain one in a -profile build counts nothing.
     '' Written only when set, so every plain build's key is what it was before -profile.
+    '' ...gui= because '-s gui' sets __FB_GUI__, in a module as in a main file: a module that asks
+    '' it, built for one subsystem, would be reused as it is by a build for the other. Written
+    '' only when set, as prof= is.
     '' A module's headers are found through these.
     for each p as string in o->includePaths
         k &= "include " & KeyPath_( p ) & nl

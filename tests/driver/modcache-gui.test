@@ -1,0 +1,19 @@
+'' THE SUBSYSTEM IS PART OF A MODULE'S KEY. __FB_GUI__ is -1 in a '-s gui' build and 0 otherwise
+'' (wiki Compiler-Option-S), in a module as in a main file. acme.flavor asks it and is compiled
+'' for '-s gui' first: the same build again hits, and the console build after it misses on the
+'' options line and says "console". It took the gui build's object. (The twin of
+'' modcache-options, which does this for -g.)
+'' TEST: cli
+'' ENV: TIKO_MODCACHE=build/.mcg/cache
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.mcg
+'' WRITE: build/.mcg/libs/acme/flavor/flavor.bas :: #module "flavor"\npublic function Kind( ) as string\n#if __FB_GUI__\n    return "gui"\n#else\n    return "console"\n#endif\nend function\n
+'' WRITE: build/.mcg/app/main.bas :: #import "acme/flavor"\nprint "built for " & flavor.Kind( )\n
+'' STEP: -target windows-x86_64 -s gui -i build/.mcg/libs build/.mcg/app/main.bas -o build/.mcg/gui.exe
+'' STEP: -v -target windows-x86_64 -s gui -i build/.mcg/libs build/.mcg/app/main.bas -o build/.mcg/gui.exe
+'' STEP-OUT: module acme.flavor: hit
+'' ARGS: -v -target windows-x86_64 -i build/.mcg/libs build/.mcg/app/main.bas -o build/.mcg/app.exe
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: module acme.flavor: miss (options
+'' RUN: build/.mcg/app.exe
+'' EXPECT-RUN-OUT: built for console
