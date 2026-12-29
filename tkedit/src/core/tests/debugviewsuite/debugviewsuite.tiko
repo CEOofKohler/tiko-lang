@@ -64,6 +64,11 @@ public sub Run( byref c as tally.Checker )
     c.Same( debugview.ExprFromLine( "a = b + 1", 3 ), "", "not on an identifier" )
     c.Same( debugview.ExprFromLine( "a = 123", 6 ), "", "a number is no expression" )
     c.Same( debugview.ExprFromLine( "x", 5 ), "", "past the end" )
+    c.Same( debugview.ExprFromLine( "print pts(i).x", 14 ), "", "a member of an element is not the variable of that name" )
+    c.Same( debugview.ExprFromLine( "    .x = 1", 6 ), "", "nor is a WITH block's member" )
+    c.Same( debugview.ExprFromLine( "print p->nxt", 10 ), "p->nxt", "through an arrow as through a dot" )
+    c.Same( debugview.ExprFromLine( "print f(1)->x", 13 ), "", "a member of a call's result" )
+    c.Same( debugview.ExprFromLine( "if a>b then", 6 ), "b", "a comparison is no arrow" )
     ' ---- a watch's subscript
     dim as longint sv = -1
     c.Check( debugview.SubscriptValue( "3", sv ) andalso (sv = 3), "a subscript written as a number" )

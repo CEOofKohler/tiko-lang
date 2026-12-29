@@ -154,25 +154,30 @@ private function IsIdChar( byval c as long ) as boolean
            ((c >= 97) andalso (c <= 122)) orelse (c = 95)
 end function
 
-' The identifier path at 1-based column col of a line: left through identifier characters and
-' dots (hovering "ix" in "rec.inner.ix" is "rec.inner.ix"), right through identifier characters
-' only. "" when col is not on an identifier.
+' The identifier path at 1-based column col of a line: left through identifier characters, dots
+' and arrows (hovering "ix" in "rec.inner.ix" is "rec.inner.ix"), right through identifier
+' characters only. "" when col is not on an identifier, and for a member of something that is not
+' such a path (a WITH block's ".x", "pts(i).x"): the name alone would be another variable.
 public function ExprFromLine( byref text_ as const ustring, byval col as long ) as ustring
     if (col < 1) orelse (col > len( text_ )) then return ""
     if IsIdChar( asc( mid( text_, col, 1 ) ) ) = false then return ""
     dim as long lo = col
     do while lo > 1
         dim as long c = asc( mid( text_, lo - 1, 1 ) )
-        if IsIdChar( c ) orelse (c = 46) then lo -= 1 else exit do
+        if IsIdChar( c ) orelse (c = 46) then
+            lo -= 1
+        elseif (c = 62) andalso (lo > 2) andalso (mid( text_, lo - 2, 2 ) = "->") then
+            lo -= 2
+        else
+            exit do
+        end if
     loop
     dim as long hi = col
     do while hi < len( text_ )
         if IsIdChar( asc( mid( text_, hi + 1, 1 ) ) ) then hi += 1 else exit do
     loop
     dim as ustring e = mid( text_, lo, hi - lo + 1 )
-    do while (len( e ) > 0) andalso (left( e, 1 ) = ".")
-        e = mid( e, 2 )
-    loop
+    if (left( e, 1 ) = ".") orelse (left( e, 2 ) = "->") then return ""
     ' a number is not an expression to evaluate
     if (len( e ) > 0) andalso (asc( e ) >= 48) andalso (asc( e ) <= 57) then return ""
     return e
