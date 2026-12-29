@@ -1,0 +1,11 @@
+'' tiko c2t: a macro made of __LINE__ (or of a macro that is) is a TODO; clang's value for it was
+'' the line of c2t's own probe, written as '#define LM_HERE <that line>'.
+'' TEST: cli
+'' CLEAN: build/.c2t/linemacro
+'' ARGS: c2t tests/c2t/src/linemacro.h -o build/.c2t/linemacro/linemacro.ti
+'' EXPECT-EXIT: 2
+'' EXPECT-FILE-HAS: build/.c2t/linemacro/linemacro.ti :: C2T-TODO(macro) linemacro.h:2 -- 'LM_HERE' is made of __LINE__, whose value depends on where it is used
+'' EXPECT-FILE-HAS: build/.c2t/linemacro/linemacro.ti :: C2T-TODO(macro) linemacro.h:3 -- 'LM_BELOW' is made of LM_HERE, whose value depends on where it is used
+'' EXPECT-FILE-HAS: build/.c2t/linemacro/linemacro.ti :: #define LM_FIXED 7
+'' EXPECT-FILE-NOT-HAS: build/.c2t/linemacro/linemacro.ti :: \n#define LM_HERE
+'' EXPECT-FILE-NOT-HAS: build/.c2t/linemacro/linemacro.ti :: \n#define LM_BELOW

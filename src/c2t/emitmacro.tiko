@@ -688,8 +688,13 @@ sub MacroDirectives( byref e as C2tEmit, byref p as C2tPass, byref dirs as C2tDi
     '' CLANG'S VALUES, in one probe parse: every object-like macro with a body.
     dim as Tko.StrVec names, values
     dim as C2tIntVec nameOf
+    '' ...BUT NOT ONE MADE OF __LINE__, __COUNTER__, __DATE__ AND THE LIKE, or of an earlier macro
+    '' that is: its value depends on where it is expanded, and the probe's is the probe's own line
+    '' or day (cimport's PositionMacro). It has no value to write and is a TODO.
+    dim as Tko.StrVec movers, movedWhy
     for k as int32 = 0 to n - 1
         nameOf.Push( -1 )
+        movedWhy.Push( "" )
         dim as C2tDirective d = dirs[k]
         if (d.kind <> DK_DEFINE) orelse idiomLine[d.line1] then continue for
         if Inactive_( e, p, dirs, d ) then continue for
@@ -697,6 +702,21 @@ sub MacroDirectives( byref e as C2tEmit, byref p as C2tPass, byref dirs as C2tDi
         if (nt > d.tok2) orelse (nt + 1 > d.tok2) then continue for
         if (TokText( *e.src, nt + 1 ) = "(") andalso _
            (e.src->toks[nt].ofs + e.src->toks[nt].len_ = e.src->toks[nt + 1].ofs) then continue for
+        dim as string mover
+        for t as int32 = nt + 1 to d.tok2
+            if (len( mover ) > 0) orelse (e.src->toks[t].kind <> CT_IDENT) then continue for
+            dim as string w = TokText( *e.src, t )
+            if Tko.CImport.PositionMacro( w ) then mover = w
+            for m as int32 = 0 to movers.Count - 1
+                if movers[m] = w then mover = w
+            next
+        next
+        if len( mover ) then
+            movers.Push( TokText( *e.src, nt ) )
+            movedWhy[k] = "'" & TokText( *e.src, nt ) & "' is made of " & mover & _
+                          ", whose value depends on where it is used"
+            continue for
+        end if
         nameOf[k] = names.Count
         names.Push( TokText( *e.src, nt ) )
     next
@@ -789,7 +809,11 @@ sub MacroDirectives( byref e as C2tEmit, byref p as C2tPass, byref dirs as C2tDi
             dim as string cv
             if nameOf[k] >= 0 then cv = values[nameOf[k]]
             dim as int32 na = e.asserts.Count
-            Define_( e, env, dirs, k, cv )
+            if len( movedWhy[k] ) then
+                Set_( e, k, 2, "", "macro", movedWhy[k] )
+            else
+                Define_( e, env, dirs, k, cv )
+            end if
             '' INSIDE A GROUP THAT TESTS THE COMPILER tiko may take another branch than clang
             '' did, so clang's value is no check on it: no #assert.
             dim as boolean byCc = false

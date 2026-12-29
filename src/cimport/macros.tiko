@@ -50,6 +50,7 @@ const MAX_ROUNDS = 16
 const CXEval_Int = 1, CXEval_Float = 2, CXEval_StrLiteral = 4
 const CXType_Pointer_ = 101
 const CXToken_Punctuation = 0     '' Index.h:4999
+const CXToken_Keyword = 1, CXToken_Identifier = 2
 const NONFINITE_ = "!nonfinite"     '' a probe value no FreeBASIC literal spells
 '' A 128-BIT VALUE IS READ AS ITS LOW 64 BITS: libclang's EvalResult holds a long long, so
 '' '((__int128)1 << 100)' came back 0 and '~(unsigned __int128)0' as 2^64 - 1 (measured
@@ -67,9 +68,23 @@ private function IsReservedSpelling_( byref n as string ) as boolean
     return (n[1] >= asc( "A" )) andalso (n[1] <= asc( "Z" ))
 end function
 
+'' THE MACROS THE PREPROCESSOR GIVES A VALUE THAT DEPENDS ON WHERE OR WHEN THEY ARE EXPANDED. The
+'' value probe expands a macro on a line of the probe's own, so '#define HERE __LINE__' came back
+'' as that line's number, '#define NEXT_ID __COUNTER__' as the count of probes before it, and one
+'' made of __DATE__ as the day of the import. Such a macro has no one value to import.
+function PositionMacro( byref w as string ) as boolean
+    select case w
+    case "__LINE__", "__COUNTER__", "__FILE__", "__FILE_NAME__", "__BASE_FILE__", "__DATE__", _
+         "__TIME__", "__TIMESTAMP__", "__INCLUDE_LEVEL__"
+        return true
+    end select
+    return false
+end function
+
 '' Do the replacement list's (), [] and {} balance? Tokens, not characters -- a '(' in a
-'' string or character literal is not a bracket.
-private function Balanced_( byref x as CImp, byval c as CXCursor ) as boolean
+'' string or character literal is not a bracket. 'moving' is the first word of the list that is a
+'' PositionMacro, or an earlier macro made of one (macroSeen = 2); "" when there is none.
+private function Balanced_( byref x as CImp, byval c as CXCursor, byref moving as string ) as boolean
     dim as CXToken ptr toks
     dim as uint32 nt
     x.api->tokenize( x.tu, x.api->getCursorExtent( c ), @toks, @nt )
@@ -83,6 +98,18 @@ private function Balanced_( byref x as CImp, byval c as CXCursor ) as boolean
             case ")", "]", "}" : depth -= 1
             end select
             if depth < 0 then ok = false
+        elseif (i > 0) andalso (len( moving ) = 0) andalso _
+               ((x.api->getTokenKind( toks[i] ) = CXToken_Keyword) orelse _
+                (x.api->getTokenKind( toks[i] ) = CXToken_Identifier)) then
+            dim as string w = ClangText( *x.api, x.api->getTokenSpelling( x.tu, toks[i] ) )
+            if PositionMacro( w ) then
+                moving = w
+            else
+                dim as int32 wid = cast( int32, x.strs.GetString( w ) )
+                if wid < x.macroSeen.Count then
+                    if x.macroSeen[wid] = 2 then moving = w
+                end if
+            end if
         end if
     next
     x.api->disposeTokens( x.tu, toks, nt )
@@ -104,7 +131,8 @@ sub MacroCandidate( byref x as CImp, byval c as CXCursor )
     dim as any ptr mf
     x.api->getExpansionLocation( x.api->getCursorLocation( c ), @mf, 0, 0, 0 )
     if mf = nullptr then return
-    if Balanced_( x, c ) = false then return
+    dim as string moving
+    if Balanced_( x, c, moving ) = false then return
     '' A macro redefined keeps its FIRST position; its value is whatever clang says it is
     '' at the end of the unit, which is where the probes are. By interned id: a scan of
     '' the list per macro was five seconds of windows.h's 23,000.
@@ -113,6 +141,13 @@ sub MacroCandidate( byref x as CImp, byval c as CXCursor )
         if x.macroSeen[nid] then return
     end if
     MacroSeen( x, n )
+    '' NO ONE VALUE (PositionMacro): not probed, ledgered, and marked 2 so that a later macro
+    '' made of this one is caught the same way.
+    if len( moving ) then
+        x.macroSeen[nid] = 2
+        Skip( x, "define", n, "made of " & moving & ", whose value depends on where it is used" )
+        return
+    end if
     x.macroNames.Push( n )
 end sub
 

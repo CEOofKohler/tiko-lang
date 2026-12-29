@@ -1,0 +1,15 @@
+'' A macro made of __LINE__, __COUNTER__ or __DATE__ has no one value: the probe's own line, count
+'' or day is not it. It is not imported as a constant, nor is a macro made of such a macro, and the
+'' ledger says why.
+'' TEST: cli
+'' ARGS: -cimport tests/cimport/src/linemacro.h -cimport-out -
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: const LM_FIXED = 7
+'' EXPECT-OUT: define    LM_HERE                     made of __LINE__, whose value depends on where it is used
+'' EXPECT-OUT: define    LM_NEXT                     made of __COUNTER__, whose value depends on where it is used
+'' EXPECT-OUT: define    LM_YEAR                     made of __DATE__, whose value depends on where it is used
+'' EXPECT-OUT: define    LM_BELOW                    made of LM_HERE, whose value depends on where it is used
+'' EXPECT-NOT: const LM_HERE
+'' EXPECT-NOT: const LM_NEXT
+'' EXPECT-NOT: const LM_YEAR
+'' EXPECT-NOT: const LM_BELOW
