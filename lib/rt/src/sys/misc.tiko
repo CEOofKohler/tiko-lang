@@ -139,6 +139,11 @@ end extern
 	'' and a second declaration is error 4. Its shape there is what this file
 	'' calls; it is a FUNCTION, not a SUB, and the result is discarded.
 
+	extern "c"   '' NON-FBCALL: fbc's console bracket, as sys/spawn.tiko declares it.
+		declare sub tkrt_hExitConsole alias "fb_hExitConsole" ( )
+		declare sub tkrt_hInitConsole alias "fb_hInitConsole" ( )
+	end extern
+
 #else
 	#error "sys/misc: no backend for this target"
 #endif
@@ -232,7 +237,16 @@ function tkort_hShell alias "fb_hShell" ( byval program as zstring ptr ) as int3
 		dim as int32 errcode = crt_wsystem( w )
 		free( w )
 	#elseif defined( __FB_UNIX__ )
+		'' The console is handed back to the command and reclaimed afterwards, as around EXEC
+		'' (sys/spawn.tiko): the runtime keeps the terminal without line editing or echo, and a
+		'' command that asks a question needs both.
+		STRLOCK()
+		tkrt_hExitConsole( )
+		STRUNLOCK()
 		dim as int32 errcode = crt_system( program )
+		STRLOCK()
+		tkrt_hInitConsole( )
+		STRUNLOCK()
 	#else
 		#error "sys/misc: no backend for this target"
 	#endif
