@@ -81,6 +81,17 @@ public sub Run( byref c as tally.Checker )
             "operator Point.+=@19|function Point.Len@21|#macro Twice@27|namespace geo@29|union U@31|sub Quiet@33", _
             "definitions, and only definitions" )
 
+    c.Same( Listing( "public async function Fetch( ) as long" & nl & "end function" & nl & "const function T.Size( ) as long" & nl & _
+                     "end function" & nl & "const LIMIT = 3" & nl & "const as long MORE = 4" ), _
+            "function Fetch@0|function T.Size@2", "async and const procedures, not constants" )
+    dim as ustring byName
+    for each y as outline.Symbol in outline.SubsAndFunctions( "sub zed( )" & nl & "end sub" & nl & "type T" & nl & "end type" & nl & _
+            "function Beta( byval a as long ) as long" & nl & "end function" & nl & "constructor T( )" & nl & "end constructor" & nl & _
+            "declare sub Gone( )" & nl & "sub alpha( )" & nl & "end sub" & nl & "function Beta( ) as long" & nl & "end function" )
+        byName &= y.Name & "@" & y.Line & " "
+    next
+    c.Same( byName, "alpha@9 Beta@4 Beta@11 zed@0 ", "subs and functions by name, any case, overloads by line" )
+
     dim as ustring q3 = chr( 34, 34, 34 )
     dim as ustring blockStr = "dim s as string = " & q3 & nl & "sub InString( )" & nl & q3 & nl & "sub After( )" & nl
     c.Same( Listing( blockStr ), "sub After@3", "a block string hides what is in it" )

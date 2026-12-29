@@ -10,15 +10,22 @@
 ' with one, every text file under the project's folder as a tree, but out/ and dot-folders, and -- unless
 ' [ui] explorer_hide_generated = false -- the designers' generated *.design.tiko files. A click on a
 ' row opens it, as the pickers' and the Search tab's do; a click on a folder folds it.
+' Under each tiko source file are its subs and functions by name (author 2026-12-29), folded until its
+' twisty is clicked; a click on one goes to it. They follow the text: an open buffer's as it is typed,
+' any other file's as the disk changes. mainwin's explorerwire drives that from a timer.
 #module "explorer"
 
 #import "std/containers"
 #import "std/fs"
+#import "std/outcome"
 #import "tkc/docencoding"
 #import "tkc/i18n"
+#import "tkc/outline"
+#import "tka/documents"
 #import "vendor/tkControls/tkApp"
 #import "vendor/tkControls/tkListTree"
 using containers
+using outcome
 using tkApp
 using tkHost
 using tkPaint
@@ -32,29 +39,65 @@ const HEADER_PAD = 8                     ' unscaled: left and right of the heade
 const ID_LIST = 1
 const MAX_DEPTH = 12                     ' as far down as Find in Project looks
 const MAX_ENTRIES = 5000
+const READ_BUDGET = 0.012                ' seconds of the UI thread ReadSome takes while files wait to be read
+const IDLE_BUDGET = 0.002                ' and when it only looks for changed ones
+const IDLE_CHECKS = 8                    ' files looked at then
+const REFILL_WAIT = 1.0                  ' seconds between two fillings while files wait
 
-' One row.
+' One file or folder.
 public type Entry
     Path  as ustring                     ' full; "" = a buffer never saved
     Name  as ustring                     ' what the row says
     Level as long                        ' folders above it, under the project's
     IsDir as boolean
     Doc   as any ptr                     ' the buffer it shows; 0 = a file or a folder on disk
+    ' kept by the panel
+    Folded as boolean
+    Procs  as Array( of outline.Symbol ) ' its subs and functions, by name
+    Live   as any ptr                    ' the open buffer Procs come from; 0 = the disk
+    IsRead as boolean                    ' Procs are the disk's, as of Stamp
+    Stamp  as documents.DiskStamp
+end type
+
+' One row: a file or folder, or a procedure under it.
+public type Row
+    FileNo as long                       ' in Files
+    ProcNo as long                       ' in its Procs; -1 = the file itself
+    Name   as ustring                    ' the procedure's
+end type
+
+' A row by what it shows, to find it again among new ones.
+type RowId
+    Key  as ustring                      ' "" = none
+    Name as ustring
+end type
+
+' An open buffer whose text the panel follows.
+type Buffer
+    Doc    as any ptr
+    Path   as ustring
+    FileNo as long                       ' -1 = no row shows it
+    Taken  as boolean
+    Edits  as ulongint                   ' its count when its text was taken
 end type
 
 public type OpenFileSub as sub( byval owner as any ptr, byref path as const ustring )
 public type ShowBufferSub as sub( byval owner as any ptr, byval doc as any ptr )
+public type ShowProcSub as sub( byval owner as any ptr, byref path as const ustring, byval doc as any ptr, _
+                                byref name_ as const ustring, byval ln as long )
 
 public type Panel
     owner as any ptr
     OnOpenFile as OpenFileSub
     OnShowBuffer as ShowBufferSub
+    OnShowProc as ShowProcSub
     frame as TK_WIDGET ptr
     rows as TK_WIDGET ptr
     Caption as ustring
     ProjectName as ustring               ' "" = no project
     Root as ustring                      ' the folder listed; "" = the buffers are
-    Entries as Array( of Entry )         ' row i is Entries[i]
+    Files as Array( of Entry )           ' folders too, each before what is in it
+    Listed as Array( of Row )            ' row i is Listed[i]
     Picked as ustring                    ' the file SelectFile last looked for
     HideGenerated as boolean = true      ' *.design.tiko left out ([ui] explorer_hide_generated); Rescan after a change
     pressed as long = -1                 ' the button went down on this row
@@ -71,9 +114,29 @@ public type Panel
     declare sub SelectFile( byref path as const ustring )
     declare sub Forget( )                                  ' hidden: the next ShowFolder walks again
     declare sub Open( byval row as long )
+    ' the procedures, from a timer: WantsText / TakeText for each open buffer, then the other three
+    declare function WantsText( byval doc as any ptr, byref path as const ustring, byval edits as ulongint ) as boolean
+    declare sub TakeText( byval doc as any ptr, byval edits as ulongint, byref text as const ustring )
+    declare sub KeepBuffers( byref open_ as const Array( of any ptr ) )   ' the others were closed
+    declare sub ReadSome( )                                ' the disk's files, a few at a time
+    declare sub ShowProcs( )                               ' the rows, when a procedure came, went or was renamed
+    declare function IsFoldable( byval row as long ) as boolean
   private:
-    declare sub FillRows( byref folded as const Array( of ustring ) )
-    declare function FoldedNow( ) as Array( of ustring )
+    buffers as Array( of Buffer )
+    cursor as long                       ' the file ReadSome looks at next
+    unchecked as long                    ' files to look at before it idles
+    stale as boolean                     ' the rows don't show Procs yet
+    filledAt as double
+    selId as RowId                       ' Remember's
+    topId as RowId
+    pressedId as RowId
+    declare sub FillRows( )
+    declare sub Remember( )
+    declare function IdOf( byval row as long ) as RowId
+    declare function FindRow( byref id as const RowId ) as long
+    declare sub Replace( byref found as const Array( of Entry ) )
+    declare sub SetProcs( byval f as long, byref text as const ustring )
+    declare sub CheckFile( byval f as long )
 end type
 
 private function FrameProc( byval w as TK_WIDGET ptr, byval m as TK_MSG ptr ) as boolean
@@ -105,7 +168,7 @@ private function ListMessage( byval mi as TKLISTTREE_MESSAGEINFO ptr ) as boolea
         p->pressed = -1
         if mi->clicks >= 2 then return true
         if mi->idx < 0 then return false
-        if (p->Entries[mi->idx].IsDir = false) orelse (OverTwisty( mi->hList, mi->idx, mi->x ) = false) then p->pressed = mi->idx
+        if (p->IsFoldable( mi->idx ) = false) orelse (OverTwisty( mi->hList, mi->idx, mi->x ) = false) then p->pressed = mi->idx
         return false
     end if
     if mi->msg <> TKM_LBUTTONUP then return false
@@ -121,6 +184,7 @@ sub Panel.Create( byval parent as TK_WIDGET ptr, byval id as long, byval owner_ 
     frame = tkWidget_CreateChild( parent, id, @FrameProc, @this )
     rows = tkListTree_Create( frame, ID_LIST )
     tkListTree_SetTreeIndent( rows, true )
+    tkListTree_ShowTwisty( rows, true )
     tkListTree_SetPaintCallback( rows, @tkListTree_PaintRowDefault )   ' a tkListTree draws no row by itself
     tkListTree_SetMessageCallback( rows, @ListMessage )
     tkListTree_SetActivateCallback( rows, sub( byval h as TK_WIDGET ptr, byval row as integer )
@@ -129,8 +193,9 @@ sub Panel.Create( byval parent as TK_WIDGET ptr, byval id as long, byval owner_ 
     end sub )
     tkListTree_SetTooltipCallback( rows, function( byval h as TK_WIDGET ptr, byval row as integer, byval col as integer ) as ustring
         dim as Panel ptr p = tkWidget_Parent( h )->pData
-        if (p = 0) orelse (row < 0) orelse (row >= p->Entries.Count( )) then return ""
-        return p->Entries[row].Path
+        if (p = 0) orelse (row < 0) orelse (row >= p->Listed.Count( )) then return ""
+        if p->Listed[row].ProcNo >= 0 then return p->Listed[row].Name
+        return p->Files[p->Listed[row].FileNo].Path
     end function )
     this.Relabel( )
     tkWidget_Show( frame, false )
@@ -179,37 +244,110 @@ sub Panel.SetProject( byref name_ as const ustring )
     tkWidget_Invalidate( frame )
 end sub
 
-' The folders folded now, to fold again once the rows are rebuilt.
-function Panel.FoldedNow( ) as Array( of ustring )
-    dim as Array( of ustring ) folded
-    for i as long = 0 to Entries.Count( ) - 1
-        if Entries[i].IsDir andalso tkListTree_IsCollapsed( rows, i ) then folded.Push( Entries[i].Path )
-    next
-    return folded
+' A file by its path, a buffer by itself: its name changes when it is modified or saved.
+private function KeyOf( byref e as const Entry ) as ustring
+    if e.Doc then return "#" & cast( uinteger, e.Doc )
+    return e.Path
 end function
 
-' The rows from Entries: a parent comes before its children, so the row of Entries[i] is i.
-sub Panel.FillRows( byref folded as const Array( of ustring ) )
-    dim as long top = tkListTree_GetTopIndex( rows )
+function Panel.IsFoldable( byval row as long ) as boolean
+    if (row < 0) orelse (row >= Listed.Count( )) orelse (Listed[row].ProcNo >= 0) then return false
+    return Files[Listed[row].FileNo].IsDir orelse tkListTree_HasChildren( rows, row )
+end function
+
+function Panel.IdOf( byval row as long ) as RowId
+    dim as RowId id
+    if (row < 0) orelse (row >= Listed.Count( )) then return id
+    id.Key = KeyOf( Files[Listed[row].FileNo] )
+    id.Name = Listed[row].Name
+    return id
+end function
+
+' The row that shows id; its file's when that procedure is gone; -1 without either.
+function Panel.FindRow( byref id as const RowId ) as long
+    dim as long fileRow = -1
+    if len( id.Key ) = 0 then return -1
+    for i as long = 0 to Listed.Count( ) - 1
+        if Listed[i].ProcNo < 0 then
+            if fileRow >= 0 then exit for        ' past its procedures
+            if KeyOf( Files[Listed[i].FileNo] ) = id.Key then fileRow = i
+            if (fileRow >= 0) andalso (len( id.Name ) = 0) then exit for
+        elseif (fileRow >= 0) andalso (Listed[i].Name = id.Name) then
+            return i
+        end if
+    next
+    return fileRow
+end function
+
+' What the rows about to go show: what is folded, selected, at the top, and pressed.
+sub Panel.Remember( )
+    for i as long = 0 to Listed.Count( ) - 1
+        if (Listed[i].ProcNo < 0) andalso tkListTree_HasChildren( rows, i ) then Files[Listed[i].FileNo].Folded = tkListTree_IsCollapsed( rows, i )
+    next
+    selId = this.IdOf( tkListTree_GetCurSel( rows ) )
+    topId = this.IdOf( tkListTree_GetTopIndex( rows ) )
+    pressedId = this.IdOf( pressed )
+end sub
+
+' The rows from Files, as Remember left them.
+sub Panel.FillRows( )
+    stale = false
+    filledAt = timer
+    Listed.Clear( )
     tkListTree_BeginUpdate( rows )
     tkListTree_Clear( rows )
-    tkListTree_ShowTwisty( rows, len( Root ) > 0 )
     dim as long parent( 0 to MAX_DEPTH )
-    for i as long = 0 to Entries.Count( ) - 1
-        dim as long lv = Entries[i].Level
-        parent( lv ) = tkListTree_AddNode( rows, iif( lv = 0, -1, parent( lv - 1 ) ), Entries[i].Name )
-    next
-    if folded.Count( ) > 0 then
-        for i as long = 0 to Entries.Count( ) - 1
-            if Entries[i].IsDir = false then continue for
-            for each p as ustring in folded
-                if p = Entries[i].Path then tkListTree_SetNodeCollapsed( rows, i, true )
-            next
+    for f as long = 0 to Files.Count( ) - 1
+        dim as long lv = Files[f].Level
+        dim as Row r
+        r.FileNo = f
+        r.ProcNo = -1
+        parent( lv ) = tkListTree_AddNode( rows, iif( lv = 0, -1, parent( lv - 1 ) ), Files[f].Name )
+        Listed.Push( r )
+        for k as long = 0 to Files[f].Procs.Count( ) - 1
+            r.ProcNo = k
+            r.Name = Files[f].Procs[k].Name
+            tkListTree_AddNode( rows, parent( lv ), r.Name )
+            Listed.Push( r )
         next
-    end if
+    next
+    for i as long = 0 to Listed.Count( ) - 1
+        if (Listed[i].ProcNo < 0) andalso Files[Listed[i].FileNo].Folded then tkListTree_SetNodeCollapsed( rows, i, true )
+    next
     tkListTree_EndUpdate( rows )
-    tkListTree_SetTopIndex( rows, top )
-    Picked = ""                                  ' whichever file is active is found again
+    pressed = this.FindRow( pressedId )
+    dim as long sel = this.FindRow( selId )
+    if sel >= 0 then
+        tkListTree_SetCurSel( rows, sel )
+    else
+        Picked = ""                              ' whichever file is active is found again
+    end if
+    dim as long top = this.FindRow( topId )
+    if top >= 0 then tkListTree_SetTopIndex( rows, top )
+end sub
+
+' found in place of Files: what is known of a file listed before comes along.
+sub Panel.Replace( byref found as const Array( of Entry ) )
+    this.Remember( )
+    dim as Map( of ustring, long ) was
+    for f as long = 0 to Files.Count( ) - 1
+        discard was.Put( KeyOf( Files[f] ), f )
+    next
+    dim as Array( of Entry ) fresh = found
+    for f as long = 0 to fresh.Count( ) - 1
+        dim as long o = 0
+        fresh[f].Folded = (fresh[f].IsDir = false)
+        if was.TryGet( KeyOf( fresh[f] ), o ) = false then continue for
+        fresh[f].Folded = Files[o].Folded
+        fresh[f].Procs = Files[o].Procs
+        fresh[f].IsRead = Files[o].IsRead
+        fresh[f].Stamp = Files[o].Stamp
+    next
+    Files = fresh
+    buffers.Clear( )                             ' WantsText finds their rows again
+    cursor = 0
+    unchecked = Files.Count( )
+    this.FillRows( )
 end sub
 
 private function SameEntries( byref a as const Array( of Entry ), byref b as const Array( of Entry ) ) as boolean
@@ -222,18 +360,17 @@ private function SameEntries( byref a as const Array( of Entry ), byref b as con
 end function
 
 sub Panel.ShowBuffers( byref wanted as const Array( of Entry ), byval active as any ptr )
-    dim as boolean same = (len( Root ) = 0) andalso SameEntries( Entries, wanted )
+    dim as boolean same = (len( Root ) = 0) andalso SameEntries( Files, wanted )
     Root = ""
-    if same = false then
-        Entries = wanted
-        dim as Array( of ustring ) none_
-        this.FillRows( none_ )
+    if same = false then this.Replace( wanted )
+    dim as long cur = tkListTree_GetCurSel( rows ), sel = -1
+    if (cur >= 0) andalso (cur < Listed.Count( )) then
+        if Files[Listed[cur].FileNo].Doc = active then exit sub     ' it, or a procedure of it
     end if
-    dim as long sel = -1
-    for i as long = 0 to Entries.Count( ) - 1
-        if Entries[i].Doc = active then sel = i
+    for i as long = 0 to Listed.Count( ) - 1
+        if (Listed[i].ProcNo < 0) andalso (Files[Listed[i].FileNo].Doc = active) then sel = i
     next
-    if tkListTree_GetCurSel( rows ) <> sel then tkListTree_SetCurSel( rows, sel )
+    if cur <> sel then tkListTree_SetCurSel( rows, sel )
 end sub
 
 private sub SortNames( byref names as Array( of ustring ) )
@@ -292,10 +429,8 @@ sub Panel.Rescan( )
     if len( Root ) = 0 then exit sub
     dim as Array( of Entry ) found
     Collect( Root, 0, HideGenerated, found )
-    if SameEntries( Entries, found ) then exit sub
-    dim as Array( of ustring ) folded = this.FoldedNow( )
-    Entries = found
-    this.FillRows( folded )
+    unchecked = Files.Count( )                   ' their text may have changed too
+    if SameEntries( Files, found ) = false then this.Replace( found )
 end sub
 
 ' The active buffer's row, when it has one. Looked for only when the active file changed: this runs
@@ -303,16 +438,20 @@ end sub
 sub Panel.SelectFile( byref path as const ustring )
     if Picked = path then exit sub
     Picked = path
-    dim as long sel = -1
+    dim as long cur = tkListTree_GetCurSel( rows ), sel = -1
     if len( path ) then
-        for i as long = 0 to Entries.Count( ) - 1
-            if (Entries[i].IsDir = false) andalso fs.PathEquals( Entries[i].Path, path ) then
+        ' a procedure of it clicked: that row stays
+        if (cur >= 0) andalso (cur < Listed.Count( )) then
+            if (Listed[cur].ProcNo >= 0) andalso fs.PathEquals( Files[Listed[cur].FileNo].Path, path ) then exit sub
+        end if
+        for i as long = 0 to Listed.Count( ) - 1
+            if (Listed[i].ProcNo < 0) andalso (Files[Listed[i].FileNo].IsDir = false) andalso fs.PathEquals( Files[Listed[i].FileNo].Path, path ) then
                 sel = i
                 exit for
             end if
         next
     end if
-    if tkListTree_GetCurSel( rows ) <> sel then tkListTree_SetCurSel( rows, sel )
+    if cur <> sel then tkListTree_SetCurSel( rows, sel )
 end sub
 
 sub Panel.Forget( )
@@ -320,13 +459,137 @@ sub Panel.Forget( )
 end sub
 
 sub Panel.Open( byval row as long )
-    if (row < 0) orelse (row >= Entries.Count( )) then exit sub
-    if Entries[row].IsDir then
+    if (row < 0) orelse (row >= Listed.Count( )) then exit sub
+    dim as long f = Listed[row].FileNo, k = Listed[row].ProcNo
+    ' copies: opening a file may rebuild Files
+    dim as ustring path = Files[f].Path
+    dim as any ptr doc = Files[f].Doc
+    if k >= 0 then
+        dim as ustring nm = Listed[row].Name
+        dim as long ln = 0
+        if k < Files[f].Procs.Count( ) then ln = Files[f].Procs[k].Line
+        if OnShowProc then OnShowProc( owner, path, doc, nm, ln )
+    elseif Files[f].IsDir then
         tkListTree_ToggleRow( rows, row )
-    elseif Entries[row].Doc then
-        if OnShowBuffer then OnShowBuffer( owner, Entries[row].Doc )
+    elseif doc then
+        if OnShowBuffer then OnShowBuffer( owner, doc )
     elseif OnOpenFile then
-        dim as ustring path = Entries[row].Path  ' a copy: opening a file may rebuild Entries
         OnOpenFile( owner, path )
     end if
+end sub
+
+' ================================================================ the procedures
+
+' Text's subs and functions under file f. The rows change only when a name did: a line that moved is
+' read from Procs at the click.
+sub Panel.SetProcs( byval f as long, byref text as const ustring )
+    dim as Array( of outline.Symbol ) procs = outline.SubsAndFunctions( text )
+    dim as boolean same = (procs.Count( ) = Files[f].Procs.Count( ))
+    for i as long = 0 to procs.Count( ) - 1
+        if same = false then exit for
+        if procs[i].Name <> Files[f].Procs[i].Name then same = false
+    next
+    Files[f].Procs = procs
+    if same = false then stale = true
+end sub
+
+' Is there text in this buffer the panel has not read? From here on its row follows the buffer.
+function Panel.WantsText( byval doc as any ptr, byref path as const ustring, byval edits as ulongint ) as boolean
+    dim as long at = -1
+    for i as long = 0 to buffers.Count( ) - 1
+        if buffers[i].Doc = doc then at = i
+    next
+    if at >= 0 then
+        if buffers[at].Path = path then return (buffers[at].FileNo >= 0) andalso ((buffers[at].Taken = false) orelse (buffers[at].Edits <> edits))
+        ' renamed, or saved as another file: the old one is the disk's again
+        if buffers[at].FileNo >= 0 then
+            Files[buffers[at].FileNo].Live = 0
+            Files[buffers[at].FileNo].IsRead = false
+            unchecked = Files.Count( )
+        end if
+        buffers.Remove( at )
+    end if
+    dim as Buffer b
+    b.Doc = doc
+    b.Path = path
+    b.FileNo = -1
+    for f as long = 0 to Files.Count( ) - 1
+        if Files[f].IsDir then continue for
+        if len( Root ) = 0 then
+            if Files[f].Doc <> doc then continue for
+        elseif (len( path ) = 0) orelse (fs.PathEquals( Files[f].Path, path ) = false) then
+            continue for
+        end if
+        b.FileNo = f
+        Files[f].Live = doc
+        exit for
+    next
+    buffers.Push( b )
+    return b.FileNo >= 0
+end function
+
+sub Panel.TakeText( byval doc as any ptr, byval edits as ulongint, byref text as const ustring )
+    for i as long = 0 to buffers.Count( ) - 1
+        if (buffers[i].Doc <> doc) orelse (buffers[i].FileNo < 0) then continue for
+        buffers[i].Taken = true
+        buffers[i].Edits = edits
+        this.SetProcs( buffers[i].FileNo, text )
+    next
+end sub
+
+' A buffer closed, perhaps with its edits thrown away: its file is the disk's again.
+sub Panel.KeepBuffers( byref open_ as const Array( of any ptr ) )
+    for i as long = buffers.Count( ) - 1 to 0 step -1
+        dim as boolean kept = false
+        for k as long = 0 to open_.Count( ) - 1
+            if open_.Item( k ) = buffers[i].Doc then kept = true
+        next
+        if kept then continue for
+        dim as long f = buffers[i].FileNo
+        buffers.Remove( i )
+        if f < 0 then continue for
+        Files[f].Live = 0
+        Files[f].IsRead = false
+        this.CheckFile( f )
+    next
+end sub
+
+' File f's procedures from the disk, if it changed there since they were read.
+sub Panel.CheckFile( byval f as long )
+    if Files[f].IsDir orelse (Files[f].Doc <> 0) orelse (Files[f].Live <> 0) then exit sub
+    if documents.IsSourceFile( Files[f].Path ) = false then exit sub
+    dim as documents.DiskStamp now_ = documents.StampOf( Files[f].Path )
+    if Files[f].IsRead andalso now_.Same( Files[f].Stamp ) then exit sub
+    Files[f].Stamp = now_
+    Files[f].IsRead = true
+    dim as ustring text
+    if now_.Exists then
+        dim as Result( of docencoding.LoadedText, fs.FsError ) r = docencoding.LoadFile( Files[f].Path )
+        if r.IsOk( ) then text = r.Value( ).Text
+    end if
+    this.SetProcs( f, text )
+end sub
+
+' Round the files, a few milliseconds' worth: a big project fills in over several calls, and a file
+' another program changes is noticed whether or not the window has the focus.
+sub Panel.ReadSome( )
+    dim as long n = Files.Count( ), looked = 0
+    if (n = 0) orelse (len( Root ) = 0) then exit sub
+    dim as double t0 = timer
+    while looked < n
+        if (unchecked <= 0) andalso (looked >= IDLE_CHECKS) then exit while
+        if (looked > 0) andalso (timer - t0 > iif( unchecked > 0, READ_BUDGET, IDLE_BUDGET )) then exit while
+        if cursor >= n then cursor = 0
+        this.CheckFile( cursor )
+        cursor += 1
+        looked += 1
+        if unchecked > 0 then unchecked -= 1
+    wend
+end sub
+
+sub Panel.ShowProcs( )
+    if stale = false then exit sub
+    if (unchecked > 0) andalso (timer - filledAt < REFILL_WAIT) then exit sub
+    this.Remember( )
+    this.FillRows( )
 end sub

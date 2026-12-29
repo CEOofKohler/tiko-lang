@@ -195,6 +195,7 @@ const SEARCH_LIMIT = 5000              ' Find in Project stops counting there
 const ID_TOOLBAR = 119                    ' the toolbar ([ui] toolbar)
 const ID_VIEW = 200                      ' views are ID_VIEW + n
 const DISK_CHECK_MS = 1000
+const PROCS_POLL_MS = 150
 const INBOX_POLL_MS = 200               ' a second launch's files (tkc/instance)
 const HANDOFF_MS = 2000                 ' how long a second launch waits for the first to take them
 
@@ -592,6 +593,7 @@ public type Window
     Intr as symboldb.Intrinsics         ' the built-ins' calltips (keywords/codetips.txt)
     Nav as navhistory.History
     scanTimer as long
+    procTimer as long                   ' the explorer's subs and functions (explorerwire)
     scanGen as long
     scanDirty as boolean
     lastEditTicks as ulongint
@@ -672,6 +674,8 @@ public type Window
     declare function PanesWidth( ) as long                     ' and how wide they are
     declare sub LayoutSide( )
     declare sub SyncSide( )
+    declare sub SyncProcs( )
+    declare sub ShowProc( byref path as const ustring, byval doc as any ptr, byref name_ as const ustring, byval ln as long )
     declare sub SyncTabs( )
     declare sub TabsReordered( )
     declare sub LayoutTabs( )
@@ -1410,6 +1414,9 @@ function Window.Create( byval forcedScale as single ) as boolean
     Side.OnShowBuffer = sub( byval owner as any ptr, byval doc as any ptr )
         cast( Window ptr, owner )->ShowDoc( cast( DocRef, doc ) )
     end sub
+    Side.OnShowProc = sub( byval owner as any ptr, byref path as const ustring, byval doc as any ptr, byref name_ as const ustring, byval ln as long )
+        cast( Window ptr, owner )->ShowProc( path, doc, name_, ln )
+    end sub
     sideBar = tkSplitter_Create( root, ID_SIDEBAR, TKSPLITTER_VERTICAL )
     tkSplitter_SetPosChangedCallback( sideBar, sub( byval h as TK_WIDGET ptr, byval newPos as long, byval nPhase as long )
         dim as Window ptr mw = WindowOfWidget( h )
@@ -1559,6 +1566,9 @@ function Window.Create( byval forcedScale as single ) as boolean
     diskTimer = tkApp_SetTimer( DISK_CHECK_MS, sub( byval id as long, byval payload as any ptr )
         cast( Window ptr, payload )->CheckDisk( )
     end sub, @this )
+    procTimer = tkApp_SetTimer( PROCS_POLL_MS, sub( byval id as long, byval payload as any ptr )
+        cast( Window ptr, payload )->SyncProcs( )
+    end sub, @this )
     this.StartRecovery( )
     this.Layout( )
     this.ShowTitle( )
@@ -1586,6 +1596,8 @@ sub Window.Destroy( )
     this.DropOutputFloat( )                      ' the pane back on the main window, which destroys it
     if diskTimer then tkApp_KillTimer( diskTimer )
     diskTimer = 0
+    if procTimer then tkApp_KillTimer( procTimer )
+    procTimer = 0
     if inboxTimer then tkApp_KillTimer( inboxTimer )
     inboxTimer = 0
     Guard = 0

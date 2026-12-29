@@ -1,0 +1,61 @@
+'    tkEdit - a minimalist keyboard-driven editor for the tiko compiler
+'    Copyright (C) 2026 Paul Squires, PlanetSquires Software
+'
+'    This Source Code Form is subject to the terms of the Mozilla Public
+'    License, v. 2.0. If a copy of the MPL was not distributed with this
+'    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+'
+' explorerwire -- the subs and functions the explorer lists under each source file. An open buffer's
+' are read from its text, unsaved edits and all, once typing pauses; every other file's from the disk
+' (explorer.Panel.ReadSome). A click on one goes to it.
+#module "mainwin"
+
+#import "std/containers"
+#import "std/fs"
+#import "tkc/outline"
+#import "tka/documents"
+#import "tka/explorer"
+using containers
+
+const PROCS_IDLE_MS = 300                ' since the last edit
+
+' From procTimer.
+sub Window.SyncProcs( )
+    if this.SideWidth( ) = 0 then exit sub
+    dim as ulongint now_ = SDL_GetTicks( )
+    dim as Array( of any ptr ) open_
+    for each d as DocRef in Docs
+        if (d = Blank) orelse (documents.IsSourceFile( d->Path ) = false) then continue for
+        open_.Push( d )
+        if Side.WantsText( d, d->Path, d->Edits ) = false then continue for
+        if (d->Edits > 0) andalso (now_ - d->EditedAt < PROCS_IDLE_MS) then continue for
+        Side.TakeText( d, d->Edits, d->Text( ) )
+    next
+    Side.KeepBuffers( open_ )
+    Side.ReadSome( )
+    Side.ShowProcs( )
+end sub
+
+' The procedure clicked. An open buffer may have been edited since it was listed: found again by name,
+' the one nearest the line it was on.
+sub Window.ShowProc( byref path as const ustring, byval doc as any ptr, byref name_ as const ustring, byval ln as long )
+    dim as DocRef d = doc
+    if d = 0 then d = this.FindOpen( path )
+    dim as long at = ln, best = -1
+    if d then
+        for each y as outline.Symbol in outline.SubsAndFunctions( d->Text( ) )
+            if y.Name <> name_ then continue for
+            if (best < 0) orelse (abs( y.Line - ln ) < best) then
+                best = abs( y.Line - ln )
+                at = y.Line
+            end if
+        next
+    end if
+    if (d <> 0) andalso (len( d->Path ) = 0) then
+        this.ShowDoc( d )                        ' never saved: no path to jump by
+        this.View( ).GoToLine( at, 0, 0 )
+        this.FocusEditor( )
+    else
+        this.JumpTo( path, at, 0, 0 )
+    end if
+end sub

@@ -1,0 +1,150 @@
+'    tkEdit - a minimalist keyboard-driven editor for the tiko compiler
+'    Copyright (C) 2026 Paul Squires, PlanetSquires Software
+'
+'    This Source Code Form is subject to the terms of the Mozilla Public
+'    License, v. 2.0. If a copy of the MPL was not distributed with this
+'    file, You can obtain one at https://mozilla.org/MPL/2.0/.
+'
+' explorerpass -- the subs and functions under each source file in the explorer: by name, folded until
+' the twisty is clicked, a click going to one; following an open buffer's edits, a file changed on the
+' disk, and a buffer closed without saving; what is folded and selected kept when the rows change.
+#module "selftest"
+
+#import "std/containers"
+#import "std/fs"
+#import "std/strings"
+#import "tka/mainwin"
+#import "vendor/tkControls/tkMessageBox"
+#import "vendor/tkControls/tkApp"
+#import "vendor/tkControls/tkListTree"
+#import "vendor/tkControls/tkTest"
+using containers
+using tkMessageBox
+using tkApp
+using tkHost
+using tkListTree
+using tkPaint
+using tkTest
+
+' The rows, a procedure's in angle brackets.
+private function ExRows_( byref mw as mainwin.Window ) as ustring
+    dim as ustring s
+    for r as long = 0 to tkListTree_GetCount( mw.Side.rows ) - 1
+        if mw.Side.Listed[r].ProcNo >= 0 then
+            s &= "<" & tkListTree_GetText( mw.Side.rows, r ) & ">"
+        else
+            s &= tkListTree_GetText( mw.Side.rows, r )
+        end if
+        s &= " "
+    next
+    return s
+end function
+
+' Waits, on the window's own timers, for the rows to say this.
+private function ExWait_( byref mw as mainwin.Window, byref want as const ustring ) as boolean
+    dim as double t0 = timer
+    do
+        if ExRows_( mw ) = want then return true
+        tkTest_PumpFor( tkForm_Host( mw.form ), 50 )
+    loop while timer - t0 < 8
+    return false
+end function
+
+private function ExRow_( byref mw as mainwin.Window, byref text as const ustring ) as long
+    for r as long = 0 to tkListTree_GetCount( mw.Side.rows ) - 1
+        if tkListTree_GetText( mw.Side.rows, r ) = text then return r
+    next
+    return -1
+end function
+
+' A click on a row all of whose rows above are unfolded or counted in vis: on its twisty, or its middle.
+private sub ExClick_( byref mw as mainwin.Window, byval vis as long, byval onTwisty as boolean )
+    dim as TK_HOST ptr h = tkForm_Host( mw.form )
+    dim as TKRECT a
+    tkWidget_AbsRect( mw.Side.rows, a )
+    dim as long ih = tkListTree_GetItemHeightPx( mw.Side.rows )
+    dim as long x = (a.left + a.right) \ 2
+    if onTwisty then x = a.left + tkHost_Scale( h, CLISTTREE_DEFAULT_TWISTY ) \ 2
+    tkTest_Click( h, x, a.top + vis * ih + ih \ 2 )
+    tkTest_PumpFor( h, 60 )
+end sub
+
+public sub ExplorerProcsPass( byref t as Tally, byval sc as single )
+    dim as mainwin.Window mw
+    mw.ConfigDir = FreshConfig( false )
+    mw.Ask = @ScriptedAsk
+    mw.Pick = @ScriptedPick
+    t.Check( mw.Create( sc ), P( sc, "explorer procedures: main window created" ) )
+    if mw.form = 0 then exit sub
+    mw.Show( )
+    tkTest_PumpFor( tkForm_Host( mw.form ), 150 )
+    dim as ustring nl = chr( 10 ), proj = fs.PathJoin( Files( ), "procs" )
+    discard fs.CreateDirAll( proj )
+    dim as ustring one = fs.PathJoin( proj, "one.tiko" ), two = fs.PathJoin( proj, "two.tiko" )
+    WriteBytes( one, "sub Zed( )" & nl & "end sub" & nl & "type T" & nl & "    n as long" & nl & "end type" & nl & _
+                     "function alpha( ) as long" & nl & "    return 1" & nl & "end function" & nl & "sub T.Mid( )" & nl & "end sub" & nl )
+    WriteBytes( two, "sub Other( )" & nl & "end sub" & nl )
+    WriteBytes( fs.PathJoin( proj, "notes.txt" ), "sub NotCode( )" & nl )
+    WriteBytes( fs.PathJoin( proj, "tiko.toml" ), "[package]" & nl & "name = ""procs""" & nl & "[target.procs]" & nl & "main = ""one.tiko""" & nl )
+    t.Check( mw.OpenProject( fs.PathJoin( proj, "tiko.toml" ) ), P( sc, "explorer procedures: the project opens" ) )
+    t.Check( ExWait_( mw, "notes.txt one.tiko <alpha> <T.Mid> <Zed> tiko.toml two.tiko <Other> " ), _
+             P( sc, "explorer procedures: by name under each source file, open or not: " & ExRows_( mw ) ) )
+    dim as long r1 = ExRow_( mw, "one.tiko" )
+    t.Check( tkListTree_IsCollapsed( mw.Side.rows, r1 ) andalso (tkListTree_GetVisibleCount( mw.Side.rows ) = 4), P( sc, "explorer procedures: folded at first" ) )
+
+    ' ---- the twisty unfolds without opening the file; a click on a procedure goes to it
+    dim as ustring before = mw.ActivePath( )
+    ExClick_( mw, 3, true )
+    t.Check( (tkListTree_IsCollapsed( mw.Side.rows, ExRow_( mw, "two.tiko" ) ) = false) andalso (mw.ActivePath( ) = before), _
+             P( sc, "explorer procedures: a click on the twisty unfolds two.tiko and opens nothing" ) )
+    ExClick_( mw, 1, true )
+    ExClick_( mw, 4, false )
+    t.Check( (fs.PathFileName( mw.ActivePath( ) ) = "one.tiko") andalso (mw.View( ).CaretLine( ) = 1), _
+             P( sc, strings.Format( "explorer procedures: a click on Zed goes to its line ({})", mw.View( ).CaretLine( ) ) ) )
+    t.Check( tkListTree_GetText( mw.Side.rows, tkListTree_GetCurSel( mw.Side.rows ) ) = "Zed", P( sc, "explorer procedures: and its row stays selected" ) )
+    ExClick_( mw, 6, false )
+    ExClick_( mw, 7, false )
+    t.Check( fs.PathFileName( mw.ActivePath( ) ) = "two.tiko", P( sc, "explorer procedures: a click on Other opens its file: " & mw.ActivePath( ) ) )
+    ExClick_( mw, 4, false )
+
+    ' ---- unsaved edits: added, renamed, deleted; folds and the selection stay
+    mw.View( ).ReplaceAllText( "' moved down" & nl & "sub Zed( )" & nl & "end sub" & nl & "sub Beta( )" & nl & "end sub" & nl & "function alpha2( ) as long" & nl & "end function" & nl )
+    t.Check( ExWait_( mw, "notes.txt one.tiko <alpha2> <Beta> <Zed> tiko.toml two.tiko <Other> " ), _
+             P( sc, "explorer procedures: one added, one renamed, one deleted, nothing saved: " & ExRows_( mw ) ) )
+    t.Check( (tkListTree_GetVisibleCount( mw.Side.rows ) = 8) andalso (tkListTree_GetText( mw.Side.rows, tkListTree_GetCurSel( mw.Side.rows ) ) = "Zed"), _
+             P( sc, "explorer procedures: both files still unfolded, Zed still selected" ) )
+    ' its line moved, its name did not: no new rows, and the click goes to where it is now
+    ExClick_( mw, 4, false )
+    t.Check( mw.View( ).CaretLine( ) = 2, P( sc, strings.Format( "explorer procedures: a click goes to Zed's new line ({})", mw.View( ).CaretLine( ) ) ) )
+    mw.View( ).Undo( )
+    t.Check( ExWait_( mw, "notes.txt one.tiko <alpha> <T.Mid> <Zed> tiko.toml two.tiko <Other> " ), P( sc, "explorer procedures: Undo brings the old ones back: " & ExRows_( mw ) ) )
+
+    ' ---- a buffer closed with its edits thrown away: the disk's again
+    mw.View( ).ReplaceAllText( "sub Lost( )" & nl & "end sub" & nl )
+    t.Check( ExWait_( mw, "notes.txt one.tiko <Lost> tiko.toml two.tiko <Other> " ), P( sc, "explorer procedures: an edit that will be dropped: " & ExRows_( mw ) ) )
+    Answer( MBX_IDNO )
+    discard mw.CloseDoc( mw.Active( ) )
+    t.Check( ExWait_( mw, "notes.txt one.tiko <alpha> <T.Mid> <Zed> tiko.toml two.tiko <Other> " ), P( sc, "explorer procedures: closed without saving: " & ExRows_( mw ) ) )
+
+    ' ---- a file no buffer holds, changed by another program
+    WriteBytes( one, "sub Fresh( )" & nl & "end sub" & nl )
+    t.Check( ExWait_( mw, "notes.txt one.tiko <Fresh> tiko.toml two.tiko <Other> " ), P( sc, "explorer procedures: a closed file changed on the disk: " & ExRows_( mw ) ) )
+    WriteBytes( one, "' none left" & nl )
+    t.Check( ExWait_( mw, "notes.txt one.tiko tiko.toml two.tiko <Other> " ), P( sc, "explorer procedures: its last one deleted: " & ExRows_( mw ) ) )
+
+    ' ---- no project: under the open buffers, one never saved too
+    mw.CloseProject( )
+    mw.OpenFile( two )
+    mw.ShowDoc( mw.NewDocument( ) )
+    mw.View( ).ReplaceAllText( "sub Scratch( )" & nl & "end sub" & nl )
+    dim as ustring nm = mw.Active( )->DisplayName( )
+    t.Check( ExWait_( mw, "two.tiko <Other> " & nm & " * <Scratch> " ), P( sc, "explorer procedures: no project, under the buffers: " & ExRows_( mw ) ) )
+    ExClick_( mw, 0, true )
+    ExClick_( mw, 1, false )
+    t.Check( (fs.PathFileName( mw.ActivePath( ) ) = "two.tiko") andalso (tkListTree_GetText( mw.Side.rows, tkListTree_GetCurSel( mw.Side.rows ) ) = "Other"), _
+             P( sc, "explorer procedures: a click there shows the buffer, the procedure's row selected" ) )
+    ExClick_( mw, 2, true )
+    ExClick_( mw, 3, false )
+    t.Check( (len( mw.ActivePath( ) ) = 0) andalso (mw.View( ).CaretLine( ) = 1), P( sc, "explorer procedures: and in the buffer never saved" ) )
+    mw.Destroy( )
+end sub

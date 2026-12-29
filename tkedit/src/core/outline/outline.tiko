@@ -7,7 +7,7 @@
 '
 ' outline -- the procedures and types a source file defines, found line by line: what the
 ' Functions list shows and Search Symbol searches until tikoParser's scans arrive (P8). A
-' definition is a line that STARTS one: `[public|private|static ...] sub|function|property|
+' definition is a line that STARTS one: `[public|private|static|async|const ...] sub|function|property|
 ' constructor|destructor|operator|type|union|enum|namespace|class|interface name` or `#macro
 ' name`. Declarations (`declare ...`), aliases (`type T as ...`), block ends and anonymous enums
 ' are not, and nor are an INTERFACE's members: `sub Speak( )` there is a header with no body.
@@ -126,7 +126,8 @@ private function LineSymbol( byref s as const ustring, byval ln as long, byref o
     end if
     dim as ustring w = NextWord( s, i )
     do while (w = "public") orelse (w = "private") orelse (w = "protected") orelse (w = "static") _
-             orelse (w = "virtual") orelse (w = "abstract") orelse (w = "override")
+             orelse (w = "virtual") orelse (w = "abstract") orelse (w = "override") _
+             orelse (w = "async") orelse (w = "const")
         w = NextWord( s, i )
     loop
     dim as SymbolKind k
@@ -268,4 +269,21 @@ public function Scan( byref text as const ustring ) as Array( of Symbol )
         ln += 1
     wend
     return syms
+end function
+
+' The subs and functions in text, by name whatever the case; those of one name in line order. What
+' the explorer lists under a file.
+public function SubsAndFunctions( byref text as const ustring ) as Array( of Symbol )
+    dim as Array( of Symbol ) procs
+    for each y as Symbol in Scan( text )
+        if (y.Kind = SymbolKind.SubProc) orelse (y.Kind = SymbolKind.FunctionProc) then procs.Push( y )
+    next
+    dim as function( byref as Symbol, byref as Symbol ) as boolean less = _
+        function( byref a as Symbol, byref b as Symbol ) as boolean
+            dim as ustring x = lcase( a.Name ), z = lcase( b.Name )
+            if x = z then return a.Line < b.Line
+            return x < z
+        end function
+    SortBy( procs, less )
+    return procs
 end function
