@@ -315,7 +315,7 @@ public function Generate( byref doc as ResourceDoc, byref moduleName as const us
     if anyEmbed then
         o &= "' Inside the program." & NL
         for i as long = 0 to doc.Items.Count( ) - 1
-            if doc.Items[i].Embed then o &= "#embed gRes" & i & "_ " & Quote_( FILES_DIR & "/" & doc.Items[i].File ) & NL
+            if doc.Items[i].Embed then o &= "#embed gRes" & i & "_ " & codegen.Literal( FILES_DIR & "/" & doc.Items[i].File ) & NL
         next
         o &= NL
     end if
@@ -334,9 +334,9 @@ public function Generate( byref doc as ResourceDoc, byref moduleName as const us
     for i as long = 0 to doc.Items.Count( ) - 1
         dim byref as Resource x = doc.Items[i]
         if x.Embed then
-            o &= "    tkHost_AddResourceData( " & Quote_( RefOf( x.Name ) ) & ", @gRes" & i & "_( 0 ), ubound( gRes" & i & "_ ) + 1 )" & NL
+            o &= "    tkHost_AddResourceData( " & codegen.Literal( RefOf( x.Name ) ) & ", @gRes" & i & "_( 0 ), ubound( gRes" & i & "_ ) + 1 )" & NL
         else
-            o &= "    tkHost_AddResourceFile( " & Quote_( RefOf( x.Name ) ) & ", Where_( " & Quote_( x.File ) & " ) )" & NL
+            o &= "    tkHost_AddResourceFile( " & codegen.Literal( RefOf( x.Name ) ) & ", Where_( " & codegen.Literal( x.File ) & " ) )" & NL
         end if
     next
     o &= "end sub" & NL

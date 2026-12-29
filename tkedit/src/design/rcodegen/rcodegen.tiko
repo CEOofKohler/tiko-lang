@@ -125,6 +125,9 @@ end function
 ' Problems that stop the definition from being generated; none when it can be.
 public sub Check( byval def as TK_REPORTDEF ptr, byref moduleName as const ustring, byref problems as Array( of ustring ) )
     if IsIdent_( moduleName ) = false then problems.Push( "the report's module name '" & moduleName & "' is not a name" )
+    if len( def->dataModule ) andalso (validate.IsModulePath( def->dataModule ) = false) then
+        problems.Push( "data_module '" & def->dataModule & "' is not a module (../shopdata)" )
+    end if
     for i as int32 = 0 to def->nParams - 1
         dim as ustring n = def->params(i).name_
         if IsIdent_( n ) = false then
@@ -143,6 +146,10 @@ public sub Check( byval def as TK_REPORTDEF ptr, byref moduleName as const ustri
         end if
         if s.kind = "array" then
             if len( s.itemType ) = 0 then problems.Push( "source '" & s.name_ & "': an array source needs its item_type" )
+            if len( s.itemType ) andalso (IsPath_( s.itemType ) = false) then problems.Push( "source '" & s.name_ & "': item_type '" & s.itemType & "' is not a type name" )
+            if len( s.itemsSource ) andalso (validate.IsSourceExpr( s.itemsSource ) = false) then
+                problems.Push( "source '" & s.name_ & "': items_source '" & s.itemsSource & "' is not a name or a call (Orders, shopdata.Orders( ))" )
+            end if
             if s.nFields = 0 then problems.Push( "source '" & s.name_ & "': an array source lists its fields ([[source.field]])" )
             for f as int32 = 0 to s.nFields - 1
                 if IsPath_( s.fields(f).name_ ) = false then problems.Push( "source '" & s.name_ & "': field '" & s.fields(f).name_ & "' is not a field of a record" )
@@ -208,7 +215,7 @@ public function Generate( byval def as TK_REPORTDEF ptr, byref moduleName as con
     if hasGrid then o &= "#import ""vendor/tkControls/tkReportGrid""" & NL
     if hasArray then
         o &= "#import ""std/containers""" & NL
-        if len( def->dataModule ) then o &= "#import """ & def->dataModule & """" & NL
+        if len( def->dataModule ) then o &= "#import " & Lit_( def->dataModule ) & NL
     end if
     o &= NL & "using tkReportDef" & NL & "using tkReport" & NL & "using tkReportViewer" & NL & "using tkBind" & NL
     o &= "using tkPrint" & NL & "using tkPdf" & NL & "using tkHost" & NL & "using tkPaint" & NL & "using tkCalendar" & NL & "using tkTimePanel" & NL

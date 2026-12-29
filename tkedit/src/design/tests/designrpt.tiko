@@ -83,6 +83,12 @@ sub ReportCodegenSuite( byval bAccept as boolean )
     RptRefused( hdr & "[[source]]" & LF & "name = ""A""" & LF & "kind = ""array""" & LF & "item_type = ""T""" & LF, "lists its fields" )
     RptRefused( hdr & "[[source]]" & LF & "name = ""A""" & LF & "kind = ""array""" & LF & "item_type = ""T""" & LF & _
                 "  [[source.field]]" & LF & "  name = ""a b""" & LF, "field 'a b' is not a field" )
+    ' what the generated code has as it is written, from a file somebody else may have made
+    dim as ustring arr = "[[source]]" & LF & "name = ""A""" & LF & "kind = ""array""" & LF, fld = "  [[source.field]]" & LF & "  name = ""a""" & LF
+    RptRefused( hdr & "[report]" & LF & "data_module = ""x\""\n#print y\n#import \""z""" & LF & arr & "item_type = ""T""" & LF & fld, "is not a module" )
+    RptRefused( hdr & arr & "item_type = ""T ) : end sub '""" & LF & fld, "is not a type name" )
+    RptRefused( hdr & arr & "item_type = ""T""" & LF & "items_source = ""f( ) : g( )""" & LF & fld, "is not a name or a call" )
+    Check( CheckProblems( hdr & arr & "item_type = ""shop.T""" & LF & "items_source = ""shop.All( f( 1 ), 2 )""" & LF & fld ) = "", "report: a call with calls in it is a source" )
     RptRefused( hdr & "[[source]]" & LF & "name = ""M""" & LF & "kind = ""sqlite""" & LF & "sql = ""x""" & LF & _
                 "[[source]]" & LF & "name = ""C""" & LF & "kind = ""array""" & LF & "parent = ""M""" & LF & "item_type = ""T""" & LF & _
                 "  [[source.field]]" & LF & "  name = ""a""" & LF, "an array child needs an array master" )

@@ -2798,6 +2798,55 @@ sub HostileFormSuite( )
     Check( c.LoadText( Header( ) & tabs & Ctl( "b", "Button", "parent = ""tc""" & LF & "page = 1" & LF ) ) = false, "hostile: on a page that isn't there it does not" )
 end sub
 
+' No text of a data file becomes code of the generated module: written as a tiko string, where a
+' quote is doubled and a backslash is nothing special, or refused where it stands in the code itself.
+sub HostileCodeSuite( )
+    dim as ustring e, q = !"x\" ) : end 7 '", lit = !"\"x\"\" ) : end 7 '\""
+    dim as langfile.LangProject lp
+    lp.BaseCode = "en" : lp.BaseName = q
+    dim as langfile.LangInfo li
+    li.Code = "fr" : li.Name = q
+    lp.Languages.Push( li )
+    dim as ustring g = langfile.Generate( lp, "appLanguages", "appLanguages.tklang", "" )
+    Check( instr( g, "tkLanguage_SetBase( ""en"", " & lit & " )" ) > 0, "hostile: a language's name is a tiko string", g )
+    Check( instr( g, "tkLanguage_AddData( ""fr"", " & lit & "," ) > 0, "hostile: and every other's", g )
+    dim as resfile.ResourceDoc rd
+    dim as resfile.Resource rs
+    rs.Name = q : rs.Kind = "image" : rs.File = q : rs.Embed = false
+    rd.Items.Push( rs )
+    g = resfile.Generate( rd, "appResources", "appResources.tkres", "" )
+    Check( instr( g, ", Where_( " & lit & " ) )" ) > 0, "hostile: a resource's file", g )
+    dim as themefile.ThemeDoc td
+    td.UIFile = q : td.EmbedFonts = false
+    g = themefile.Generate( td, "appTheme", "appTheme.tktheme", "" )
+    Check( instr( g, "o.FontUIFile = " & lit & LF ) > 0, "hostile: a theme's font", g )
+
+    dim as ustring inj = "x\""\n#print y\n#import \""z"
+    Refused( Header( ) & "data_module = """ & inj & """" & LF, "is not a module" )
+    Refused( Header( ) & Ctl( "g1", "Custom", "custom_type = ""Gauge""" & LF & "custom_module = """ & inj & """" & LF ), "is not a module" )
+    Refused( Header( ) & Ctl( "rv", "ReportViewer", "report = """ & inj & "/rptOrders""" & LF ), "is not a report module" )
+    dim as ustring orphan = Header( ) & LF & "[[orphan]]" & LF & "handler = ""OnIt""" & LF & "params = "
+    Accepted( orphan & """byval hCtrl as TK_WIDGET ptr, byref Text as ustring""" & LF, "an orphan with an event's parameters" )
+    Refused( orphan & """) : end sub : sub x(""" & LF, "is not a handler's parameters" )
+    Refused( orphan & """byval x as long\nend type""" & LF, "is not a handler's parameters" )
+    Refused( Header( ) & Ctl( "c", "ComboBox", "items_source = ""f( ) : g( )""" & LF & "display_field = ""N""" & LF ), "is not a name or a call" )
+    ' every event's own parameters pass, so a handler the designer orphans still does
+    dim as ustring bad
+    for i as long = 0 to tkMeta_Count( ) - 1
+        dim as TKMETA_CONTROL ptr m = tkMeta_At( i )
+        for k as long = 0 to m->NumEvents - 1
+            dim as ustring t = orphan & """" & catalog.ElementParams( m->Events( k ).Params ) & """" & LF
+            if ProblemsOf( t ).Count( ) then bad &= m->Name & "." & m->Events( k ).Name & " "
+        next
+    next
+    Check( len( bad ) = 0, "hostile: the catalog's parameters are all accepted", bad )
+
+    dim as glyphfile.GlyphDoc gd
+    dim as ustring gt = "format = 1" & LF & LF & "[codes]" & LF & """Fluent:E824"" = ""E001 ) : end 7 '""" & LF & """Fluent:E825"" = ""E002""" & LF
+    Check( glyphfile.Parse( gt, gd, e ) andalso (gd.Codes.Count( ) = 1) andalso (gd.Codes[0].Value = "E002") andalso (gd.Problems.Count( ) = 1), _
+           "hostile: a glyph's code is hex digits", e )
+end sub
+
 ' GLYPHS.md V4: one font of glyphs from five, each at its new code (the tree's fonts: vendorfetch.sh)
 sub FontWriterSuite( )
     const as string tk = "../../../pkg/vendor/tkControls/"
@@ -3702,6 +3751,7 @@ GlyphValueSuite( )
 GlyphFileSuite( )
 UntrustedSuite( )
 HostileFormSuite( )
+HostileCodeSuite( )
 FontWriterSuite( )
 BindSuite( )
 Bind2Suite( )
