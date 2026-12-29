@@ -57,7 +57,9 @@ function checkValue( byref s as const Spec, byref v as const ustring, byref path
         dim as Optional( of float64 ) r = numeric.TryParseDouble( t )
         if( r.HasValue( ) = FALSE ) then
             detail = "expected a number"
-        elseif( s.hHasRange andalso ( r.Value( ) < cdbl( s.hLo ) orelse r.Value( ) > cdbl( s.hHi ) ) ) then
+        elseif( s.hHasRange andalso _
+                ( r.Value( ) >= cdbl( s.hLo ) andalso r.Value( ) <= cdbl( s.hHi ) ) = FALSE ) then
+            '' asked as "not inside", not as "below or above": a NaN is neither, and is not inside
             code = CLI_OUT_OF_RANGE
             detail = "expected " & s.hLo & " to " & s.hHi
         else

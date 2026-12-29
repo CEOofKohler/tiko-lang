@@ -181,6 +181,29 @@ scope
     Check( Okay( "--mode best f" ).GetString( "mode" ) = "best", "choice" )
 end scope
 
+'' ---- Range on a Float: both ends are inside, and nan is not
+scope
+    dim p as cli.Parser = cli.Parser( "mix" )
+    p.AddOption( "ratio", "r", "X", "" ).AsFloat( ).Range( 0, 1 )
+    dim as Array( of ustring ) good = Words( "0 0.5 1" )
+    for i as int32 = 0 to good.Count( ) - 1
+        dim as Array( of ustring ) w = Words( "--ratio " & good[ i ] )
+        dim r as cli.CliResult = p.ParseArgs( w )
+        Check( r.IsOk( ), "ratio " & good[ i ] )
+    next
+    dim as Array( of ustring ) bad = Words( "2 -0.5 inf nan -nan" )
+    for i as int32 = 0 to bad.Count( ) - 1
+        dim as Array( of ustring ) w = Words( "--ratio " & bad[ i ] )
+        dim r as cli.CliResult = p.ParseArgs( w )
+        Check( r.IsOk( ) = FALSE, "ratio " & bad[ i ] & " refused" )
+        if( r.IsOk( ) = FALSE ) then
+            Check( r.Failure( ).Code( ) = cli.CLI_OUT_OF_RANGE, "ratio " & bad[ i ] & ": code" )
+            Check( r.Failure( ).Message( ) = "value '" & bad[ i ] & "' for '--ratio' is out of range: expected 0 to 1", _
+                   "ratio " & bad[ i ] & ": message" )
+        end if
+    next
+end scope
+
 '' ---- '--' with no positional to fill: Rest
 scope
     dim p as cli.Parser = cli.Parser( "run" )
