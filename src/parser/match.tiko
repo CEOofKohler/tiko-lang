@@ -25,7 +25,8 @@
 ''
 ''   EXPRESSION     var __tko_mN = <subject> :                 '' HOISTED, before the statement
 ''                  ... iif( <test1>, ( <v1> ), iif( ..., ( <vn> ) ) ) ...
-''                  Bindings are substituted into the guard and the value. The last arm is not
+''                  Bindings are substituted into the guard and the value; a match nested in the
+''                  value keeps the names its own arms bind (SubstArms_). The last arm is not
 ''                  tested: the exhaustiveness check stands for it.
 ''
 '' A test reaches into the copy through member paths: '._1' for a tuple element, '.__tko_pos<k>' for
@@ -702,31 +703,111 @@ private sub ArmTest_( byref p as ParserState, byref ctx as MatchCtx_, byref arm 
     next
 end sub
 
-'' [s, e) with every reference to a binding replaced by its expression, parenthesised.
+'' One token of a substituted span: itself, or for a reference to a binding its expression, parenthesised.
+private sub SubstTok_( byref p as ParserState, byref ctx as MatchCtx_, byval q as int32, _
+                       byref bs as containers.Array( of MatchBind_ ), byref out_ as Tko.TokenVec )
+    dim as Tko.Token t = p.toks->At( q )
+    if (cast( Tko.TokenKind, t.kind ) = Tko.TK_IDENT) andalso (bs.Count > 0) then
+        dim as Tko.TokenKind pk = iif( q > 0, K_( p, q - 1 ), Tko.TK_EOL )
+        if (pk <> Tko.TK_DOT) andalso (pk <> Tko.TK_ARROW) then
+            dim as Tko.InternId f = p.names->Fold( t.ident )
+            for i as int32 = 0 to bs.Count - 1
+                if bs[i].nm = f then
+                    T_( out_, Tko.TK_LPAREN, t.loc )
+                    for r as int32 = bs[i].t0 to bs[i].t1 - 1
+                        out_.Push( ctx.btoks[r] )
+                    next
+                    T_( out_, Tko.TK_RPAREN, t.loc )
+                    exit sub
+                end if
+            next
+        end if
+    end if
+    out_.Push( t )
+end sub
+
+declare sub Subst_( byref p as ParserState, byref ctx as MatchCtx_, byval s as int32, byval e as int32, _
+                    byref bs as containers.Array( of MatchBind_ ), byref out_ as Tko.TokenVec )
+
+'' THE ARMS OF A MATCH NESTED IN A SUBSTITUTED VALUE, [j, c): each arm takes the outer bindings less the
+'' names its own pattern binds, which are that arm's from then on. The inner match is rewritten after
+'' the outer one, from these tokens: with the outer 'x' pasted over the 'x' of an inner 'Pair( x, 4 )'
+'' that pattern bound nothing and compared its field with the outer x, and the arm's value used that one.
+private sub SubstArms_( byref p as ParserState, byref ctx as MatchCtx_, byval j as int32, byval c as int32, _
+                        byref bs as containers.Array( of MatchBind_ ), byref out_ as Tko.TokenVec )
+    dim as int32 q = j
+    while q < c
+        while (q < c) andalso (K_( p, q ) = Tko.TK_EOL)
+            out_.Push( p.toks->At( q ) )
+            q += 1
+        wend
+        if q >= c then exit while
+        dim as int32 e = StmtEnd_( p, q, c, ctx.nmMatch, false )
+        dim as int32 arrow = -1, depth = 0
+        for r as int32 = q to e - 1
+            dim as Tko.TokenKind k = K_( p, r )
+            if Opens_( k ) then depth += 1
+            if Closes_( k ) then depth -= 1
+            if (k = Tko.TK_FATARROW) andalso (depth = 0) then arrow = r : exit for
+        next
+        dim as containers.Array( of uint32 ) nms
+        if (arrow >= 0) andalso (K_( p, q ) <> Tko.KW_CASE) then
+            '' The arm's pattern, read as RewriteExpr_ will read it. What that reports it reports again
+            '' then, so nothing is kept of it here.
+            dim as MatchCtx_ scratch
+            scratch.nmMatch = ctx.nmMatch
+            scratch.nmStarts = ctx.nmStarts
+            scratch.at = ctx.at
+            dim as MatchArm_ arm
+            arm.loc = Loc_( p, q )
+            dim as int32 pe = arrow
+            dim as int32 pendAt, errAt, warnAt, supAt
+            p.diags->Snapshot( pendAt, errAt, warnAt, supAt )
+            SplitGuard_( p, arm, q, pe )
+            ParseArmPats_( p, scratch, arm, q, pe )
+            p.diags->RollBack( pendAt, errAt, warnAt, supAt )
+            for i as int32 = 0 to arm.nalt - 1
+                BoundNames_( scratch, scratch.alts[arm.alt0 + i], nms )
+            next
+        end if
+        dim as containers.Array( of MatchBind_ ) kept
+        for i as int32 = 0 to bs.Count - 1
+            dim as boolean hidden = false
+            for n as int32 = 0 to nms.Count - 1
+                if nms[n] = cast( uint32, bs[i].nm ) then hidden = true : exit for
+            next
+            if hidden = false then kept.Push( bs[i] )
+        next
+        Subst_( p, ctx, q, e, kept, out_ )
+        q = e
+    wend
+end sub
+
+'' [s, e) with every reference to a binding replaced by its expression, parenthesised. A match nested in
+'' it has its subject substituted, and its arms by SubstArms_.
 private sub Subst_( byref p as ParserState, byref ctx as MatchCtx_, byval s as int32, byval e as int32, _
                     byref bs as containers.Array( of MatchBind_ ), byref out_ as Tko.TokenVec )
-    for q as int32 = s to e - 1
-        dim as Tko.Token t = p.toks->At( q )
-        dim as boolean done = false
-        if (cast( Tko.TokenKind, t.kind ) = Tko.TK_IDENT) andalso (bs.Count > 0) then
-            dim as Tko.TokenKind pk = iif( q > 0, K_( p, q - 1 ), Tko.TK_EOL )
-            if (pk <> Tko.TK_DOT) andalso (pk <> Tko.TK_ARROW) then
-                dim as Tko.InternId f = p.names->Fold( t.ident )
-                for i as int32 = 0 to bs.Count - 1
-                    if bs[i].nm = f then
-                        T_( out_, Tko.TK_LPAREN, t.loc )
-                        for r as int32 = bs[i].t0 to bs[i].t1 - 1
-                            out_.Push( ctx.btoks[r] )
-                        next
-                        T_( out_, Tko.TK_RPAREN, t.loc )
-                        done = true
-                        exit for
-                    end if
-                next
+    dim as int32 q = s
+    while q < e
+        if bs.Count > 0 then
+            dim as int32 j = HeadShape_( p, q, ctx.nmMatch )
+            if (j >= 0) andalso (j < e) then
+                dim as int32 c = CloserOf_( p, j, ctx.nmMatch )
+                if (c >= 0) andalso (c + 2 <= e) then
+                    for r as int32 = q to j - 1
+                        SubstTok_( p, ctx, r, bs, out_ )
+                    next
+                    SubstArms_( p, ctx, j, c, bs, out_ )
+                    out_.Push( p.toks->At( c ) )
+                    out_.Push( p.toks->At( c + 1 ) )
+                    q = c + 2
+                    continue while
+                end if
             end if
         end if
-        if done = false then out_.Push( t )
-    next
+        SubstTok_( p, ctx, q, bs, out_ )
+        q += 1
+    wend
 end sub
 
 '' --------------------------------------------------------------------- the record

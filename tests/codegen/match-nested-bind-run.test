@@ -1,0 +1,14 @@
+'' RUN: a 'match' used as a value, nested in an arm of another one, binds its own names. The outer arm's bindings are
+'' put into the arm's value as text, and they were put over the inner patterns too: with 'x' bound by both, the inner
+'' 'Pair( x, 4 )' compared its field with the outer x and bound nothing, and the first line was '-1'. A name the inner
+'' pattern does not bind is still the outer arm's. The statement form was right already.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/match-nested-bind.tiko -o tests/codegen/matchnestedbind.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE: tests/codegen/matchnestedbind.exe
+'' RUN: tests/codegen/matchnestedbind.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: rebind: 30
+'' EXPECT-RUN-OUT: outer: 33
+'' EXPECT-RUN-OUT: value: 100

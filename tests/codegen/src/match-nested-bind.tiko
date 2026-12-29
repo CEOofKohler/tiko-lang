@@ -1,0 +1,34 @@
+'' A match used as a value, nested in an arm of another one. See the .test.
+type Pair
+    as long a, b
+end type
+dim as Pair p, q
+p.a = 1 : p.b = 2
+q.a = 3 : q.b = 4
+
+'' the inner pattern binds an x of its own, q.a, though the outer arm bound one too
+dim as long r = match p
+    Pair( x, y ) => match q
+        Pair( x, 4 ) => x * 10
+        else => -1
+    end match
+end match
+print "rebind:"; r
+
+'' a name the inner pattern does not bind is the outer arm's, in the inner guard and value
+dim as long r2 = match p
+    Pair( x, y ) => match q
+        Pair( z, 4 ) if z > x => z * 10 + x + y
+        else => -1
+    end match
+end match
+print "outer:"; r2
+
+'' ...and in an inner pattern that is a value: a bare name at the top of a pattern is compared
+dim as long r3 = match p
+    Pair( x, y ) => match q.a - 2
+        x => 100
+        else => -1
+    end match
+end match
+print "value:"; r3
