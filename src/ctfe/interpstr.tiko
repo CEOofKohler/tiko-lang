@@ -443,8 +443,11 @@ private function DecVal_( byref s as string, byval lim as uint64, byref v as int
     if (c = 43) orelse (c = 45) then neg = (c = 45) : i += 1
     dim as uint64 m = 0
     while (i <= n) andalso (s[i - 1] >= 48) andalso (s[i - 1] <= 57)
-        m = m * 10 + cast( uint64, s[i - 1] - 48)
-        if m > lim then why = "VAL of a number out of its type's range" : return false
+        '' ASKED BEFORE THE DIGIT IS TAKEN IN. 'm * 10' wraps at 2^64, and past VALLNG's limit the wrapped
+        '' number could be small again: the text of 2^64 was 0, where the program has -1.
+        dim as uint64 d = cast( uint64, s[i - 1] - 48 )
+        if m > (lim - d) \ 10ull then why = "VAL of a number out of its type's range" : return false
+        m = m * 10 + d
         i += 1
     wend
     v = iif( neg, -cast( int64, m ), cast( int64, m ) )

@@ -1,0 +1,14 @@
+'' VALLNG computed while compiling refuses a number past 2^63 - 1 (TKO1386), past 2^64 too: there
+'' the 64-bit product wrapped before it was compared, so the text of 2^64 was 0 and that of
+'' 20000000000000000000 was 1553255926290448384 without a word, where the program has -1. The
+'' largest and the smallest number that are computed are still computed.
+'' TEST: cli
+'' ARGS: check tests/diagnostics/src/ctfe-vallng-range.bas
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: ctfe-vallng-range.bas(34,18): error TKO1386: 'k1' cannot be computed while compiling: VAL of a number out of its type's range (in 'past64', line 11)
+'' EXPECT-OUT: ctfe-vallng-range.bas(35,18): error TKO1386: 'k2' cannot be computed while compiling: VAL of a number out of its type's range (in 'twenty', line 16)
+'' EXPECT-OUT: ctfe-vallng-range.bas(36,18): error TKO1386: 'k3' cannot be computed while compiling: VAL of a number out of its type's range (in 'past63', line 21)
+'' EXPECT-NOT: 'k4'
+'' EXPECT-NOT: 'k5'
+'' EXPECT-MAX-DIAG: 3
