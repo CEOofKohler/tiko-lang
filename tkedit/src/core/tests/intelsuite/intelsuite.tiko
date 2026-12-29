@@ -28,6 +28,22 @@ private function Joined( byref a as const Array( of ustring ) ) as ustring
     return s
 end function
 
+private function Calls( byref s as const ustring ) as ustring
+    dim as ustring o
+    for each k as symboldb.CallSite in symboldb.OpenCalls( s )
+        dim as Array( of ustring ) parts = symboldb.ChainBefore( left( s, k.NameEnd ) )
+        if len( o ) then o &= "|"
+        o &= parts.Item( parts.Count( ) - 1 ) & ":" & k.Arg
+    next
+    return o
+end function
+
+private function ArgOf( byref tip as const ustring, byval arg as long ) as ustring
+    dim as long a, z
+    if symboldb.TipArgRange( tip, arg, a, z ) = false then return ""
+    return mid( tip, a + 1, z - a )
+end function
+
 public sub Run( byref c as tally.Checker )
     c.Begin( "symboldb" )
     ' type Point (x, y, Len), type Point3 extends Point (z), sub Draw( byref p as Point ) with a
@@ -114,6 +130,8 @@ public sub Run( byref c as tally.Checker )
     fdb.Install( frm )
     c.Same( Joined( fdb.MemberNames( "Timer1", "c:\p\form.tiko", 7 ) ), "Enabled|Interval", "Timer1. inside sub Form.Go: its own type's field, an implicit this" )
     c.Same( Joined( symboldb.CompletionNames( fdb.MemberItems( "Timer1", "c:\p\form.tiko", 7, "this" ) ) ), "Enabled|Interval", "this.Timer1.: a chain, through the outer qualifier" )
+    c.Same( Joined( fdb.Completions( "ti", "c:\p\form.tiko", 7 ) ), "Ticker|Timer1", "completions in sub Form.Go: the form's own Timer1, no this. needed" )
+    c.Same( Joined( fdb.Completions( "ti", "c:\p\form.tiko", 15 ) ), "Ticker", "...and not outside a method" )
     c.Same( Joined( db.Completions( "p", "c:\p\main.tiko", 12 ) ), "p|Point|Point3", "completions: a parameter, then the globals" )
     c.Same( Joined( db.Completions( "q", "c:\p\main.tiko", 12 ) ), "q", "a local completes inside" )
     c.Same( Joined( db.Completions( "q", "c:\p\main.tiko", 25 ) ), "", "...and not outside" )
@@ -144,6 +162,25 @@ public sub Run( byref c as tally.Checker )
     c.Same( db.CallTip( "Twice" ),"Twice(n as long, [k as long]) as long", "the calltip" )
     c.Same( db.CallTip( "Draw" ), "Draw(byref p as Point)", "a sub's calltip" )
     c.Same( db.CallTip( "LIMIT" ), "", "a constant has no calltip" )
+    ' the calls around the caret: name|argument, the innermost first
+    c.Same( Calls( "x = Foo( a, Bar( 1, " ), "Bar:1|Foo:1", "OpenCalls: nested" )
+    c.Same( Calls( "Foo( a, Bar( 1, 2 ), " ), "Foo:2", "OpenCalls: a closed call's commas are its own" )
+    c.Same( Calls( "Foo( (a + b[ 1, " ), "Foo:0", "OpenCalls: a grouping bracket and an index are no call" )
+    c.Same( Calls( "Foo( "")("", 'x'" ), "", "OpenCalls: none in a comment" )
+    c.Same( Calls( "Foo( ""a, )("", ""b, " ), "Foo:1", "OpenCalls: strings skipped, an open one too" )
+    c.Same( Calls( "Foo( !""\"","", " ), "Foo:1", "OpenCalls: an escaped quote" )
+    c.Same( Calls( "Foo( a, _ ' one, two (" & chr( 13, 10 ) & "  /' ( '/ b, " ), "Foo:2", "OpenCalls: over a continued line, comments skipped" )
+    c.Same( Calls( "Foo( a )" ), "", "OpenCalls: closed" )
+    c.Same( Calls( "sub Form.Go( a as long, " ), "", "OpenCalls: a header is no call" )
+    c.Check( symboldb.ContinuesLine( "Foo( a, _  ' why" ) andalso symboldb.ContinuesLine( "Foo( a," ) _
+             andalso (symboldb.ContinuesLine( "x = a_" ) = false) andalso (symboldb.ContinuesLine( "print ""a, _"" " ) = false), "ContinuesLine" )
+    c.Same( ArgOf( db.CallTip( "Twice" ), 0 ) & "|" & ArgOf( db.CallTip( "Twice" ), 1 ) & "|" & ArgOf( db.CallTip( "Twice" ), 2 ), _
+            "n as long|k as long|", "TipArgRange: each parameter, none past the last" )
+    c.Same( ArgOf( "Mid(str, start [,n])", 1 ) & "|" & ArgOf( "Mid(str, start [,n])", 2 ), "start|n", "TipArgRange: an optional one's brackets left out" )
+    c.Same( ArgOf( "F(m as Map( of string, long ), b as long)", 1 ), "b as long", "TipArgRange: a type's own comma" )
+    c.Same( ArgOf( "P(fmt as string, ...)", 5 ) & "|" & ArgOf( "T()", 0 ), "...|", "TipArgRange: ... takes the rest; no parameters" )
+    c.Same( ArgOf( symboldb.FormatCallTip( "MyVeryLongFunctionName(byref first_ as const ustring, byval second as long, byval third as double) as boolean" ), 1 ), _
+            "byval second as long", "TipArgRange: a tip broken over lines" )
     ' the built-ins' calltips (keywords/codetips.txt)
     dim as symboldb.Intrinsics intr
     intr.Parse( "' Codetips for built in FB keywords. The key must be stored in uppercase." & chr( 13 ) & chr( 10 ) & _

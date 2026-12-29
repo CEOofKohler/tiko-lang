@@ -13,6 +13,7 @@
 #import "std/containers"
 #import "std/strings"
 #import "tkc/docencoding"
+#import "tkc/symboldb"
 #import "tkc/textsearch"
 #import "vendor/tkControls/tkCodeEdit"
 using containers
@@ -213,7 +214,6 @@ public type CodeView
 
     ' ---- code intelligence: the autocompletion list, codetips, auto-insert
     declare function CompletionsShown( ) as boolean
-    declare sub ShowCallTip( byref tip as const ustring )
     declare function CallTipShown( ) as boolean
     declare sub CancelCallTip( )
     declare function EolText( ) as ustring
@@ -236,6 +236,10 @@ public type CodeView
     ' ---- what is under the mouse
     declare function WordAt( byval p as longint ) as ustring
     declare sub ShowCallTipAt( byval p as longint, byref tip as const ustring )
+    declare sub HighlightCallTip( byref tip as const ustring, byval a as long, byval z as long )
+    declare function StatementBeforeCaret( byref start as longint ) as ustring
+    declare function PositionAfter( byval start as longint, byref s as const ustring ) as longint
+    declare function IndentPosition( byval ln as long ) as longint
 
     ' ---- P11: the Edit menu's conversions, brace matching, occurrences
     declare sub UpperCaseSelection( )
@@ -1012,13 +1016,6 @@ function CodeView.CompletionsShown( ) as boolean
     return tkCodeEdit_Send( w, SCI_AUTOCACTIVE ) <> 0
 end function
 
-' A codetip at the caret.
-sub CodeView.ShowCallTip( byref tip as const ustring )
-    if (w = 0) orelse (len( tip ) = 0) then exit sub
-    dim as string t8 = tip
-    tkCodeEdit_SendText( w, SCI_CALLTIPSHOW, this.Position( ), t8 )
-end sub
-
 function CodeView.CallTipShown( ) as boolean
     if w = 0 then return false
     return tkCodeEdit_Send( w, SCI_CALLTIPACTIVE ) <> 0
@@ -1162,6 +1159,35 @@ sub CodeView.ShowCallTipAt( byval p as longint, byref tip as const ustring )
     dim as string t8 = tip
     tkCodeEdit_SendText( w, SCI_CALLTIPSHOW, p, t8 )
 end sub
+
+' Characters [a, z) of the tip shown, whose text is tip, in its highlight colour; a = z: none.
+sub CodeView.HighlightCallTip( byref tip as const ustring, byval a as long, byval z as long )
+    if w then tkCodeEdit_Send( w, SCI_CALLTIPSETHLT, U8Len( left( tip, a ) ), U8Len( left( tip, z ) ) )
+end sub
+
+' The caret's statement up to the caret, from the line it starts on: the lines above that continue
+' into this one are part of it. start: where that text begins.
+function CodeView.StatementBeforeCaret( byref start as longint ) as ustring
+    start = 0
+    if w = 0 then return ""
+    dim as long ln = this.CaretLine( ) - 1, first = ln
+    while (first > 0) andalso (first > ln - 100) andalso symboldb.ContinuesLine( this.LineTextAt( first - 1 ) )
+        first -= 1
+    wend
+    start = tkCodeEdit_Send( w, SCI_POSITIONFROMLINE, first )
+    return TextRange( w, start, this.Position( ) )
+end function
+
+' The position after s, which stands at start.
+function CodeView.PositionAfter( byval start as longint, byref s as const ustring ) as longint
+    return start + U8Len( s )
+end function
+
+' Where line ln's text (0-based) begins, after its indent.
+function CodeView.IndentPosition( byval ln as long ) as longint
+    if w = 0 then return 0
+    return tkCodeEdit_Send( w, SCI_GETLINEINDENTPOSITION, ln )
+end function
 
 sub CodeView.UpperCaseSelection( )
     if w then tkCodeEdit_Send( w, SCI_UPPERCASE )

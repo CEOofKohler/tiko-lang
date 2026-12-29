@@ -982,6 +982,18 @@ public type Window
     declare sub GoFunction( byval forward as boolean )
     declare sub CodeTips( byval hEdit as TK_WIDGET ptr, byval ch as long )
     declare sub ShowCompletionsAt( byval v as editor.CodeView ptr, byval d as DocRef, byval minLen as long )
+    ' the calltip of the call around the caret: up while the caret stays in that statement's calls
+    TipOn as boolean                    ' wanted: Scintilla or the picker may have taken it down
+    TipWidget as TK_WIDGET ptr          ' the view it is in
+    TipText as ustring                  ' as shown
+    TipAt as longint                    ' where it is shown
+    TipRoot as longint                  ' the outermost open call's "("
+    tipTimer as long
+    declare function ShowParameterInfo( byval d as DocRef ) as boolean
+    declare sub SyncTipSoon( )
+    declare sub SyncTip( )
+    declare sub DropTip( )
+    declare sub CompleteWord( )
 
     ' ---- P6: the formatter, Find in Project
     declare function RunProjectSearch( ) as long
@@ -1515,6 +1527,8 @@ function Window.Create( byval forcedScale as single ) as boolean
            (mw->Keys.Commands( ).Info( id ).Group = MenuGroup.Edit) then return false
         ' on a design surface, a chord of a text command is left for the surface's own keys
         if (mw->DesignerActs( id ) = false) andalso (mw->DocOfWidget( tkHost_GetFocus( h ) ) <> 0) then return false
+        ' a command may open a dialog or leave the buffer: no tip stays over it
+        if (id <> Cmd.CompleteWord) andalso (id <> Cmd.ParameterInfo) andalso mw->View( ).CallTipShown( ) then mw->View( ).CancelCallTip( )
         mw->Execute( id )
         return true
     end function
@@ -1572,6 +1586,8 @@ sub Window.Destroy( )
     DbgOn = false
     if scanTimer then tkApp_KillTimer( scanTimer )
     scanTimer = 0
+    if tipTimer then tkApp_KillTimer( tipTimer )
+    tipTimer = 0
     Scanner.Stop( )
     Chooser.Close( )
     Completer.Discard( )                         ' its kept popup window too
@@ -2059,7 +2075,7 @@ function Window.IsImplemented( byval id as Cmd ) as boolean
         return true
     case Cmd.FindInProject
         return true
-    case Cmd.CompleteWord, Cmd.GoToDefinition, Cmd.GoBack, Cmd.GoForward, Cmd.GoToNextFunction, _
+    case Cmd.CompleteWord, Cmd.ParameterInfo, Cmd.GoToDefinition, Cmd.GoBack, Cmd.GoForward, Cmd.GoToNextFunction, _
          Cmd.GoToPrevFunction, Cmd.SearchSymbol, Cmd.FunctionList
         return true
     case Cmd.OutputPane, Cmd.BuildExecute, Cmd.Compile, Cmd.RebuildAll, _
@@ -2313,8 +2329,10 @@ function Window.Execute( byval id as Cmd ) as boolean
     case Cmd.SplitTopBottom : this.ToggleSplit( session.SplitMode.Horizontal )
     case Cmd.CycleFocus : this.CycleFocus( )
     case Cmd.FindInProject : this.OpenStrip( findstrip.StripMode.Project )
-    case Cmd.CompleteWord
-        if documents.IsSourceFile( this.ActivePath( ) ) then this.ShowCompletionsAt( v, this.Active( ), 0 )
+    case Cmd.CompleteWord : this.CompleteWord( )
+    case Cmd.ParameterInfo
+        Completer.Close( )
+        discard this.ShowParameterInfo( this.Active( ) )
     case Cmd.GoToDefinition : this.GoToDefinition( )
     case Cmd.GoBack : this.GoHistory( false )
     case Cmd.GoForward : this.GoHistory( true )
@@ -3479,6 +3497,9 @@ function Window.NewView( byref v as editor.CodeView ) as boolean
             mw->SyncBars( )                      ' scrolled, typed, resized: the bars follow
             if mw->Completer.IsOpen( ) andalso (mw->Completer.Target <> 0) then
                 if mw->Completer.Target->Widget( ) = h then mw->Completer.Sync( )
+            end if
+            if mw->TipOn andalso (mw->TipWidget = h) andalso (n->code = SCN_UPDATEUI) then
+                if n->updated and (SC_UPDATE_CONTENT or SC_UPDATE_SELECTION) then mw->SyncTipSoon( )
             end if
         case SCN_CHARADDED
             mw->OnCharAdded( h, n->ch )
@@ -6063,6 +6084,24 @@ sub Window.RemoveBreakpointRow( byval index as long )
     if (d <> 0) andalso d->Main.HasBreakpoint( r.Line - 1 ) then this.ToggleBreakpointAt( d, r.Line - 1 )
 end sub
 
+' A key while a calltip is up: tkHost gives it to the tip's popup, which passes it to the editor, so
+' the window's commands (Ctrl+Space, Ctrl+S, F10) are asked first here. Esc takes the tip down for good.
+private function TipPreKey_( byval h as TK_HOST ptr, byval m as TK_MSG ptr ) as boolean
+    dim as TK_HOST ptr o = h->pOwner
+    if (o = 0) orelse (o->OnPreKey = 0) then return false
+    if m->key = SDLK_ESCAPE then
+        dim as Window ptr mw = WindowOfHost( o )
+        if mw then mw->TipOn = false
+        return false
+    end if
+    return o->OnPreKey( o, m )
+end function
+
+private sub TipKeys_( )
+    dim as TK_HOST ptr tp = tkCodeEdit_CallTipPopup( )
+    if tp then tp->OnPreKey = @TipPreKey_
+end sub
+
 ' A DATA TIP: the mouse rests on a name while the program is stopped -- the value of the dotted path
 ' under it (debugview.ExprFromLine), evaluated in the frame the Debug tab shows, in a call tip. It
 ' goes when the mouse moves on (SCN_DWELLEND). frmDebug's datatip, on Scintilla's own tip.
@@ -6088,7 +6127,9 @@ sub Window.OnDwell( byval hEdit as TK_WIDGET ptr, byval position as longint, byv
     dim as DBGE_NODE ptr n = Engine_Node( ni )
     DbgTip = expr & " = " & n->value
     if len( n->typ ) then DbgTip &= "   (" & n->typ & ")"
+    TipOn = false
     v->ShowCallTipAt( position, DbgTip )
+    TipKeys_( )
 end sub
 
 ' The output pane, on its Debug tab.
@@ -6528,7 +6569,100 @@ sub Window.GoFunction( byval forward as boolean )
     this.ShowStatus( )
 end sub
 
-' Completion and calltips while typing (settings codetips): "(" the calltip, ")" gone, "." or "->"
+' The calltip of the innermost call around the caret whose parameters are known, the argument the
+' caret is at highlighted. A tip that is right already only has its highlight moved. False: none.
+function Window.ShowParameterInfo( byval d as DocRef ) as boolean
+    if d = 0 then return false
+    if documents.IsSourceFile( d->Path ) = false then return false
+    dim as editor.CodeView ptr v = @d->Main
+    dim as longint start
+    dim as ustring s = v->StatementBeforeCaret( start )
+    dim as Array( of symboldb.CallSite ) calls = symboldb.OpenCalls( s )
+    for each c as symboldb.CallSite in calls
+        dim as ustring word, qual
+        SplitQualified( left( s, c.NameEnd ), word, qual )
+        if len( word ) = 0 then continue for
+        dim as ustring tip = Db.CallTip( word, qual, d->Path, v->CaretLine( ) )
+        if (len( tip ) = 0) andalso (len( qual ) = 0) then tip = Intr.CallTip( word )   ' Left, Mid ...
+        if len( tip ) = 0 then continue for
+        tip = symboldb.FormatCallTip( tip )
+        ' under the "(", or under the caret's line when the call began on one above
+        dim as longint at = v->PositionAfter( start, left( s, c.OpenAt ) )
+        dim as long ln = v->CaretLine( ) - 1
+        if v->LineOf( at ) <> ln then at = v->IndentPosition( ln )
+        if (v->CallTipShown( ) = false) orelse (tip <> TipText) orelse (at <> TipAt) orelse (TipWidget <> v->Widget( )) then
+            DbgTip = ""
+            v->ShowCallTipAt( at, tip )
+            TipKeys_( )
+        end if
+        dim as long a, z
+        if symboldb.TipArgRange( tip, c.Arg, a, z ) = false then a = 0 : z = 0
+        v->HighlightCallTip( tip, a, z )
+        TipOn = true
+        TipWidget = v->Widget( )
+        TipText = tip
+        TipAt = at
+        TipRoot = v->PositionAfter( start, left( s, calls[calls.Count( ) - 1].OpenAt ) )
+        return true
+    next
+    return false
+end function
+
+' The calltip down, and not wanted back.
+sub Window.DropTip( )
+    TipOn = false
+    if this.View( ).CallTipShown( ) then this.View( ).CancelCallTip( )
+end sub
+
+' The text or the caret changed: the tip follows, once Scintilla's notification is over (it comes
+' while the view paints, and a tip is a window of its own).
+sub Window.SyncTipSoon( )
+    if tipTimer then exit sub
+    tipTimer = tkApp_SetTimer( 10, sub( byval id as long, byval payload as any ptr )
+        dim as Window ptr mw = payload
+        tkApp_KillTimer( id )
+        mw->tipTimer = 0
+        mw->SyncTip( )
+    end sub, @this )
+end sub
+
+' A wanted tip shown again at the call the caret is in now, or dropped once the caret has left the
+' statement's calls. Not while the completion list is open: it takes the same place.
+sub Window.SyncTip( )
+    if (TipOn = false) orelse Completer.IsOpen( ) then exit sub
+    dim as DocRef d = this.Active( )
+    if d = 0 then exit sub
+    dim as editor.CodeView ptr v = @d->Main
+    if (v->Widget( ) <> TipWidget) orelse (tkHost_GetFocus( tkForm_Host( form ) ) <> TipWidget) then exit sub
+    dim as longint start
+    dim as ustring s = v->StatementBeforeCaret( start )
+    dim as Array( of symboldb.CallSite ) calls = symboldb.OpenCalls( s )
+    if calls.Count( ) then
+        if v->PositionAfter( start, left( s, calls[calls.Count( ) - 1].OpenAt ) ) = TipRoot then
+            if this.ShowParameterInfo( d ) then exit sub
+        end if
+    end if
+    this.DropTip( )
+end sub
+
+' Ctrl+Space: the names that fit what is typed. In a call with nothing typed yet, first the call's
+' tip when it isn't up; again, the names.
+sub Window.CompleteWord( )
+    dim as DocRef d = this.Active( )
+    if d = 0 then exit sub
+    if documents.IsSourceFile( d->Path ) = false then exit sub
+    dim as editor.CodeView ptr v = @d->Main
+    dim as ustring before = v->TextBeforeCaret( )
+    dim as long n = len( before )
+    dim as boolean typed = false
+    if n > 0 then typed = IsIdentCharU( before[n - 1] ) orelse (before[n - 1] = 46) orelse (right( before, 2 ) = "->")
+    if (typed = false) andalso (v->CallTipShown( ) = false) andalso (AfterTypeIntro( before ) = false) then
+        if this.ShowParameterInfo( d ) then exit sub
+    end if
+    this.ShowCompletionsAt( v, d, 0 )
+end sub
+
+' Completion and calltips while typing (settings codetips): "(" or "," the calltip, "." or "->"
 ' the members, a third identifier character the names that start so (types after "as ").
 sub Window.CodeTips( byval hEdit as TK_WIDGET ptr, byval ch as long )
     if Prefs.CodeTips = false then exit sub
@@ -6537,19 +6671,9 @@ sub Window.CodeTips( byval hEdit as TK_WIDGET ptr, byval ch as long )
     if documents.IsSourceFile( d->Path ) = false then exit sub     ' none in .toml, .txt ... (author)
     dim as editor.CodeView ptr v = @d->Main
     dim as long ln = v->CaretLine( )
-    if ch = 40 then
-        dim as ustring before = v->TextBeforeCaret( )
-        dim as ustring word, qual
-        SplitQualified( left( before, len( before ) - 1 ), word, qual )
-        if len( word ) then
-            dim as ustring tip = Db.CallTip( word, qual, d->Path, ln )
-            if (len( tip ) = 0) andalso (len( qual ) = 0) then tip = Intr.CallTip( word )   ' Left, Mid ...
-            if len( tip ) then v->ShowCallTip( symboldb.FormatCallTip( tip ) )
-        end if
-        exit sub
-    end if
-    if ch = 41 then
-        v->CancelCallTip( )
+    if (ch = 40) orelse (ch = 41) orelse (ch = 44) then
+        ' "(" and "," the call's tip, at its argument; ")" the call's around it, if any
+        if this.ShowParameterInfo( d ) = false then this.DropTip( )
         exit sub
     end if
     if (ch = 46) orelse (ch = 62) then
@@ -6579,6 +6703,7 @@ end sub
 sub Window.OpenCompletions( byval v as editor.CodeView ptr, byref items as const Array( of symboldb.Completion ), _
                             byval lenTyped as long )
     if (v = 0) orelse (items.Count( ) = 0) then exit sub
+    if v->CallTipShown( ) then v->CancelCallTip( )              ' the list takes its place; SyncTip brings it back
     Completer.Look = Look
     Completer.Font = tkForm_Font( form, TKFONT_UI )
     Completer.GlyphFont = tkForm_Font( form, TKFONT_UI_BOLD )

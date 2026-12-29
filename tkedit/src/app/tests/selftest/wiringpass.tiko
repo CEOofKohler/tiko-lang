@@ -388,6 +388,13 @@ public sub WiringPass( byref t as Tally, byval sc as single )
             end if
         next
         t.Check( found, P( sc, "the code's scan sees a control that isn't saved yet" ) )
+        ' ... and a method's completions list it bare, as they do after "this."
+        dim as long goLine = 0
+        for i as long = 0 to code->Main.LineCount( ) - 1
+            if instr( code->Main.LineTextAt( i ), "sub Form.btnGo_Click(" ) > 0 then goLine = i + 2
+        next
+        dim as Array( of ustring ) names = mw.Db.Completions( "custom1", code->Path, goLine )
+        t.Check( (goLine > 0) andalso (names.Count( ) = 1), P( sc, strings.Format( "Ctrl+Space in a handler offers the control ({})", names.Count( ) ) ) )
     end if
     Chord( h, SDLK_F7, SDL_SCANCODE_F7, SDL_KMOD_SHIFT )
     tkTest_PumpFor( h, 60 )

@@ -311,6 +311,7 @@ public type Database
     declare function TypeItems( byref prefix as const ustring ) as Array( of Completion )
     declare function ItemOf( byval setNo as long, byval i as long ) as Completion
     declare function EnclosingProc( byval setNo as long, byref file as const ustring, byval ln as long ) as long
+    declare function EnclosingType( byval setNo as long, byref file as const ustring, byval ln as long ) as SymRef
     ' tkEdit's lists (F4, Ctrl+P): every definition once, however many sets hold it
     declare function Procedures( byref file as const ustring ) as Array( of SymRef )   ' with a body, by line
     declare function Definitions( ) as Array( of SymRef )   ' procedures with a body, types, enums
@@ -381,6 +382,19 @@ function Database.EnclosingProc( byval setNo as long, byref file as const ustrin
     return best
 end function
 
+' The TYPE or UNION whose method's body holds (file, ln), in set k: its members need no "this."
+' there. Invalid outside a method.
+function Database.EnclosingType( byval setNo as long, byref file as const ustring, byval ln as long ) as SymRef
+    dim as SymRef t
+    dim as long p = this.EnclosingProc( setNo, file, ln )
+    if p < 0 then return t
+    dim as long tp = m_sets[setNo].Syms[p].Parent
+    if (tp < 0) orelse (tp >= m_sets[setNo].Syms.Count( )) then return t
+    if (m_sets[setNo].Syms[tp].Kind <> SymKind.TypeDef) andalso (m_sets[setNo].Syms[tp].Kind <> SymKind.UnionDef) then return t
+    t.SetNo = setNo : t.Index = tp
+    return t
+end function
+
 private function IsGlobalKind( byval k as SymKind ) as boolean
     select case k
     case SymKind.SubProc, SymKind.FunctionProc, SymKind.TypeDef, SymKind.UnionDef, SymKind.EnumDef, _
@@ -448,13 +462,8 @@ function Database.Definition( byref name_ as const ustring, byref file as const 
     next
     ' inside a method: the members of its own type, as an implicit this (Timer1 in sub Form.Go)
     for k as long = 0 to m_sets.Count( ) - 1
-        dim as long p = this.EnclosingProc( k, file, ln )
-        if p < 0 then continue for
-        dim as long tp = m_sets[k].Syms[p].Parent
-        if (tp < 0) orelse (tp >= m_sets[k].Syms.Count( )) then continue for
-        if (m_sets[k].Syms[tp].Kind <> SymKind.TypeDef) andalso (m_sets[k].Syms[tp].Kind <> SymKind.UnionDef) then continue for
-        dim as SymRef t
-        t.SetNo = k : t.Index = tp
+        dim as SymRef t = this.EnclosingType( k, file, ln )
+        if t.IsValid( ) = false then continue for
         for each m as SymRef in this.Members( t )
             if Key( this.Item( m ).Name ) = Key( name_ ) then return m
         next
@@ -663,7 +672,8 @@ function Database.ItemOf( byval setNo as long, byval i as long ) as Completion
 end function
 
 ' The names an identifier starting with prefix could be at (file, ln): locals and parameters of
-' the enclosing procedure, then every global. Case-insensitive prefix; sorted, once each.
+' the enclosing procedure, in a method the members of its type (a form's controls), then every
+' global. Case-insensitive prefix; sorted, once each.
 function Database.CompletionItems( byref prefix as const ustring, byref file as const ustring, byval ln as long ) as Array( of Completion )
     dim as Array( of Completion ) found
     dim as ustring pre = lcase( prefix )
@@ -680,6 +690,12 @@ function Database.CompletionItems( byref prefix as const ustring, byref file as 
                 if ((y.Flags and FLAG_INSTANCE) = 0) andalso (lcase( left( y.Name, n ) ) = pre) then found.Push( this.ItemOf( k, c ) )
                 c = m_sets[k].NextSibling( c )
             wend
+            dim as SymRef t = this.EnclosingType( k, file, ln )
+            if t.IsValid( ) then
+                for each m as SymRef in this.Members( t )
+                    if lcase( left( this.Item( m ).Name, n ) ) = pre then found.Push( this.ItemOf( m.SetNo, m.Index ) )
+                next
+            end if
         end if
         for i as long = 0 to m_sets[k].Syms.Count( ) - 1
             dim byref as Sym y = m_sets[k].Syms[i]
@@ -943,6 +959,141 @@ public function FormatCallTip( byref tip as const ustring ) as ustring
         from_ = upto + 1
     next
     return o & mid( t, z )
+end function
+
+' ---------------------------------------------------------------- the call around the caret
+
+' A call the caret stands in: where its name ends and its "(" is (1-based) in the text OpenCalls was
+' given, and which argument the caret is at, from 0.
+public type CallSite
+    NameEnd as long
+    OpenAt  as long
+    Arg     as long
+end type
+
+' Does a line go on in the next one: it ends in a "_" of its own or in a comma, a comment aside.
+public function ContinuesLine( byref lineText as const ustring ) as boolean
+    dim as long z = len( lineText ), i = 0
+    dim as boolean inStr_ = false
+    while i < z
+        if lineText[i] = 34 then inStr_ = (inStr_ = false)
+        if (lineText[i] = 39) andalso (inStr_ = false) then z = i
+        i += 1
+    wend
+    while (z > 0) andalso ((lineText[z - 1] = 32) orelse (lineText[z - 1] = 9))
+        z -= 1
+    wend
+    if z = 0 then return false
+    if lineText[z - 1] = 44 then return true
+    return (lineText[z - 1] = 95) andalso ((z = 1) orelse (IsIdentChar_( lineText[z - 2] ) = false))
+end function
+
+' The name before a "(" is one being declared: "sub Foo(", "function Form.Go(".
+private function IsHeader_( byref s as const ustring, byval nameEnd as long ) as boolean
+    dim as long i = nameEnd
+    while (i > 0) andalso (IsIdentChar_( s[i - 1] ) orelse (s[i - 1] = 46))
+        i -= 1
+    wend
+    while (i > 0) andalso (s[i - 1] = 32)
+        i -= 1
+    wend
+    dim as long z = i
+    while (i > 0) andalso IsIdentChar_( s[i - 1] )
+        i -= 1
+    wend
+    select case lcase( mid( s, i + 1, z - i ) )
+    case "sub", "function", "property", "operator", "constructor", "destructor" : return true
+    end select
+    return false
+end function
+
+' The calls still open at the end of a statement's text up to the caret, the innermost first: in
+' "Foo( a, Bar( 1, " Bar at argument 1, then Foo at argument 1. Brackets and commas in strings and
+' comments don't count; a "(" with no name before it, or a procedure's own header, is no call.
+' None when the caret is in a comment.
+public function OpenCalls( byref s as const ustring ) as Array( of CallSite )
+    dim as Array( of CallSite ) stack, out_
+    dim as long n = len( s ), i = 0
+    while i < n
+        dim as ulong c = s[i]
+        select case c
+        case 34                                                    ' a string; !"..." has \-escapes
+            dim as boolean esc = (i > 0) andalso (s[i - 1] = 33)
+            i += 1
+            while (i < n) andalso (s[i] <> 34) andalso (s[i] <> 10)
+                if esc andalso (s[i] = 92) then i += 1
+                i += 1
+            wend
+        case 39
+            if (i > 0) andalso (s[i - 1] = 47) then                ' a block comment
+                dim as long z = instr( i + 2, s, "'/" )
+                if z = 0 then return out_
+                i = z
+            else
+                while (i < n) andalso (s[i] <> 10)
+                    i += 1
+                wend
+                if i >= n then return out_
+            end if
+        case 40, 91, 123                                           ' ( [ {
+            dim as CallSite o
+            o.OpenAt = i + 1
+            if c = 40 then
+                dim as long e = i
+                while (e > 0) andalso (s[e - 1] = 32)
+                    e -= 1
+                wend
+                if (e > 0) andalso IsIdentChar_( s[e - 1] ) andalso (IsHeader_( s, e ) = false) then o.NameEnd = e
+            end if
+            stack.Push( o )
+        case 41, 93, 125
+            if stack.Count( ) then stack.Remove( stack.Count( ) - 1 )
+        case 44
+            if stack.Count( ) then stack[stack.Count( ) - 1].Arg += 1
+        end select
+        i += 1
+    wend
+    for k as long = stack.Count( ) - 1 to 0 step -1
+        if stack[k].NameEnd > 0 then out_.Push( stack[k] )
+    next
+    return out_
+end function
+
+' Where argument arg (from 0) stands in a calltip, FormatCallTip's broken ones included: characters
+' [a, z) from 0, an optional one's brackets left out. False: it has no such parameter; past the
+' last one a "..." takes the rest.
+public function TipArgRange( byref tip as const ustring, byval arg as long, byref a as long, byref z as long ) as boolean
+    dim as ustring t = strings.Replace( tip, " _" & chr( 10 ), "   " )     ' the same length
+    dim as long p = instr( t, "(" )
+    if (p = 0) orelse (arg < 0) then return false
+    dim as long depth = 0, k = 0, n = len( t ), i = p
+    dim as boolean inStr_ = false
+    a = p
+    z = -1
+    while i < n
+        dim as ulong c = t[i]
+        if c = 34 then inStr_ = (inStr_ = false)
+        if inStr_ = false then
+            if c = 40 then depth += 1
+            if (c = 41) andalso (depth = 0) then z = i : exit while
+            if c = 41 then depth -= 1
+            if (c = 44) andalso (depth = 0) then
+                if k = arg then z = i : exit while
+                k += 1
+                a = i + 1
+            end if
+        end if
+        i += 1
+    wend
+    if z < 0 then return false
+    if (k < arg) andalso (instr( mid( t, a + 1, z - a ), "..." ) = 0) then return false
+    while (a < z) andalso ((t[a] = 32) orelse (t[a] = 91) orelse (t[a] = 93))
+        a += 1
+    wend
+    while (z > a) andalso ((t[z - 1] = 32) orelse (t[z - 1] = 91) orelse (t[z - 1] = 93))
+        z -= 1
+    wend
+    return z > a
 end function
 
 ' ---------------------------------------------------------------- tkEdit's lists
