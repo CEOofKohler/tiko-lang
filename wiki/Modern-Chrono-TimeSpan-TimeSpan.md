@@ -16,6 +16,7 @@ TimeSpan( d, h, mi, s, ms )
 ## Notes
 
 - zero
+- Fields that add up to more than a TimeSpan can hold give Invalid rather than wrapping.
 
 ## Examples
 

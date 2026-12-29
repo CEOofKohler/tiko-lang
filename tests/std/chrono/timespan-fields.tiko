@@ -1,0 +1,46 @@
+'' chrono: a TimeSpan built from fields is Invalid when the fields add up to more than it holds.
+#import "std/chrono"
+using chrono
+
+function Show( byref t as TimeSpan ) as ustring
+    if t.IsValid = false then return "Invalid"
+    return str( t.Ticks )
+end function
+
+'' ordinary spans
+dim as TimeSpan a = TimeSpan( 1, 2, 3 )
+dim as TimeSpan b = TimeSpan( 1, 2, 3, 4, 5 )
+dim as TimeSpan c = TimeSpan( -1, -30, 0 )
+print "h m s: "; Show( a )
+print "d h m s ms: "; Show( b )
+print "negative: "; Show( c )
+
+'' the last hour count and the last day count that fit, and the next of each
+dim as TimeSpan h1 = TimeSpan( 256204778, 0, 0 )
+dim as TimeSpan h2 = TimeSpan( 256204779, 0, 0 )
+dim as TimeSpan h3 = TimeSpan( -256204778, 0, 0 )
+dim as TimeSpan h4 = TimeSpan( -256204779, 0, 0 )
+print "hours: "; Show( h1 ); " "; Show( h2 )
+print "hours back: "; Show( h3 ); " "; Show( h4 )
+dim as TimeSpan d1 = TimeSpan( 10675199, 0, 0, 0, 0 )
+dim as TimeSpan d2 = TimeSpan( 10675200, 0, 0, 0, 0 )
+dim as TimeSpan d3 = TimeSpan( -10675200, 0, 0, 0, 0 )
+print "days: "; Show( d1 ); " "; Show( d2 ); " "; Show( d3 )
+
+'' the longest span these fields can spell, and a millisecond more
+dim as TimeSpan m1 = TimeSpan( 10675199, 2, 48, 5, 477 )
+dim as TimeSpan m2 = TimeSpan( 10675199, 2, 48, 5, 478 )
+dim as TimeSpan m3 = TimeSpan( -10675199, -2, -48, -5, -478 )
+print "longest: "; Show( m1 ); " "; Show( m2 ); " "; Show( m3 )
+
+'' fields that only pass the limit together, and fields of opposite sign that fit together
+dim as TimeSpan t1 = TimeSpan( 10675199, 3, 0, 0, 0 )
+dim as TimeSpan t2 = TimeSpan( 10675200, -24, 0, 0, 0 )
+dim as TimeSpan t3 = TimeSpan( 256204779, -60, 0 )
+print "together: "; Show( t1 )
+print "opposite: "; Show( t2 ); " "; Show( t3 )
+
+'' the factories already answered Invalid
+dim as TimeSpan f1 = TimeSpan.FromHours( 256204779 )
+dim as TimeSpan f2 = TimeSpan.FromDays( 10675200 )
+print "factories: "; Show( f1 ); " "; Show( f2 )

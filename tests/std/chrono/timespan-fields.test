@@ -1,0 +1,18 @@
+'' TimeSpan( h, mi, s ) and TimeSpan( d, h, mi, s, ms ) are Invalid when the fields pass 2^63 - 1
+'' ticks. The products and the sum wrapped: 256204779 hours was a span of minus 29,000 years.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/std/chrono/timespan-fields.tiko -o tests/std/chrono/timespan-fields.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/std/chrono/timespan-fields.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: h m s: 37230000000
+'' EXPECT-RUN-OUT: d h m s ms: 937840050000
+'' EXPECT-RUN-OUT: negative: -54000000000
+'' EXPECT-RUN-OUT: hours: 9223372008000000000 Invalid
+'' EXPECT-RUN-OUT: hours back: -9223372008000000000 Invalid
+'' EXPECT-RUN-OUT: days: 9223371936000000000 Invalid Invalid
+'' EXPECT-RUN-OUT: longest: 9223372036854770000 Invalid Invalid
+'' EXPECT-RUN-OUT: together: Invalid
+'' EXPECT-RUN-OUT: opposite: 9223371936000000000 9223372008000000000
+'' EXPECT-RUN-OUT: factories: Invalid Invalid

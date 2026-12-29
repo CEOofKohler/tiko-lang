@@ -220,6 +220,21 @@ function dtTicksFromDouble( byval v as double ) as longint
     return clngint( dtRoundHalfAway( v ) )
 end function
 
+'' The ticks of a span given as whole days, hours, minutes, seconds and milliseconds, or the
+'' sentinel when the span does not fit.  The fields are summed in milliseconds first: five
+'' LONGs cannot pass 64 bits in that unit, which leaves one product to check, and fields of
+'' opposite sign that fit together are not refused on the way.
+function dtTicksFromFields( byval d as long, byval h as long, byval mi as long, _
+                            byval s as long, byval ms as long ) as longint
+    dim as longint total = clngint( d ) * 24ll + clngint( h )
+    total = total * 60ll + clngint( mi )
+    total = total * 60ll + clngint( s )
+    total = total * 1000ll + clngint( ms )
+    if total > DT_TICKS_LLONG_MAX \ DT_TICKS_PER_MILLISECOND then return DT_INVALID_TICKS
+    if total < DT_TICKS_LLONG_MIN \ DT_TICKS_PER_MILLISECOND then return DT_INVALID_TICKS
+    return total * DT_TICKS_PER_MILLISECOND
+end function
+
 '' ================================================================= TimeSpan
 ''
 '' A FIXED duration -- an exact count of ticks.  Signed, so
@@ -318,18 +333,12 @@ constructor TimeSpan( byval t as longint )
 end constructor
 
 constructor TimeSpan( byval h as long, byval mi as long, byval s as long )
-    this.m_ticks = clngint( h ) * DT_TICKS_PER_HOUR _
-                 + clngint( mi ) * DT_TICKS_PER_MINUTE _
-                 + clngint( s ) * DT_TICKS_PER_SECOND
+    this.m_ticks = dtTicksFromFields( 0, h, mi, s, 0 )
 end constructor
 
 constructor TimeSpan( byval d as long, byval h as long, byval mi as long, _
                               byval s as long, byval ms as long )
-    this.m_ticks = clngint( d ) * DT_TICKS_PER_DAY _
-                 + clngint( h ) * DT_TICKS_PER_HOUR _
-                 + clngint( mi ) * DT_TICKS_PER_MINUTE _
-                 + clngint( s ) * DT_TICKS_PER_SECOND _
-                 + clngint( ms ) * DT_TICKS_PER_MILLISECOND
+    this.m_ticks = dtTicksFromFields( d, h, mi, s, ms )
 end constructor
 
 function TimeSpan.FromDays( byval v as double ) as TimeSpan
