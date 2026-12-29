@@ -614,9 +614,10 @@ private function BlSaveBmp( byval f as FILE ptr, byval src as any ptr, byval pal
         dim as ubyte ptr p = buffer
         select case inbpp
         case 1
-            '' The whole source PITCH, padding included -- and an image's padding
-            '' is filled at IMAGECREATE, so it is in the file.
-            memcpy( p, s, inpitch )
+            '' The source's padding too, as far as the file's row goes -- an image's is
+            '' filled at IMAGECREATE, so it is in the file. No further: a header that came
+            '' from a file may name any pitch, and 'buffer' is one row of the FILE.
+            memcpy( p, s, iif( inpitch < outpitch, inpitch, outpitch ) )
         case 2
             for x as long = 0 to w - 1
                 dim as ulong c = cptr( ushort ptr, s )[x]
