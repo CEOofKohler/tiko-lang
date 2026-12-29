@@ -321,7 +321,12 @@ union pthread_rwlockattr_t
 	__align as clong
 end union
 
-type pthread_spinlock_t as long
+'' bionic's is one 64-bit word on a 64-bit target; glibc's is an int.
+#if defined(__FB_ANDROID__) and defined(__FB_64BIT__)
+	type pthread_spinlock_t as longint
+#else
+	type pthread_spinlock_t as long
+#endif
 
 union pthread_barrier_t
 	#ifdef __FB_64BIT__
