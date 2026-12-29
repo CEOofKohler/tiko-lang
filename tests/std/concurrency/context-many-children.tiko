@@ -1,0 +1,75 @@
+'' One context takes any number of children that are alive at the same time: it took 64, and the
+'' 65th WithCancel or WithTimeout on it ended the program with a runtime error.
+#import "std/tasks"
+
+const N = 100
+
+'' All of them are told of the parent's cancel, and one made after it starts cancelled.
+scope
+    dim as tasks.CancelContext server = tasks.WithCancel( tasks.Context( ) )
+    dim as tasks.CancelContext kids( 0 to N - 1 )
+    for i as int32 = 0 to N - 1
+        kids( i ) = tasks.WithCancel( server )
+    next
+    print "children made:"; N
+
+    server.Cancel( )
+    dim as int32 told = 0
+    for i as int32 = 0 to N - 1
+        if kids( i ).IsCancelled( ) then told += 1
+    next
+    print "cancelled with the parent:"; told
+
+    dim as tasks.CancelContext late = tasks.WithCancel( server )
+    print "made after the cancel: "; late.Err( )
+end scope
+
+'' Children let go from the ends and the middle of the list leave the others in it, and a child's
+'' own cancel stays with that child.
+scope
+    dim as tasks.CancelContext server = tasks.WithCancel( tasks.Context( ) )
+    dim as tasks.CancelContext spare = tasks.WithCancel( tasks.Context( ) )
+    dim as tasks.CancelContext kids( 0 to N - 1 )
+    for i as int32 = 0 to N - 1
+        kids( i ) = tasks.WithCancel( server )
+    next
+
+    '' the last one made, the first one made, and every third one in between
+    kids( N - 1 ) = spare
+    kids( 0 ) = spare
+    for i as int32 = 3 to N - 2 step 3
+        kids( i ) = spare
+    next
+
+    kids( 1 ).Cancel( )
+    dim as int32 early = 0
+    if server.IsCancelled( ) then early += 1
+    for i as int32 = 0 to N - 1
+        if kids( i ).IsCancelled( ) then early += 1
+    next
+    print "cancelled by one child's cancel:"; early
+
+    server.Cancel( )
+    dim as int32 told = 0, kept = 0
+    for i as int32 = 0 to N - 1
+        if kids( i ).IsCancelled( ) then
+            told += 1
+        else
+            kept += 1
+        end if
+    next
+    print "let go:"; kept; ", cancelled with the parent:"; told
+end scope
+
+'' A child made and let go again and again does not stay with its parent.
+scope
+    dim as tasks.CancelContext server = tasks.WithCancel( tasks.Context( ) )
+    for round_ as int32 = 1 to 1000
+        dim as tasks.CancelContext request = tasks.WithCancel( server )
+        request.Cancel( )
+    next
+    dim as tasks.CancelContext last = tasks.WithCancel( server )
+    server.Cancel( )
+    print "after 1000 short ones: "; last.Err( )
+end scope
+print "end"

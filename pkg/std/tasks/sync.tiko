@@ -238,8 +238,6 @@ end function
 
 '' --------------------------------------------------------------- Context
 
-const CTX_MAXCHILDREN = 64
-
 type CtxState
     as any ptr             lok
     as long                refs
@@ -247,8 +245,13 @@ type CtxState
     as boolean             deadline_
     as Channel( of boolean ) done_
     as CtxState ptr        parent
-    as CtxState ptr        children( 0 to CTX_MAXCHILDREN-1 )
-    as long                nchildren
+    '' The children are a list through themselves, so a context takes any number of them and adding
+    '' one cannot fail. firstkid is under this context's lok; prevsib and nextsib are under the
+    '' PARENT's. cancelnext is the parent's alone: the children its cancel still has to tell.
+    as CtxState ptr        firstkid
+    as CtxState ptr        prevsib
+    as CtxState ptr        nextsib
+    as CtxState ptr        cancelnext
     as any ptr             timerparker      '' WithTimeout only
 end type
 
@@ -292,13 +295,12 @@ sub hCtxRelease( byval s as CtxState ptr )
     dim as CtxState ptr p = s->parent
     if( p ) then
         MutexLock( p->lok )
-        for i as long = 0 to p->nchildren-1
-            if( p->children( i ) = s ) then
-                p->children( i ) = p->children( p->nchildren-1 )
-                p->nchildren -= 1
-                exit for
-            end if
-        next
+        if( s->prevsib ) then
+            s->prevsib->nextsib = s->nextsib
+        else
+            p->firstkid = s->nextsib
+        end if
+        if( s->nextsib ) then s->nextsib->prevsib = s->prevsib
         MutexUnlock( p->lok )
         hCtxRelease( p )
     end if
@@ -325,18 +327,20 @@ sub hCtxCancel( byval s as CtxState ptr, byval isdeadline as boolean )
     '' A CHILD WHOSE refs IS 0 IS BEING FREED: its last holder let go and is about to take this lock
     '' to leave the list (hCtxRelease). Counting it up again would free it twice; nobody is left
     '' to be told of the cancel, so it is passed over.
-    dim as CtxState ptr kids( 0 to CTX_MAXCHILDREN-1 )
-    dim as long nk = 0
-    for i as long = 0 to s->nchildren-1
-        dim as CtxState ptr kid = s->children( i )
+    '' Those to tell are chained through cancelnext. Only this cancel writes it: a context has one
+    '' parent, and a parent gets here once. The count taken keeps each of them until it is read.
+    dim as CtxState ptr kids = nullptr
+    dim as CtxState ptr kid = s->firstkid
+    while( kid )
         MutexLock( kid->lok )
         if( kid->refs > 0 ) then
             kid->refs += 1                  '' keep alive across the unlock
-            kids( nk ) = kid
-            nk += 1
+            kid->cancelnext = kids
+            kids = kid
         end if
         MutexUnlock( kid->lok )
-    next
+        kid = kid->nextsib
+    wend
     '' Wake the timeout goroutine, if any, so it does not outlive the context: under the lock, as
     '' WaitGroup.Add's, because it clears timerparker under it before its thread can go.
     if( s->timerparker ) then Unpark( s->timerparker )
@@ -351,10 +355,12 @@ sub hCtxCancel( byval s as CtxState ptr, byval isdeadline as boolean )
 
     '' Propagates DOWN and only down.  Cancelling a child never touches its
     '' parent.
-    for i as long = 0 to nk-1
-        hCtxCancel( kids( i ), isdeadline )
-        hCtxRelease( kids( i ) )
-    next
+    while( kids )
+        dim as CtxState ptr nxt = kids->cancelnext      '' read first: the release may free it
+        hCtxCancel( kids, isdeadline )
+        hCtxRelease( kids )
+        kids = nxt
+    wend
 end sub
 
 function hCtxNew( byval parent as CtxState ptr ) as CtxState ptr
@@ -365,20 +371,17 @@ function hCtxNew( byval parent as CtxState ptr ) as CtxState ptr
     s->deadline_  = FALSE
     s->done_      = Channel( of boolean )( 1 )
     s->parent     = parent
-    s->nchildren  = 0
+    s->firstkid   = nullptr
+    s->prevsib    = nullptr
+    s->nextsib    = nullptr
+    s->cancelnext = nullptr
     s->timerparker = nullptr
 
     if( parent ) then
         MutexLock( parent->lok )
-        if( parent->nchildren >= CTX_MAXCHILDREN ) then
-            MutexUnlock( parent->lok )
-            MutexDestroy( s->lok )
-            delete s
-            error( FB.FB_RTERROR_ILLEGALFUNCTIONCALL )
-            return nullptr
-        end if
-        parent->children( parent->nchildren ) = s
-        parent->nchildren += 1
+        s->nextsib = parent->firstkid
+        if( parent->firstkid ) then parent->firstkid->prevsib = s
+        parent->firstkid = s
         parent->refs += 1
         dim as boolean already = parent->cancelled
         MutexUnlock( parent->lok )
