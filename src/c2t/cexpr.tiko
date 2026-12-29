@@ -123,13 +123,18 @@ private function IntLit_( byref c as CExpr, byref t as string ) as int32
     end if
     '' tiko's SUFFIX: 'ull' for C's 64-bit unsigned, 'll' for 64-bit, 'u' for any other
     '' unsigned; C's 'l' alone is dropped (tiko's literal is already wide enough), and the
-    '' value check below catches any difference in wrapping.
+    '' value check below catches any difference in wrapping. A DECIMAL LITERAL FROM 2147483648 TO
+    '' 4294967295 WITH NO 'u' takes 'll' too: in C it is signed, a long or a long long, and bare
+    '' tiko reads it unsigned -- '(3000000000 \ -2)' was 0 in tiko, which the value check, folding
+    '' it signed as C does, could not see.
     if (instr( suf, "ll" ) > 0) andalso uns then
         txt &= "ull"
     elseif instr( suf, "ll" ) > 0 then
         txt &= "ll"
     elseif uns then
         txt &= "u"
+    else
+        txt = Tko.CImport.SignedLiteral( txt )
     end if
     dim as int32 n = Node_( c, NK_INT, "" )
     c.nodes[n].text = txt

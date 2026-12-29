@@ -214,6 +214,22 @@ private function ValueText_( byref x as CImp, byval vd as CXCursor ) as string
     return r
 end function
 
+'' A SIGNED VALUE FROM 2147483648 TO 4294967295 TAKES 'll'. tiko types a bare decimal literal by
+'' its size, as fbc does, and in that range alone the type is unsigned (UINTEGER): written
+'' 'const BIG = 3000000000', C's signed long or long long compared above -1 as unsigned, and
+'' 'BIG \ -2' was 0. With 'll' it is a LONGINT. Below the range and above it a bare literal is
+'' signed already, a negative value's negation is signed, and an unsigned value carries 'ull'.
+'' 'v' is a value as ValueText_ gives it; anything but ten digits in that range is returned as is.
+function SignedLiteral( byref v as string ) as string
+    if len( v ) <> 10 then return v
+    for i as int32 = 0 to 9
+        if (v[i] < 48) orelse (v[i] > 57) then return v
+    next
+    dim as uint64 n = valulng( v )
+    if (n >= 2147483648ull) andalso (n <= 4294967295ull) then return v & "ll"
+    return v
+end function
+
 '' ---------------------------------------------------------------- record-valued macros
 ''
 '' raylib spells its colours as compound literals:
@@ -616,7 +632,7 @@ sub MacroPass( byref x as CImp )
             continue for
         end if
         dim as string nm = NameClaim( x, NS_VALUE, x.macroNames[i], RK_CONST )
-        x.decls.Push( "const " & nm & " = " & values( i ) )
+        x.decls.Push( "const " & nm & " = " & SignedLiteral( values( i ) ) )
     next
 
     '' THE ALIASES. Whatever produced no value is stringified; an expansion that is a plain

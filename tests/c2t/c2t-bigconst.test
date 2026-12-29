@@ -1,0 +1,12 @@
+'' tiko c2t: a signed C literal from 2147483648 to 4294967295 is written with 'll'. Bare, tiko
+'' reads it unsigned, so '(3000000000 \ -2)' was 0 there, not -1500000000, and c2t's own value
+'' check, which folds it signed, could not see that.
+'' TEST: cli
+'' CLEAN: build/.c2t/bigconst
+'' ARGS: c2t tests/c2t/src/bigconst.h -o build/.c2t/bigconst/bigconst.ti
+'' EXPECT-EXIT: 0
+'' EXPECT-FILE-HAS: build/.c2t/bigconst/bigconst.ti :: #define BC_PLAIN 3000000000ll
+'' EXPECT-FILE-HAS: build/.c2t/bigconst/bigconst.ti :: #define BC_LL 3000000000ll
+'' EXPECT-FILE-HAS: build/.c2t/bigconst/bigconst.ti :: #define BC_HALF (3000000000ll
+'' EXPECT-FILE-HAS: build/.c2t/bigconst/bigconst.ti :: #define BC_SMALL 5
+'' EXPECT-FILE-NOT-HAS: build/.c2t/bigconst/bigconst.ti :: 3000000000 \\
