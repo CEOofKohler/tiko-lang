@@ -152,6 +152,7 @@ public type SettingsDialog
     FiRecovery as TK_WIDGET ptr
     FiBackups as TK_WIDGET ptr
     FiProjects as long                    ' a Paths index
+    FiStaticSdl as TK_WIDGET ptr
     ' [build] default (on the Builds page)
     BuDefault as TK_WIDGET ptr
     ' [build]: running
@@ -340,6 +341,7 @@ sub SettingsDialog.Open( byval owner as TK_FORM ptr, byref s as const settings.E
     Pages.AddSpace( 8 )
     FiBackups = Pages.AddNumber( i18n.Tr( "prefs.backup_generations", "Earlier versions kept" ), 0, 100 )
     FiProjects = Pages.AddPath( i18n.Tr( "prefs.projects_dir", "Projects folder" ), PICK_FOLDER, i18n.Tr( "prefs.projects_dir_cue", "where the file dialog opens" ) )
+    FiStaticSdl = Pages.AddCheck( i18n.Tr( "prefs.static_sdl", "New GUI projects link SDL into the program" ), false )
 
     ' ---- Builds: [build] default, then the [[builds]] (Add / Modify open the Build form)
     Pages.Cur = Page.Builds
@@ -446,6 +448,7 @@ sub SettingsDialog.LoadViews( )
     tkCheckBox_SetChecked( FiRecovery, s->Recovery )
     tkNumericUpDown_SetValue( FiBackups, s->BackupGenerations )
     Pages.Paths( FiProjects ).SetPath( s->ProjectsDir )
+    tkCheckBox_SetChecked( FiStaticSdl, s->StaticSdl )
 
     tkTextBox_SetText( RuCommandLine, s->CommandLine )
     Pages.Paths( RuWorkingDir ).SetPath( s->WorkingDir )
@@ -574,6 +577,7 @@ function SettingsDialog.Collect( byref why as ustring ) as boolean
     s->Recovery = tkCheckBox_GetChecked( FiRecovery )
     s->BackupGenerations = dlgparts.NumberOf( FiBackups )
     s->ProjectsDir = trim( Pages.Paths( FiProjects ).Path( ) )
+    s->StaticSdl = tkCheckBox_GetChecked( FiStaticSdl )
 
     s->CommandLine = tkTextBox_GetText( RuCommandLine )
     s->WorkingDir = trim( Pages.Paths( RuWorkingDir ).Path( ) )

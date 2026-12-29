@@ -20,7 +20,7 @@
 '     [files]    new_eol (native | crlf | lf), new_encoding (utf8 | utf8bom | utf16 | ansi),
 '                save_before_build, trim_trailing, recovery, recovery_idle_ms, recovery_max_ms,
 '                recovery_max_mb, backup_generations (docs/tkEdit/BACKUP.md),
-'                projects_dir
+'                projects_dir, static_sdl
 '     [compiler] tiko, run_in_terminal: the machine's, with a project too
 '     [build]    default, includes, libs, libpaths, defines = { }, subsystem, command_line,
 '                working_dir, env = { }: a file built WITHOUT a project (docs/tkEdit/PROJECTS.md §5)
@@ -110,6 +110,7 @@ public type EditorSettings
     RecoveryMaxMb as long = 32            ' a buffer bigger than this is not kept
     BackupGenerations as long             ' versions a save replaces kept per file in <config>/backups; 0 = off
     ProjectsDir  as ustring              ' where new projects and File > Open start; "" = wherever the dialog opens
+    StaticSdl    as boolean               ' a new GUI project's main links SDL into the program
     ' [compiler]
     Tiko         as ustring              ' "" = tiko on PATH, else beside tkEdit (build.SiblingCompiler)
     RunInTerminal as boolean = true
@@ -240,6 +241,7 @@ public function FromToml( byref root as config.TomlValue ) as EditorSettings
     s.RecoveryMaxMb = Clamp( tomlget.GetInt( f, "recovery_max_mb", s.RecoveryMaxMb ), 1, 1024 )
     s.BackupGenerations = Clamp( tomlget.GetInt( f, "backup_generations", s.BackupGenerations ), 0, 100 )
     s.ProjectsDir = trim( tomlget.GetStr( f, "projects_dir", s.ProjectsDir ) )
+    s.StaticSdl = tomlget.GetBool( f, "static_sdl", s.StaticSdl )
     dim as config.TomlValue c = tomlget.Table( root, "compiler" )
     s.Tiko = tomlget.GetStr( c, "tiko", s.Tiko )
     s.RunInTerminal = tomlget.GetBool( c, "run_in_terminal", s.RunInTerminal )
@@ -402,6 +404,7 @@ public function ToToml( byref s as const EditorSettings ) as ustring
         KeyLine( "recovery_max_mb", str( s.RecoveryMaxMb ), "a bigger buffer is not kept, 1 .. 1024" ) & _
         KeyLine( "backup_generations", str( s.BackupGenerations ), "versions a save replaces kept per file, 0 (off) .. 100" ) & _
         KeyLine( "projects_dir", tomlget.Quoted( s.ProjectsDir ), "a full path: new projects and File > Open start there; '' = where the file dialog opens" ) & _
+        KeyLine( "static_sdl", BoolText( s.StaticSdl ), "a new GUI project's main has '#import ""vendor/SDL3"" link static'" ) & _
         nl & _
         "[compiler]" & nl & _
         KeyLine( "tiko", tomlget.Quoted( s.Tiko ), "'' = tiko on PATH, else a toolchain beside tkEdit" ) & _

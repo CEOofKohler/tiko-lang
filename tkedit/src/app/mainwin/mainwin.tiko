@@ -483,6 +483,18 @@ public function StarterText( byval tag as long ) as ustring
     return ""
 end function
 
+' A new GUI program's main with SDL linked into it, after its first line (the comment that says what
+' it is). In the source and not in a setting, so it builds the same from any place, by anyone.
+public function WithStaticSdl( byref text as const ustring ) as ustring
+    dim as ustring nl = wchr( 10 )
+    dim as long eol = instr( text, nl )
+    return left( text, eol ) _
+        & "' SDL goes inside the program: nothing to install or ship with it. On Windows, building needs" & nl _
+        & "' Visual Studio's C++ libraries. Without this line, SDL's libraries are files beside the program." & nl _
+        & "#import ""vendor/SDL3"" link static" & nl _
+        & mid( text, eol + 1 )
+end function
+
 public type Window
     ' ---- set before Create (the self-test points them elsewhere)
     ConfigDir as ustring                ' settings.toml, keybindings.toml, session.toml, themes/
@@ -5398,7 +5410,7 @@ sub Window.OpenNewProjectDialog( )
     gProjectHost = @this
     NewProjDlg = new projectdlg.NewProjectDialog
     NewProjDlg->Pick = @ProjectPick_
-    NewProjDlg->Open( form, folder_, name_, main_ )
+    NewProjDlg->Open( form, folder_, name_, main_, Prefs.StaticSdl )
     if NewProjDlg->Win = 0 then
         delete NewProjDlg
         NewProjDlg = 0
@@ -5414,6 +5426,7 @@ function Window.FinishNewProject( byval ok as boolean ) as boolean
     NewProjDlg = 0
     dim as ustring folder_ = dlg->OutFolder, name_ = dlg->OutName, main_ = dlg->OutMain, has_ = dlg->HasProject
     dim as long kind = dlg->OutKind
+    dim as boolean staticSdl = dlg->OutStaticSdl
     dlg->Close( )
     delete dlg
     if ok = false then return false
@@ -5423,7 +5436,9 @@ function Window.FinishNewProject( byval ok as boolean ) as boolean
     dim as boolean fresh = (fs.Exists( mainPath ) = false)     ' code already there isn't made strict
     if fresh then
         discard fs.CreateDirAll( fs.PathParent( mainPath ) )
-        if fs.WriteAtomic( mainPath, StarterText( iif( kind >= 2, NEWITEM_MODULE, NEWITEM_CONSOLE ) ) ).IsOk( ) = false then
+        dim as ustring start = StarterText( iif( kind >= 2, NEWITEM_MODULE, NEWITEM_CONSOLE ) )
+        if staticSdl then start = WithStaticSdl( start )
+        if fs.WriteAtomic( mainPath, start ).IsOk( ) = false then
             this.SetMessage( strings.Format( i18n.Tr( "message.could_not_write", "could not write {}" ), mainPath ) )
             return false
         end if

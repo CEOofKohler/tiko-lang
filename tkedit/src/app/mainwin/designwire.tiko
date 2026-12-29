@@ -682,9 +682,9 @@ end function
 
 ' The main that shows one form, in the project's theme (appTheme: its fonts before Init, the rest after),
 ' with the project's resources (appResources) named before either.
-private function FormMain_( byref pkg as const ustring, byref formName as const ustring ) as ustring
+private function FormMain_( byref pkg as const ustring, byref formName as const ustring, byval staticSdl as boolean ) as ustring
     dim as ustring nl = wchr( 10 )
-    return "' " & pkg & ": starts the program and shows its first form." & nl _
+    dim as ustring o = "' " & pkg & ": starts the program and shows its first form." & nl _
         & "#import ""vendor/tkControls/tkApp""" & nl _
         & "#import ""./appResources""" & nl _
         & "#import ""./appTheme""" & nl _
@@ -698,6 +698,8 @@ private function FormMain_( byref pkg as const ustring, byref formName as const 
         & "dim as " & formName & ".Form mainForm" & nl _
         & "mainForm.Build( )" & nl _
         & "end tkApp_Run( mainForm.Handle )" & nl
+    if staticSdl then return WithStaticSdl( o )
+    return o
 end function
 
 ' The project's resources: appResources/appResources.tkres, none yet, and its module. One already
@@ -1397,7 +1399,7 @@ function Window.NewProjectForForm( byref formPath as const ustring ) as boolean
             return false
         end if
         dim as ustring pkg = PackageName_( fs.PathFileName( dir_ ) )
-        if (WriteNew_( manifest, GuiManifest_( pkg, false ) ) = false) orelse (WriteNew_( mainPath, FormMain_( pkg, formName ) ) = false) _
+        if (WriteNew_( manifest, GuiManifest_( pkg, false ) ) = false) orelse (WriteNew_( mainPath, FormMain_( pkg, formName, Prefs.StaticSdl ) ) = false) _
            orelse (CreateThemeFiles_( dir_ ) = false) orelse (CreateResourceFiles_( dir_ ) = false) then
             this.SetMessage( pkg & ": " & i18n.Tr( "message.cannot_create", "can't be created" ) )
             return false
@@ -1469,7 +1471,7 @@ function Window.NewFormProject( byref folder as const ustring ) as boolean
     if this.NewProjectFolder( folder, dir_, manifest ) = false then return false
     dim as ustring pkg = fs.PathFileName( dir_ )
     dim as boolean ok = WriteNew_( manifest, GuiManifest_( pkg ) )
-    ok = ok andalso WriteNew_( fs.PathJoin( dir_, "main.tiko" ), FormMain_( pkg, "frmMain" ) )
+    ok = ok andalso WriteNew_( fs.PathJoin( dir_, "main.tiko" ), FormMain_( pkg, "frmMain", Prefs.StaticSdl ) )
     ok = ok andalso CreateThemeFiles_( dir_ )
     ok = ok andalso CreateResourceFiles_( dir_ )
     dim as ustring formPath = CreateFormFiles_( dir_, "frmMain" )

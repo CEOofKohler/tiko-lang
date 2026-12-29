@@ -15,7 +15,7 @@
 ' Now ) -- only what changed, so the person's comments and every table and key the dialog does not
 ' edit stay -- and the resource file and manifest when that was switched on.
 '
-' NEW PROJECT: Folder, Name, Main file, Kind; Create (Open, when the folder has a project file).
+' NEW PROJECT: Folder, Name, Main file, Kind, and for a GUI program SDL inside it or not; Create (Open, when the folder has a project file).
 ' The host writes project.toml and opens the project.
 '
 ' Both are windows of their own first and modal second (Open, then RunModal), as Settings.
@@ -33,6 +33,7 @@
 #import "vendor/tkControls/tkLabel"
 #import "vendor/tkControls/tkTextBox"
 #import "vendor/tkControls/tkComboBox"
+#import "vendor/tkControls/tkCheckBox"
 #import "vendor/tkControls/tkToggle"
 using containers
 using tkApp
@@ -41,6 +42,7 @@ using tkButton
 using tkLabel
 using tkTextBox
 using tkComboBox
+using tkCheckBox
 using tkToggle
 
 public enum Outcome explicit
@@ -253,6 +255,7 @@ public type NewProjectDialog
     LblName as TK_WIDGET ptr
     LblMain as TK_WIDGET ptr
     LblKind as TK_WIDGET ptr
+    ChkSdl as TK_WIDGET ptr               ' a GUI program's; off while its main file is there already
     Hint as TK_WIDGET ptr
     BtnCreate as TK_WIDGET ptr
     BtnCancel as TK_WIDGET ptr
@@ -261,10 +264,12 @@ public type NewProjectDialog
     OutName as ustring
     OutMain as ustring
     OutKind as long                       ' 0 console program, 1 GUI program, 2 DLL, 3 library
+    OutStaticSdl as boolean               ' the main file to be written imports SDL3 'link static'
     AutoName as ustring                   ' the folder's name as last seen: Name follows it until it's changed
     HasProject as ustring                 ' the folder's project file, when it has one: Open, not Create
 
-    declare sub Open( byval owner as TK_FORM ptr, byref folder_ as const ustring, byref name_ as const ustring, byref main_ as const ustring )
+    declare sub Open( byval owner as TK_FORM ptr, byref folder_ as const ustring, byref name_ as const ustring, byref main_ as const ustring, _
+                      byval staticSdl as boolean )
     declare function RunModal( ) as boolean
     declare sub Finish( byval ok as boolean )
     declare sub Close( )
@@ -294,9 +299,19 @@ private sub OnNewFolder( byval part as any ptr, byval tag as long )
     d->Refresh( )
 end sub
 
+private sub OnNewKind( byval h as TK_WIDGET ptr, byval idxOld as long, byval idxNew as long )
+    dim as NewProjectDialog ptr d = NewDlg_( h )
+    if d then d->Refresh( )
+end sub
 
-sub NewProjectDialog.Open( byval owner as TK_FORM ptr, byref folder_ as const ustring, byref name_ as const ustring, byref main_ as const ustring )
-    Win = tkApp_NewForm( i18n.Tr( "proj.new_title", "New Project" ), 560, 260, owner, tkForm_Host( owner )->fScaleForced )
+private sub OnNewMain( byval h as TK_WIDGET ptr )
+    dim as NewProjectDialog ptr d = NewDlg_( h )
+    if d then d->Refresh( )
+end sub
+
+sub NewProjectDialog.Open( byval owner as TK_FORM ptr, byref folder_ as const ustring, byref name_ as const ustring, byref main_ as const ustring, _
+                           byval staticSdl as boolean )
+    Win = tkApp_NewForm( i18n.Tr( "proj.new_title", "New Project" ), 560, 296, owner, tkForm_Host( owner )->fScaleForced )
     if Win = 0 then exit sub
     Win->Tag = @this
     tkForm_OnClose( Win, function( byval f as TK_FORM ptr ) as boolean
@@ -322,6 +337,12 @@ sub NewProjectDialog.Open( byval owner as TK_FORM ptr, byref folder_ as const us
         n += 1
     next
     tkComboBox_SetCurSel( KindPick, 0 )
+    tkComboBox_SetSelChangeCallback( KindPick, @OnNewKind )
+    tkTextBox_SetChangeCallback( BoxMain, @OnNewMain )
+    ChkSdl = tkCheckBox_Create( root_, 7 )
+    tkCheckBox_SetText( ChkSdl, i18n.Tr( "proj.static_sdl", "Link SDL into the program" ) )
+    tkCheckBox_SetTooltipText( ChkSdl, i18n.Tr( "proj.static_sdl_tip", "Writes '#import ""vendor/SDL3"" link static' into a new main file. On Windows, building it needs Visual Studio's C++ libraries." ) )
+    tkCheckBox_SetChecked( ChkSdl, staticSdl )
     Hint = dlgparts.Caption( root_, "" )
     BtnCreate = tkButton_Create( root_, 5 )
     tkButton_SetClickCallback( BtnCreate, @OnNewButton )
@@ -355,6 +376,10 @@ sub NewProjectDialog.Refresh( )
         tkButton_SetText( BtnCreate, i18n.Tr( "proj.create", "Create" ) )
         tkLabel_SetText( Hint, "" )
     end if
+    ' the import goes into a main file New Project writes, never into code already there
+    dim as ustring m = trim( tkTextBox_GetText( BoxMain ) )
+    tkWidget_Show( ChkSdl, tkComboBox_GetCurSel( KindPick ) = 1 )
+    tkWidget_Enable( ChkSdl, (len( HasProject ) = 0) andalso ((len( f ) = 0) orelse (len( m ) = 0) orelse (fs.Exists( fs.PathJoin( f, m ) ) = false)) )
 end sub
 
 sub NewProjectDialog.Layout( )
@@ -368,6 +393,7 @@ sub NewProjectDialog.Layout( )
     tkWidget_SetPos( LblName, mx, y, capW, rowH ) : tkWidget_SetPos( BoxName, x, y, w, rowH ) : y += rowH + gap
     tkWidget_SetPos( LblMain, mx, y, capW, rowH ) : tkWidget_SetPos( BoxMain, x, y, w, rowH ) : y += rowH + gap
     tkWidget_SetPos( LblKind, mx, y, capW, rowH ) : tkWidget_SetPos( KindPick, x, y, w \ 2, rowH ) : y += rowH + gap
+    tkWidget_SetPos( ChkSdl, x, y, w, rowH ) : y += rowH + gap
     tkWidget_SetPos( Hint, mx, y, cw - 2 * mx, rowH )
     dim as long by = ch - mx - bh
     tkWidget_SetPos( BtnCancel, cw - mx - bw, by, bw, bh )
@@ -389,6 +415,7 @@ sub NewProjectDialog.Finish( byval ok as boolean )
         OutName = trim( tkTextBox_GetText( BoxName ) )
         OutMain = trim( tkTextBox_GetText( BoxMain ) )
         OutKind = tkComboBox_GetCurSel( KindPick )
+        OutStaticSdl = (OutKind = 1) andalso tkWidget_IsEnabled( ChkSdl ) andalso tkCheckBox_GetChecked( ChkSdl )
         if len( OutFolder ) = 0 then
             tkLabel_SetText( Hint, i18n.Tr( "proj.need_folder", "choose a folder for the project" ) )
             exit sub

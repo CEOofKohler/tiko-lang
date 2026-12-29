@@ -68,7 +68,7 @@ private sub SettingsChecks( byref c as tally.Checker )
     dim as ustring txt = "version = 1" & nl & "[editor]" & nl & "font_size = 14" & nl & "tab_size = 99" & nl & "extra_line_spacing = 99" & nl & _
         "use_tabs = true" & nl & "wrap = 'yes'" & nl & "double_comment = false" & nl & "margin_click = ' Breakpoint '" & nl & "[ui]" & nl & "theme = 'light'" & nl & "language = ' DE '" & nl & "show_menu = false" & nl & "toolbar = false" & nl & "tab_strip = false" & nl & "single_instance = false" & nl & "explorer = true" & nl & "explorer_side = ' Right '" & nl & "explorer_hide_generated = false" & nl & _
         "file_dialogs = ' BuiltIn '" & nl & "[statusbar]" & nl & "show_keys = false" & nl & _
-        "[files]" & nl & "new_eol = 'lf'" & nl & "new_encoding = 'utf8bom'" & nl & "projects_dir = ' C:\my p '" & nl & _
+        "[files]" & nl & "new_eol = 'lf'" & nl & "new_encoding = 'utf8bom'" & nl & "projects_dir = ' C:\my p '" & nl & "static_sdl = true" & nl & _
         "[compiler]" & nl & "tiko = 'C:/t/tiko.exe'" & nl & "includes = ['a', 'b']" & nl & _
         "[debug]" & nl & "adapter = '/opt/lldb-dap'" & nl & _
         "[[builds]]" & nl & "name = 'Fast'" & nl & "options = '-O3'" & nl & _
@@ -97,6 +97,7 @@ private sub SettingsChecks( byref c as tally.Checker )
         c.Check( s.NewLineEnd = settings.NewEol.Lf, "new_eol read" )
         c.Check( s.NewEncoding = docencoding.FileEncoding.Utf8Bom, "new_encoding read" )
         c.Same( s.ProjectsDir, "C:\my p", "projects_dir read, trimmed" )
+        c.Check( s.StaticSdl, "static_sdl read" )
         c.Same( s.Tiko, "C:/t/tiko.exe", "tiko read" )
         c.SameNum( s.Includes.Count( ), 2, "includes read" )
         c.SameNum( s.Builds.Count( ), 2, "builds replace the defaults; a nameless one is skipped" )
@@ -112,6 +113,7 @@ private sub SettingsChecks( byref c as tally.Checker )
                      "and reads back its values" )
             c.Same( w.Tiko, s.Tiko, "a quote and backslashes survive" )
             c.Same( w.ProjectsDir, s.ProjectsDir, "projects_dir survives" )
+            c.Check( w.StaticSdl, "static_sdl survives" )
             c.Same( w.Language, "de", "language survives" )
             c.Check( w.ShowMenu = false, "show_menu survives" )
             c.Check( w.ShowToolbar = false, "toolbar survives" )

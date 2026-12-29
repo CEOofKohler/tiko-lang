@@ -24,9 +24,11 @@
 #import "tka/dlgparts"
 #import "vendor/tkControls/tkApp"
 #import "vendor/tkControls/tkTest"
+#import "vendor/tkControls/tkPaint"
 #import "vendor/tkControls/tkLabel"
 #import "vendor/tkControls/tkTextBox"
 #import "vendor/tkControls/tkComboBox"
+#import "vendor/tkControls/tkCheckBox"
 #import "vendor/tkControls/tkButton"
 #import "vendor/tkControls/tkToggle"
 using containers
@@ -37,6 +39,7 @@ using tkTest
 using tkLabel
 using tkTextBox
 using tkComboBox
+using tkCheckBox
 using tkButton
 using tkToggle
 
@@ -169,7 +172,14 @@ public sub ProjectPass( byref t as Tally, byval sc as single )
         np->Folder.SetPath( nd )
         tkTextBox_SetText( np->BoxName, "fresh" )
         tkTextBox_SetText( np->BoxMain, "main.tiko" )
+        t.Check( np->ChkSdl->isVisible = false, P( sc, "static SDL: no box for a console program" ) )
         tkComboBox_SetCurSel( np->KindPick, 1 )                       ' GUI program
+        np->Refresh( )
+        dim as tkPaint.TKRECT rs, rh, rb
+        tkWidget_AbsRect( np->ChkSdl, rs ) : tkWidget_AbsRect( np->Hint, rh ) : tkWidget_AbsRect( np->BtnCreate, rb )
+        t.Check( np->ChkSdl->isVisible andalso (tkCheckBox_GetChecked( np->ChkSdl ) = false) andalso (rs.bottom <= rh.top) andalso (rh.bottom <= rb.top), _
+                 P( sc, "static SDL: a box for a GUI program, off, clear of the hint and the buttons" ) )
+        tkCheckBox_SetChecked( np->ChkSdl, true )
         np->Finish( true )
         t.Check( mw.FinishNewProject( np->Result ), P( sc, "project: Create made the project and opened it" ) )
     end if
@@ -179,6 +189,32 @@ public sub ProjectPass( byref t as Tally, byval sc as single )
              (instr( nt, "[target.main]" & nl & "main = 'main.tiko'" & nl & "subsystem = 'gui'" & nl ) > 0), _
              P( sc, "project: project.toml (subsystem = 'gui') and main.tiko written" ) )
     t.Check( TikoTakes_( nd, tout ), P( sc, "project: tiko takes the new project: " & tout ) )
+    dim as ustring sdlLine = wchr( 10 ) & "#import ""vendor/SDL3"" link static" & wchr( 10 )
+    t.Check( instr( fs.ReadAllText( fs.PathJoin( nd, "main.tiko" ) ).ValueOr( "" ), sdlLine ) > 0, P( sc, "static SDL: ticked, main.tiko imports it" ) )
+    ' the setting: the box starts ticked, off over a main file already there; New > GUI Application follows it
+    mw.CloseProject( )
+    mw.Prefs.StaticSdl = true
+    WriteFile_( fs.PathJoin( root_, "had", "main.tiko" ), "print 1" & wchr( 10 ) )
+    mw.OpenNewProjectDialog( )
+    np = mw.NewProjDlg
+    if np then
+        np->Folder.SetPath( fs.PathJoin( root_, "had" ) )
+        tkTextBox_SetText( np->BoxName, "had" )
+        tkTextBox_SetText( np->BoxMain, "main.tiko" )
+        tkComboBox_SetCurSel( np->KindPick, 1 )
+        np->Refresh( )
+        t.Check( tkCheckBox_GetChecked( np->ChkSdl ) andalso (tkWidget_IsEnabled( np->ChkSdl ) = false), P( sc, "static SDL: the setting ticks it; off while the main file is there" ) )
+        np->Finish( true )
+        t.Check( mw.FinishNewProject( np->Result ) andalso (fs.ReadAllText( fs.PathJoin( root_, "had", "main.tiko" ) ).ValueOr( "" ) = "print 1" & wchr( 10 )), _
+                 P( sc, "static SDL: code already there isn't touched" ) )
+    end if
+    mw.CloseProject( )
+    t.Check( mw.NewFormProject( fs.PathJoin( root_, "guion" ) ) andalso _
+             (instr( fs.ReadAllText( fs.PathJoin( root_, "guion", "main.tiko" ) ).ValueOr( "" ), sdlLine ) > 0), P( sc, "static SDL: New > GUI Application has the line" ) )
+    mw.CloseProject( )
+    mw.Prefs.StaticSdl = false
+    t.Check( mw.NewFormProject( fs.PathJoin( root_, "guioff" ) ) andalso _
+             (instr( fs.ReadAllText( fs.PathJoin( root_, "guioff", "main.tiko" ) ).ValueOr( "" ), "vendor/SDL3" ) = 0), P( sc, "static SDL: ... and not with the setting off" ) )
     mw.CloseProject( )
     mw.OpenNewProjectDialog( )
     np = mw.NewProjDlg

@@ -30,6 +30,11 @@ myapp/
     frmMain.tiko        your code
 ```
 
+To put SDL inside the program, so that the people who run it install nothing, tick **New GUI projects
+link SDL into the program** in tkEdit's Settings, Files page, before making the project, or add
+`#import "vendor/SDL3" link static` to `main.tiko` yourself. On Windows, building it needs Visual
+Studio's C++ libraries. [tkControls](Category-tkControls) has the details.
+
 **Design > New Form...** adds another form to a program. Press **F5** to build and run.
 
 From the designer, **Alt+F5** (Test Form) shows the form in its own window with working controls and no
