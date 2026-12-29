@@ -236,7 +236,9 @@ entry( ) {
     cbuild)
         _dir="$_x/$(_get dir)"; _objs=
         for _p in $_pats; do
-            patch -p1 -s -t -d "$_dir" -i "$_p" || die "$_mod: patch $(basename "$_p") does not apply"
+            # -N: with -t alone, patch takes a change that is already in the source back OUT and exits 0.
+            # A patch the pinned source no longer needs has to stop the build, not undo its own fix.
+            patch -p1 -s -N -t -d "$_dir" -i "$_p" || die "$_mod: patch $(basename "$_p") does not apply"
             note "$_mod [$_tab]: patched with $(basename "$_p")"
         done
         for _c in $(_get copies); do
