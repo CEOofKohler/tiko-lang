@@ -1,0 +1,55 @@
+'' cleanup-next-proc-run.tiko -- a checked expression in a defer leaves the next procedure alone
+'' (issue #127). -fcleanup-on-error lowers the defer a second time in the landing, after the
+'' procedure's error jumps are resolved; the checks in it were then resolved in the NEXT
+'' procedure, whose blocks of the same numbers became 'unreachable'.
+''
+'' WHICH block is hit depends on how many the first procedure has, so four pairs pad it
+'' differently, and the second procedure is mostly blocks that must fall or jump somewhere.
+
+dim shared as int32 g
+
+sub Bump( byval p as int32 ptr )
+    g += *p
+end sub
+
+#macro Pair( n, pad )
+sub First##n( byval p as int32 ptr )
+    defer Bump( @p[*p] )
+    pad
+end sub
+
+function Second##n( byval k as int32 ) as int32
+    dim as int32 r = 0
+    dim as int32 w = k
+    do while w > 0
+        if w = 100 then exit do
+        r += w
+        w -= 1
+    loop
+    w = k
+    do while w > 0
+        if w = 100 then exit do
+        r += w
+        w -= 1
+    loop
+    w = k
+    do while w > 0
+        if w = 100 then exit do
+        r += w
+        w -= 1
+    loop
+    return r
+end function
+#endmacro
+
+Pair( 0, g += 0 )
+Pair( 1, if g = 99 then print "x" )
+Pair( 2, if g = 99 then print "x" else if g = 98 then print "y" )
+Pair( 3, for i as int32 = 1 to 2 : g += 0 : next )
+
+dim as int32 z = 0
+First0( @z ) : print "0:"; Second0( 5 )
+First1( @z ) : print "1:"; Second1( 5 )
+First2( @z ) : print "2:"; Second2( 5 )
+First3( @z ) : print "3:"; Second3( 5 )
+print "done"

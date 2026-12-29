@@ -385,6 +385,15 @@ sub EndCleanFrame_( byref c as Ctx, byref fr as ProcFrame )
         c.movedOutSlot1 = savedMoved
         c.clnLanding = false
 
+        '' THE LANDING'S OWN ERROR JUMPS ARE UNREACHABLE: an error during a walk ends in hDie.
+        '' ResolveErrorJumps_ has already run for this procedure, so what is recorded now came
+        '' from the landing alone. Left recorded, the block numbers were resolved in the NEXT
+        '' procedure lowered, whose blocks of those numbers lost their terminators (issue #127).
+        for q as int32 = 0 to c.errIndirectBlocks.Count - 1
+            c.f->blocks[cast( int32, c.errIndirectBlocks[q] )].term = cast( uint8, MTERM_UNREACHABLE )
+        next
+        c.errIndirectBlocks.Clear( )
+
         '' EVERY LOCAL THE LANDING TOUCHES has its address in the record's tail: the moved
         '' landing reaches them through it, and the setjmp one needs them in memory -- setjmp
         '' returns a second time with the registers it saved, so a local the optimiser kept in
