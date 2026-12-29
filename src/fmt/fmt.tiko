@@ -354,6 +354,137 @@ private function KwClass_( byref kt as KwTable_, byref low as string ) as int32
     return 1 + cast( int32, kt.map.ClassOf( id ) )
 end function
 
+'' ------------------------------------------------------------------- declared names
+
+'' Words that never name a field of a TYPE, where most keywords may ('Type as long', 'To as
+'' long'): the declarers and the operator words, the parser's own list (parser/declfield.tiko).
+private function IsFieldNameWord_( byref w as string ) as boolean
+    select case w
+    case "as", "const", "declare", "dim", "redim", "enum", "static", "private", "protected", "public", _
+         "and", "andalso", "eqv", "imp", "mod", "not", "or", "orelse", "shl", "shr", "xor", "delete", "new"
+        return false
+    end select
+    return true
+end function
+
+private sub KeepCase_( byref toks as FmtTokVec, byval which as int32 )
+    dim as FmtTok ptr t = @toks[which]
+    if t->kind = FT_WORD then t->isName = true
+end sub
+
+'' Marks the words of one statement that DECLARE A NAME the program reads back as it is written
+'' -- an ENUM's constants (enumname), a TYPE's fields (derive text, visitfields) -- so that one
+'' a keyword spells keeps its case. 'inBlock' is the block the statement stands in ("enum",
+'' "type" ...); 'bitNext' says ': <number>' follows it, a bitfield's 'name : 3 as T'. The
+'' statement's tokens are toks[sx[0..]], as for Classify_.
+private sub MarkNames_ _
+    ( byref toks as FmtTokVec, byref sx as containers.Array( of int32 ), byref inBlock as string, _
+      byval bitNext as boolean )
+
+    dim as int32 n = sx.Count
+    if n = 0 then return
+    #define W_( k ) toks[sx[k]].low
+    #define K_( k ) toks[sx[k]].kind
+    #define T_( k ) toks[sx[k]].text
+
+    '' ---- an ENUM's constants: the first word of the statement, and of each item after a ','
+    if inBlock = "enum" then
+        if (K_( 0 ) <> FT_WORD) orelse (W_( 0 ) = "end") then return
+        dim as int32 depth = 0
+        dim as boolean atName = true
+        for k as int32 = 0 to n - 1
+            if atName then KeepCase_( toks, sx[k] )
+            atName = false
+            select case T_( k )
+            case "(", "[", "{"
+                depth += 1
+            case ")", "]", "}"
+                depth -= 1
+            case ","
+                if depth = 0 then atName = true
+            end select
+        next
+        return
+    end if
+    if (inBlock <> "type") andalso (inBlock <> "union") andalso (inBlock <> "class") then return
+
+    '' ---- a TYPE's fields. DIM may come first; then it is 'as T a, b' or 'name as T'.
+    dim as int32 i = 0
+    if (n > 1) andalso (K_( 0 ) = FT_WORD) then
+        if (W_( 0 ) = "dim") orelse (W_( 0 ) = "redim") then i = 1
+    end if
+    if K_( i ) <> FT_WORD then return
+    if W_( i ) = "as" then
+        '' 'as T a, b( 0 to 3 ), c = 1': the first name is the last word before the first ','
+        '' or '=' (its bounds skipped), and another follows each later ','.
+        dim as int32 depth = 0, sep = n
+        for k as int32 = i + 1 to n - 1
+            select case T_( k )
+            case "(", "[", "{"
+                depth += 1
+            case ")", "]", "}"
+                depth -= 1
+            case ",", "=", "=>"
+                if depth = 0 then
+                    sep = k
+                    exit for
+                end if
+            end select
+        next
+        dim as int32 q = sep - 1
+        if (q > i) andalso (T_( q ) = ")") then
+            dim as int32 d = 0
+            while q > i
+                if T_( q ) = ")" then d += 1
+                if T_( q ) = "(" then
+                    d -= 1
+                    if d = 0 then exit while
+                end if
+                q -= 1
+            wend
+            q -= 1
+        end if
+        if q > i + 1 then KeepCase_( toks, sx[q] )
+        depth = 0
+        for k as int32 = sep to n - 2
+            select case T_( k )
+            case "(", "[", "{"
+                depth += 1
+            case ")", "]", "}"
+                depth -= 1
+            case ","
+                if depth = 0 then KeepCase_( toks, sx[k + 1] )
+            end select
+        next
+        return
+    end if
+
+    '' 'name as T', 'name( 0 to 3 ) as T', 'name : 3 as T'
+    if IsFieldNameWord_( W_( i ) ) = false then return
+    dim as boolean isField = false
+    if i + 1 >= n then
+        isField = bitNext
+    elseif (K_( i + 1 ) = FT_WORD) andalso (W_( i + 1 ) = "as") then
+        isField = true
+    elseif T_( i + 1 ) = "(" then
+        dim as int32 q = i + 1, d = 0
+        while q < n
+            if T_( q ) = "(" then d += 1
+            if T_( q ) = ")" then
+                d -= 1
+                if d = 0 then exit while
+            end if
+            q += 1
+        wend
+        q += 1
+        if (q < n) andalso (K_( q ) = FT_WORD) andalso (W_( q ) = "as") then isField = true
+    end if
+    if isField then KeepCase_( toks, sx[i] )
+    #undef W_
+    #undef K_
+    #undef T_
+end sub
+
 '' ------------------------------------------------------------------- the line rules
 
 '' Words that are values, after which '-' is subtraction: 'true - x' is odd, but binary.
@@ -403,8 +534,9 @@ private function RebuildLine_ _
         dim as int32 kwc = 0
         if t->kind = FT_WORD then kwc = KwClass_( kt, t->low )
         '' KEYWORD CASE. Never a member ('.Name', '->Type'), never a word right before '.' (a
-        '' namespace or type spelled like a keyword), an intrinsic only to start a statement.
-        if (t->kind = FT_WORD) andalso (kwc > 0) andalso (o.keywordCase <> FMT_CASE_KEEP) then
+        '' namespace or type spelled like a keyword), never an ENUM constant or a field where it is
+        '' declared (MarkNames_), an intrinsic only to start a statement.
+        if (t->kind = FT_WORD) andalso (kwc > 0) andalso (t->isName = false) andalso (o.keywordCase <> FMT_CASE_KEEP) then
             dim as boolean member_ = (prevKind = FT_OP) andalso ((prevText = ".") orelse (prevText = "->"))
             dim as boolean beforeDot = false
             if k < last then beforeDot = (toks[k + 1].kind = FT_OP) andalso (toks[k + 1].text = ".")
@@ -739,6 +871,12 @@ function FormatText _
                 continue while
             end if
             Classify_( toks, sx, fx )
+            if st.Count > 0 then
+                dim as string inBlock = st[st.Count - 1].closer
+                dim as boolean bitNext = false
+                if b + 1 < ix.Count then bitNext = (toks[ix[b + 1]].kind = FT_NUM)
+                MarkNames_( toks, sx, inBlock, bitNext )
+            end if
 
             '' closers
             dim as int32 poppedExtra = 0
