@@ -697,18 +697,10 @@ private function LinkAll _
     ''
     '' WINDOWS ONLY. An ELF shared library has no import library: the .so is what
     '' a program links against, and fbc writes nothing beside it on Linux.
-    if ctx.options.outKind = Tko.OUT_DLL then tools.buildDll = true
-    if (ctx.options.outKind = Tko.OUT_DLL) andalso Tko.TargetIsWindows( ctx.options.target ) then
-        dim as string stem = StripExt_( ctx.options.outputPath )
-        dim as int32 cut = 0
-        for i as int32 = len( stem ) to 1 step -1
-            dim as string ch = mid( stem, i, 1 )
-            if (ch = "/") orelse (ch = "\") then
-                cut = i
-                exit for
-            end if
-        next
-        tools.implibPath = left( stem, cut ) & "lib" & mid( stem, cut + 1 ) & ".dll.a"
+    '' ImportLibPath (unit.tiko) is the rule, so that 'tiko clean' removes the file by it.
+    if ctx.options.outKind = Tko.OUT_DLL then
+        tools.buildDll = true
+        tools.implibPath = ImportLibPath( ctx.options.target, ctx.options.outputPath )
     end if
 
     tools.noRpath = ctx.options.noRpath : tools.app = ctx.options.app    '' -app links <out>.libmain.so

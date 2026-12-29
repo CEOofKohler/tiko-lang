@@ -1,0 +1,14 @@
+'' 'tiko clean' REMOVES WHAT THE SAME 'tiko build' WROTE (wiki Category-Tiko-Build), for a DLL too.
+'' The build writes thing.dll and, on a Windows target, its import library libthing.dll.a beside
+'' it (dll-output). Clean removed the DLL and left the import library, which a later link by
+'' name would still find. It leaves neither now.
+'' TEST: cli
+'' HOSTS: windows
+'' ENV: TIKO_MODCACHE=build/.bcd/cache
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.bcd
+'' STEP: build -target windows-x86_64 --options "-dll" tests/codegen/src/export.bas -o build/.bcd/thing.dll
+'' ARGS: clean -target windows-x86_64 --options "-dll" tests/codegen/src/export.bas -o build/.bcd/thing.dll
+'' EXPECT-EXIT: 0
+'' EXPECT-NO-FILE: build/.bcd/thing.dll
+'' EXPECT-NO-FILE: build/.bcd/libthing.dll.a

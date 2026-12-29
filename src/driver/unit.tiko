@@ -42,6 +42,22 @@
 
 namespace Tko.Driver
 
+'' WHERE A DLL'S IMPORT LIBRARY GOES (driver.ti): the output's directory kept, its extension
+'' replaced, 'lib' on its base name. Here and not in driver.tiko, which is at its line limit.
+function ImportLibPath( byval tgt as Tko.TargetId, byref path_ as string ) as string
+    if Tko.TargetIsWindows( tgt ) = false then return ""
+    dim as string stem = StripExt_( path_ )
+    dim as int32 cut = 0
+    for i as int32 = len( stem ) to 1 step -1
+        dim as string ch = mid( stem, i, 1 )
+        if (ch = "/") orelse (ch = "\") then
+            cut = i
+            exit for
+        end if
+    next
+    return left( stem, cut ) & "lib" & mid( stem, cut + 1 ) & ".dll.a"
+end function
+
 '' Is this fb_ name a runtime procedure? Check.ReportUndeclared's question, answered from
 '' lowering's table -- a layer Check may not include.
 function IsRtlName( byref nm as string ) as boolean

@@ -513,6 +513,15 @@ private function Clean_ _
         if Lock_( p, lk, ctx.diags ) = false then return Tko.EXIT_USER_ERROR
         dim as boolean had = fs.IsFile( p.artifact )
         if had then kill( p.artifact )
+        '' ...and A DLL'S IMPORT LIBRARY, which the link wrote beside it on a Windows target and
+        '' this left behind: a program that links the library by name went on finding the old one.
+        if p.kind = "dll" then
+            dim as Tko.TargetId tgt = Tko.HostTarget( )
+            dim as boolean known
+            if len( a.target ) > 0 then tgt = Tko.TargetFromName( a.target, known )
+            dim as string implib = Tko.Driver.ImportLibPath( tgt, p.artifact )
+            if (len( implib ) > 0) andalso fs.IsFile( implib ) then kill( implib )
+        end if
         '' ...and the record of its link (B5), which says what the deleted artefact was made of:
         '' in the pool, or beside it where an older tiko left it.
         dim as string rec = Tko.Modules.LinkRecordPath( p.artifact )
