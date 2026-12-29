@@ -1,0 +1,25 @@
+'' An OLE automation date before 1899-12-30 has its time of day in the size of its fraction.
+'' FromOleDate and OleDate read it as a plain day count: -1.25 was 18:00 on 1899-12-28, and
+'' 06:00 on 1899-12-29 was -0.75.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/std/chrono/oledate-negative.tiko -o tests/std/chrono/oledate-negative.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/std/chrono/oledate-negative.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: ole 0: 1899-12-30T00:00:00
+'' EXPECT-RUN-OUT: ole 0.5: 1899-12-30T12:00:00
+'' EXPECT-RUN-OUT: ole 1.25: 1899-12-31T06:00:00
+'' EXPECT-RUN-OUT: ole -0.5: 1899-12-30T12:00:00
+'' EXPECT-RUN-OUT: ole -1.25: 1899-12-29T06:00:00
+'' EXPECT-RUN-OUT: ole -1.75: 1899-12-29T18:00:00
+'' EXPECT-RUN-OUT: ole -2: 1899-12-28T00:00:00
+'' EXPECT-RUN-OUT: ole -18076.75: 1850-07-04T18:00:00
+'' EXPECT-RUN-OUT: 06:00 on the 29th: -1.25
+'' EXPECT-RUN-OUT: 18:00 on the 29th: -1.75
+'' EXPECT-RUN-OUT: the 28th: -2
+'' EXPECT-RUN-OUT: 06:00 on the 31st: 1.25
+'' EXPECT-RUN-OUT: 1850: -18076.75
+'' EXPECT-RUN-OUT: 1850 and back: 1850-07-04T18:00:00
+'' EXPECT-RUN-OUT: serial of 06:00 on the 29th: -0.75
+'' EXPECT-RUN-OUT: serial -1.25: 1899-12-28T18:00:00

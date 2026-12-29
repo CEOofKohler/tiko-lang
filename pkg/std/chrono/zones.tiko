@@ -338,11 +338,24 @@ property DateTime.FileTime( ) as longint
     return this.AssumeUtc( ).Ticks - DT_TICKS_TO_FILETIME
 end property
 
+'' An OLE automation date is the serial above only from 1899-12-30 on.  Before that day its
+'' whole part still counts the days back, but its fraction is the time of day and counts
+'' FORWARD whatever the sign: -1.25 is 06:00 on 1899-12-29, which the serial calls -0.75, and
+'' -0.5 and 0.5 are both noon on 1899-12-30.
 function DateTime.FromOleDate( byval d as double ) as DateTime
+    if d < 0 then
+        dim as double whole = int( -d )
+        return DateTime.FromSerial( ( -d - whole ) - whole )
+    end if
     return DateTime.FromSerial( d )
 end function
 property DateTime.OleDate( ) as double
-    return this.Serial
+    dim as double s = this.Serial
+    if s < 0 then
+        dim as double whole = int( s )
+        return whole - ( s - whole )
+    end if
+    return s
 end property
 
 

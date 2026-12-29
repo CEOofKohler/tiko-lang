@@ -1,0 +1,40 @@
+'' chrono: an OLE automation date before 1899-12-30 counts its days back and its time of day
+'' forward. The serial of FromSerial and Serial is a plain count of days on both sides.
+#import "std/chrono"
+using chrono
+
+function Show( byref d as DateTime ) as ustring
+    if d.IsValid = false then return "Invalid"
+    return d.ToIsoString( )
+end function
+
+dim as DateTime d
+
+'' from 1899-12-30 on the two are one number
+d = DateTime.FromOleDate( 0 )         : print "ole 0: "; Show( d )
+d = DateTime.FromOleDate( 0.5 )       : print "ole 0.5: "; Show( d )
+d = DateTime.FromOleDate( 1.25 )      : print "ole 1.25: "; Show( d )
+
+'' before it: -0.5 is noon on the 30th too, and -1.25 is a quarter of the way into the 29th
+d = DateTime.FromOleDate( -0.5 )      : print "ole -0.5: "; Show( d )
+d = DateTime.FromOleDate( -1.25 )     : print "ole -1.25: "; Show( d )
+d = DateTime.FromOleDate( -1.75 )     : print "ole -1.75: "; Show( d )
+d = DateTime.FromOleDate( -2 )        : print "ole -2: "; Show( d )
+d = DateTime.FromOleDate( -18076.75 ) : print "ole -18076.75: "; Show( d )
+
+'' the other way
+dim as DateTime early = DateTime( 1899, 12, 29, 6, 0, 0, 0 )
+dim as DateTime late = DateTime( 1899, 12, 29, 18, 0, 0, 0 )
+dim as DateTime whole = DateTime( 1899, 12, 28, 0, 0, 0, 0 )
+dim as DateTime after = DateTime( 1899, 12, 31, 6, 0, 0, 0 )
+dim as DateTime old = DateTime( 1850, 7, 4, 18, 0, 0, 0 )
+print "06:00 on the 29th: "; str( early.OleDate )
+print "18:00 on the 29th: "; str( late.OleDate )
+print "the 28th: "; str( whole.OleDate )
+print "06:00 on the 31st: "; str( after.OleDate )
+print "1850: "; str( old.OleDate )
+d = DateTime.FromOleDate( old.OleDate ) : print "1850 and back: "; Show( d )
+
+'' the serial is not an OLE date before 1899-12-30, and has not changed
+print "serial of 06:00 on the 29th: "; str( early.Serial )
+d = DateTime.FromSerial( -1.25 )      : print "serial -1.25: "; Show( d )
