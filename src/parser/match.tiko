@@ -153,6 +153,79 @@ private function CloseOf_( byref p as ParserState, byval o as int32 ) as int32
     loop
 end function
 
+'' A LAMBDA, STEPPED OVER WHOLE. At 'q', the 'sub' or 'function' that opens an anonymous procedure used as
+'' a value: the index of the 'sub' / 'function' of its 'end sub' / 'end function', and -1 when the keyword
+'' opens no lambda. The test is lambda.tiko's own (TryLambdaExpr): a capture list, or a parameter list and
+'' a result type followed by a line end. A signature ('procptr( x, sub( ) )') is followed by something
+'' else, and after 'as' the keyword is a type. A lambda's lines are statements of their own, and its
+'' 'end sub' stands at a statement start like the one that ends the procedure around it.
+private function LambdaEnd_( byref p as ParserState, byval q as int32 ) as int32
+    dim as Tko.TokenKind kw = K_( p, q )
+    if (kw <> Tko.KW_SUB) andalso (kw <> Tko.KW_FUNCTION) then return -1
+    if AtStmtStart_( p, q ) then return -1
+    select case K_( p, q - 1 )
+    case Tko.KW_AS, Tko.KW_END, Tko.KW_EXIT, Tko.KW_DECLARE
+        return -1
+    end select
+    dim as int32 h = q + 1
+    select case K_( p, h )
+    case Tko.KW_CDECL, Tko.KW_STDCALL, Tko.KW_PASCAL
+        h += 1
+    end select
+    dim as boolean hasCaps = false
+    if K_( p, h ) = Tko.TK_LBRACKET then
+        h = CloseOf_( p, h )
+        if h < 0 then return -1
+        h += 1
+        hasCaps = true
+    end if
+    if K_( p, h ) = Tko.TK_LPAREN then
+        h = CloseOf_( p, h )
+        if h < 0 then return -1
+        h += 1
+    elseif hasCaps = false then
+        return -1
+    end if
+    if K_( p, h ) = Tko.KW_BYREF then h += 1
+    if K_( p, h ) = Tko.KW_AS then
+        dim as int32 depth = 0
+        h += 1
+        do
+            dim as Tko.TokenKind tk = K_( p, h )
+            if (tk = Tko.TK_EOF) orelse (tk = Tko.TK_EOL) orelse (tk = Tko.TK_COLON) then exit do
+            if Opens_( tk ) then depth += 1
+            if Closes_( tk ) then depth -= 1
+            if depth < 0 then return -1
+            if (depth = 0) andalso ((tk = Tko.TK_COMMA) orelse (tk = Tko.TK_GT) orelse (tk = Tko.TK_EQ)) then return -1
+            h += 1
+        loop
+    end if
+    if (K_( p, h ) <> Tko.TK_EOL) andalso (K_( p, h ) <> Tko.TK_COLON) then return -1
+    '' The body, to its own closer. A lambda inside it is stepped over the same way.
+    do
+        dim as Tko.TokenKind k = K_( p, h )
+        if k = Tko.TK_EOF then return -1
+        if AtStmtStart_( p, h ) orelse (K_( p, h - 1 ) = Tko.TK_COLON) then
+            if k = Tko.KW_END then
+                dim as Tko.TokenKind k1 = K_( p, h + 1 )
+                if k1 = kw then return h + 1
+                select case k1
+                case Tko.KW_SUB, Tko.KW_FUNCTION, Tko.KW_PROPERTY, Tko.KW_OPERATOR, _
+                     Tko.KW_CONSTRUCTOR, Tko.KW_DESTRUCTOR, Tko.KW_TYPE, Tko.KW_NAMESPACE
+                    return -1
+                end select
+            end if
+        elseif (k = Tko.KW_SUB) orelse (k = Tko.KW_FUNCTION) then
+            dim as int32 inner = LambdaEnd_( p, h )
+            if inner >= 0 then
+                h = inner + 1
+                continue do
+            end if
+        end if
+        h += 1
+    loop
+end function
+
 '' What may follow 'match' when it is a NAME: an assignment, a call, a member, an operator.
 private function NotASubjectStart_( byval k as Tko.TokenKind ) as boolean
     select case k
@@ -214,6 +287,13 @@ private function CloserOf_( byref p as ParserState, byval j as int32, byval nm a
     do
         dim as Tko.TokenKind k = K_( p, q )
         if k = Tko.TK_EOF then return -2
+        if (k = Tko.KW_SUB) orelse (k = Tko.KW_FUNCTION) then       '' a lambda's 'end sub' ends no procedure
+            dim as int32 lamEnd = LambdaEnd_( p, q )
+            if lamEnd >= 0 then
+                q = lamEnd + 1
+                continue do
+            end if
+        end if
         if AtStmtStart_( p, q ) then
             if k = Tko.KW_SELECT then
                 sd += 1
@@ -257,6 +337,13 @@ private function StmtEnd_( byref p as ParserState, byval q as int32, byval limit
                     q = c + 2
                     continue while
                 end if
+            end if
+        end if
+        if (k = Tko.KW_SUB) orelse (k = Tko.KW_FUNCTION) then       '' a lambda's lines are in the statement
+            dim as int32 lamEnd = LambdaEnd_( p, q )
+            if (lamEnd >= 0) andalso (lamEnd < limit) then
+                q = lamEnd + 1
+                continue while
             end if
         end if
         if Opens_( k ) then depth += 1
@@ -1144,6 +1231,15 @@ sub MatchRewrite( byref p as ParserState )
                         found = true
                         exit do
                     end if
+                end if
+            end if
+            '' A lambda's body is not this statement's: its lines are statements of their own, and a match
+            '' in them is rewritten when they are parsed, its subject's copy hoisted inside the lambda.
+            if (k = Tko.KW_SUB) orelse (k = Tko.KW_FUNCTION) then
+                dim as int32 lamEnd = LambdaEnd_( p, q )
+                if lamEnd >= 0 then
+                    q = lamEnd + 1
+                    continue do
                 end if
             end if
             if Opens_( k ) then depth += 1

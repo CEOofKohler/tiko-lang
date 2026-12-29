@@ -1,0 +1,32 @@
+'' 'match' and lambdas together. See the .test.
+sub Apply( byval n as long, byval f as sub( byval v as long ) )
+    f( n )
+end sub
+
+'' a match statement in a lambda that is an argument
+Apply( 1, sub( byval v as long )
+    match v
+        case 1 : print "one"
+        case else : print "other"
+    end match
+end sub )
+
+'' a match used as a value there: its subject is the lambda's own parameter
+Apply( 5, sub( byval v as long )
+    print "value:"; match v
+        1 => "one"
+        else => "other"
+    end match
+end sub )
+
+'' a lambda in an arm of a match statement
+dim as long which = 1
+match which
+    case 1
+        dim f as sub( byval v as long ) = sub( byval v as long )
+            print "arm:"; v
+        end sub
+        f( 7 )
+    case else
+        print "other arm"
+end match

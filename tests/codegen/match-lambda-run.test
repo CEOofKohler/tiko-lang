@@ -1,0 +1,16 @@
+'' RUN: 'match' and lambdas together. A lambda written as an argument is inside the call's brackets, so its lines were
+'' scanned with the outer statement: a match statement in it was taken for a value ('case' arms, TKO1242) and a match
+'' value had its subject copied before the call, outside the lambda. And a lambda in an arm of a match statement made
+'' the match "not closed" (TKO1241), its 'end sub' taken for the end of the procedure around it.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/match-lambda.tiko -o tests/codegen/matchlambda.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' EXPECT-NOT: TKO1241
+'' EXPECT-NOT: TKO1242
+'' EXPECT-FILE: tests/codegen/matchlambda.exe
+'' RUN: tests/codegen/matchlambda.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: one
+'' EXPECT-RUN-OUT: value:other
+'' EXPECT-RUN-OUT: arm: 7
