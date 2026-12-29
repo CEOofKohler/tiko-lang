@@ -179,6 +179,8 @@ private function hPatFormatCore( byval ticks as int64, byval offMin as int32, _
 		if( c = 39 ) then                       '' '  -- a quoted literal nrun
 			p += 1
 			do
+				'' Before EVERY character written, a doubled apostrophe's too.
+				if( n + 8 > buflen ) then return DT_PAT_ERR
 				if( p >= pend ) then return DT_PAT_ERR    '' unterminated
 				if( *p = 39 ) then
 					p += 1
@@ -194,7 +196,6 @@ private function hPatFormatCore( byval ticks as int64, byval offMin as int32, _
 				end if
 				buf[n] = *p : n += 1
 				p += 1
-				if( n + 8 > buflen ) then return DT_PAT_ERR
 			loop
 			continue while
 		end if
