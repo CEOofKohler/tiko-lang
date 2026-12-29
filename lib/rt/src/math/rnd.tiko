@@ -398,6 +398,10 @@ extern "rtlib"
 '' seed = -1 means "unpredictable": the TIMER's two halves are XORed, which
 '' changes far more often than once a second. Every algorithm but QB then takes
 '' the INTEGER value of that.
+''
+'' THE SEED'S FRACTION IS DROPPED, NOT ROUNDED: RANDOMIZE 1.9 seeds as 1. A cast
+'' from a float rounds to the nearest whole number here, so each one below goes
+'' through fix( ) first.
 sub tkort_Randomize alias "fb_Randomize" ( byval seed as float64, byval algorithm as int32 )
 	dim as uint32 i0 = any, i1 = any, s = any
 	dim as float64 d = any
@@ -416,13 +420,13 @@ sub tkort_Randomize alias "fb_Randomize" ( byval seed as float64, byval algorith
 
 	select case ctx_.algorithm
 	case FB_RND_CRT
-		hRndCtxInitCRT32( cast( uint32, seed ) )
+		hRndCtxInitCRT32( cast( uint32, fix( seed ) ) )
 		'' One value is drawn and DISCARDED, so the first RND after
 		'' RANDOMIZE is the second value of the sequence.
 		tkort_Rnd32( )
 
 	case FB_RND_FAST
-		hRndCtxInitFAST32( cast( uint32, seed ) )
+		hRndCtxInitFAST32( cast( uint32, fix( seed ) ) )
 
 	case FB_RND_QB
 		'' QB seeds from the HIGH word of the double's bit pattern, folds it
@@ -436,10 +440,10 @@ sub tkort_Randomize alias "fb_Randomize" ( byval seed as float64, byval algorith
 		hRndCtxInitQB32( s )
 
 	case FB_RND_REAL
-		hRndCtxInitREAL32( cast( uint32, seed ) )
+		hRndCtxInitREAL32( cast( uint32, fix( seed ) ) )
 
 	case else
-		hRndCtxInitMTWIST32( cast( uint32, seed ) )
+		hRndCtxInitMTWIST32( cast( uint32, fix( seed ) ) )
 	end select
 
 	TKORT_MATHUNLOCK()
