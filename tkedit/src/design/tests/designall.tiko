@@ -2778,6 +2778,26 @@ sub UntrustedSuite( )
 #endif
 end sub
 
+' A form file somebody else wrote: what the canvas would index by is refused before it is built.
+sub HostileFormSuite( )
+    dim as ustring menu = Header( ) & Ctl( "mb", "MenuBar" ) & LF & "[[control.items]]" & LF & "text = ""File""" & LF _
+        & LF & "[[control.items]]" & LF & "text = ""Open""" & LF & "level = "
+    Accepted( menu & "1" & LF, "a menu item one level in" )
+    Refused( menu & "-1" & LF, "indented too far" )
+    Refused( menu & "-100000000" & LF, "indented too far" )
+    Refused( menu & "3" & LF, "indented too far" )
+    dim as ustring kid = Ctl( "p1", "Panel", "parent = ""p2""" & LF ), dad = Ctl( "p2", "Panel" )
+    dim as ustring tabs = Ctl( "tc", "TabControl", "pages = [ ""One"" ]" & LF )
+    dim as canvas.FormCanvas c                                ' no window: LoadText only reads and keeps
+    Check( c.LoadText( menu & "1" & LF ), "hostile: a good menu loads" )
+    Check( c.LoadText( menu & "-1" & LF ) = false, "hostile: an item left of the bar does not" )
+    Check( c.LoadText( Header( ) & dad & kid ), "hostile: a parent before its child loads" )
+    Check( c.LoadText( Header( ) & kid & dad ) = false, "hostile: one after it does not" )
+    Check( c.LoadText( Header( ) & Ctl( "p1", "Panel", "parent = ""p1""" & LF ) ) = false, "hostile: nor a control that is its own" )
+    Check( c.LoadText( Header( ) & tabs & Ctl( "b", "Button", "parent = ""tc""" & LF & "page = 0" & LF ) ), "hostile: a control on a tab's page loads" )
+    Check( c.LoadText( Header( ) & tabs & Ctl( "b", "Button", "parent = ""tc""" & LF & "page = 1" & LF ) ) = false, "hostile: on a page that isn't there it does not" )
+end sub
+
 ' GLYPHS.md V4: one font of glyphs from five, each at its new code (the tree's fonts: vendorfetch.sh)
 sub FontWriterSuite( )
     const as string tk = "../../../pkg/vendor/tkControls/"
@@ -3681,6 +3701,7 @@ EmbedFontsSuite( )
 GlyphValueSuite( )
 GlyphFileSuite( )
 UntrustedSuite( )
+HostileFormSuite( )
 FontWriterSuite( )
 BindSuite( )
 Bind2Suite( )
