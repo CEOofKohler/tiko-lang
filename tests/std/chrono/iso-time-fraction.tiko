@@ -1,0 +1,27 @@
+'' chrono: a fraction in an ISO 8601 time is a fraction of a second, and is read only there.
+#import "std/chrono"
+using chrono
+
+function Tm( byref s as const ustring ) as ustring
+    dim as LocalTime r
+    dim as ustring t = s
+    if LocalTime.TryParseIso( t, r ) = false then return "refused"
+    return r.ToIsoString( )
+end function
+
+function Dt( byref s as const ustring ) as ustring
+    dim as DateTime r
+    dim as ustring t = s
+    if DateTime.TryParseIso( t, r ) = false then return "refused"
+    return r.ToIsoString( )
+end function
+
+'' on the minutes or the hours: ISO 8601 means 14:30:30 and 14:30:00, never half a second
+print "minutes: "; Tm( "14:30.5" ); " "; Tm( "1430,5" )
+print "hours: "; Tm( "14.5" ); " "; Tm( "14,5" )
+print "date and time: "; Dt( "2025-03-04T1430.25Z" ); " "; Dt( "2025-03-04T14:30.25Z" )
+
+'' on the seconds, as before
+print "seconds: "; Tm( "14:30:05.5" ); " "; Tm( "143005,25" )
+print "date and time, seconds: "; Dt( "2025-03-04T14:30:05.25Z" )
+print "no fraction: "; Tm( "14:30" ); " "; Tm( "14:30:05" )

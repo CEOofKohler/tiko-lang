@@ -437,7 +437,7 @@ end function
 
 '' A time of day, returning ticks-of-day.
 private function hScanTime( byval sc as FB_DTSCAN ptr, byval out_tod as int64 ptr ) as int32
-	dim as int32 h = any, m = 0, s = 0, extended = any, ndig = any, i = any
+	dim as int32 h = any, m = 0, s = 0, extended = any, ndig = any, i = any, hasSec = 0
 	dim as int64 sub_ = 0
 	dim as uint32 c = any
 
@@ -457,6 +457,7 @@ private function hScanTime( byval sc as FB_DTSCAN ptr, byval out_tod as int64 pt
 			if( c = 58 ) then
 				sc->p += 1
 				if( hFixed( sc, 2, @s ) ) then return 1
+				hasSec = 1
 			end if
 		end if
 	else
@@ -468,15 +469,21 @@ private function hScanTime( byval sc as FB_DTSCAN ptr, byval out_tod as int64 pt
 			ndig = hDigitRun( sc )
 			if( ndig >= 2 ) then
 				if( hFixed( sc, 2, @s ) ) then return 1
+				hasSec = 1
 			end if
 		end if
 	end if
 
 	'' The fraction accepts '.' OR ',' -- the comma is ISO 8601's preferred
 	'' form and appears in European data.
+	''
+	'' IT IS A FRACTION OF A SECOND, SO THE SECONDS MUST BE THERE. ISO 8601 also
+	'' lets the minutes or the hours carry one ("14:30.5" is 14:30:30); that form
+	'' is refused, not read as half a second.
 	if( hRemaining( sc ) > 0 ) then
 		c = *sc->p
 		if( (c = 46) orelse (c = 44) ) then
+			if( hasSec = 0 ) then return 1
 			i = 0
 			sc->p += 1
 			if( hRemaining( sc ) = 0 ) then return 1
