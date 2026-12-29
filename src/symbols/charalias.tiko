@@ -3,6 +3,7 @@
 '' tiko gives the uses of such a name the '* N' type, so a store through it is cut to fit (fbc #514,
 '' udtstrtype.tiko's SizedStrAliasType_). fbc's own is a bare zstring.
 '' ...AND WHICH '*p' IS A TEXT AND NO CHARACTER: FoldedText.
+'' ...AND WHAT A CALL MAY REBIND, which leaves such a name without the one length: NoteArgRebinds.
 '' Its own unit (build/sources.txt), namespace Tko.Check, declared in check.ti.
 
 #import "std/containers"
@@ -443,5 +444,64 @@ function ConstTextAddr( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable
     end select
     return false
 end function
+
+'' '@r' OR 'varptr( r )' OVER A REFERENCE, GIVEN TO A 'byref as T ptr' PARAMETER, is the slot that holds
+'' r's address (mir/lowerprocptr.tiko RefSlot_): the procedure may rebind r, as '@r = p' does. So r joins
+'' the names the parser noted (AstArena.rebound), for the uses typed after this call and for lowering. A
+'' byval parameter only reads the address, and notes nothing. Called where a call is bound to its
+'' procedure (overload.tiko ResolveCall_); the arguments are 'argCount' child slots from 'argFirst'.
+sub NoteArgRebinds _
+    ( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, _
+      byref names as Tko.Interner, byref info as Tko.SemanticInfo, byval proc_ as Tko.SymbolId, _
+      byval argFirst as int32, byval argCount as int32 )
+
+    dim as Tko.Symbol ptr ps = syms.SymbolAt( proc_ )
+    if ps = nullptr then return
+    dim as Tko.NodeId pn = cast( Tko.NodeId, ps->payload )
+    if pn = Tko.NODE_NONE then return
+    if ast.Kind( pn ) <> Tko.N_PROC then return
+    dim as Tko.StmtPayload ptr pp = ast.StmtOf( pn )
+    dim as int32 ai = 0
+    for i as int32 = 0 to pp->count - 1
+        dim as Tko.NodeId prm = ast.ChildAt( pp->first, i )
+        if ast.Kind( prm ) <> Tko.N_PARAM then continue for
+        if ai >= argCount then exit for
+        dim as Tko.NodeId a = cast( Tko.NodeId, ast.ChildSlot( argFirst + ai ) )
+        ai += 1
+        if (ast.Flags( prm ) and Tko.NF_BYREF) = 0 then continue for
+        '' '@r', '( @r )' and 'varptr( r )', the builtin that no symbol is bound to.
+        dim as boolean addr = false
+        for guard as int32 = 0 to 15
+            if a = Tko.NODE_NONE then exit for
+            dim as Tko.NodeKind k = ast.Kind( a )
+            if k = Tko.N_ADDROF then
+                if addr then exit for
+                addr = true
+                a = ast.UnaryOf( a )->operand
+            elseif (k = Tko.N_PAREN) orelse ((k = Tko.N_CALL) andalso (addr = false)) then
+                dim as Tko.ListPayload ptr lp = ast.ListOf( a )
+                if lp->count <> 1 then exit for
+                if k = Tko.N_CALL then
+                    if (lp->target = Tko.NODE_NONE) orelse (ast.Kind( lp->target ) <> Tko.N_IDENT) then exit for
+                    if info.RefOf( lp->target ) <> Tko.SYMBOL_NONE then exit for
+                    if Tko.Text.LowerAscii( names.Spelling( ast.IdentOf( lp->target )->name ) ) <> "varptr" then exit for
+                    addr = true
+                end if
+                a = cast( Tko.NodeId, ast.ChildSlot( lp->first ) )
+            else
+                exit for
+            end if
+        next
+        if (addr = false) orelse (a = Tko.NODE_NONE) then continue for
+        if (ast.Kind( a ) <> Tko.N_IDENT) andalso (ast.Kind( a ) <> Tko.N_MEMBER) then continue for
+        dim as Tko.SymbolId sid = info.RefOf( a )
+        if (sid = Tko.SYMBOL_NONE) andalso (ast.Kind( a ) = Tko.N_MEMBER) then sid = info.RefOf( ast.BinaryOf( a )->rhs )
+        dim as Tko.Symbol ptr s = syms.SymbolAt( sid )
+        if s = nullptr then continue for
+        if (s->type_ = Tko.TYPE_NONE) orelse (types.Kind( s->type_ ) <> Tko.TK_REFERENCE) then continue for
+        dim as Tko.InternId folded = names.Fold( s->name )
+        if Tko.IsRebound( ast, folded ) = false then ast.rebound.Push( cast( uint32, folded ) )
+    next
+end sub
 
 end namespace
