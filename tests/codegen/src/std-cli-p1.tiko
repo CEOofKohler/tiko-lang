@@ -131,6 +131,44 @@ scope
     Check( fl.Count( ) = 2 andalso fl[ 0 ] = "-", "- is positional" )
     fl = Okay( "-5 -1.5" ).GetList( "files" )
     Check( fl.Count( ) = 2 andalso fl[ 0 ] = "-5" andalso fl[ 1 ] = "-1.5", "negative numbers positional" )
+    '' -inf and -nan are numbers as well, where their first letter is not a short name
+    fl = Okay( "-inf -nan" ).GetList( "files" )
+    Check( fl.Count( ) = 2 andalso fl[ 0 ] = "-inf" andalso fl[ 1 ] = "-nan", "-inf, -nan positional" )
+end scope
+
+'' ---- a bundle that spells a number: -inf is -i -n -f, -nan is -n -a -n
+scope
+    dim p as cli.Parser = cli.Parser( "search" )
+    p.AddFlag( "ignore-case", "i", "" )
+    p.AddFlag( "line-number", "n", "" )
+    p.AddFlag( "text", "a", "" )
+    p.AddOption( "file", "f", "FILE", "" )
+    p.AddPositional( "paths", "" ).Many( )
+    dim as Array( of ustring ) w = Words( "-inf pats.txt" )
+    dim r as cli.CliResult = p.ParseArgs( w )
+    Check( r.IsOk( ), "-inf parses" )
+    if( r.IsOk( ) ) then
+        dim a as cli.Args = r.Value( )
+        Check( a.GetBool( "ignore-case" ) andalso a.GetBool( "line-number" ), "-inf: -i and -n" )
+        Check( a.GetString( "file" ) = "pats.txt", "-inf: -f and its value" )
+        Check( a.GetList( "paths" ).Count( ) = 0, "-inf is not a path" )
+    end if
+    w = Words( "-nan" )
+    r = p.ParseArgs( w )
+    Check( r.IsOk( ), "-nan parses" )
+    if( r.IsOk( ) ) then
+        dim a as cli.Args = r.Value( )
+        Check( a.GetBool( "line-number" ) andalso a.GetBool( "text" ), "-nan: -n and -a" )
+        Check( a.GetBool( "ignore-case" ) = FALSE, "-nan: no -i" )
+        Check( a.GetList( "paths" ).Count( ) = 0, "-nan is not a path" )
+    end if
+    w = Words( "-5 -.5" )
+    r = p.ParseArgs( w )
+    Check( r.IsOk( ), "numbers parse beside -i" )
+    if( r.IsOk( ) ) then
+        dim as Array( of ustring ) nums = r.Value( ).GetList( "paths" )
+        Check( nums.Count( ) = 2 andalso nums[ 0 ] = "-5", "numbers positional beside -i" )
+    end if
 end scope
 
 '' ---- Many, Float, Choice

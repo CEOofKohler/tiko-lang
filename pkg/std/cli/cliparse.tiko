@@ -110,6 +110,8 @@ private function nearest( byref typed as const ustring, byref cands as Array( of
 end function
 
 '' "-5", "-1.5", "-.5": a negative number, taken as a positional when no short name is a digit.
+'' "-inf" and "-nan" are numbers here too; the caller asks first whether the letter after the
+'' '-' is a short name, since they are then the bundles -i -n -f and -n -a -n.
 private function isNegativeNumber( byref t as const ustring ) as boolean
     if( len( t ) < 2 orelse left( t, 1 ) <> "-" ) then return FALSE
     dim as string s = mid( t, 2 )
@@ -216,7 +218,8 @@ function Parser.hRun( byref argv as Array( of ustring ), byval first as int32, b
                 argsPush( a, j, v, CLI_SRC_LINE )
             end if
         elseif( len( t ) > 1 andalso left( t, 1 ) = "-" andalso _
-                ( digitShort orelse isNegativeNumber( t ) = FALSE ) ) then
+                ( digitShort orelse this.hFindShort( mid( t, 2, 1 ) ) >= 0 orelse _
+                  isNegativeNumber( t ) = FALSE ) ) then
             '' ---- short: -v, -vvv, -abc, -l6, -l=6, -l 6, -vl6
             dim as int32 k = 2
             while( k <= len( t ) )
