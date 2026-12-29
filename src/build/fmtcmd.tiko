@@ -71,12 +71,15 @@ private function ReadText_( byref path as string, byref text as string ) as bool
     return true
 end function
 
+'' The new text REPLACES the file: it is written to a temporary beside it and renamed over it
+'' (fs.WriteAtomic). Writing into the file itself emptied it first, so a write that failed half
+'' way -- a full disk, a lost share -- left the source cut short with the old text gone.
 private function WriteText_( byref path as string, byref text as string ) as boolean
     dim as containers.Array( of ubyte ) raw
     for i as int32 = 0 to len( text ) - 1
         raw.Push( text[i] )
     next
-    return fs.WriteAllBytes( path, raw ).IsOk( )
+    return fs.WriteAtomic( path, raw ).IsOk( )
 end function
 
 private function Run_( byref args as Tko.StrVec, byref ctx as Tko.CompilerContext ) as int32
