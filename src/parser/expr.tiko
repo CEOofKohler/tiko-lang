@@ -677,10 +677,11 @@ end sub
 function PostfixChain _
     ( byref p as Tko.ParserState, byval base_ as Tko.NodeId ) as Tko.NodeId
 
-    dim as Tko.NodeId result = base_
+    dim as Tko.NodeId result = base_ : dim as int32 links = 0
     '' The type arguments of a pending '( of ... )', waiting for the call they belong to.
     dim as Tko.NodeIdVec typeArgs
     do
+        links += 1 : if links > Tko.PARSE_MAX_CHAIN then ChainTooLong_( p ) : exit do
         dim as Tko.TokenKind k = Peek( p )
         dim as Tko.Token t = Cur( p )
 

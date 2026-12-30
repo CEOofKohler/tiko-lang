@@ -2714,16 +2714,16 @@ private sub PutBe_( byref b as Array( of ubyte ), byval v as ulong, byval n as l
     next
 end sub
 
-' A font of one glyph made of sixteen of itself: nested as deep as is allowed, 16^8 parts.
-private sub BombFont_( byref path as const ustring )
+' A font of one glyph made of nParts of itself: nested as deep as is allowed, nParts^8 parts.
+private sub BombFont_( byref path as const ustring, byval nParts as long )
     dim as string tags( 0 to 6 ) = { "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp" }
     dim as Array( of ubyte ) t( 0 to 6 ), b
     PutBe_( t( 0 ), 0, 2 ) : PutBe_( t( 0 ), 1, 2 ) : PutBe_( t( 0 ), 3, 2 ) : PutBe_( t( 0 ), 10, 2 ) : PutBe_( t( 0 ), 12, 4 )
     PutBe_( t( 0 ), 12, 2 ) : PutBe_( t( 0 ), 0, 2 ) : PutBe_( t( 0 ), 28, 4 ) : PutBe_( t( 0 ), 0, 4 ) : PutBe_( t( 0 ), 1, 4 )
     PutBe_( t( 0 ), &hE000, 4 ) : PutBe_( t( 0 ), &hE000, 4 ) : PutBe_( t( 0 ), 1, 4 )
     PutBe_( t( 1 ), &hFFFF, 2 ) : PutBe_( t( 1 ), 0, 4 ) : PutBe_( t( 1 ), 0, 4 )
-    for i as long = 1 to 16
-        PutBe_( t( 1 ), iif( i < 16, &h22, 2 ), 2 ) : PutBe_( t( 1 ), 1, 2 ) : PutBe_( t( 1 ), 0, 2 )
+    for i as long = 1 to nParts
+        PutBe_( t( 1 ), iif( i < nParts, &h22, 2 ), 2 ) : PutBe_( t( 1 ), 1, 2 ) : PutBe_( t( 1 ), 0, 2 )
     next
     for i as long = 0 to 26 : PutBe_( t( 2 ), iif( i = 9, 1000, 0 ), 2 ) : next
     for i as long = 0 to 17 : PutBe_( t( 3 ), iif( i = 17, 2, 0 ), 2 ) : next
@@ -2749,7 +2749,7 @@ end sub
 sub UntrustedSuite( )
     discard fs.CreateDirAll( "tests/bin/glyphs" )
     const as string bomb = "tests/bin/glyphs/bomb.ttf"
-    BombFont_( bomb )
+    BombFont_( bomb, 16 )
     dim as Array( of fontwriter.GlyphTake ) list
     dim as fontwriter.GlyphTake tk
     tk.Path = bomb : tk.Code = &hE000 : tk.Target = &hE000
@@ -2765,6 +2765,12 @@ sub UntrustedSuite( )
     dim as ustring outs( 0 to 5 ) = { "../../victim.txt", "/victim.txt", "sub/logo.png", "..", ".", "" }
     for i as long = 0 to 5
         Check( len( resfile.FileIn( "p", outs( i ) ) ) = 0, "untrusted: no resource file is '" & outs( i ) & "'" )
+    ' its parts at the deepest level are not drawn, and count all the same
+    BombFont_( bomb, 9000 )
+    t0 = timer
+    problem = ""
+    discard fontwriter.Build( list, "Bomb", bytes, problem )
+    Check( (timer - t0 < 5) andalso (instr( problem, "makes no sense" ) > 0), "untrusted: so is one of 9000 parts a level", problem & " " & (timer - t0) )
     next
     dim as glyphfile.GlyphFontRef f
     f.Key = "X" : f.File = "fonts/x.ttf"

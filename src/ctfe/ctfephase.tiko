@@ -135,6 +135,32 @@ private function CallName_( byref fu as Tko.FrontUnit, byval e as Tko.NodeId, by
     return ""
 end function
 
+'' A NUMBER ONCE COMPUTED IS THE THUNK'S WHOLE BODY, so a later request that uses the constant
+'' does not run its initialiser again: n constants that each use the one before k times took k^n
+'' steps.
+private sub KeepValue_( byref mm as MirModule, byval fidx as int32, byref r as CtfeVal )
+    if (r.kind <> CK_INT) andalso (r.kind <> CK_FLT) then return
+    dim as MirFunction ptr f = mm.functions[fidx]
+    if (f->blocks.Count = 0) orelse (cast( uint8, r.ty ) <> f->retTy) then return
+    dim as MirInst ci
+    ci.op = cast( uint16, M_CONST )
+    ci.ty = f->retTy
+    ci.result = 1
+    if r.kind = CK_FLT then
+        ci.fimm = r.f
+    else
+        ci.imm = cast( int64, r.lo ) : ci.immHi = cast( int64, r.hi )
+    end if
+    dim as MirBlock ptr bk = @f->blocks[0]
+    bk->insts.Clear( )
+    bk->insts.Push( ci )
+    bk->term = cast( uint8, MTERM_RET )
+    bk->cond.kind = cast( uint8, MV_TEMP )
+    bk->cond.ty = f->retTy
+    bk->cond.id = 1
+    if f->nextTemp < 2 then f->nextTemp = 2
+end sub
+
 sub RunPhase _
     ( byref fu as Tko.FrontUnit, byval udts as Tko.UdtLayouts ptr, byval vts as Tko.VTables ptr )
 
@@ -207,6 +233,7 @@ sub RunPhase _
             fu.diags->Report( Tko.TKO1386, at_, nm, "it holds an address (at byte " & str( at_addr ) & ")" )
         elseif it.failKind = CF_NONE then
             Record_( fu, init, dt, r )
+            KeepValue_( mm, thunks[i], r )
         else
             dim as string why = it.failText & Where_( it )
             fu.diags->Report( Tko.TKO1386, at_, nm, why )

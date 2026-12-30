@@ -86,6 +86,7 @@ namespace Tko.Ctfe
         as int32  ip            '' ...and the next instruction in it
         as int32  line_         '' the source line of the instruction being executed
         as uint32 retTemp       '' the CALLER's temp that takes the result, 0 for none
+        as int64  held          '' bytes of the records its temporaries and arguments hold
         as int32  firstBlock    '' the first memory block of this call's local slots
         as containers.Array( of CtfeVal ) temps
         as containers.Array( of CtfeVal ) args
@@ -99,7 +100,10 @@ namespace Tko.Ctfe
         '' not by its mangled name.
         as Tko.SymbolTable ptr syms
 
-        '' THE LIMITS. A constant that loops forever must still let the compile finish.
+        '' THE LIMITS. A constant that loops forever must still let the compile finish. A step is
+        '' one instruction, and one more for each 64 bytes it moves (memory.tiko). The memory is
+        '' the program's own bytes, a record held as a value among them; each has a tag beside
+        '' it, so the compiler holds twice that.
         as int64 stepLimit = 10000000
         as int32 depthLimit = 1000
         as int64 memLimit = 64 * 1024 * 1024

@@ -403,6 +403,26 @@ function Block( byref p as Tko.ParserState ) as Tko.NodeId
     return n
 end function
 
+'' A STATEMENT INSIDE A STATEMENT COUNTS TOO, whether or not a block is between them: a one-line
+'' 'if c then if c then ...' opens none. A little past Block's limit, which speaks first.
+declare function StatementAt_( byref p as Tko.ParserState ) as Tko.NodeId
+function Statement( byref p as Tko.ParserState ) as Tko.NodeId
+    if p.stmtDepth > Tko.PARSE_MAX_BLOCKS + 8 then
+        p.diags->Report( Tko.TKO0991, Tko.PointRange( Cur( p ).loc ), _
+                         "statements nested more than " & Tko.PARSE_MAX_BLOCKS & " deep" )
+        p.errors += 1
+        while AtEnd( p ) = false
+            Advance( p )
+        wend
+        p.silent = true
+        return Tko.NODE_NONE
+    end if
+    p.stmtDepth += 1
+    dim as Tko.NodeId n = StatementAt_( p )
+    p.stmtDepth -= 1
+    return n
+end function
+
 '' ...AND PAST PARSE_MAX_CHAIN OPERATORS IN ONE CHAIN: refused once, and the line skipped.
 sub ChainTooLong_( byref p as Tko.ParserState )
     if p.silent = false then

@@ -498,7 +498,9 @@ function LowerPredeclared _
         '' A constant's initialiser is a constant expression, so this emits constants
         '' and not work -- and it is only reached where the evaluator has already failed.
         if (cv.known = false) andalso (IsFloatTy( mt ) = false) then
-            dim as MirValue iv2 = LowerExpr( c, ip->b )
+            dim as MirValue iv2
+            if CtfeConstCall_( c, item, mt, iv2 ) then return iv2
+            iv2 = LowerExpr( c, ip->b )
             if iv2.kind = cast( uint8, MV_NONE ) then return v
             return CoerceTy( c, iv2, mt, c.info->TypeOf_( id ))
         end if
@@ -524,7 +526,9 @@ function LowerPredeclared _
             '' one's initialiser: fifteen constants naming each other six times over were 6^14 additions.
             dim as MirType imt = LowerType( c.info->TypeOf_( ip->b ), *c.types )
             if IsFloatTy( imt ) andalso StaticFloatOf_( c, ip->b, s->parent, cfd ) then return Coerce( c, ConstFloat( c, iif( mt = MT_F32, cdbl( csng( cfd ) ), cfd ), imt, imt = MT_F32 ), mt )
-            dim as MirValue fv = LowerExpr( c, ip->b )
+            dim as MirValue fv
+            if CtfeConstCall_( c, item, mt, fv ) then return fv
+            fv = LowerExpr( c, ip->b )
             if fv.kind = cast( uint8, MV_NONE ) then return v
             return Coerce( c, fv, mt )
         end if

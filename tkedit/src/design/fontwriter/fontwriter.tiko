@@ -694,7 +694,8 @@ end type
 ' Glyph gid's points into o, through the transform (a b c d: x' = a*x + c*y + dx, y' = b*x + d*y + dy).
 private sub Decode_( byref f as SrcFont_, byval gid as long, byref o as Outline_, byval a as double, byval b as double, _
                      byval c as double, byval dd as double, byval dx as double, byval dy as double, byval depth as long )
-    if (depth > 8) orelse (Spend_( f ) = false) then exit sub
+    ' a part too deep to draw is work too: it is read, and its glyph can name many
+    if (Spend_( f ) = false) orelse (depth > 8) then exit sub
     dim as long at, size
     GlyphSpan_( f, gid, at, size )
     if size < 10 then exit sub
@@ -790,7 +791,7 @@ private sub Decode_( byref f as SrcFont_, byval gid as long, byref o as Outline_
         ' part, then this glyph's transform
         Decode_( f, part, o, a * pa + c * pb, b * pa + dd * pb, a * pc + c * pd, b * pc + dd * pd, _
                  a * ox + c * oy + dx, b * ox + dd * oy + dy, depth + 1 )
-        if ((fl and 32) = 0) orelse f.Failed orelse (p >= d.Count( )) then exit do
+        if ((fl and 32) = 0) orelse f.Failed orelse (p >= at + size) then exit do
     loop
 end sub
 

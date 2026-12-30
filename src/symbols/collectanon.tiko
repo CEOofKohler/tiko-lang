@@ -12,6 +12,13 @@ private sub CollectAnonAggregate_ _
     ( byref w as Walker, byval id as Tko.NodeId, byval n as Tko.AstNode ptr, _
       byval sp as Tko.StmtPayload ptr, byval scope_ as Tko.ScopeId )
 
+    '' anonUnionMask HAS A BIT FOR 16 LEVELS, and the layout measures a group once for each level
+    '' around it and again to place it: 2^n visits. A deeper one was laid out wrongly, or never.
+    if w.anonDepth >= 16 then
+        w.diags->Report( Tko.TKO0991, Tko.PointRange( w.ast->Loc( id ) ), "anonymous types and unions nested more than 16 deep" )
+        exit sub
+    end if
+
     '' An anonymous UNION's members overlap; an anonymous TYPE's are sequential. The
     '' distinction has to survive the splice, or the layout pass cannot tell them
     '' apart afterwards.
@@ -26,13 +33,11 @@ private sub CollectAnonAggregate_ _
     '' declared -- so the field that finally arrives records EVERY aggregate
     '' entered on the way to it, not just the innermost.
     w.anonOpen += 1
-    if w.anonDepth <= 16 then
-        dim as uint16 bit_ = cast( uint16, 1 shl (w.anonDepth - 1) )
-        if thisIsUnion then
-            w.anonUnionMask or= bit_
-        else
-            w.anonUnionMask and= cast( uint16, not bit_ )
-        end if
+    dim as uint16 bit_ = cast( uint16, 1 shl (w.anonDepth - 1) )
+    if thisIsUnion then
+        w.anonUnionMask or= bit_
+    else
+        w.anonUnionMask and= cast( uint16, not bit_ )
     end if
     '' Every anonymous group marks its OWN first field -- union or type alike --
     '' so the layout can tell two adjacent groups apart.

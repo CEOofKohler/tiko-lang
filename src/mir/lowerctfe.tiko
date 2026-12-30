@@ -214,6 +214,51 @@ private function CtfeThunk_( byref c as Ctx, byval item as Tko.NodeId, byval k a
     return fidx
 end function
 
+'' THE THUNK OF REQUEST 'k', built the first time it is asked for: by LowerCtfe in source order,
+'' or before that by a use of the constant in another request's initialiser.
+private sub CtfeThunkAt_( byref c as Ctx, byval k as int32 )
+    if (*c.ctfeThunks)[k] <> -3 then return
+    (*c.ctfeThunks)[k] = -2
+    '' In the middle of another thunk's expression, whose pending temporaries are its own.
+    dim as int32 n1 = c.strTemps.Count, n2 = c.wstrTemps.Count, n3 = c.udtTemps.Count
+    dim as int32 m1 = c.stmtStrMark, m2 = c.stmtWstrMark, m3 = c.stmtUdtMark
+    c.stmtStrMark = n1 : c.stmtWstrMark = n2 : c.stmtUdtMark = n3
+    c.ctfeDepth += 1
+    dim as int32 fidx = CtfeThunk_( c, cast( Tko.NodeId, (*c.ctfeItems)[k] ), k )
+    c.ctfeDepth -= 1
+    c.strTemps.SetCount( n1 ) : c.wstrTemps.SetCount( n2 ) : c.udtTemps.SetCount( n3 )
+    c.stmtStrMark = m1 : c.stmtWstrMark = m2 : c.stmtUdtMark = m3
+    (*c.ctfeThunks)[k] = fidx
+end sub
+
+'' A USE OF A CONSTANT THAT IS ITSELF A REQUEST, while the requests are lowered: a call of its
+'' thunk. No value is known yet, and its initialiser lowered again at every use made k^n calls of
+'' n constants that each name the one before k times. True when 'v' is the answer -- no value when
+'' the constant's own thunk did not lower, so the one that uses it does not either.
+function CtfeConstCall_( byref c as Ctx, byval item as Tko.NodeId, byval mt as MirType, byref v as MirValue ) as boolean
+    if c.ctfeItems = nullptr then return false
+    dim as int32 k = -1
+    for i as int32 = 0 to c.ctfeItems->Count - 1
+        if (*c.ctfeItems)[i] = cast( uint32, item ) then k = i : exit for
+    next
+    if k < 0 then return false
+    dim as MirValue none_
+    v = none_
+    if c.ctfeDepth < 200 then CtfeThunkAt_( c, k )
+    dim as int32 fidx = (*c.ctfeThunks)[k]
+    if fidx < 0 then return true
+    dim as MirFunction ptr f = c.m->functions[fidx]
+    if (f->isDefinition = false) orelse (f->retTy <> cast( uint8, mt )) then return true
+    dim as MirInst ins
+    ins.op = cast( uint16, M_CALL )
+    ins.ty = cast( uint8, mt )
+    ins.first = c.m->argPool.Count \ 2
+    ins.count = 0
+    ins.callee = fidx
+    v = Emit( c, ins )
+    return true
+end function
+
 function LowerCtfe _
     ( byref inp as LowerInput, byref m as MirModule, byref items as containers.Array( of uint32 ), _
       byref thunks as containers.Array( of int32 ) ) as int32
@@ -227,7 +272,11 @@ function LowerCtfe _
         CtfeWalk_( c, cast( Tko.NodeId, c.ast->extraTopLevel[i] ) )
     next
     for i as int32 = 0 to items.Count - 1
-        thunks.Push( CtfeThunk_( c, cast( Tko.NodeId, items[i] ), i ) )
+        thunks.Push( -3 )
+    next
+    c.ctfeItems = @items : c.ctfeThunks = @thunks
+    for i as int32 = 0 to items.Count - 1
+        CtfeThunkAt_( c, i )
     next
     '' The constructors the compiler writes -- a UDT with a 'string * N' field has one (stage 2) --
     '' as the real lowering emits them, after everything that may call them.
