@@ -794,7 +794,8 @@ public type Window
     declare function HandlerRenamed( byval c as canvas.FormCanvas ptr, byref oldName as const ustring, byref newName as const ustring ) as boolean
     declare sub ControlsAdded( byval c as canvas.FormCanvas ptr, byref names as const Array( of ustring ) )
     declare sub ControlsConverted( byval c as canvas.FormCanvas ptr, byref before as model.FormDoc, byref after as model.FormDoc )
-    declare function AskArray( byref field_ as const ustring, byval isArray as boolean ) as boolean
+    declare function AskArray( byref field_ as const ustring, byval isArray as boolean, byval count as long ) as boolean
+    declare function AskArrayRename( byref element as const ustring, byref newName as const ustring ) as canvas.ArrayRename
     declare sub ControlRenamed( byval c as canvas.FormCanvas ptr, byref oldName as const ustring, byref newName as const ustring )
     declare sub ReconcileDesigner( byval d as DocRef )
     declare function ReportActs( byval id as Cmd ) as boolean
@@ -1330,7 +1331,8 @@ function Window.Create( byval forcedScale as single ) as boolean
         if id = DESIGNMENU_DELETE then
             if (d <> 0) andalso (d->Designer <> 0) then d->Designer->DeleteSelection( )
         elseif (id = clng( Cmd.Paste )) andalso (d <> 0) andalso (d->Designer <> 0) then
-            d->Designer->PasteAt( d->Designer->MenuX, d->Designer->MenuY )     ' where the right click was
+            dim as ustring fault = d->Designer->PasteAt( d->Designer->MenuX, d->Designer->MenuY )     ' where the right click was
+            if len( fault ) then mw->SetMessage( fault )
         else
             mw->Execute( cast( Cmd, id ) )
         end if
@@ -2247,7 +2249,9 @@ function Window.DesignerCommand( byval id as Cmd ) as boolean
         end if
     case Cmd.Cut : d->Designer->Cut( )
     case Cmd.Copy : d->Designer->Copy( )
-    case Cmd.Paste : d->Designer->Paste( )
+    case Cmd.Paste
+        dim as ustring fault = d->Designer->Paste( )
+        if len( fault ) then this.SetMessage( fault )
     case Cmd.SelectAll : d->Designer->SelectAll( )
     case Cmd.FormAlignLefts : d->Designer->Align( edits.AlignMode.AlignLefts )
     case Cmd.FormAlignCenters : d->Designer->Align( edits.AlignMode.AlignCenters )
@@ -3847,8 +3851,11 @@ function Window.OpenText( byref path as const ustring ) as boolean
             d->Designer->OnConverted = sub( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref before as model.FormDoc, byref after as model.FormDoc )
                 cast( Window ptr, o )->ControlsConverted( c, before, after )
             end sub
-            d->Designer->OnAskArray = function( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref f as const ustring, byval isArray as boolean ) as boolean
-                return cast( Window ptr, o )->AskArray( f, isArray )
+            d->Designer->OnAskArray = function( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref f as const ustring, byval isArray as boolean, byval count as long ) as boolean
+                return cast( Window ptr, o )->AskArray( f, isArray, count )
+            end function
+            d->Designer->OnAskRename = function( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref element as const ustring, byref newName as const ustring ) as canvas.ArrayRename
+                return cast( Window ptr, o )->AskArrayRename( element, newName )
             end function
             d->Designer->OnAdded = sub( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref names as const Array( of ustring ) )
                 cast( Window ptr, o )->ControlsAdded( c, names )

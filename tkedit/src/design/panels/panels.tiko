@@ -1843,10 +1843,22 @@ function DesignPanels.Apply( byref key_ as const ustring, byref text as const us
         end if
     case "@Name"
         dim as ustring me_ = C->Selected[0]
+        dim as boolean leaves = false
         if IsElement( me_ ) then
-            ' the whole array
-            edits.RenameField( trial, me_, text )
-            return C->ApplyNames( trial )
+            ' the whole array, or this one alone
+            dim as canvas.ArrayRename how = canvas.ArrayRename.RenameWhole
+            if (C->OnAskRename <> 0) andalso (lcase( text ) <> lcase( FieldName( me_ ) )) andalso (ArrayElements( trial, FieldName( me_ ) ).Count( ) > 1) then
+                dim as boolean was_ = Updating
+                Updating = true                  ' as below
+                how = C->OnAskRename( C->Host, C, me_, text )
+                Updating = was_
+            end if
+            if how = canvas.ArrayRename.RenameCancel then return i18n.Tr( "designer.name_kept", "not renamed" )
+            if how = canvas.ArrayRename.RenameWhole then
+                edits.RenameField( trial, me_, text )
+                return C->ApplyNames( trial )
+            end if
+            leaves = true
         end if
         ' the name of another control of its kind, or of an array of them: one array of both?
         dim as Array( of int32 ) els = ArrayElements( trial, text )
@@ -1856,13 +1868,23 @@ function DesignPanels.Apply( byref key_ as const ustring, byref text as const us
             ' the question takes the keyboard from the row, which mustn't commit it a second time
             dim as boolean was_ = Updating
             Updating = true
-            dim as boolean yes = C->OnAskArray( C->Host, C, FieldName( trial.Controls[other].Name ), els.Count( ) > 0 )
+            dim as boolean yes = C->OnAskArray( C->Host, C, FieldName( trial.Controls[other].Name ), els.Count( ) > 0, 1 )
             Updating = was_
             if yes then
+                if leaves then
+                    ' an ordinary control on the way from one array to the other
+                    dim as ustring own = edits.UniqueName( trial, trial.Controls[i].TypeName )
+                    edits.DetachElement( trial, me_, own )
+                    me_ = own
+                end if
                 dim as ustring why = edits.JoinArray( trial, me_, text )
                 if len( why ) then return why
                 return C->ApplyNames( trial )
             end if
+        end if
+        if leaves then
+            edits.DetachElement( trial, me_, text )
+            return C->ApplyNames( trial )
         end if
         edits.RenameControl( trial, me_, text )
     case "@Index"

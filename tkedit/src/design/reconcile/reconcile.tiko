@@ -386,8 +386,10 @@ public function FollowForm( byref text as const ustring, byref before as FormDoc
         if a.Name <> b.Name then
             if IsElement( b.Name ) then
                 PutSetting( elements, lcase( b.Name ), a.Name )
-                ' the array itself (btnNum.Load, btnNum[i]) under its new name
-                if IsElement( a.Name ) andalso (FieldName( a.Name ) <> FieldName( b.Name )) then PutSetting( words, lcase( FieldName( b.Name ) ), FieldName( a.Name ) )
+                ' the array itself (btnNum.Load, btnNum[i]) under its new name -- not when one element
+                ' left it for another array
+                dim as boolean left_ = (lcase( FieldName( a.Name ) ) <> lcase( FieldName( b.Name ) )) andalso (ArrayElements( after, FieldName( b.Name ) ).Count( ) > 0)
+                if IsElement( a.Name ) andalso (FieldName( a.Name ) <> FieldName( b.Name )) andalso (left_ = false) then PutSetting( words, lcase( FieldName( b.Name ) ), FieldName( a.Name ) )
             else
                 PutSetting( words, lcase( b.Name ), a.Name )
             end if
