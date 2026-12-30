@@ -206,6 +206,7 @@ Waits on several channels at once and runs the case that becomes ready first. Th
 - **A nil channel case is permanently not-ready.** That is how you disable a case without rewriting the statement.
 - **A closed channel is ready for receive**, and fires with the closed-channel answer -- so a select case cannot by itself tell "received" from "closed". Nil out the channel on close, or re-check inside the body.
 - **Each channel expression is evaluated exactly once**, even though the lowering needs it three times.
+- **At most 32 receive and send cases** in one statement (`TKO1441`).
 - **`exit do` or `goto` out of a case body is fine**; the wait records are still released.
 
 `channel` is contextual: SELECT CASE, including SELECT CASE on a variable named `channel`, is untouched. Only the pair `select channel` claims the statement.

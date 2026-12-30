@@ -100,14 +100,14 @@ public type ChanWaiterCore
     '' AN ASYNC TASK'S RECORD (decision record 0022, P3b): 'wakefn( wakearg )' resumes it on its
     '' own loop, in place of Unpark. NULL for a goroutine's. A waker reads both BEFORE it drops
     '' the channel's lock (WakeOf_): the record lives in the task's coroutine frame, and once
-    '' the lock is down a cancel may free that frame.
+    '' the lock is down a cancel may free that frame. What they name is held (Resumer.Hold).
     as sub( byval arg as any ptr ) wakefn
     as any ptr                wakearg
 end type
 
-'' What a waker needs after the lock is down, read while it is still held.
+'' An async waiter's wake, read while the lock is held and run after it is down. A goroutine's
+'' leaves both empty: WakeOf_ has woken it already.
 type ChanWake
-    as any ptr                parker
     as sub( byval arg as any ptr ) fn_
     as any ptr                arg
 end type
@@ -222,20 +222,21 @@ end type
 '' Free procedures rather than members of ChanState so that the state type stays
 '' a plain record.  All of them are called with the channel lock HELD.
 
+'' A GOROUTINE IS WOKEN HERE, UNDER THE LOCK, though it then waits for the lock a moment. Its
+'' parker is its THREAD's: once the lock is down the claimed waiter may return by itself -- a
+'' ReceiveFor whose time has just run out, a permit left by something else -- and its thread end
+'' and free the parker. It cannot return without taking this lock (hWait, SelCollect_).
+'' An async waiter is resumed after the lock instead, by Wake_: its loop has locks of its own.
 function WakeOf_( byval w as ChanWaiterCore ptr ) as ChanWake
     dim as ChanWake k
-    k.parker = w->parker
     k.fn_ = w->wakefn
     k.arg = w->wakearg
+    if k.fn_ = 0 then Unpark( w->parker )
     return k
 end function
 
 sub Wake_( byref k as ChanWake )
-    if k.fn_ <> 0 then
-        k.fn_( k.arg )
-    else
-        Unpark( k.parker )
-    end if
+    if k.fn_ <> 0 then k.fn_( k.arg )
 end sub
 
 sub hPushSend( byval s as ChanCore ptr, byval w as ChanWaiterCore ptr )
@@ -881,8 +882,6 @@ sub Channel( of T ).Close( )
 
     s->core.isclosed = TRUE
 
-    '' Collect first, unpark after the lock is dropped: unparking under the
-    '' lock would have every woken thread immediately block on it.
     dim as ChanWaiterCore ptr woken = nullptr
     dim as ChanWaiterCore ptr tail_ = nullptr
 
@@ -904,8 +903,8 @@ sub Channel( of T ).Close( )
         tail_ = w
     loop
 
-    '' Read every waiter's wake while the lock is held: an async one's record may be gone the
-    '' moment it is down (WakeOf_).
+    '' Every goroutine is woken, and every async waiter's wake read, while the lock is held:
+    '' either may be gone the moment it is down (WakeOf_).
     dim as long nw = 0
     dim as ChanWaiterCore ptr q = woken
     while( q )
