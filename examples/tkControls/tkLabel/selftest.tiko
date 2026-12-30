@@ -133,6 +133,11 @@ sub RunPass( byval fScale as single )
     tkTest_PumpFor( h, 20 )
     tkTest_Check( "link click reports the link and URL", (gLinkClicks = 1) andalso (gLastLink = 0) andalso (gLastUrl = "https://tiko-lang.net"), _
                   gLinkClicks & " " & gLastLink & " " & gLastUrl )
+    ' only a page or a mail address is opened: 'file:' and a plain path start programs
+    dim as ustring notWeb( 0 to 4 ) = { "file:///C:/x.exe", "C:\x.exe", "\\host\share\x", " http://x", "" }
+    for i as long = 0 to 4
+        tkTest_Check( "not opened: " & notWeb( i ), tkHost_OpenUrl( notWeb( i ) ) = false )
+    next
     tkTest_Check( "link click releases capture", tkHost_GetCapture( h ) = 0 )
     tkTest_Click( h, 22, 20 + (rL.top + rL.bottom) \ 2 )
     tkTest_PumpFor( h, 20 )

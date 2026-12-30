@@ -66,7 +66,7 @@ end type
 
 public type PV_PageChangedSub as sub( byval hPreview as TK_WIDGET ptr, byval nPage as long )
 public type PV_ZoomChangedSub as sub( byval hPreview as TK_WIDGET ptr, byval fZoom as single )
-' A link was clicked: TRUE = handled. Unhandled, a URL opens (SDL_OpenURL) and a page link scrolls.
+' A link was clicked: TRUE = handled. Unhandled, a URL opens (tkHost_OpenUrl: http, https and mailto) and a page link scrolls.
 public type PV_LinkClickFunc as function( byval hPreview as TK_WIDGET ptr, byval nPage as long, byref url as ustring, _
                                           byval nTargetPage as long, byval fTargetY as single ) as boolean
 
@@ -523,8 +523,7 @@ private sub OnClick( byval p as TKPRINTPREVIEW_STATE ptr, byval x as single, byv
         GoToPage( p, target, ty )
         if (p->nPage <> was) andalso (p->PageChanged <> 0) then p->PageChanged( p->hWin, p->nPage )
     elseif len( url ) then
-        dim as string u8 = url
-        SDL_OpenURL( strptr( u8 ) )
+        tkHost_OpenUrl( url )
     end if
 end sub
 

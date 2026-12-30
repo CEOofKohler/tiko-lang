@@ -34,6 +34,9 @@
 #import "tkd/rrecords"
 #import "tkd/rwizard"
 #import "tkd/rpreview"
+#import "vendor/sqlite3" link static
+#import "vendor/tkControls/tkReport"
+#import "vendor/tkControls/tkReportSqlite"
 #import "vendor/tkControls/tkReportDef"
 #import "vendor/tkControls/tkBind"
 #import "vendor/tkControls/tkPrint"
@@ -49,6 +52,8 @@ using tkTheme
 using tkMeta
 using tkIconPanel
 using tkReportDef
+using tkReport
+using tkReportSqlite
 using tkBind
 using tkPrint
 
@@ -2760,17 +2765,17 @@ sub UntrustedSuite( )
     dim as double t0 = timer
     discard fontwriter.Build( list, "Bomb", bytes, problem )
     Check( (timer - t0 < 5) andalso (instr( problem, "makes no sense" ) > 0), "untrusted: a glyph of 16^8 parts is given up", problem )
-
-    Check( strings.Replace( resfile.FileIn( "p", "logo.png" ), "\", "/" ) = "p/files/logo.png", "untrusted: a resource's file is in files/" )
-    dim as ustring outs( 0 to 5 ) = { "../../victim.txt", "/victim.txt", "sub/logo.png", "..", ".", "" }
-    for i as long = 0 to 5
-        Check( len( resfile.FileIn( "p", outs( i ) ) ) = 0, "untrusted: no resource file is '" & outs( i ) & "'" )
     ' its parts at the deepest level are not drawn, and count all the same
     BombFont_( bomb, 9000 )
     t0 = timer
     problem = ""
     discard fontwriter.Build( list, "Bomb", bytes, problem )
     Check( (timer - t0 < 5) andalso (instr( problem, "makes no sense" ) > 0), "untrusted: so is one of 9000 parts a level", problem & " " & (timer - t0) )
+
+    Check( strings.Replace( resfile.FileIn( "p", "logo.png" ), "\", "/" ) = "p/files/logo.png", "untrusted: a resource's file is in files/" )
+    dim as ustring outs( 0 to 5 ) = { "../../victim.txt", "/victim.txt", "sub/logo.png", "..", ".", "" }
+    for i as long = 0 to 5
+        Check( len( resfile.FileIn( "p", outs( i ) ) ) = 0, "untrusted: no resource file is '" & outs( i ) & "'" )
     next
     dim as glyphfile.GlyphFontRef f
     f.Key = "X" : f.File = "fonts/x.ttf"
@@ -3770,6 +3775,7 @@ NavSuite( )
 DataGridSuite( bAccept )
 ControlArraySuite( bAccept )
 ReportCodegenSuite( bAccept )
+PreviewDataSuite( )
 ReportEditsSuite( )
 ReportPalettesSuite( )
 ReportDataItemsSuite( )

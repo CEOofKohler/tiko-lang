@@ -136,7 +136,8 @@ source's fields and the parameters, such as `LineTotal` = `[Qty] * [UnitPrice]`.
 **Shift+F7** switches between the bands and a Preview of the report. Nothing is compiled: the
 report is made inside tkEdit and shown in a viewer with its parameter strip, Run, Print and PDF.
 
-- A **SQLite** source with a `design_db` is read live from that database.
+- A **SQLite** source with a `design_db` is read live from that database: a file in the report's
+  folder or below it, by a relative path. Its statement may only read.
 - **Other sources** show rows from `rptX.sample.toml`, one `[[Source]]` table per row. A child
   row names its master's row with `_master = 1`. Without that file, the Preview generates dummy
   rows: five masters, two children each.

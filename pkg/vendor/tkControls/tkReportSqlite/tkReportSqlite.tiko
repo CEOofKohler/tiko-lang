@@ -200,8 +200,9 @@ private sub SourceOf( byval c as RSQ_CTX ptr, byref src as TKREPORT_SOURCE )
     src.ReadError = @QReadError
 end sub
 
-' A statement over sql with params(0) as parameter 1 ...: its context (0 when it does not prepare or
-' the count of parameters differs), and the source reading it.
+' A statement over sql with params(0) as parameter 1 ...: its context (0 when it does not prepare, the
+' count of parameters differs, or it writes -- a report only reads, and 'vacuum into' writes a file
+' even on a read-only connection), and the source reading it.
 private function MakeSource( byval db as sqlite3 ptr, byref sql as const ustring, params() as TK_VALUE, _
                              byref src as TKREPORT_SOURCE ) as RSQ_CTX ptr
     if db = 0 then return 0
@@ -210,7 +211,7 @@ private function MakeSource( byval db as sqlite3 ptr, byref sql as const ustring
     if sqlite3_prepare_v2( db, strptr( s8 ), len( s8 ), @st, 0 ) <> SQLITE_OK then return 0
     dim as long n = ubound( params ) - lbound( params ) + 1
     if n < 0 then n = 0
-    if n <> sqlite3_bind_parameter_count( st ) then
+    if (n <> sqlite3_bind_parameter_count( st )) orelse (sqlite3_stmt_readonly( st ) = 0) then
         sqlite3_finalize( st )
         return 0
     end if

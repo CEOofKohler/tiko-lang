@@ -380,3 +380,54 @@ sub ReportWizardSuite( )
     Check( (dd.Sources[0].RowCount( ) = 1) andalso (dd.Sources[0].Vals[1].i = 4) andalso (dd.Sources[1].Master[0] = 0), "rpreview: a sample file read" )
     tkReportDef_Destroy( d )
 end sub
+
+' The sources of a report whose one SQLite source has this design_db and sql that the Preview reads
+' live, or not: a report is somebody's file, and names nothing outside its project.
+private function LiveValue_( byref dir_ as const ustring, byref designDb as const ustring, byref sql as const ustring ) as ustring
+    dim as TK_REPORTDEF ptr d = LoadRpt( "format = 1" & LF & "[[source]]" & LF & "name = ""s""" & LF & "kind = ""sqlite""" & LF & _
+        "design_db = '" & designDb & "'" & LF & "sql = """ & sql & """" & LF & "  [[source.field]]" & LF & "  name = ""a""" & LF )
+    if d = 0 then return "(does not load)"
+    dim as rpreview.RDesignData data_
+    dim as ustring errs, none_
+    rpreview.BindDesignData( d, dir_, none_, data_, errs )
+    dim as ustring r = iif( data_.Live.Count( ) > 0, "live", "not live" )
+    dim as ustring e2
+    dim as TK_PRINTDOC ptr doc = tkReportDef_CreateDoc( d, e2 )      ' reads the rows
+    if doc then tkPrintDoc_Destroy( doc )
+    tkReportDef_Destroy( d )
+    data_.Release( )
+    return r
+end function
+
+sub PreviewDataSuite( )
+    dim as ustring dir_ = fs.CreateTempDir( "rdlive" ).ValueOr( "" )
+    discard fs.CreateDir( fs.PathJoin( dir_, "proj" ) )
+    dim as ustring proj = fs.PathJoin( dir_, "proj" )
+    dim as ustring files( 0 to 1 ) = { fs.PathJoin( proj, "own.db" ), fs.PathJoin( dir_, "other.db" ) }
+    for i as long = 0 to 1
+        dim as sqlite3 ptr db
+        dim as string p8 = files( i )
+        if sqlite3_open( strptr( p8 ), @db ) = SQLITE_OK then sqlite3_exec( db, "create table t( a ); insert into t values( 7 )", 0, 0, 0 )
+        sqlite3_close( db )
+    next
+    Check( LiveValue_( proj, "own.db", "select a from t" ) = "live", "preview: the project's own database is read" )
+    Check( LiveValue_( proj, files( 1 ), "select a from t" ) = "not live", "preview: not one at a full path" )
+    Check( LiveValue_( proj, "../other.db", "select a from t" ) = "not live", "preview: nor one above the project" )
+    #ifdef TIKO_OS_WINDOWS
+        Check( LiveValue_( proj, "\\127.0.0.1\none\x.db", "select 1" ) = "not live", "preview: nor one on another machine" )
+    #endif
+    dim as ustring made = strings.Replace( fs.PathJoin( dir_, "made.db" ), "\", "/" )
+    discard LiveValue_( proj, "own.db", "vacuum into '" & made & "'" )
+    Check( fs.Exists( made ) = false, "preview: a report's statement writes no file" )
+    ' a statement that attaches, and one that writes, bind and give no rows
+    dim as sqlite3 ptr db
+    dim as string p8 = files( 0 )
+    sqlite3_open( strptr( p8 ), @db )
+    dim as TK_REPORT ptr rep = tkReport_Create( )
+    Check( tkReportSqlite_Open( rep, db, "select a from t" ), "sqlite source: a query opens" )
+    tkReportSqlite_Close( rep )
+    Check( tkReportSqlite_Open( rep, db, "delete from t" ) = false, "sqlite source: a statement that writes does not" )
+    tkReport_Destroy( rep )
+    sqlite3_close( db )
+    discard fs.RemoveDirAll( dir_ )
+end sub
