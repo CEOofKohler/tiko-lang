@@ -1,0 +1,53 @@
+'' FILECOPY, NAME, FILEEXISTS, FILELEN and FILEDATETIME with a NUL inside a name: the name is
+'' refused, where it was cut at the NUL and another file answered.
+#include once "file.bi"
+
+const A = "fnul-a.tmp", B = "fnul-b.tmp"
+
+type Named
+    as string s
+    declare operator cast( ) as string
+end type
+operator Named.cast( ) as string
+    return s
+end operator
+
+sub Fill( byval f as string )
+    dim as long h = freefile( )
+    open f for output as #h
+    print #h, "text";
+    close #h
+end sub
+
+function Cut( byval f as string ) as string
+    return f & chr( 0 ) & ".x"
+end function
+
+Fill( A )
+kill B
+dim as string s = Cut( A )
+dim as ustring u = Cut( A )
+dim as string * 20 f20 = Cut( A )
+dim as string * 20 pad = A
+dim as Named n
+n.s = Cut( A )
+const LIT = A & chr( 0 ) & ".x"
+
+print "exists: "; fileexists( s ); fileexists( Cut( A ) ); fileexists( A & chr( 0 ) & "x" ); fileexists( LIT )
+print "shapes: "; fileexists( u ); fileexists( f20 ); fileexists( str( n ) ); fileexists( iif( len( s ) > 3, s, B ) )
+print "len: "; filelen( s ); " date: "; filedatetime( s )
+print "copy from: "; filecopy( s, B ) <> 0; fileexists( B )
+print "copy to: "; filecopy( A, Cut( B ) ) <> 0; fileexists( B )
+print "name from: "; name( s, B ) <> 0; fileexists( A )
+print "name to: "; name( A, Cut( B ) ) <> 0; fileexists( A ); fileexists( B )
+name s as B
+print "name statement: "; fileexists( A ); fileexists( B )
+
+'' names with no NUL inside, and one with NULs only at its end
+print "plain: "; fileexists( A ); fileexists( trim( A ) ); filelen( A ); filedatetime( A ) > 0
+print "at the end: "; fileexists( A & chr( 0, 0 ) )
+print "in a pointer: "; fileexists( strptr( s ) )
+print "copy: "; filecopy( A, B ); filelen( B )
+kill A
+print "name: "; name( B, A ); fileexists( A ); fileexists( B )
+kill A

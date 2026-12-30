@@ -949,14 +949,29 @@ private function ZstrTermIsRvalue_ _
     return false
 end function
 
+'' A DESCRIPTOR'S CHARACTERS, a plain load -- or, for a name a classic file procedure takes as a
+'' pointer, the runtime's look at it first: a NUL inside would name another file (fb_hPathData).
+function StrData_( byref c as Ctx, byref d as MirValue, byval isPath as boolean ) as MirValue
+    if isPath = false then return LowerExprLoad( c, d, MT_PTR )
+    dim as containers.Array( of uint32 ) a
+    a.Push( cast( uint32, d.kind ) ) : a.Push( cast( uint32, d.id ) )
+    return EmitRtl( c, RTL_PATH_DATA, a )
+end function
+
+'' ...and a literal's, which has no descriptor. NULs at the end cut nothing (inc/strnul.ti).
+private function PathLit_( byref s as const string, byval isPath as boolean ) as string
+    if isPath andalso (instr( rtrim( s, chr( 0 ) ), chr( 0 ) ) > 0) then return ""
+    return s
+end function
+
 function ZstrDataOf_ _
-    ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue ) as boolean
+    ( byref c as Ctx, byval id as Tko.NodeId, byref outv as MirValue, byval isPath as boolean = false ) as boolean
 
     if id = Tko.NODE_NONE then return false
     if c.ast->Kind( id ) = Tko.N_STRING_LIT then
         outv.kind = cast( uint8, MV_GLOBAL )
         outv.ty = cast( uint8, MT_PTR )
-        outv.id = c.m->AddStringLiteral( StringLitText_( c, id ), *c.names )
+        outv.id = c.m->AddStringLiteral( PathLit_( StringLitText_( c, id ), isPath ), *c.names )
         return true
     end if
 
@@ -981,13 +996,13 @@ function ZstrDataOf_ _
         if ConstStringTextOf_( c, id, ct ) then
             outv.kind = cast( uint8, MV_GLOBAL )
             outv.ty = cast( uint8, MT_PTR )
-            outv.id = c.m->AddStringLiteral( ct, *c.names )
+            outv.id = c.m->AddStringLiteral( PathLit_( ct, isPath ), *c.names )
             return true
         end if
     end if
 
     '' A USTRING IS A NARROW COPY, never its own UTF-16 data -- see UStrZstrData_.
-    if UStrZstrData_( c, id, outv ) then return true
+    if UStrZstrData_( c, id, outv, isPath ) then return true
     '' A WIDE PATH: its narrow temporary's data, as UTF-8 (c.stmt.pathUtf8 -- NAME sets it). 'name w as
     '' w2' over wstrings reached nothing here and was TKO0994. Only for a path: every other wide
     '' operand keeps the arms below, which order their temporaries differently (wide-narrow-args).
@@ -1019,7 +1034,7 @@ function ZstrDataOf_ _
     if IsIifCall_( c, id, qC, qT, qE ) then
         dim as MirValue qd
         if StrDescriptorOf_( c, id, qd ) then
-            outv = LowerExprLoad( c, qd, MT_PTR )
+            outv = StrData_( c, qd, isPath )
             if outv.kind <> cast( uint8, MV_NONE ) then return true
         end if
     end if
@@ -1089,7 +1104,7 @@ function ZstrDataOf_ _
         fargs.Push( cast( uint32, MV_CONST_INT ) ) : fargs.Push( 0 )
         EmitRtl( c, RTL_STR_ASSIGN, fargs )
         c.strTemps.Push( cast( uint32, ftmp ) )
-        outv = LowerExprLoad( c, fd, MT_PTR )
+        outv = StrData_( c, fd, isPath )
         return (outv.kind <> cast( uint8, MV_NONE ))
     end if
     if k = 0 then
@@ -1136,7 +1151,7 @@ function ZstrDataOf_ _
         end if
         '' The data pointer is the descriptor's FIRST field, which is why this is a
         '' plain load and not a field address.
-        outv = LowerExprLoad( c, da, MT_PTR )
+        outv = StrData_( c, da, isPath )
         return (outv.kind <> cast( uint8, MV_NONE ))
     end if
 
@@ -1159,7 +1174,7 @@ function ZstrDataOf_ _
             outv = ucv
             return true
         end if
-        outv = LowerExprLoad( c, ucv, MT_PTR )
+        outv = StrData_( c, ucv, isPath )
         return (outv.kind <> cast( uint8, MV_NONE ))
     end if
     return false

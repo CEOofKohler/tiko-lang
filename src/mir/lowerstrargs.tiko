@@ -164,7 +164,7 @@ end function
 '' STRPTR AND SADD ARE THE EXCEPTION, and ask UStrDataArg_ before ZstrDataOf_: over a
 '' ustring they are its OWN UTF-16 buffer. Measured, 'strptr( u ) = sadd( u )' is true
 '' under fbc and the first unit is 104, 'h' -- a copy would be neither.
-function UStrZstrData_( byref c as Ctx, byval e as Tko.NodeId, byref outv as MirValue ) as boolean
+function UStrZstrData_( byref c as Ctx, byval e as Tko.NodeId, byref outv as MirValue, byval isPath as boolean = false ) as boolean
     dim as MirValue nv
     if UStrToStrAny_( c, e, nv ) = false then return false
     dim as int32 ztmp = NewTempLocal( c, MT_AGG, c.types->target.stringBytes )
@@ -180,7 +180,7 @@ function UStrZstrData_( byref c as Ctx, byval e as Tko.NodeId, byref outv as Mir
     za.Push( cast( uint32, MV_CONST_INT ) ) : za.Push( 0 )
     EmitRtl( c, RTL_STR_ASSIGN, za )
     c.strTemps.Push( cast( uint32, ztmp ) )
-    outv = LowerExprLoad( c, zd, MT_PTR )
+    outv = StrData_( c, zd, isPath )
     return (outv.kind <> cast( uint8, MV_NONE ))
 end function
 
@@ -1317,11 +1317,11 @@ function PtrStrArg_ _
         dim as boolean uraw
         dim as MirValue ud
         if UserCastToStr_( c, uop, ud, uraw ) then
-            outv = iif( uraw, ud, LowerExprLoad( c, ud, MT_PTR ) )
+            outv = iif( uraw, ud, StrData_( c, ud, c.stmt.pathUtf8 ) )
             return 1
         end if
     end if
-    if (strCast = false) andalso ZstrDataOf_( c, e, outv ) then return 1
+    if (strCast = false) andalso ZstrDataOf_( c, e, outv, c.stmt.pathUtf8 ) then return 1
     '' AN RVALUE HAS NO DESCRIPTOR TO TAKE THE DATA POINTER OUT OF: fbc builds one, passes its
     '' data pointer and deletes it after the call -- the byval string temporary, read one level
     '' further. A NARROW one whatever the source: a wide argument is converted into it.
@@ -1332,7 +1332,7 @@ function PtrStrArg_ _
     if ByvalStrTemp_( c, e, zpt, zt, slot ) = false then return -1
     temps.Push( cast( uint32, slot ) )
     tempTypes.Push( cast( uint32, zpt ) )
-    outv = LowerExprLoad( c, zt, MT_PTR )
+    outv = StrData_( c, zt, c.stmt.pathUtf8 )
     if outv.kind = cast( uint8, MV_NONE ) then return -1
     return 1
 end function

@@ -22,6 +22,7 @@
 '' ELSEWHERE a path is bytes, which is what the file system stores: everything forwards.
 
 #include once "inc/descriptors.ti"
+#include once "inc/strnul.ti"
 #include once "inc/sysbind.ti"
 
 #ifdef __FB_WIN32__
@@ -264,6 +265,16 @@ function tkort_PathPopen alias "fb_hPathPopen" _
 	#else
 		#error "fs/upath: no popen for this target"
 	#endif
+end function
+
+'' A STRING AS THE NAME file.bi's FILECOPY, FILEEXISTS, FILELEN and FILEDATETIME, and NAME, are
+'' given. They take a pointer, so only the caller can see a NUL inside the string: such a name is
+'' the empty one here, which no file has. Called by compiled code; frees nothing.
+function tkort_PathData alias "fb_hPathData" ( byval s as FBSTRING ptr ) as const zstring ptr
+	static as const zstring * 1 none = ""
+	if( s = nullptr ) then return nullptr
+	if( hStrCutByNul( s ) <> 0 ) then return @none
+	return s->data
 end function
 
 '' rename(): NAME old AS new.
