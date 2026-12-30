@@ -528,6 +528,14 @@ private function hCreateTemp( byval prefix as FBUSTRING ptr, byval wantdir as in
 		if( status <> nullptr ) then *status = FB_FS_INVALID_PATH
 		return TKORT_UNULL_DESC()
 	end if
+	'' A PREFIX IS PART OF ONE NAME: a separator would put the entry in another folder, and a
+	'' ':' names a drive or a file's stream.
+	for i = 0 to prelen - 1
+		if( (pres[i] = 47) orelse (pres[i] = 92) orelse (pres[i] = 58) ) then
+			if( status <> nullptr ) then *status = FB_FS_INVALID_PATH
+			return TKORT_UNULL_DESC()
+		end if
+	next
 
 	for attempt = 0 to 63
 		if( tkort_FsRandomBytes( @rb(0), 8 ) <> FB_FS_OK ) then
@@ -1280,6 +1288,12 @@ private function hCreateTemp( byval prefix as FBUSTRING ptr, byval wantdir as in
 
 	if( pre = nullptr ) then
 		if( status <> nullptr ) then *status = hBadPath( prefix )
+		return TKORT_UNULL_DESC()
+	end if
+	'' A PREFIX IS PART OF ONE NAME: with a '/' the entry would be in another folder.
+	if( strchr( pre, 47 ) <> nullptr ) then
+		free( pre )
+		if( status <> nullptr ) then *status = FB_FS_INVALID_PATH
 		return TKORT_UNULL_DESC()
 	end if
 

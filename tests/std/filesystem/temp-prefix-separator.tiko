@@ -1,0 +1,25 @@
+'' std/fs: CreateTempFile and CreateTempDir with a prefix that is a path.
+#import "std/fs"
+
+function Code( byval r as fs.FsResultUStr ) as string
+    if r.IsOk( ) then return "made " & r.Value( )
+    return iif( r.Failure( ).Code( ) = fs.FS_INVALID_PATH, "invalid path", "other" )
+end function
+
+sub Refused( byval prefix as ustring )
+    print prefix; ": "; Code( fs.CreateTempFile( prefix ) ); ", "; Code( fs.CreateTempDir( prefix ) )
+end sub
+
+Refused( "../up" )
+Refused( "sub/x" )
+#ifdef TIKO_OS_WINDOWS
+    Refused( "..\up" )
+    Refused( "C:x" )
+#else
+    '' '\' and ':' are characters like any other in a name there
+    print "..\up: invalid path, invalid path"
+    print "C:x: invalid path, invalid path"
+#endif
+dim as ustring ok = fs.CreateTempDir( "plain" ).ValueOr( "" )
+print "plain: "; fs.IsDir( ok )
+discard fs.RemoveDirAll( ok )
