@@ -3338,6 +3338,25 @@ public sub ScrollPass( byref t as Tally, byval sc as single )
     t.Check( (vs->nPage < page0) andalso (vs->nPage = mw.View( ).LinesOnScreen( )), P( sc, strings.Format( "zoomed in: {} rows a page, was {}", vs->nPage, page0 ) ) )
     mw.Execute( Cmd.ZoomReset )
 
+    ' ---- a jump stays in the bar's range (issue #132): nothing to scroll, nothing scrolls
+    tkTest_PumpFor( h, 60 )
+    dim as string few
+    for i as long = 1 to vs->nPage - 4
+        few &= "dim y" & i & " as long" & chr( 10 )
+    next
+    mw.View( ).SetText( few )
+    tkTest_PumpFor( h, 60 )
+    mw.View( ).GoToLine( vs->nPage - 6 )
+    dim as long topFew = mw.View( ).FirstLine( )
+    mw.View( ).SetText( body )
+    tkTest_PumpFor( h, 60 )
+    mw.View( ).GoToLine( 298 )
+    dim as long topEnd = mw.View( ).FirstLine( )
+    mw.View( ).GoToLine( 150 )
+    dim as long topMid = mw.View( ).FirstLine( )
+    t.Check( (topFew = 0) andalso (topEnd = 301 - vs->nPage) andalso (topMid = 150 - vs->nPage \ 2), _
+             P( sc, strings.Format( "a jump: a file that fits stays at {}, near the end at {}, mid-file centred at {}", topFew, topEnd, topMid ) ) )
+
     ' ---- split: each pane its own bars, the vertical ones there even for a short buffer
     Chord( h, SDLK_BACKSLASH, SDL_SCANCODE_BACKSLASH, KMOD_PRIMARY )
     tkTest_PumpFor( h, 60 )
