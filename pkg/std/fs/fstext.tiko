@@ -347,10 +347,11 @@ public enum TextErrorMode
 end enum
 
 '' A std/codec failure as an FsError: an encoding this platform cannot convert is
-'' FS_UNSUPPORTED; bytes that do not decode, or a character that does not encode, are
+'' FS_UNSUPPORTED; text there is no memory to encode is FS_TOO_LARGE; bytes that do not decode, or a character that does not encode, are
 '' FS_INVALID_DATA.
 function FsEncodingFailure( byref e as const codec.EncodingError, byref op as const ustring, byref p as const ustring ) as FsError
     if( e.Code( ) = codec.ENC_UNSUPPORTED ) then return FsError( FS_UNSUPPORTED, 0, op, p )
+    if( e.Code( ) = codec.ENC_NO_MEMORY ) then return FsError( FS_TOO_LARGE, 0, op, p )
     return FsError( FS_INVALID_DATA, 0, op, p )
 end function
 

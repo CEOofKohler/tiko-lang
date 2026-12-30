@@ -1,0 +1,15 @@
+'' An Array that found no memory to grow keeps its old block: EncodeText, codec.Put... and ExtractTar
+'' wrote their bytes past it. They fail; a new string whose conversion finds no memory is empty.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/std/api/array-no-memory.tiko -o tests/std/api/array-no-memory.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' EXPECT-EXIT: 0
+'' RUN: tests/std/api/array-no-memory.exe
+'' EXPECT-RUN-EXIT: 4
+'' EXPECT-RUN-OUT: binary: fails, EncodeText: out of memory 0
+'' EXPECT-RUN-OUT: utf-16: fails, EncodeText: out of memory 0
+'' EXPECT-RUN-OUT: code page: fails, EncodeText: out of memory 0
+'' EXPECT-RUN-OUT: utf-8: fails, EncodeText: out of memory 0
+'' EXPECT-RUN-OUT: short text: ok 3
+'' EXPECT-RUN-OUT: tar: archive too large: 'big.bin': out of memory at 40000000 bytes
+'' EXPECT-RUN-OUT: runtime error 4 (out of memory)

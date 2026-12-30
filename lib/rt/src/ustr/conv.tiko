@@ -145,6 +145,9 @@ function tkort_UStrAssignFromA alias "fb_UStrAssignFromA" _
 			STRRELEASE()
 			tkrt_UStrAssignEx( dst, dst_size, tmp, units or FB_STRISFIXED, fill_rem, is_init )
 			deallocate( tmp )
+		elseif( is_init <> 0 ) then
+			STRRELEASE()                   '' no memory: empty, as in fb_UStrAssignToA
+			tkrt_UStrAssignEx( dst, dst_size, nullptr, FB_STRISFIXED, fill_rem, is_init )
 		end if
 	end if
 
@@ -189,6 +192,10 @@ function tkort_UStrAssignToA alias "fb_UStrAssignToA" _
 		STRRELEASE()
 		tkrt_StrAssignEx( dst, dst_size, tmp, nbytes or FB_STRISFIXED, fill_rem, is_init )
 		deallocate( tmp )
+	elseif( is_init <> 0 ) then
+		'' No memory, and dst has never held anything: empty, or its garbage is read as a string.
+		STRRELEASE()
+		tkrt_StrAssignEx( dst, dst_size, nullptr, FB_STRISFIXED, fill_rem, is_init )
 	end if
 
 	if( src_size = FB_USTRSIZEVARLEN ) then

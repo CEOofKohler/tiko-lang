@@ -82,6 +82,7 @@ print r.Failure( ).Message( )        ' Base64Decode: invalid character at 5
 | `ENC_UNMAPPABLE` | `EncodeText` met a character the encoding cannot hold |
 | `ENC_INVALID_BYTES` | a strict `DecodeText` met bytes the code page does not define |
 | `ENC_UNSUPPORTED` | an encoding or code page this platform cannot convert |
+| `ENC_NO_MEMORY` | `EncodeText` found no memory for the bytes |
 
 ## Percent-Encoding
 

@@ -234,8 +234,10 @@ function tkort_WstrAssignToAEx alias "fb_WstrAssignToAEx" _
 			'' THE LENGTH IS SET FROM WHAT WAS ACTUALLY WRITTEN, not from the 4x
 			'' guess -- the buffer stays over-allocated and only `len` shrinks to
 			'' the truth. That is why `size` and `len` disagree after this call.
-			dim as integer written = tkort_wstr_ConvToA( dstr->data, dst_chars, src )
-			FB_STRSETLEN( dstr, written )
+			if( dstr->data <> nullptr ) then           '' null: no memory, and dst is empty
+				dim as integer written = tkort_wstr_ConvToA( dstr->data, dst_chars, src )
+				FB_STRSETLEN( dstr, written )
+			end if
 		end if
 
 	elseif( (dst_chars and FB_STRISFIXED) <> 0 ) then

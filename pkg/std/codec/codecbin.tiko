@@ -33,7 +33,7 @@ using outcome
 '' -------------------------------------------------------------- internal
 
 function EncGetRaw( byref b as Array( of ubyte ), byval off as long, byval w as long, byval be as boolean ) as ulongint
-    if( ( off < 0 ) orelse ( off + w > b.Count( ) ) ) then
+    if( ( off < 0 ) orelse ( off > b.Count( ) - w ) ) then
         error 6
         return 0
     end if
@@ -49,12 +49,17 @@ function EncGetRaw( byref b as Array( of ubyte ), byval off as long, byval w as 
 end function
 
 sub EncPutRaw( byref b as Array( of ubyte ), byval off as long, byval w as long, byval v as ulongint, byval be as boolean )
-    if( off < 0 ) then
+    if( ( off < 0 ) orelse ( off > &h7FFFFFFF - w ) ) then
         error 6
         exit sub
     end if
     if( off + w > b.Count( ) ) then
         b.Reserve( off + w )
+        '' No memory: the block is the old one, and the zeros would go past it.
+        if( b.Capacity( ) < off + w ) then
+            error 4
+            exit sub
+        end if
         for k as long = b.Count( ) to off + w - 1
             b.Data( )[ k ] = 0
         next

@@ -166,7 +166,11 @@ function tkort_UStrAssignFromW alias "fb_UStrAssignFromW" _
 
 	dim as integer units = hWcharToUnits( src, src_chars, nullptr, 0 )
 	dim as FB_UCHAR ptr tmp = cptr( FB_UCHAR ptr, allocate( (units + 1) * sizeof( FB_UCHAR ) ) )
-	if( tmp = nullptr ) then return dst
+	if( tmp = nullptr ) then
+		'' No memory: a dst that has never held anything is empty, not garbage.
+		if( is_init <> 0 ) then tkrt_UStrAssignEx( dst, dst_size, nullptr, FB_STRISFIXED, fill_rem, is_init )
+		return dst
+	end if
 
 	hWcharToUnits( src, src_chars, tmp, units )
 
