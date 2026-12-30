@@ -296,9 +296,10 @@ public type FormCanvas
     declare function MakeArray( ) as ustring
     declare sub Copy( )
     declare sub Cut( )
-    declare sub Paste( )
-    declare sub PasteAt( byval x as long, byval y as long )
-    declare sub PasteBeside( )
+    declare function Paste( ) as ustring
+    declare function PasteAt( byval x as long, byval y as long ) as ustring
+    declare function PasteBeside( ) as ustring
+    declare function PasteInto( byref parent_ as const ustring, byval page_ as long, byval dx as long, byval dy as long, byval atPoint as boolean ) as ustring
     declare sub Pasted( )
     declare sub Align( byval mode as edits.AlignMode )
     declare sub Space( byval down_ as boolean, byval mode as edits.SpaceMode )
@@ -1867,22 +1868,50 @@ sub FormCanvas.Cut( )
     this.DeleteSelection( )
 end sub
 
-' At the mouse while it's over the form, else beside what's selected.
-sub FormCanvas.Paste( )
-    if MouseIn then
-        this.PasteAt( MouseX, MouseY )
-    else
-        this.PasteBeside( )
+' At the mouse while it's over the form, else beside what's selected. The answer of each Paste: "" or
+' why the controls pasted aren't the array that was asked for.
+function FormCanvas.Paste( ) as ustring
+    if MouseIn then return this.PasteAt( MouseX, MouseY )
+    return this.PasteBeside( )
+end function
+
+' The clipboard's controls under parent_ (edits.PasteText), one undo step. For each name the form has
+' already, an array of both if the person says so, as in VB6.
+function FormCanvas.PasteInto( byref parent_ as const ustring, byval page_ as long, byval dx as long, byval dy as long, byval atPoint as boolean ) as ustring
+    dim as ustring text = tkHost_GetClipboardText( ), fault
+    dim as Array( of ustring ) added, joins, clashes = edits.PasteClashes( Doc, text )
+    dim as FormDoc trial = Doc
+    if OnAskArray then
+        for each s as ustring in clashes
+            if OnAskArray( Host, @this, s, false ) then joins.Push( s )
+        next
     end if
-end sub
+    if edits.PasteText( trial, text, parent_, page_, dx, dy, added, atPoint, @joins ) = false then return ""
+    if joins.Count( ) then
+        fault = validate.FirstNewProblem( Doc, trial )
+        if len( fault ) then
+            ' can't be one array (a handler shared with another control, say): pasted as ordinary controls
+            trial = Doc
+            added.Clear( )
+            if edits.PasteText( trial, text, parent_, page_, dx, dy, added, atPoint ) = false then return fault
+        elseif OnConverted then
+            OnConverted( Host, @this, Doc, trial )       ' the pasted ones come after all Doc has
+        end if
+    end if
+    Doc = trial
+    Selected = added
+    this.Rebuild( )
+    this.Commit( )
+    this.Pasted( )
+    return fault
+end function
 
 ' The copied controls' top-left corner at x, y in Glass pixels, in the container under that point
 ' (snapped to the grid). A point off the form pastes beside what's selected.
-sub FormCanvas.PasteAt( byval x as long, byval y as long )
+function FormCanvas.PasteAt( byval x as long, byval y as long ) as ustring
     dim as TKRECT rc = this.SurfaceRect( )
     if (x < rc.left) orelse (x >= rc.right) orelse (y < rc.top) orelse (y >= rc.bottom) then
-        this.PasteBeside( )
-        exit sub
+        return this.PasteBeside( )
     end if
     dim as ustring parent_
     dim as long page_ = -1, dx, dy
@@ -1893,16 +1922,11 @@ sub FormCanvas.PasteAt( byval x as long, byval y as long )
     end if
     if dx < 0 then dx = 0
     if dy < 0 then dy = 0
-    dim as Array( of ustring ) added
-    if edits.PasteText( Doc, tkHost_GetClipboardText( ), parent_, page_, dx, dy, added, true ) = false then exit sub
-    Selected = added
-    this.Rebuild( )
-    this.Commit( )
-    this.Pasted( )
-end sub
+    return this.PasteInto( parent_, page_, dx, dy, true )
+end function
 
 ' Into the one selected container, else beside what's selected on the form, a grid step along.
-sub FormCanvas.PasteBeside( )
+function FormCanvas.PasteBeside( ) as ustring
     dim as ustring parent_
     dim as long page_ = -1
     if Selected.Count( ) = 1 then
@@ -1916,13 +1940,8 @@ sub FormCanvas.PasteBeside( )
             page_ = Doc.Controls[i].Page
         end if
     end if
-    dim as Array( of ustring ) added
-    if edits.PasteText( Doc, tkHost_GetClipboardText( ), parent_, page_, GridSize, GridSize, added ) = false then exit sub
-    Selected = added
-    this.Rebuild( )
-    this.Commit( )
-    this.Pasted( )
-end sub
+    return this.PasteInto( parent_, page_, GridSize, GridSize, false )
+end function
 
 ' Tells the host about every control just pasted: the selected ones and what came inside them.
 sub FormCanvas.Pasted( )

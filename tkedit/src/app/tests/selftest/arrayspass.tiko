@@ -20,6 +20,7 @@
 #import "tka/documents"
 #import "tka/mainwin"
 #import "tkd/canvas"
+#import "tkd/edits"
 #import "tkd/model"
 #import "tkd/panels"
 #import "tkd/reconcile"
@@ -134,6 +135,32 @@ public sub ArraysPass( byref t as Tally, byval sc as single )
     t.Check( instr( code->Text( ), "Button1[1].Enabled = true" ) > 0, P( sc, "arrays: the second one's uses too" ) )
     t.Check( CodeAfterUndo_( mw, h, d, code ) = was, P( sc, "arrays: one undo each puts form and code back" ) )
 
+    ' ---- a copy of Button2 pasted: no array, then one; the code follows, one undo each
+    c->SelectOnly( "Button2" )
+    c->Copy( )
+    gAsked = 0
+    Answer( MBX_IDNO )
+    c->PasteBeside( )
+    t.Check( (gAsked = 1) andalso (c->Selected[0] = "Button3"), P( sc, "arrays: No to a paste's question: a new control" ) )
+    mw.Execute( Cmd.Undo )
+    c->SelectOnly( "Button2" )
+    Answer( MBX_IDYES )
+    c->PasteBeside( )
+    tkTest_PumpFor( h, 40 )
+    t.Check( (gAsked = 2) andalso (c->Selected[0] = "Button2[1]") andalso (FindControl( c->Doc, "Button2[0]" ) = 1), P( sc, "arrays: Yes: both are an array" ) )
+    t.Check( instr( code->Text( ), "Button2[0].Enabled = true" ) > 0, P( sc, "arrays: the code follows the paste" ) )
+    t.Check( CodeAfterUndo_( mw, h, d, code ) = was, P( sc, "arrays: the paste undone, form and code" ) )
+
+    ' ---- cut and pasted, it is the same control
+    c->SelectOnly( "Button2" )
+    gAsked = 0
+    c->Cut( )
+    c->PasteBeside( )
+    t.Check( (gAsked = 0) andalso (c->Selected[0] = "Button2"), P( sc, "arrays: cut and pasted, the name is kept unasked" ) )
+    mw.Execute( Cmd.Undo )
+    mw.Execute( Cmd.Undo )
+    t.Check( d->Text( ) & "|" & code->Text( ) = was, P( sc, "arrays: both undone" ) )
+
     ' ---- Design > Make Control Array on both: the upper is [0]
     c->SelectAll( )
     t.Check( mw.CanRun( Cmd.FormMakeArray ), P( sc, "arrays: the command is on for a form" ) )
@@ -145,6 +172,28 @@ public sub ArraysPass( byref t as Tally, byval sc as single )
     c->SelectAll( )
     mw.Execute( Cmd.FormMakeArray )
     tkTest_PumpFor( h, 40 )
+
+    ' ---- from the right-click menu, on elements of two arrays: one, under the active one's name
+    dim as ustring made = d->Text( ) & "|" & code->Text( )
+    dim as FormDoc apart = c->Doc
+    edits.DetachElement( apart, "Button1[1]", "btnLone" )
+    c->ApplyNames( apart )
+    c->SelectOnly( "Button1[0]" )
+    dim as ustring lone = "btnLone[1]"
+    c->Selected.Push( lone )
+    dim as TK_WIDGET ptr wl = c->WidgetOf( "btnLone[1]" )
+    tkTest_Click( h, tkTest_CX( wl ), tkTest_CY( wl ), SDL_BUTTON_RIGHT )
+    tkTest_PumpFor( h, 60 )
+    PickRow( h, mw.designMenu, 10 )
+    tkTest_PumpFor( h, 40 )
+    t.Check( ArrayElements( c->Doc, "Button1" ).Count( ) = 2, P( sc, "arrays: the menu's Make Control Array takes an element of another array" ) )
+    c->SelectOnly( "Button1[0]" )
+    gAsked = 0
+    mw.Execute( Cmd.FormMakeArray )
+    t.Check( gAsked = 1, P( sc, "arrays: nothing to make: a message box says so" ) )
+    mw.Execute( Cmd.Undo )
+    code->Main.Undo( )
+    t.Check( CodeAfterUndo_( mw, h, d, code ) = made, P( sc, "arrays: both undone" ) )
 
     ' ---- a double click on either goes to the one handler
     dim as TK_WIDGET ptr w0 = c->WidgetOf( "Button1[0]" )
@@ -178,15 +227,25 @@ public sub ArraysPass( byref t as Tally, byval sc as single )
     t.Check( d->Text( ) & "|" & code->Text( ) = was, P( sc, "arrays: undone, the code untouched" ) )
     mw.Execute( Cmd.Redo )
 
-    ' ---- the Name row: the whole array
+    ' ---- the Name row: that element alone, with its index, unasked
     c->SelectOnly( "Button1[1]" )
     tkTest_PumpFor( h, 40 )
     was = d->Text( ) & "|" & code->Text( )
     v = "btnNum"
+    gAsked = 0
     Type_( h, *ps, "@Name", v )
-    t.Check( (FindControl( c->Doc, "btnNum[0]" ) >= 0) andalso (FindControl( c->Doc, "btnNum[2]" ) >= 0) andalso (c->Selected[0] = "btnNum[1]"), P( sc, "arrays: the Name row renames every element" ) )
-    t.Check( (instr( code->Text( ), "sub Form.btnNum_Click( byval Index as int32 )" ) > 0) andalso (instr( code->Text( ), "btnNum[1].Enabled = false" ) > 0) _
-             andalso (instr( code->Text( ), "Button1" ) = 0), P( sc, "arrays: and the code: " & code->Text( ) ) )
+    t.Check( (gAsked = 0) andalso (c->Selected[0] = "btnNum[1]") andalso (Ctl( c, "btnNum[1]" ).Events.Count( ) = 0) andalso (FindControl( c->Doc, "Button1[2]" ) >= 0), _
+             P( sc, "arrays: the Name row takes one element out, without the handlers" ) )
+    t.Check( (instr( code->Text( ), "btnNum[1].Enabled = false" ) > 0) andalso (instr( code->Text( ), "sub Form.Button1_Click( byval Index as int32 )" ) > 0), _
+             P( sc, "arrays: its uses follow, the array's code stays: " & code->Text( ) ) )
+    ' and back: named like the array, it joins again
+    v = "Button1"
+    Answer( MBX_IDYES )
+    Type_( h, *ps, "@Name", v )
+    t.Check( (gAsked = 1) andalso (ArrayElements( c->Doc, "Button1" ).Count( ) = 3) andalso (SettingOr( Ctl( c, c->Selected[0] ).Events, "Click" ) = "Button1_Click"), _
+             P( sc, "arrays: given the array's name it joins, with the handlers: " & c->Selected[0] ) )
+    mw.Execute( Cmd.Undo )
+    code->Main.Undo( )
     t.Check( CodeAfterUndo_( mw, h, d, code ) = was, P( sc, "arrays: undone" ) )
 
     ' ---- it builds

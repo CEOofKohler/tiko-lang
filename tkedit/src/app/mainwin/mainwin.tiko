@@ -1330,7 +1330,8 @@ function Window.Create( byval forcedScale as single ) as boolean
         if id = DESIGNMENU_DELETE then
             if (d <> 0) andalso (d->Designer <> 0) then d->Designer->DeleteSelection( )
         elseif (id = clng( Cmd.Paste )) andalso (d <> 0) andalso (d->Designer <> 0) then
-            d->Designer->PasteAt( d->Designer->MenuX, d->Designer->MenuY )     ' where the right click was
+            dim as ustring fault = d->Designer->PasteAt( d->Designer->MenuX, d->Designer->MenuY )     ' where the right click was
+            if len( fault ) then mw->SetMessage( fault )
         else
             mw->Execute( cast( Cmd, id ) )
         end if
@@ -2247,7 +2248,9 @@ function Window.DesignerCommand( byval id as Cmd ) as boolean
         end if
     case Cmd.Cut : d->Designer->Cut( )
     case Cmd.Copy : d->Designer->Copy( )
-    case Cmd.Paste : d->Designer->Paste( )
+    case Cmd.Paste
+        dim as ustring fault = d->Designer->Paste( )
+        if len( fault ) then this.SetMessage( fault )
     case Cmd.SelectAll : d->Designer->SelectAll( )
     case Cmd.FormAlignLefts : d->Designer->Align( edits.AlignMode.AlignLefts )
     case Cmd.FormAlignCenters : d->Designer->Align( edits.AlignMode.AlignCenters )
@@ -2279,7 +2282,7 @@ function Window.DesignerCommand( byval id as Cmd ) as boolean
     case Cmd.FormTabOrder : d->Designer->SetTabOrderMode( d->Designer->TabOrderMode = false )
     case Cmd.FormMakeArray
         dim as ustring fault = d->Designer->MakeArray( )
-        if len( fault ) then this.SetMessage( fault )
+        if len( fault ) then discard Ask( form, fault, MBX_BTN_OK )     ' a status line reads as nothing done
     case Cmd.FormSnapToGrid
         d->Designer->SnapToGrid = (d->Designer->SnapToGrid = false)
         tkWidget_Invalidate( d->Designer->Frame )

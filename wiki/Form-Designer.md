@@ -53,7 +53,7 @@ handlers, so you can try the layout without building. Esc closes it.
 | Nudge | Arrow keys move a grid step, Shift+arrow resizes, Primary+arrow moves one unit |
 | Next control | Tab, in tab order |
 | Remove | Delete |
-| Copy | Primary+X, C and V. Paste goes into the selected container |
+| Copy | Primary+X, C and V. Paste goes into the selected container. A pasted control keeps its name if it's free; if not, tkEdit asks whether to make a [control array](#control-arrays) |
 | Undo | Primary+Z and Primary+Shift+Z, one step per gesture |
 | Line up | The Design menu: align, same size, spacing, bring to front, send to back |
 
@@ -181,16 +181,19 @@ sub Form.btnDigit_Click( byval Index as int32 )
 end sub
 ```
 
-`btnDigit[3]` is one of them, with all of a Button's properties. There are four ways to make an array:
+`btnDigit[3]` is one of them, with all of a Button's properties. There are five ways to make an array:
 
 | Do this | And |
 |---|---|
-| Select one or more controls of one type, then **Design > Make Control Array** (also on the right-click menu) | They're numbered from 0, top to bottom, then left to right |
+| Select one or more controls of one type, then **Design > Make Control Array** (also on the right-click menu) | They all take the active control's name, and are numbered from 0, top to bottom, then left to right. If the active control is in an array already, the others join it. Elements of other arrays can be selected too: they leave those |
 | Type a number in a control's **Index** row, under **Name** | That control becomes that element |
 | Give a control the name of another of its type | tkEdit asks whether to create an array |
-| Copy an element and paste it into the same form | The copy takes the next index, with the array's handlers |
+| Copy a control and paste it into the same form | tkEdit asks whether to create an array, once for each name. **Yes** makes them `[0]` and `[1]`; pasting again adds the next index without asking. A control alone in its array asks too. **No** pastes an ordinary control with a new name |
+| Copy an element and paste it into the same form | The copy takes the next index, with the array's handlers. A cut element goes back to its own index |
 
-- The **Name** row of an element renames the whole array. Its event rows set every element's handlers, and
+- A new name in the **Name** row of an element: only that element is renamed, as in Visual Basic 6.
+  It keeps its index, as an array of one, and leaves the handlers with the array.
+- An element's event rows set every element's handlers, and
   double-clicking any element opens the one they share.
 - When several controls become one array, the handlers of the active one are kept. An empty handler of the
   others goes; one with code stays in your file until you delete it.

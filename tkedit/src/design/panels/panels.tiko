@@ -1843,10 +1843,15 @@ function DesignPanels.Apply( byref key_ as const ustring, byref text as const us
         end if
     case "@Name"
         dim as ustring me_ = C->Selected[0]
+        dim as boolean leaves = false
         if IsElement( me_ ) then
-            ' the whole array
-            edits.RenameField( trial, me_, text )
-            return C->ApplyNames( trial )
+            ' this one alone, as in VB6; the last element, or the same name in other letters: the array
+            leaves = (lcase( text ) <> lcase( FieldName( me_ ) )) andalso (ArrayElements( trial, FieldName( me_ ) ).Count( ) > 1)
+            if (leaves = false) andalso (FieldTaken( trial, text ) = false orelse lcase( text ) = lcase( FieldName( me_ ) )) then
+                edits.RenameField( trial, me_, text )
+                return C->ApplyNames( trial )
+            end if
+            leaves = true
         end if
         ' the name of another control of its kind, or of an array of them: one array of both?
         dim as Array( of int32 ) els = ArrayElements( trial, text )
@@ -1863,6 +1868,11 @@ function DesignPanels.Apply( byref key_ as const ustring, byref text as const us
                 if len( why ) then return why
                 return C->ApplyNames( trial )
             end if
+        end if
+        if leaves then
+            if FieldTaken( trial, text ) then return text & " is on the form already"
+            edits.DetachElement( trial, me_, text )
+            return C->ApplyNames( trial )
         end if
         edits.RenameControl( trial, me_, text )
     case "@Index"
