@@ -9,13 +9,18 @@
 '' such a constant. One whose value a previous pass computed (stage 4, carried into the table) is
 '' known: Resolve read it.
 private function CtfeConstSym_ ( byref c as Ctx, byval s as Symbol ptr, byval depth as int32 ) as boolean
-    if (s = nullptr) orelse (depth > 64) then return false
+    if (s = nullptr) orelse (depth > 1024) then return false
     if (s->kind <> cast( uint8, SYM_CONSTANT )) orelse ((s->flags and SYMF_BUILTIN) <> 0) orelse (s->payload = 0) then return false
     dim as NodeId item = cast( NodeId, s->payload )
     if c.ast->Kind( item ) <> N_VAR_ITEM then return false
     dim as NodeId v = c.ast->StmtOf( item )->b
     if v = NODE_NONE then return false
     if c.info->CtfeIndex( v ) >= 0 then return false
+    '' EACH CONSTANT IS ASKED ONCE IN A SEARCH, which stops at the first one not known yet: one
+    '' met again was known. Without it a few constants that each name the last several times took
+    '' hours -- a string's has no quick answer such as the one below.
+    if c.lateSeen.Contains( cast( uint32, item ) ) then return false
+    c.lateSeen.Add( cast( uint32, item ) )
     if IsStringyType_( c, c.info->TypeOf_( v ) ) then
         dim as NodeId bad = ConstStrInitBad_( c, v, 0 )
         if bad <> NODE_NONE then return CtfeStrConst_( c, v, bad )
@@ -56,6 +61,7 @@ end function
 
 function CtfeLate_ ( byref c as Ctx, byval e as NodeId, byval depth as int32 ) as NodeId
     if (e = NODE_NONE) orelse (depth > 4096) then return NODE_NONE
+    if depth = 0 then c.lateSeen.Clear( )           '' a new search
     select case c.ast->Kind( e )
     case N_PAREN, N_TUPLE, N_INITIALIZER, N_CALL
         dim as ListPayload ptr pl = c.ast->ListOf( e )

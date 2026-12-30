@@ -90,6 +90,8 @@ type LateAddr
     as MirValue addr
 end type
 
+const CONST_TEXT_MAX = 16777216              '' characters: the most a constant's text is folded to
+
 type Ctx
     as LowerIndex           ix       '' lookup indexes over the tables below -- lowerindex.ti
     as StmtState            stmt     '' the statement being lowered -- StmtState above
@@ -139,6 +141,14 @@ type Ctx
     '' THE CTFE PHASE'S SCRATCH LOWERING (lowerctfe.tiko): a call-site declaration then names its
     '' procedure's symbol (MirFunction.procSym), for the interpreter's refusal (H5 stage 5).
     as boolean ctfeScratch
+    '' ...and its requests with each one's thunk: -1 none, -2 being built, -3 not built yet.
+    as containers.Array( of uint32 ) ptr ctfeItems
+    as containers.Array( of int32 ) ptr  ctfeThunks
+    as int32 ctfeDepth
+    '' WHAT A STRING CONSTANT'S INITIALISER WAS FOUND TO BE, by its N_VAR_ITEM: constants that each
+    '' name the last one several times took 4^n visits (lowerstrconst.tiko, lowerwideconst.tiko).
+    as containers.Map( of uint32, string ) constText
+    as containers.Set( of uint32 ) constLitOnly, constNotWide, constWideEmpty
     '' The module name those checks report, filled once at entry.
     as string               errModName
     as string               entryName       '' LowerInput.entryName

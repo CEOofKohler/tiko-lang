@@ -12,6 +12,8 @@ namespace Tko.Mir
 
 using Tko
 
+const CONST_TEXT_KEEP = 65536                '' a longer text is folded again at each use
+
 '' A NUMBER'S CONSTANT TEXT, 'str( n )'s.
 function NumberTextOf_( byref c as Ctx, byval a0 as Tko.NodeId, byref outText as string, byval scope_ as Tko.ScopeId ) as boolean
     '' A FLOAT ARGUMENT RENDERS THROUGH StrOfDouble, which is the same
@@ -141,6 +143,7 @@ function ConstStringTextOf_ _
         dim as string lt, rt
         if ConstStringTextOf_( c, bp->lhs, lt, depth + 1, scope_ ) = false then return false
         if ConstStringTextOf_( c, bp->rhs, rt, depth + 1, scope_ ) = false then return false
+        if cast( int64, len( lt ) ) + len( rt ) > CONST_TEXT_MAX then return false
         outText = lt + rt
         return true
 
@@ -274,7 +277,10 @@ function ConstStringTextOf_ _
         if cs->payload = 0 then return false
         dim as Tko.NodeId item = cast( Tko.NodeId, cs->payload )
         if c.ast->Kind( item ) <> Tko.N_VAR_ITEM then return false
-        return ConstStringTextOf_( c, StmtOf( c, item )->b, outText, depth + 1, cs->parent )
+        if c.constText.TryGet( cast( uint32, item ), outText ) then return true
+        if ConstStringTextOf_( c, StmtOf( c, item )->b, outText, depth + 1, cs->parent ) = false then return false
+        if len( outText ) <= CONST_TEXT_KEEP then c.constText.Put( cast( uint32, item ), outText )
+        return true
     end select
     return false
 end function
@@ -332,7 +338,10 @@ function LitOnlyChain_( byref c as Ctx, byval id as Tko.NodeId, byval depth as i
         if (cs->flags and Tko.SYMF_BUILTIN) <> 0 then return false   '' 'true' / 'false': no initialiser node -- 'wstr( true )' read node -1
         dim as Tko.NodeId item = cast( Tko.NodeId, cs->payload )
         if c.ast->Kind( item ) <> Tko.N_VAR_ITEM then return false
-        return LitOnlyChain_( c, StmtOf( c, item )->b, depth + 1 )
+        if c.constLitOnly.Contains( cast( uint32, item ) ) then return true
+        if LitOnlyChain_( c, StmtOf( c, item )->b, depth + 1 ) = false then return false
+        c.constLitOnly.Add( cast( uint32, item ) )
+        return true
     end select
     return false
 end function
@@ -358,6 +367,7 @@ private function ChainTextOf_( byref c as Ctx, byval id as Tko.NodeId, byref txt
             if IsStringType( c, c.info->TypeOf_( e ) ) orelse (bp.op <> cast( uint16, Tko.TK_AMP )) then return false
             if NumberTextOf_( c, e, part, scope_ ) = false then return false
         end if
+        if cast( int64, len( txt ) ) + len( part ) > CONST_TEXT_MAX then return false
         txt += part
     next
     return true
