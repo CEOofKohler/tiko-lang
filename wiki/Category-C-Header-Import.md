@@ -189,7 +189,7 @@ The declarations come out of the header for the target being built, and the righ
 >
 > `#foreignlib` resolves its library **relative to the file containing the directive** — that is [the whole reason it exists](modern-Foreignlib), because `#libpath` is relative to the compiler's working directory and therefore unusable in a shipped binding.
 >
-> tiko's `#cinclude` looks for a quoted header in the **working directory**, then **beside the file that wrote the directive**, then in each `-cinclude` directory — C's own rule for `#include "x"`, with the working directory kept first. So `#cinclude "vendor/mylib.h"` inside `mylib.ti` finds `mylib/vendor/mylib.h` from any working directory, and the layout above needs no `-cinclude` (`tests/cimport/cinclude-beside.test`).
+> tiko's `#cinclude` looks for a quoted header in the **working directory**, then **beside the file that wrote the directive**, then in each `-cinclude` directory — C's own rule for `#include "x"`, with the working directory kept first. So `#cinclude "vendor/mylib.h"` inside `mylib.ti` finds `mylib/vendor/mylib.h` from any working directory, and the layout above needs no `-cinclude` (`tests/cimport/cinclude-beside.test`). A **module's** header is not looked for in the working directory: a module is compiled once for every project that imports it.
 
 There is **no `lib MYLIB` clause**, and there cannot be — the declarations are generated rather than written. It is not needed: a `#foreignlib` contributes its libraries to the link whether or not any declaration names it, exactly as [`#inclib`](Inclib) does. The bound name exists for hand-written declarations that want it.
 

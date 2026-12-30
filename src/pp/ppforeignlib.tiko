@@ -195,6 +195,12 @@ end function
 '' THE WORKING DIRECTORY COMES SECOND, before every -i directory and the toolchain's inc/ --
 '' fbc's order, measured (T97): with 'a.bi' in the working directory and in an -i directory,
 '' fbc takes the working directory's, and a 'datetime.bi' there wins over the toolchain's own.
+'' NOT FOR A MODULE'S FILES. A module's object is stored once, for every project that imports it,
+'' and its key names no working directory: std/containers' own '#include once "fberror.bi"' took
+'' the 'fberror.bi' of the folder a build started in, and every other project then linked it. A
+'' module's headers are beside it, in an -i directory or in the toolchain's inc/. The same for a
+'' header an '#import' reads: it is the module's own.
+''
 '' One an editor scan may not open (SourceManager.noNetwork) is left out; TRUE when any was.
 private function PpQuotedCandidates_ _
     ( byref e as PpEngine, byval at as SourceLoc, byref rel as string, byref cands as containers.Array( of ustring ) ) as boolean
@@ -217,8 +223,13 @@ private function PpQuotedCandidates_ _
     if len( rel ) > 1 then
         if (left( rel, 1 ) = "/") orelse (left( rel, 1 ) = "\") then relJ = mid( rel, 2 )
     end if
+    dim as boolean ofModule = (e.cfg->moduleFiles <> nullptr) orelse e.modst.isModuleFile
+    if (ofModule = false) andalso (e.frames.Count > 0) then ofModule = e.frames[e.frames.Count - 1].inImport
+    '' A bare file name, as a '#line' may give, would put the working directory first again.
+    if ofModule andalso (len( dir_ ) = 0) then dir_ = fs.PathParent( e.src->AbsPathOf( d.file ) )
+
     cands.Push( fs.PathJoin( dir_, relJ ) )
-    cands.Push( rel )
+    if (ofModule = false) orelse fs.PathIsAbsolute( rel ) then cands.Push( rel )
     for each p as string in *e.cfg->includePaths
         cands.Push( fs.PathJoin( p, relJ ) )
     next

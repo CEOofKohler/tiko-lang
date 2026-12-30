@@ -82,7 +82,8 @@ given with `-i`, in the order they were given, and finally its own `inc/`, which
 bindings and the classic headers that ship with the toolchain. The first place that has the file
 wins. So a header of your own in the working directory, named like one of the toolchain's, is the
 one your files get when they include that name, in place of the toolchain's. Give your headers
-names of their own, or include them by a path relative to the file that needs them.
+names of their own, or include them by a path relative to the file that needs them. A module's files
+are not looked for in the working directory, since a module is compiled once for every project.
 
 ### Headers or modules?
 
@@ -574,7 +575,8 @@ never need to write it; any other is `TKO0317`.
   (`.ti`) declares what the files share: `declare` for procedures, `extern` for variables. Exactly
   one file defines each.
 - `#include once` and `#pragma once` make a header safe to reach more than once. A header is
-  looked for first beside the file that includes it, then in the working directory, then in each
+  looked for first beside the file that includes it, then in the working directory (not for a
+  module's files), then in each
   `-i` directory in turn, then in tiko's `inc/`.
 - Procedures are public by default. `private` keeps one in its file, and `#pragma push( private,
   true )` … `#pragma pop( private )` makes private the default for a region.
