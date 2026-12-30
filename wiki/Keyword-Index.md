@@ -284,7 +284,6 @@ Every page in this wiki, A–Z. marks an tiko-lang addition.
 | [Compiler Option: -Wl](Compiler-Option-Wl) |  | Using the FreeBASIC compiler |
 | [Compiler Option: -x](Compiler-Option-X) |  | Using the FreeBASIC compiler |
 | [Compiler Option: -z](Compiler-Option-Z) | Sets miscellaneous or experimental compiler options. | Using the FreeBASIC compiler |
-| [Compiler Option: @file](Compiler-Option-File) | Read (additional) command-line options from the file. | Using the FreeBASIC compiler |
 | [Complex](Modern-Math-Complex) | Holds a complex number as two Doubles, re and im. | [Math Library](Category-Math-Library) |
 | [Complex operators](Modern-Math-Complex-Operators) | Adds, subtracts, multiplies, divides, raises and compares complex numbers. | [Math Library](Category-Math-Library) |
 | [CondBroadcast](Condbroadcast) | Wakes every thread waiting on the condition. | [Threading Support Functions](Category-Threading-Support-Functions) |
