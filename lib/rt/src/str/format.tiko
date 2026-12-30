@@ -401,7 +401,8 @@ private function hRound( byval value as float64, byval pInfo as FormatMaskInfo p
 	else
 		'' THE FRACTION OF THE FRACTION IS DISCARDED, which is what makes 2.55
 		'' round to 2.5 like VBDOS rather than to 2.6 like VB6.
-		if( fracpart <> 0.0 ) then
+		'' Past 300 places there is nothing to round, and the scale would be infinite.
+		if( (fracpart <> 0.0) andalso (pInfo->num_digits_frac <= 300) ) then
 			dim as float64 p10 = pow( 10.0, pInfo->num_digits_frac )
 			dim as float64 fracfrac = modf( fracpart * p10, @fracpart )
 			dim as int64 intfrac = cast( int64, fix( fracfrac * (1.E+15 / p10) ) )
@@ -489,7 +490,14 @@ private function hProcessMask _
 
 			if( pInfo->has_exponent <> 0 ) then
 				'' Scale the mantissa so it fills the fixed digits.
-				if( NonZero <> 0 ) then ExpValue -= pInfo->num_digits_fix
+				'' A MASK OF HUNDREDS OF PLACES would scale it to infinity, which the loop below
+				'' never brings under 2^64. 20 places end at the same digits: that loop takes
+				'' everything past 2^64 off again.
+				if( NonZero <> 0 ) then
+					dim as integer places = pInfo->num_digits_fix
+					if( (places > 300) orelse (places - ExpValue > 440) ) then places = 20
+					ExpValue -= places
+				end if
 
 				if( ExpValue <> 0 ) then
 					if( -ExpValue <= 308 ) then

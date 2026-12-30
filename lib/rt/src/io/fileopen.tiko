@@ -44,6 +44,7 @@
 #include once "inc/iolock.ti"
 #include once "inc/rterror.ti"
 #include once "inc/ctx.ti"
+#include once "inc/strnul.ti"
 #include once "inc/sysbind.ti"
 
 '' fb_file.h.
@@ -292,6 +293,11 @@ function tkort_FileOpenVfsEx alias "fb_FileOpenVfsEx" _
 	( byval h as FB_FILE ptr, byval str_filename as FBSTRING ptr, _
 	  byval mode as uint32, byval acc as uint32, byval lock_ as uint32, byval reclen as int32, _
 	  byval encod_ as int32, byval pfnOpen as FnFileOpen ) as int32
+
+	if( hStrCutByNul( str_filename ) <> 0 ) then
+		tkrt_DelTemp( str_filename )
+		return tkrt_ErrorSetNum( FB_RTERROR_ILLEGALFUNCTIONCALL )
+	end if
 
 	dim as uinteger filename_length = FB_STRSIZE( str_filename )
 	dim as zstring * (STAGE) local_ = any

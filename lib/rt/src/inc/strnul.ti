@@ -1,0 +1,27 @@
+'' strnul.ti -- a classic statement's path or command holding a NUL is refused, not cut.
+''
+'' KILL, OPEN, CHDIR, SHELL and the rest hand the string's bytes to C calls that end at a NUL,
+'' so 'kill "notes.txt" & chr( 0 ) & ".tmp"' removed notes.txt. fs/*.tiko refuse one the same
+'' way (inc/fsnul.ti).
+''
+'' NULS AT THE END ARE NOT ONE: a 'string * N' argument brings its padding along, and nothing
+'' that anybody wrote is lost there.
+
+#pragma once
+
+#include once "inc/descriptors.ti"
+
+private function hStrCutByNul( byval s as FBSTRING ptr ) as int32
+	if( s = nullptr ) then return 0
+	if( s->data = nullptr ) then return 0
+	dim as const uint8 ptr p = cast( const uint8 ptr, s->data )
+	dim as int32 seen = 0
+	for i as integer = 0 to FB_STRSIZE( s ) - 1
+		if( p[i] = 0 ) then
+			seen = 1
+		elseif( seen <> 0 ) then
+			return 1
+		end if
+	next
+	return 0
+end function

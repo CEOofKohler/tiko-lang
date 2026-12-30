@@ -44,6 +44,7 @@
 #include once "inc/rterror.ti"
 #include once "inc/sysbind.ti"
 #include once "inc/upath.ti"
+#include once "inc/strnul.ti"
 
 '' fb_file.h. A BITMASK, and not in mode order -- see the file header.
 const FB_FILE_ATTR_MODE_INPUT  = 1
@@ -288,7 +289,9 @@ function tkort_FileKill alias "fb_FileKill" ( byval str_ as FBSTRING ptr ) as in
 
 	dim as int32 res = 0, err_ = 0
 
-	if( str_->data <> nullptr ) then
+	if( hStrCutByNul( str_ ) <> 0 ) then
+		res = -1
+	elseif( str_->data <> nullptr ) then
 		res = tkrt_PathRemove( str_->data )
 		err_ = errno
 	end if
