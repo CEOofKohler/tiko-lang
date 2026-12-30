@@ -323,7 +323,7 @@ private async function ABody_( byval c as AConn_ ptr, byval ms as int32, byval b
             *fail_ = HttpFail( of Response )( HTTP_BODY_TOO_LARGE, 0, "Send", res->Url )
             return -1
         end if
-        res->Body.Reserve( b.Length )
+        res->Body.Reserve( iif( b.Length < 65536, b.Length, 65536 ) )       '' a claim until it arrives
         dim as int64 left_ = b.Length
         do
             dim as int64 k = c->buf.Count( ) - c->pos

@@ -1,0 +1,79 @@
+'' std/http's Server gives a body memory as its bytes arrive: 24 requests that state 8 MiB each and
+'' send none of it cost it little.
+#import "std/aio"
+#import "std/async"
+#import "std/containers"
+#import "std/net"
+#import "std/http"
+#include once "windows.bi"
+#include once "win/psapi.bi"
+
+using containers
+
+async function Handle( byval req as http.ServerRequest ) as http.Response
+    dim as http.Response r
+    r.StatusCode = 200
+    r.SetBody( "got " & req.Body.Count( ) )
+    return r
+end function
+
+function Bytes( byref s as const string ) as Array( of ubyte )
+    dim as Array( of ubyte ) b
+    for i as int32 = 0 to len( s ) - 1
+        b.Push( s[i] )
+    next
+    return b
+end function
+
+'' What this process has committed, in MiB.
+function Committed( ) as int64
+    dim as PROCESS_MEMORY_COUNTERS m
+    GetProcessMemoryInfo( GetCurrentProcess( ), @m, sizeof( m ) )
+    return m.PagefileUsage \ 1048576
+end function
+
+async sub Main_( )
+    dim as http.Server srv
+    srv.Handler = @Handle
+    if srv.Listen( "127.0.0.1:0" ).IsOk( ) = false then print "no Listen" : exit sub
+    dim as async.Task st = async.StartSub( srv.Serve( ) )
+    dim as Array( of aio.TcpStream ) held
+    dim as int64 before = Committed( )
+    for i as int32 = 1 to 24
+        dim as aio.StreamResult r = await aio.Connect( net.SocketAddress( net.Loopback( ), srv.Port( ) ) )
+        if r.IsOk( ) = false then print "no Connect" : exit sub
+        dim as aio.TcpStream c = r.Value( )
+        discard await c.WriteAll( Bytes( !"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 8388608\r\n\r\n" ) )
+        held.Push( c )
+    next
+    await async.Delay( 500 )
+    dim as int64 grown = Committed( ) - before
+    if grown < 48 then print "little is held" else print "held, in MiB: "; grown
+    for i as int32 = 0 to held.Count( ) - 1
+        held[i].Close( )
+    next
+
+    '' a body longer than what is set aside first still arrives whole
+    dim as aio.StreamResult r = await aio.Connect( net.SocketAddress( net.Loopback( ), srv.Port( ) ) )
+    if r.IsOk( ) = false then print "no Connect" : exit sub
+    dim as aio.TcpStream c = r.Value( )
+    discard await c.WriteAll( Bytes( !"POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 200000\r\n\r\n" & string( 200000, "a" ) ) )
+    dim as string s
+    do
+        dim as Array( of ubyte ) b
+        b.Reserve( 4096 )
+        dim as aio.BufResult g = await c.Read( move( b ) )
+        if g.IsOk( ) = false then exit do
+        dim as Array( of ubyte ) got = g.Value( )
+        if got.Count( ) = 0 then exit do
+        for i as int32 = 0 to got.Count( ) - 1
+            s &= chr( got[i] )
+        next
+    loop
+    print mid( s, instr( s, "got " ) )
+    c.Close( )
+    srv.Close( )
+    await st
+end sub
+
+async.RunSub( Main_( ) )
