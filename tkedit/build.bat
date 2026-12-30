@@ -55,17 +55,13 @@ echo build: compiler  %TIKO%  [%TIKOVER%]
 echo build: tkEdit    %TKVER%
 echo %TIKOVER% | findstr /c:"tiko %TKVER%" >nul || echo build: WARNING: this source tree is tkEdit %TKVER% -- use the tiko %TKVER% toolchain if the build fails
 
-rem 1. THE SCANNER: build\sources.txt less its first entry, the compiler's main module.
-set "SRCS="
-set "FIRST=1"
-for /f "usebackq eol=# tokens=*" %%s in ("%ROOT%\build\sources.txt") do (
-    if defined FIRST (set "FIRST=") else set "SRCS=!SRCS! %%s"
-)
+rem 1. THE SCANNER: build\sources.txt less its first entry, the compiler's main module. PowerShell
+rem runs tiko here: the list is longer than the 8191 characters cmd takes on a command line.
 if not exist "%ROOT%\bin" mkdir "%ROOT%\bin"
 cd /d "%ROOT%"
 del /q bin\parser_windows_x86_64.a 2>nul
 echo build: bin\parser_windows_x86_64.a
-"%TIKO%" -lib %SRCS% src/api/tikoparser.tiko -i src -O2 -mt -o bin/parser_windows_x86_64.a
+powershell -NoProfile -Command "$s = Get-Content build/sources.txt | Where-Object { $_.Trim() -and $_ -notmatch '^\s*#' } | Select-Object -Skip 1; & $env:TIKO -lib $s src/api/tikoparser.tiko -i src -O2 -mt -o bin/parser_windows_x86_64.a; exit $LASTEXITCODE"
 if errorlevel 1 goto :failed
 if not exist bin\parser_windows_x86_64.a goto :failed
 
