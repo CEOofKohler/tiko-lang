@@ -32,8 +32,9 @@ declare function StoreRoot( byref fallback as string ) as string
 
 '' A url dependency's entry: <root>/_url/<the tree id's 64 hex digits>.
 declare function UrlEntryDir( byref root as string, byref tree as string ) as string
-'' A git dependency's entry: <root>/_git/<the identity's path>/<rev>.
-declare function GitEntryDir( byref root as string, byref gitId as string, byref rev as string ) as string
+'' A git dependency's entry: <root>/_git/<the identity's path>/<rev>, or <path>_<hash>/<rev> when
+'' the location is not https://<path>.
+declare function GitEntryDir( byref root as string, byref gitId as string, byref loc as string, byref rev as string ) as string
 '' An index package's entry for this tree and these natives (the lock's "<target>=<url>#<tree>"
 '' lines): <root>/<id>/<version>, or the hashed name when that one holds something else.
 declare function IndexEntryDir _
@@ -66,8 +67,8 @@ declare function GitResolveTag _
 '' rev that names a tag object comes back as the commit it peels to.
 declare function FetchGit _
     ( byref ctx as Tko.CompilerContext, byref root as string, byref lname as string, _
-      byref loc as string, byref gitId as string, byref rev as string, byref tree as string, _
-      byref entryDir as string ) as boolean
+      byref loc as string, byref gitId as string, byref tag as string, byref rev as string, _
+      byref tree as string, byref entryDir as string ) as boolean
 
 '' PREBUILT NATIVES (K4): whether an entry has a target's asset (tree "" = any), the files
 '' every asset put in it, and the fetch of one asset into an entry (PACKAGES-0.2.1 §4.4).

@@ -1,0 +1,13 @@
+'' A 'runtime' ENTRY STAYS IN ITS PACKAGE: '../' may leave the module's directory, not the package's. A
+'' dependency's '../../notes.txt' was copied beside the program of whoever built it.
+'' TEST: cli
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_MODCACHE=build/.vrc/mc
+'' CLEAN: build/.vrc
+'' COPY: tests/modules/src/vrt/libs => build/.vrc/libs
+'' WRITE: build/.vrc/libs/notes.txt :: mine\n
+'' WRITE: build/.vrc/libs/widgets/tiko.toml :: [package]\nname = "widgets"\n\n[vendor.core]\nruntime = ["../../notes.txt"]\n
+'' ARGS: -target windows-x86_64 -i build/.vrc/libs tests/modules/src/vrt/app/widgets.tiko -o build/.vrc/out/widgets.exe
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: lists '../../notes.txt', which is outside its package
+'' EXPECT-NO-FILE: build/.vrc/out/notes.txt

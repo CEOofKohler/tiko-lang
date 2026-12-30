@@ -1,0 +1,15 @@
+'' TKO1442: a lock whose commit is not the one its tag names is used, as after a tag is moved, but not
+'' without a word: a change to tiko.lock alone could choose another commit.
+'' TEST: cli
+'' ENV: TIKO_PKGSTORE=build/.pkgt/tdf/store
+'' CLEAN: build/.pkgt/tdf
+'' COPY: tests/packages/src/fx => build/.pkgt/tdf/fx
+'' WRITE: build/.pkgt/tdf/app/tiko.toml :: [package]\nname = "a"\n\n[dependencies]\nscratch = { git = "../fx/scratch.bundle", tag = "v0.1.0" }\n
+'' STEP: fetch --manifest build/.pkgt/tdf/app
+'' STEP-NOT: TKO1442
+'' COPY: tests/packages/src/fxmoved/scratch.bundle => build/.pkgt/tdf/fx/scratch.bundle
+'' ENV: TIKO_PKGSTORE=build/.pkgt/tdf/store
+'' CLEAN: build/.pkgt/tdf/store
+'' ARGS: fetch --manifest build/.pkgt/tdf/app
+'' EXPECT-EXIT: 0
+'' EXPECT-OUT: warning TKO1442: 'scratch': tag 'v0.1.0' names fccb8c2a768b4a2317e0ab4a903bee9345d996eb in the repository, not the commit tiko.lock has, 2903c43750015f65e59c621dce589fed2141b44f, which is used

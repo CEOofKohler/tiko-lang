@@ -156,7 +156,7 @@ Some modules need files that no link names: a font they draw with, a library the
 runtime = ["fonts/ui.ttf", "fonts/ui-mono.ttf", "lib/editcore"]
 ```
 
-- Each entry is a path relative to the **module's** directory, as `#foreignlib "lib/x"` is. It may climb out of it with `..`; an absolute path is `TKO0144`.
+- Each entry is a path relative to the **module's** directory, as `#foreignlib "lib/x"` is. It may climb out of it with `..`, but not out of the package; that and an absolute path are `TKO0144`.
 - An entry whose file name has **no extension** is a shared library, spelled as the target spells one: `lib/editcore` is `lib/editcore.dll` for windows-x86_64, `lib/libeditcore.so` for linux-x86_64 and linux-arm64, and `lib/libeditcore.dylib` for macos-arm64.
 - After a link that succeeds, each listed file of **each module the program imports** is copied into the output's directory, flat, under its own file name. A copy already there with the same size and no older is left alone. A module of the package that the program does not import brings nothing.
 - A listed file that is not there is `TKO0176`, before anything is compiled: `module 'vendor.ui' needs 'lib/editcore' at run time, and there is no '.../pkg/vendor/ui/lib/libeditcore.so'`.

@@ -975,6 +975,7 @@ Failures after code generation -- clang, the archiver, the linker, the resource 
 | `TKO1439` | error | the key of hashvalue( ), its second argument, must be an integer, and this is a '‹arg1›' |
 | `TKO1440` | error | operator '‹arg1›' needs a TYPE, UNION or ENUM among its parameters |
 | `TKO1441` | error | a 'select channel' waits on at most ‹arg2› channels, and this one has ‹arg1› receive and send cases |
+| `TKO1442` | warning | '‹arg1›': ‹arg2› in the repository, not the commit tiko.lock has, ‹arg3›, which is used |
 
 ## See also
 

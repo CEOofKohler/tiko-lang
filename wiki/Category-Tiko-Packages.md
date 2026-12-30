@@ -188,7 +188,8 @@ paulsquires/toml/1.0.0.tree                   its verified hash: written last, s
 paulsquires/toml/1.0.0.native-windows-x86_64  that target's prebuilt files and their hash
 paulsquires/toml/1.0.0_<hash>/                the same version with other files, from another index
 _url/<hash>/                                  url dependencies
-_git/<host>/<path>/<commit>/                  git dependencies
+_git/<host>/<path>/<commit>/                  git dependencies from https://<host>/<path>
+_git/<host>/<path>_<hash>/<commit>/           git dependencies from any other location
 ```
 
 - **Nothing is used before its hash is checked.** The hash, `sha256-tree1`, covers every file's
@@ -197,6 +198,8 @@ _git/<host>/<path>/<commit>/                  git dependencies
 - **A project gets the files its lock names.** A package already in the store under that name and
   version is used only when its hash, and its prebuilt libraries', are the lock's; otherwise the
   right ones are fetched beside it. `tiko fetch --verify` compares every file with the lock.
+- **A tag's locked commit is used, and reported when it differs.** A tag that names another commit
+  now than the one in `tiko.lock` is warning `TKO1442` when the package is fetched.
 - **An archive may not escape.** Links, devices, absolute paths, `..`, two names that differ only in
   case, and paths over 200 characters are refused (`TKO1367`).
 - **One build writes at a time.** A second waits for the store's lock, up to five minutes.

@@ -1,0 +1,17 @@
+'' AN INDEX ENTRY'S DEPENDENCY IS "owner/name": '../../x/y' became a folder outside the store, which a
+'' fetch removed and wrote. A native target is a file name's end, and is held to [a-z0-9_-].
+'' TEST: cli
+'' ENV: TIKO_PKGSTORE=build/.pkgt/dep/store
+'' ENV: TIKO_INDEX=file:build/.pkgt/dep/index
+'' CLEAN: build/.pkgt/dep
+'' COPY: tests/packages/src/index => build/.pkgt/dep/index
+'' WRITE: build/.pkgt/dep/index/packages/paulsquires/csv.toml :: [package]\nname = "paulsquires/csv"\n\n[[version]]\nv = "1.2.0"\nsource = "archives/paulsquires-csv-1.2.0.tar.gz"\ntree = "sha256-tree1:2077f4b5eba6af08438fa9daca6c26af4dbe884c80541b1d4a9af610f1dde054"\ndeps = { tu = "../../x/y@1.0.0" }\n
+'' WRITE: build/.pkgt/dep/x/y.toml :: [package]\nname = "x/y"\n\n[[version]]\nv = "1.0.0"\nsource = "archives/paulsquires-textutil-1.0.0.tar.gz"\ntree = "sha256-tree1:8210fa804a80485c3606c500069ec179912ef09f9b9c3b07ed4112d43b6969a5"\n
+'' WRITE: build/.pkgt/dep/app/tiko.toml :: [package]\nname = "a"\n\n[dependencies]\ncsv = { pkg = "paulsquires/csv", version = "1.2" }\n
+'' STEP-EXIT: 1
+'' STEP: fetch --manifest build/.pkgt/dep/app
+'' STEP-OUT: version 1.2.0: a dependency '../../x/y@1.0.0' is not owner/name@version
+'' WRITE: build/.pkgt/dep/index/packages/paulsquires/csv.toml :: [package]\nname = "paulsquires/csv"\n\n[[version]]\nv = "1.2.0"\nsource = "archives/paulsquires-csv-1.2.0.tar.gz"\ntree = "sha256-tree1:2077f4b5eba6af08438fa9daca6c26af4dbe884c80541b1d4a9af610f1dde054"\nnatives = { "../up" = { url = "archives/x.tar.gz", tree = "sha256-tree1:8210fa804a80485c3606c500069ec179912ef09f9b9c3b07ed4112d43b6969a5" } }\n
+'' ARGS: fetch --manifest build/.pkgt/dep/app
+'' EXPECT-EXIT: 1
+'' EXPECT-OUT: version 1.2.0: natives '"../up"' is not a target's name

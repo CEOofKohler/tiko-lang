@@ -599,11 +599,12 @@ end function
 '' lib/libx.so for an ELF one, lib/libx.dylib for Mach-O. An ANDROID target has none: every vendor
 '' library is linked in there (tkCodeEdit's scintk as SDL3 is), so the entry is left out
 '' (docs/tiko-android A6 step 1).
-sub RuntimeFilesOf _
+function RuntimeFilesOf _
     ( byref ctx as Tko.CompilerContext, byref name_ as string, byref chain as string, _
-      byref dir_ as string, byref entries as Tko.StrVec, byref paths as Tko.StrVec )
+      byref dir_ as string, byref entries as Tko.StrVec, byref paths as Tko.StrVec ) as boolean
     dim as int32 at = PkgIndex_( ctx, Tko.Text.LowerAscii( name_ ) )
-    if at < 0 then return
+    if at < 0 then return true
+    dim as string under = AbsPath( ctx.pkgRoots[at] ) & "/"
     dim as string idx = str( at )
     dim as string below = ModBelow_( name_, chain )
     dim as Tko.Codegen.ObjFormat ofmt = Tko.Codegen.TargetFor( ctx.options.target ).objFormat
@@ -627,11 +628,19 @@ sub RuntimeFilesOf _
                 case else                 : e = left( e, sl ) & "lib" & base_ & ".dylib"
                 end select
             end if
+            '' NOT A FILE OF WHOEVER BUILDS: a package's '../../notes.txt' was copied beside the
+            '' program (GHSA-9gpq-r9fp-h3r9).
+            dim as string full = JoinPath( dir_, e )
+            if SamePath_( left( AbsPath( full ), len( under ) ), under ) = false then
+                ctx.diags.ReportGlobal( Tko.TKO0144, "'runtime' of module '" & chain & "' lists '" & one & "', which is outside its package" )
+                return false
+            end if
             entries.Push( one )
-            paths.Push( JoinPath( dir_, e ) )
+            paths.Push( full )
         wend
     next
-end sub
+    return true
+end function
 
 '' WHAT A MODULE UNIT IS COMPILED WITH besides its files: its package's defines, and
 '' TIKO_LINK_STATIC or TIKO_LINK_DYNAMIC when the program chose a link mode for it
