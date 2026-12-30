@@ -553,13 +553,13 @@ public function SameKind( byref a as FormControl, byref b as FormControl ) as bo
         andalso (len( catalog.ArrayFault( a ) ) = 0) andalso (len( catalog.ArrayFault( b ) ) = 0)
 end function
 
-' One element leaves its array for a name of its own: an ordinary control. The array's handlers take an
-' Index, so they stay with the array and it has none.
-public sub DetachElement( byref doc as FormDoc, byref name_ as const ustring, byref newName as const ustring )
+' One element leaves its array for a name of its own, as in VB6: it keeps its index, so it is an array of
+' one. The handlers are named after the array it left and stay there.
+public sub DetachElement( byref doc as FormDoc, byref name_ as const ustring, byref newField as const ustring )
     dim as int32 i = FindControl( doc, name_ )
     if i < 0 then exit sub
     doc.Controls[i].Events.Clear( )
-    RenameControl( doc, name_, newName )
+    RenameControl( doc, name_, ElementName( newField, ElementIndex( name_ ) ) )
 end sub
 
 ' Every element of an array, or an ordinary control, under a new member name.
@@ -586,8 +586,8 @@ private sub PlaceOnForm_( byref doc as FormDoc, byval i as int32, byref x as int
 end sub
 
 ' Makes names one array: the first's, if it is an element, else a new one by its name with [0] at the
-' top (then leftmost). The others join after it. The first's handlers are the array's. "" = done, else
-' why not.
+' top (then leftmost). The others join after it, elements of other arrays leaving those. The first's
+' handlers are the array's. "" = done, else why not.
 public function MakeArray( byref doc as FormDoc, byref names as Array( of ustring ) ) as ustring
     if names.Count( ) = 0 then return "select a control first"
     dim as int32 lead = FindControl( doc, names[0] )
@@ -602,10 +602,7 @@ public function MakeArray( byref doc as FormDoc, byref names as Array( of ustrin
         dim as int32 i = FindControl( doc, names[k] )
         if i < 0 then continue for
         if SameKind( doc.Controls[lead], doc.Controls[i] ) = false then return "a control array holds one type of control: " & names[0] & " and " & names[k] & " differ"
-        if IsElement( names[k] ) then
-            if lcase( FieldName( names[k] ) ) <> lcase( field_ ) orelse (joins = false) then return names[k] & " is in a control array already"
-            continue for
-        end if
+        if joins andalso IsElement( names[k] ) andalso (lcase( FieldName( names[k] ) ) = lcase( field_ )) then continue for
         ' in reading order
         dim as int32 x, y, at_ = add_.Count( )
         PlaceOnForm_( doc, i, x, y )
@@ -870,20 +867,22 @@ private function ParseClip_( byref text as const ustring, byref clip as FormDoc 
 end function
 
 ' The control on the form whose name a copied one has, when the two could be one array and aren't yet:
-' its place in the list, else -1. An element whose array is on the form isn't asked about: it joins.
+' its place in the list, else -1. An array of several isn't asked about: the copy joins it. A control
+' alone in its array (the others deleted) is asked about as an ordinary one is, unless the copy is an
+' element whose own index is free: that one was cut from it.
 private function ClashOf_( byref doc as FormDoc, byref c as FormControl ) as int32
     dim as ustring field_ = FieldName( c.Name )
     dim as int32 k = FindControl( doc, field_ )
-    if (k < 0) andalso (IsElement( c.Name ) = false) then
+    if (k < 0) andalso ((IsElement( c.Name ) = false) orelse (FindControl( doc, c.Name ) >= 0)) then
         dim as Array( of int32 ) els = ArrayElements( doc, field_ )
-        if els.Count( ) then k = els[0]
+        if els.Count( ) = 1 then k = els[0]
     end if
     if k < 0 then return -1
     if SameKind( doc.Controls[k], c ) = false then return -1
     return k
 end function
 
-' The names a paste would find on the form already, each once: joined in PasteText makes arrays of them.
+' The names a paste would find on the form already, each once: those in PasteText's joins become arrays.
 public function PasteClashes( byref doc as FormDoc, byref text as const ustring ) as Array( of ustring )
     dim as Array( of ustring ) out_
     dim as FormDoc clip
@@ -919,12 +918,12 @@ private function NameFree_( byref doc as FormDoc, byref s as const ustring ) as 
 end function
 
 ' Adds what CopyText made under parent, offset by dx, dy. Each keeps its name when the form has no such
-' control, and has a fresh one otherwise. joined: one named like a control of its kind makes an array
-' with it instead (PasteClashes). atPoint: dx, dy is where the top-left corner of the copied controls
+' control, joins an array of its kind with that name, and has a fresh one otherwise. joins: the names
+' (PasteClashes) where the control on the form and the copy become an array. atPoint: dx, dy is where the top-left corner of the copied controls
 ' goes instead. newNames gets the top-level ones, in order. False when the text isn't controls.
 public function PasteText( byref doc as FormDoc, byref text as const ustring, byref parent as const ustring, byval page as long, _
                            byval dx as long, byval dy as long, byref newNames as Array( of ustring ), _
-                           byval atPoint as boolean = false, byval joined as boolean = false ) as boolean
+                           byval atPoint as boolean = false, byval joins as Array( of ustring ) ptr = 0 ) as boolean
     dim as FormDoc clip
     if ParseClip_( text, clip ) = false then return false
     dim as ustring into = parent
@@ -945,14 +944,19 @@ public function PasteText( byref doc as FormDoc, byref text as const ustring, by
         if catalog.Find( c.TypeName ) = 0 then return false
     next
     ' the names on the form that become arrays: the control there is [0]
-    dim as Array( of ustring ) joins
-    if joined then
+    dim as Array( of ustring ) refused          ' asked about, and not to be an array
+    for each s as ustring in PasteClashes( doc, text )
+        if joins then
+            if IsListed_( *joins, s ) then continue for
+        end if
+        refused.Push( s )
+    next
+    if joins then
         for each c as FormControl in clip.Controls
             dim as int32 k = ClashOf_( doc, c )
             if k < 0 then continue for
             dim as ustring was = doc.Controls[k].Name
-            joins.Push( FieldName( was ) )
-            if IsElement( was ) then continue for
+            if IsElement( was ) orelse (IsListed_( *joins, was ) = false) then continue for
             dim as Array( of ustring ) one
             one.Push( was )
             if len( MakeArray( doc, one ) ) then continue for
@@ -971,7 +975,7 @@ public function PasteText( byref doc as FormDoc, byref text as const ustring, by
             dim as FormControl mark
             if els.Count( ) = 0 then
                 if NameFree_( doc, field_ ) then mark.Name = c.Name
-            elseif (IsElement( c.Name ) orelse IsListed_( joins, field_ )) andalso SameKind( doc.Controls[els[0]], c ) then
+            elseif (IsListed_( refused, field_ ) = false) andalso SameKind( doc.Controls[els[0]], c ) then
                 ' one more of an array this form has, with its handlers: at its own index when that is free
                 field_ = FieldName( doc.Controls[els[0]].Name )
                 if IsElement( c.Name ) andalso (FindControl( taken, c.Name ) < 0) then

@@ -124,17 +124,8 @@ public type CanvasParentFunc as function( byval host_ as any ptr, byval c as For
 ' from before to after, and after may get orphans from it.
 public type CanvasConvertedSub as sub( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref before as FormDoc, byref after as FormDoc )
 ' A control is being given field_'s name, which another control of its kind (or, isArray, an array of
-' them) has: true makes them one array. count: how many names a paste found on the form already.
-public type CanvasArrayFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref field_ as const ustring, _
-                                         byval isArray as boolean, byval count as long ) as boolean
-' An element of an array is being given another name.
-public enum ArrayRename
-    RenameCancel = 0
-    RenameWhole                 ' the array and all its elements
-    RenameOne                   ' this one leaves the array
-end enum
-public type CanvasArrayRenameFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref element as const ustring, _
-                                               byref newName as const ustring ) as ArrayRename
+' them) has: true makes them one array.
+public type CanvasArrayFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref field_ as const ustring, byval isArray as boolean ) as boolean
 public type CanvasAddedSub as sub( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref names as const Array( of ustring ) )
 public type CanvasGoneFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref handler as const ustring ) as boolean
 public type CanvasHandlerRenameFunc as function( byval host_ as any ptr, byval c as FormCanvas_ ptr, byref oldName as const ustring, byref newName as const ustring ) as boolean
@@ -207,7 +198,6 @@ public type FormCanvas
     OnRenamed as CanvasRenameSub
     OnConverted as CanvasConvertedSub   ' a control array edit: before the form takes it
     OnAskArray as CanvasArrayFunc       ' "Create a control array?" (none: never)
-    OnAskRename as CanvasArrayRenameFunc    ' "Rename the whole array?" (none: the whole)
     OnAdded as CanvasAddedSub           ' controls placed from the Toolbox or pasted
     OnEditItems as CanvasWireSub        ' name_: the control whose entries to edit
     OnEditColors as CanvasWireSub       ' name_: the control whose [control.colors] to edit
@@ -1879,18 +1869,19 @@ function FormCanvas.Paste( ) as ustring
     return this.PasteBeside( )
 end function
 
-' The clipboard's controls under parent_ (edits.PasteText), one undo step. Names the form has already:
-' an array of both, if the person says so.
+' The clipboard's controls under parent_ (edits.PasteText), one undo step. For each name the form has
+' already, an array of both if the person says so, as in VB6.
 function FormCanvas.PasteInto( byref parent_ as const ustring, byval page_ as long, byval dx as long, byval dy as long, byval atPoint as boolean ) as ustring
     dim as ustring text = tkHost_GetClipboardText( ), fault
-    dim as Array( of ustring ) added, clashes = edits.PasteClashes( Doc, text )
+    dim as Array( of ustring ) added, joins, clashes = edits.PasteClashes( Doc, text )
     dim as FormDoc trial = Doc
-    dim as boolean joined = false
-    if (clashes.Count( ) > 0) andalso (OnAskArray <> 0) then
-        joined = OnAskArray( Host, @this, clashes[0], ArrayElements( Doc, clashes[0] ).Count( ) > 0, clashes.Count( ) )
+    if OnAskArray then
+        for each s as ustring in clashes
+            if OnAskArray( Host, @this, s, false ) then joins.Push( s )
+        next
     end if
-    if edits.PasteText( trial, text, parent_, page_, dx, dy, added, atPoint, joined ) = false then return ""
-    if joined then
+    if edits.PasteText( trial, text, parent_, page_, dx, dy, added, atPoint, @joins ) = false then return ""
+    if joins.Count( ) then
         fault = validate.FirstNewProblem( Doc, trial )
         if len( fault ) then
             ' can't be one array (a handler shared with another control, say): pasted as ordinary controls

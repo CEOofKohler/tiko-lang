@@ -794,8 +794,7 @@ public type Window
     declare function HandlerRenamed( byval c as canvas.FormCanvas ptr, byref oldName as const ustring, byref newName as const ustring ) as boolean
     declare sub ControlsAdded( byval c as canvas.FormCanvas ptr, byref names as const Array( of ustring ) )
     declare sub ControlsConverted( byval c as canvas.FormCanvas ptr, byref before as model.FormDoc, byref after as model.FormDoc )
-    declare function AskArray( byref field_ as const ustring, byval isArray as boolean, byval count as long ) as boolean
-    declare function AskArrayRename( byref element as const ustring, byref newName as const ustring ) as canvas.ArrayRename
+    declare function AskArray( byref field_ as const ustring, byval isArray as boolean ) as boolean
     declare sub ControlRenamed( byval c as canvas.FormCanvas ptr, byref oldName as const ustring, byref newName as const ustring )
     declare sub ReconcileDesigner( byval d as DocRef )
     declare function ReportActs( byval id as Cmd ) as boolean
@@ -2283,7 +2282,7 @@ function Window.DesignerCommand( byval id as Cmd ) as boolean
     case Cmd.FormTabOrder : d->Designer->SetTabOrderMode( d->Designer->TabOrderMode = false )
     case Cmd.FormMakeArray
         dim as ustring fault = d->Designer->MakeArray( )
-        if len( fault ) then this.SetMessage( fault )
+        if len( fault ) then discard Ask( form, fault, MBX_BTN_OK )     ' a status line reads as nothing done
     case Cmd.FormSnapToGrid
         d->Designer->SnapToGrid = (d->Designer->SnapToGrid = false)
         tkWidget_Invalidate( d->Designer->Frame )
@@ -3851,11 +3850,8 @@ function Window.OpenText( byref path as const ustring ) as boolean
             d->Designer->OnConverted = sub( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref before as model.FormDoc, byref after as model.FormDoc )
                 cast( Window ptr, o )->ControlsConverted( c, before, after )
             end sub
-            d->Designer->OnAskArray = function( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref f as const ustring, byval isArray as boolean, byval count as long ) as boolean
-                return cast( Window ptr, o )->AskArray( f, isArray, count )
-            end function
-            d->Designer->OnAskRename = function( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref element as const ustring, byref newName as const ustring ) as canvas.ArrayRename
-                return cast( Window ptr, o )->AskArrayRename( element, newName )
+            d->Designer->OnAskArray = function( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref f as const ustring, byval isArray as boolean ) as boolean
+                return cast( Window ptr, o )->AskArray( f, isArray )
             end function
             d->Designer->OnAdded = sub( byval o as any ptr, byval c as canvas.FormCanvas ptr, byref names as const Array( of ustring ) )
                 cast( Window ptr, o )->ControlsAdded( c, names )

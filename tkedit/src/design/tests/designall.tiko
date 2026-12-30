@@ -484,22 +484,21 @@ sub ArrayEditsSuite( )
     dim as Array( of ustring ) a2
     Check( edits.PasteText( other, clip, "", -1, 0, 0, a2 ) andalso (a2[0] = "btnNum[1]"), "arrays: in a form without that array it keeps its name" )
 
-    ' one element leaves: alone, without the handlers, and its uses with it
+    ' one element leaves: alone, with its index, without the handlers, and its uses with it
     dim as FormDoc out_ = ren
     edits.DetachElement( out_, "btnNum[1]", "btnGo" )
-    at_ = FindControl( out_, "btnGo" )
+    at_ = FindControl( out_, "btnGo[1]" )
     Check( (at_ = 2) andalso (out_.Controls[at_].Events.Count( ) = 0) andalso (FindControl( out_, "btnNum[0]" ) >= 0) andalso (FindControl( out_, "btnNum[2]" ) >= 0), _
            "arrays: one renamed leaves, the others keep their indexes" )
     dim as ustring use_ = "sub Form.btnNum_Click( byval Index as int32 )" & LF & "    btnNum[1].Text = btnNum[Index].Text" & LF & "end sub" & LF
     got = reconcile.FollowForm( use_, ren, out_ )
-    Check( got = "sub Form.btnNum_Click( byval Index as int32 )" & LF & "    btnGo.Text = btnNum[Index].Text" & LF & "end sub" & LF, "arrays: only its own uses follow", got )
+    Check( got = "sub Form.btnNum_Click( byval Index as int32 )" & LF & "    btnGo[1].Text = btnNum[Index].Text" & LF & "end sub" & LF, "arrays: only its own uses follow", got )
     ' to another array: the one it left keeps its name in the code
     out_ = ren
     edits.AddControl( out_, "Button", "", -1, 0, 0, 40, 20 )
     dim as ustring lone = out_.Controls[out_.Controls.Count( ) - 1].Name
     dim as FormDoc from_ = out_
-    edits.DetachElement( out_, "btnNum[1]", "tmp" )
-    fault = edits.JoinArray( out_, "tmp", lone )
+    fault = edits.JoinArray( out_, "btnNum[1]", lone )
     got = reconcile.FollowForm( use_, from_, out_ )
     Check( (len( fault ) = 0) andalso (instr( got, "    " & lone & "[1].Text = btnNum[Index].Text" ) > 0), "arrays: one moved to another array", fault & got )
 end sub
@@ -560,7 +559,7 @@ sub PasteNamesSuite( )
     Check( (FindControl( a, "btnOK" ) = 2) andalso (added[1] <> "btnOK") andalso (IsElement( added[1] ) = false), "paste: No gives a fresh name" )
     a = d
     added.Clear( )
-    edits.PasteText( a, clip, "pnl", -1, 0, 0, added, false, true )
+    edits.PasteText( a, clip, "pnl", -1, 0, 0, added, false, @clash )
     Check( (a.Controls[2].Name = "btnOK[0]") andalso (added[1] = "btnOK[1]") andalso (SettingOr( a.Controls[5].Events, "Click" ) = "btnOK_Click"), _
            "paste: Yes makes an array with its handlers", Order( a ) )
     Check( (lcase( a.Controls[3].Parent ) = "pnl[0]") andalso (lcase( a.Controls[4].Parent ) = "pnl[1]"), "paste: into the panel that became [0]" )
@@ -569,9 +568,59 @@ sub PasteNamesSuite( )
     Check( problems.Count( ) = 0, "paste: the form validates" )
     dim as ustring got = reconcile.FollowForm( "sub Form.btnOK_Click( )" & LF & "    btnOK.Text = """"" & LF & "end sub" & LF, d, a )
     Check( got = "sub Form.btnOK_Click( byval Index as int32 )" & LF & "    btnOK[0].Text = """"" & LF & "end sub" & LF, "paste: and the code follows", got )
-    ' the array is there now: nothing to ask for its element, but for a control of that name
+    ' the array is there now: nothing to ask, the next index
     Check( edits.PasteClashes( a, edits.CopyText( a, Names( "btnOK[0]" ) ) ).Count( ) = 0, "paste: an element joins unasked" )
-    Check( edits.PasteClashes( a, clip ).Count( ) = 3, "paste: a control named like an array asks" )
+    Check( edits.PasteClashes( a, clip ).Count( ) = 0, "paste: nor for a control named like it" )
+    dim as FormDoc again = a
+    added.Clear( )
+    edits.PasteText( again, clip, "", -1, 0, 0, added )
+    Check( (added[0] = "pnl[2]") andalso (added[1] = "btnOK[2]"), "paste: pasted again, the next index", Order( again ) )
+    ' alone in its array, the others deleted: it asks as an ordinary control does
+    dim as FormDoc alone
+    edits.AddControl( alone, "Button", "", -1, 0, 0, 40, 20 )
+    edits.SetIndex( alone, "Button1", 0 )
+    dim as ustring lone = edits.CopyText( alone, Names( "Button1[0]" ) )
+    dim as Array( of ustring ) ask_ = edits.PasteClashes( alone, lone )
+    Check( (ask_.Count( ) = 1) andalso (ask_[0] = "Button1"), "paste: an array of one asks" )
+    dim as FormDoc no_ = alone
+    added.Clear( )
+    edits.PasteText( no_, lone, "", -1, 0, 0, added )
+    Check( added[0] = "Button2", "paste: No: an ordinary control", added[0] )
+    added.Clear( )
+    edits.PasteText( alone, lone, "", -1, 0, 0, added, false, @ask_ )
+    Check( added[0] = "Button1[1]", "paste: Yes: the next index", added[0] )
+    sel = Names( "Button1[0]" )
+    edits.DeleteControls( alone, sel )
+    Check( edits.PasteClashes( alone, lone ).Count( ) = 0, "paste: one cut from it goes back unasked" )
+    ' Make Control Array on elements of several arrays: one, under the active one's name
+    dim as FormDoc three
+    for k as long = 0 to 2
+        edits.AddControl( three, "Button", "", -1, 0, 30 * k, 40, 20 )
+    next
+    PutSetting( three.Controls[1].Events, "Click", "Button2_Click" )
+    sel = Names( "Button1", "Button2", "Button3" )
+    dim as ustring copies = edits.CopyText( three, sel )
+    dim as Array( of ustring ) got3
+    edits.PasteText( three, copies, "", -1, 200, 0, got3, false, @sel )
+    dim as FormDoc all_ = three
+    dim as ustring why = edits.MakeArray( all_, got3 )
+    Check( (len( why ) = 0) andalso (Order( all_ ) = "Button1[0] Button2[0] Button3[0] Button1[1] Button1[2] Button1[3]"), "arrays: elements of others join the active one's", why & Order( all_ ) )
+    all_ = three
+    edits.AddControl( all_, "Button", "", -1, 0, 0, 40, 20 )
+    edits.RenameControl( all_, all_.Controls[6].Name, "btnX" )
+    sel = Names( "btnX", "Button2[0]", "Button2[1]" )
+    why = edits.MakeArray( all_, sel )
+    Check( (len( why ) = 0) andalso (ArrayElements( all_, "btnX" ).Count( ) = 3) andalso (ArrayElements( all_, "Button2" ).Count( ) = 0) andalso (all_.Controls[6].Name = "btnX[0]"), "arrays: an ordinary active control gathers them too", why & Order( all_ ) )
+    Check( all_.Controls[1].Events.Count( ) = 0, "arrays: the active one's handlers, here none" )
+    problems.Clear( )
+    validate.Check( all_, "frmA", problems )
+    Check( problems.Count( ) = 0, "arrays: the gathered form validates" )
+    ' Yes for one name, No for another
+    again = d
+    dim as Array( of ustring ) one = Names( "btnOK" )
+    added.Clear( )
+    edits.PasteText( again, clip, "", -1, 0, 0, added, false, @one )
+    Check( (added[0] = "Panel1") andalso (added[1] = "btnOK[1]"), "paste: each name has its own answer", Order( again ) )
     ' a cut element goes back to its own index; a whole array comes back
     sel = Names( "btnOK[0]" )
     dim as ustring el = edits.CopyText( a, sel )
@@ -584,7 +633,7 @@ sub PasteNamesSuite( )
     edits.AddControl( t, "Label", "", -1, 0, 0, 40, 20 )
     edits.RenameControl( t, "Label1", "btnOK" )
     added.Clear( )
-    Check( (edits.PasteClashes( t, clip ).Count( ) = 0) andalso edits.PasteText( t, clip, "", -1, 0, 0, added, false, true ) andalso (added[1] = "Button1"), "paste: not an array of two types" )
+    Check( (edits.PasteClashes( t, clip ).Count( ) = 0) andalso edits.PasteText( t, clip, "", -1, 0, 0, added, false, @clash ) andalso (added[1] = "Button1"), "paste: not an array of two types" )
 end sub
 
 sub EditsSuite( )

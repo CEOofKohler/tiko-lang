@@ -514,29 +514,15 @@ function Window.AskParent( byref what as const ustring, byval n as long, byref p
     return Ask( form, q, MBX_BTN_YESNO ) = MBX_IDYES
 end function
 
-' A control given the name of another of its kind, as VB6 asks; count: the names a paste brought that the
-' form has already, one question for them all.
-function Window.AskArray( byref field_ as const ustring, byval isArray as boolean, byval count as long ) as boolean
+' A control given the name of another of its kind, as VB6 asks.
+function Window.AskArray( byref field_ as const ustring, byval isArray as boolean ) as boolean
     dim as ustring q
-    if count > 1 then
-        q = strings.Format( i18n.Tr( "designer.array_many", "{} of the pasted names are on the form already. Create control arrays?" ), count )
-    elseif isArray then
+    if isArray then
         q = strings.Format( i18n.Tr( "designer.array_join", "{} is a control array. Add this control to it?" ), field_ )
     else
         q = strings.Format( i18n.Tr( "designer.array_create", "There is already a control named {}. Create a control array?" ), field_ )
     end if
     return Ask( form, q, MBX_BTN_YESNO ) = MBX_IDYES
-end function
-
-' An element of an array given another name: the array's, or its own?
-function Window.AskArrayRename( byref element as const ustring, byref newName as const ustring ) as canvas.ArrayRename
-    dim as ustring q = strings.Format( i18n.Tr( "designer.array_rename", "Rename the whole control array {0} to {1}? No renames only {2}, which leaves the array and its handlers." ), _
-                                       model.FieldName( element ), newName, element )
-    select case Ask( form, q, MBX_BTN_YESNOCANCEL )
-    case MBX_IDYES : return canvas.ArrayRename.RenameWhole
-    case MBX_IDNO : return canvas.ArrayRename.RenameOne
-    end select
-    return canvas.ArrayRename.RenameCancel
 end function
 
 ' ---- Test Form: the form as it is now, in a window of its own, working but wired to nothing ----
