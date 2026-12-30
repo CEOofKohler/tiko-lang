@@ -374,6 +374,7 @@ public function ExtractTar( tarData as Array( of ubyte ), byref destDir as const
         dim as long n = clng( plan[i].size )
         if n > 0 then
             bytes_.Reserve( n )
+            if bytes_.Capacity( ) < n then return ArcFail( ARC_TOO_LARGE, plan[i].rel, "out of memory at " & n & " bytes" )
             arc_memcpy( bytes_.Data( ), tarData.Data( ) + plan[i].offset, n )
             bytes_.SetCount( n )
         end if

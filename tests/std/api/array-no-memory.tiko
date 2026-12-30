@@ -1,0 +1,98 @@
+'' Writers in std that grow an Array and copy into it, with no memory for the growth: the copy went
+'' past the old block. The process is held to its present size and a little more.
+#import "std/containers"
+#import "std/codec"
+#import "std/archive"
+#import "std/fs"
+using containers
+
+#ifdef TIKO_OS_WINDOWS
+type JobLimits
+    a( 0 to 1 ) as int64
+    flags as uint32
+    b( 0 to 1 ) as uinteger
+    active as uint32
+    affinity as uinteger
+    c( 0 to 1 ) as uint32
+    io( 0 to 5 ) as uint64
+    processMem as uinteger
+    jobMem as uinteger
+    peak( 0 to 1 ) as uinteger
+end type
+extern "windows"
+    declare function CreateJobObjectW( byval a as any ptr, byval n as any ptr ) as any ptr
+    declare function SetInformationJobObject( byval j as any ptr, byval c as int32, byval p as any ptr, byval n as uint32 ) as int32
+    declare function AssignProcessToJobObject( byval j as any ptr, byval p as any ptr ) as int32
+    declare function GetCurrentProcess( ) as any ptr
+end extern
+#else
+extern "c"
+    declare function setrlimit( byval r as int32, byval p as const any ptr ) as int32
+end extern
+#endif
+
+'' The whole process: 'mb' MB at most from here on.
+sub Limit( byval mb as integer )
+#ifdef TIKO_OS_WINDOWS
+    dim as JobLimits l
+    l.flags = &h100                                      '' JOB_OBJECT_LIMIT_PROCESS_MEMORY
+    l.processMem = mb shl 20
+    dim as any ptr j = CreateJobObjectW( nullptr, nullptr )
+    if SetInformationJobObject( j, 9, @l, sizeof( l ) ) = 0 then print "no limit set"
+    if AssignProcessToJobObject( j, GetCurrentProcess( ) ) = 0 then print "no limit set"
+#else
+    dim as uinteger r( 0 to 1 ) = { mb shl 20, mb shl 20 }
+    if setrlimit( 9, @r( 0 ) ) <> 0 then print "no limit set"      '' RLIMIT_AS
+#endif
+end sub
+
+const N = 60000000
+dim shared as Array( of ubyte ) buf
+sub Try_( byref what as string, byref s as const ustring, byval e as codec.TextEncoding )
+    buf.Clear( ) : buf.Shrink( ) : buf.Reserve( 16 )
+    print what; ": ";
+    dim as codec.EncResultBool r = codec.EncodeText( s, e, buf, false )
+    if r.IsOk( ) then print "ok"; buf.Count( ) else print "fails, "; r.Failure( ).Message( ); buf.Count( )
+end sub
+
+dim as ustring s = wstring( N, 97 )
+
+'' a tar of one 40 MB file
+const FILE_BYTES = 40000000
+dim as Array( of ubyte ) tar
+tar.Reserve( 512 + FILE_BYTES + 1536 )
+tar.SetCount( 512 + FILE_BYTES + 1536 )
+clear *tar.Data( ), 0, tar.Count( )
+dim as ubyte ptr h = tar.Data( )
+sub Text_( byval at_ as ubyte ptr, byref t as string )
+    for i as int32 = 0 to len( t ) - 1
+        at_[i] = t[i]
+    next
+end sub
+Text_( h, "big.bin" ) : Text_( h + 100, "0000644" ) : Text_( h + 124, oct( FILE_BYTES, 11 ) )
+Text_( h + 136, "00000000000" ) : Text_( h + 148, "        " ) : Text_( h + 156, "0" )
+Text_( h + 257, "ustar" ) : Text_( h + 263, "00" )
+dim as int32 sum
+for i as int32 = 0 to 511
+    sum += h[i]
+next
+Text_( h + 148, oct( sum, 6 ) ) : h[154] = 0
+
+Limit( 215 )
+Try_( "binary", s, codec.BinaryMode( ) )
+Try_( "utf-16", s, codec.Utf16LE( ) )
+Try_( "code page", s, codec.CodePage( 1252 ) )
+Try_( "utf-8", s, codec.Utf8( ) )
+Try_( "short text", "abc", codec.Utf8( ) )
+
+dim as Array( of ustring ) files
+dim as archive.ArcResultLong x = archive.ExtractTar( tar, "build/.nomem-out", archive.ExtractOptions( ), files )
+print "tar: ";
+if x.IsOk( ) then print "ok" else print x.Failure( ).Message( )
+discard fs.RemoveDirAll( "build/.nomem-out" )
+
+'' runtime error 4, as a Push with no memory is
+dim as Array( of ubyte ) b
+b.Push( 1 )
+codec.PutU32LE( b, 200000000, 1 )
+print "not reached"

@@ -385,6 +385,11 @@ sub TlsOutAppend( byref c as TlsCore, byval p as const ubyte ptr, byval n as lon
             cap *= 2
         wend
         c.hOut.Reserve( cap )
+        '' No memory: hOut kept its old block, and the copy would go past it.
+        if( c.hOut.Capacity( ) < k + n ) then
+            error 4
+            exit sub
+        end if
     end if
     TlsMemcpy( c.hOut.Data( ) + k, p, n )
     c.hOut.SetCount( k + n )

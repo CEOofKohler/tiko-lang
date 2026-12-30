@@ -198,14 +198,13 @@ public type EncResultEncoding as Result( of TextEncoding, EncodingError )
 
 '' -------------------------------------------------------------- internal
 
-'' buf = the n bytes at p.
-sub EncTSetBytes( byref buf as Array( of ubyte ), byval p as const ubyte ptr, byval n as long )
-    buf.Clear( )
-    if( n <= 0 ) then exit sub
-    buf.Reserve( n )
-    enct_memcpy( buf.Data( ), p, n )
-    buf.SetCount( n )
-end sub
+'' ROOM FOR n BYTES IN buf, asked before any is written through Data( ): a Reserve that finds no
+'' memory keeps the old, smaller block and says nothing. Past 2^31 - 1 no Array holds them.
+function EncTRoom( byref buf as Array( of ubyte ), byval n as longint ) as boolean
+    if( n > &h7FFFFFFF ) then return FALSE
+    buf.Reserve( clng( n ) )
+    return ( buf.Capacity( ) >= n )
+end function
 
 '' Code pages no conversion here will take: UTF-16 and UTF-32 by number (they have
 '' their own kinds), the stateful ones (ISO-2022 50220-50229, HZ 52936, UTF-7 65000),
@@ -305,7 +304,7 @@ function EncTEncodeTable( byref s as const ustring, byval cp as ulong, byref buf
     dim as long n = len( s )
     dim as boolean exact = TRUE
     if( n = 0 ) then return Ok( of boolean, EncodingError )( TRUE )
-    buf.Reserve( n )
+    if( EncTRoom( buf, n ) = FALSE ) then return EncFail( of boolean )( ENC_NO_MEMORY, 0, op )
     for i as long = 0 to n - 1
         dim as ulong u = s[i]
         dim as long b = -1
@@ -382,7 +381,7 @@ function EncTEncodeWin( byref s as const ustring, byval cp as ulong, byref buf a
             need = enct_WideCharToMultiByte( cp, fl, w, n, nullptr, 0, nullptr, nullptr )
             if( need <= 0 ) then return EncFail( of boolean )( ENC_UNSUPPORTED, 0, op )
         end if
-        buf.Reserve( need )
+        if( EncTRoom( buf, need ) = FALSE ) then return EncFail( of boolean )( ENC_NO_MEMORY, 0, op )
         if( enct_WideCharToMultiByte( cp, fl, w, n, buf.Data( ), need, nullptr, nullptr ) <> need ) then
             return EncFail( of boolean )( ENC_UNSUPPORTED, 0, op )
         end if
@@ -394,7 +393,7 @@ function EncTEncodeWin( byref s as const ustring, byval cp as ulong, byref buf a
     need = enct_WideCharToMultiByte( cp, ENCT_WC_NO_BEST_FIT_CHARS, w, n, nullptr, 0, nullptr, @used )
     if( need <= 0 ) then return EncFail( of boolean )( ENC_UNSUPPORTED, 0, op )
     if( strict andalso ( used <> 0 ) ) then return EncFail( of boolean )( ENC_UNMAPPABLE, 0, op )
-    buf.Reserve( need )
+    if( EncTRoom( buf, need ) = FALSE ) then return EncFail( of boolean )( ENC_NO_MEMORY, 0, op )
     used = 0
     if( enct_WideCharToMultiByte( cp, ENCT_WC_NO_BEST_FIT_CHARS, w, n, buf.Data( ), need, nullptr, @used ) <> need ) then
         buf.Clear( )
@@ -496,10 +495,11 @@ public function EncodeText overload ( byref s as const ustring, byval enc as Tex
     select case k
     case TEXT_UTF8
         dim as string b = s
-        dim as long m = len( b )
+        dim as longint m = len( b )
+        if( ( m = 0 ) andalso ( len( s ) > 0 ) ) then return EncFail( of boolean )( ENC_NO_MEMORY, 0, op )
         dim as long start = iif( enc.Bom andalso ( enc.Kind = TEXT_UTF8 ), 3, 0 )
         if( m + start > 0 ) then
-            buf.Reserve( m + start )
+            if( EncTRoom( buf, m + start ) = FALSE ) then return EncFail( of boolean )( ENC_NO_MEMORY, 0, op )
             if( start > 0 ) then
                 buf.Data( )[ 0 ] = &hEF : buf.Data( )[ 1 ] = &hBB : buf.Data( )[ 2 ] = &hBF
             end if
@@ -509,11 +509,11 @@ public function EncodeText overload ( byref s as const ustring, byval enc as Tex
         return Ok( of boolean, EncodingError )( EncTHasLoneSurrogate( s ) = FALSE )
 
     case TEXT_UTF16LE, TEXT_UTF16BE
-        dim as long n = len( s )
+        dim as longint n = len( s )
         dim as long start = iif( enc.Bom, 2, 0 )
         dim as boolean be = ( k = TEXT_UTF16BE )
         if( n * 2 + start > 0 ) then
-            buf.Reserve( n * 2 + start )
+            if( EncTRoom( buf, n * 2 + start ) = FALSE ) then return EncFail( of boolean )( ENC_NO_MEMORY, 0, op )
             if( start > 0 ) then
                 buf.Data( )[ 0 ] = iif( be, &hFE, &hFF )
                 buf.Data( )[ 1 ] = iif( be, &hFF, &hFE )
@@ -533,7 +533,7 @@ public function EncodeText overload ( byref s as const ustring, byval enc as Tex
         dim as long n = len( s )
         dim as boolean exact = TRUE
         if( n = 0 ) then return Ok( of boolean, EncodingError )( TRUE )
-        buf.Reserve( n )
+        if( EncTRoom( buf, n ) = FALSE ) then return EncFail( of boolean )( ENC_NO_MEMORY, 0, op )
         for i as long = 0 to n - 1
             dim as ulong u = s[i]
             if( u > &hFF ) then
