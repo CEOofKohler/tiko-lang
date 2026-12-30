@@ -91,6 +91,11 @@ tar -xzf "$SRC_OSSL" -C "$W/src"
 tar -xzf "$SRC_SSH2" -C "$W/src"
 S_OSSL=$(ls -d "$W"/src/openssl-*); S_SSH2=$(ls -d "$W"/src/libssh2-*)
 fail() { echo "libssh2: $1 failed -- $LOG" >&2; tail -25 "$LOG" >&2; exit 1; }
+# OPENSSL'S OWN FOLDERS off Windows (GHSA-jc4r-w58v-wqvx). libcrypto keeps the folder it was
+# configured with: openssl.cnf, the certificates and the modules are read from there. It was the
+# build's temporary folder, which anyone on the machine may make again. /usr/local/ssl is
+# OpenSSL's default and root's to write; the build installs below it in its own folder (DESTDIR).
+OSSL_PREFIX=/usr/local/ssl
 # -F0: no fuzz. A hunk that moves a few lines can still apply -- in the wrong place.
 for p in "$HERE"/../patches/*.patch; do
     patch -p1 -F0 -d "$S_SSH2" < "$p" >> "$LOG" 2>&1 || fail "$(basename "$p")"
@@ -179,8 +184,10 @@ elif [ "$HOST" = macos ]; then
     export MACOSX_DEPLOYMENT_TARGET=13.0
     MCC=/usr/bin/clang
     J=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
-    ( cd "$S_OSSL" && ./Configure darwin64-arm64-cc no-shared no-tests no-docs CC=$MCC --prefix="$OSSL" --libdir=lib \
-        && make -j"$J" build_libs && make install_dev ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    ( cd "$S_OSSL" && ./Configure darwin64-arm64-cc no-shared no-tests no-docs CC=$MCC no-autoload-config \
+        --prefix=$OSSL_PREFIX --openssldir=$OSSL_PREFIX --libdir=lib \
+        && make -j"$J" build_libs && make install_dev DESTDIR="$OSSL" ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    OSSL=$OSSL$OSSL_PREFIX
     # The Darwin config, as libssh2's own CMakeLists decides it there: no poll() (it disables
     # poll on Darwin), select(); memset_s for the secure zeroing (no explicit_bzero).
     CF="-O2 -DLIBSSH2_OPENSSL -DHAVE_UNISTD_H -DHAVE_INTTYPES_H -DHAVE_SYS_SELECT_H
@@ -206,8 +213,10 @@ elif [ "$HOST" = macos ]; then
         >> "$LOG" 2>&1 || fail "the merged archive"
 else
     J=$(nproc 2>/dev/null || echo 4)
-    ( cd "$S_OSSL" && ./Configure $OSSL_TARGET no-shared no-tests no-docs -fPIC --prefix="$OSSL" --libdir=lib \
-        && make -j"$J" build_libs && make install_dev ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    ( cd "$S_OSSL" && ./Configure $OSSL_TARGET no-shared no-tests no-docs -fPIC no-autoload-config \
+        --prefix=$OSSL_PREFIX --openssldir=$OSSL_PREFIX --libdir=lib \
+        && make -j"$J" build_libs && make install_dev DESTDIR="$OSSL" ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    OSSL=$OSSL$OSSL_PREFIX
     CF="-O2 -fPIC -DLIBSSH2_OPENSSL -DHAVE_UNISTD_H -DHAVE_INTTYPES_H -DHAVE_SYS_SELECT_H
         -DHAVE_SYS_UIO_H -DHAVE_SYS_SOCKET_H -DHAVE_SYS_IOCTL_H -DHAVE_SYS_TIME_H -DHAVE_SYS_UN_H
         -DHAVE_ARPA_INET_H -DHAVE_NETINET_IN_H -DHAVE_GETTIMEOFDAY -DHAVE_STRTOLL -DHAVE_SNPRINTF
@@ -228,6 +237,13 @@ else
     ar rcs "$W/ssh2.a" "$W"/o-static/*.o
     printf 'CREATE %s\nADDLIB %s\nADDLIB %s\nSAVE\nEND\n' \
         "$W/done/libssh2_linux_$ARCH.a" "$W/ssh2.a" "$OSSL/lib/libcrypto.a" | ar -M >> "$LOG" 2>&1 || fail "the merged archive"
+fi
+
+if [ "$HOST" != windows ]; then
+    for o in $OUTS; do
+        rc=0; grep -aqF "$W/ossl" "$W/done/$(basename "$o")" || rc=$?
+        [ $rc = 1 ] || { echo "libssh2: $o holds the build folder $W/ossl (grep: $rc)" >&2; exit 1; }
+    done
 fi
 
 mkdir -p "$OUT"

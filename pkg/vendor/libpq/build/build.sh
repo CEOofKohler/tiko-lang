@@ -82,6 +82,11 @@ tar -xzf "$SRC_OSSL" -C "$W/src"
 tar -xjf "$SRC_PG" -C "$W/src"
 S_OSSL=$(ls -d "$W"/src/openssl-*); S_PG=$(ls -d "$W"/src/postgresql-*)
 fail() { echo "libpq: $1 failed -- $LOG" >&2; tail -25 "$LOG" >&2; exit 1; }
+# OPENSSL'S OWN FOLDERS off Windows (GHSA-jc4r-w58v-wqvx). libcrypto keeps the folder it was
+# configured with: openssl.cnf, the certificates and the modules are read from there. It was the
+# build's temporary folder, which anyone on the machine may make again. /usr/local/ssl is
+# OpenSSL's default and root's to write; the build installs below it in its own folder (DESTDIR).
+OSSL_PREFIX=/usr/local/ssl
 
 if [ "$HOST" = windows ]; then
     winpath() { cygpath -w "$1"; }
@@ -174,8 +179,10 @@ elif [ "$HOST" = macos ]; then
     MCC=/usr/bin/clang
     J=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
     OSSL=$W/ossl
-    ( cd "$S_OSSL" && ./Configure darwin64-arm64-cc no-shared no-tests no-docs CC=$MCC --prefix="$OSSL" --libdir=lib \
-        && make -j"$J" build_libs && make install_dev ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    ( cd "$S_OSSL" && ./Configure darwin64-arm64-cc no-shared no-tests no-docs CC=$MCC no-autoload-config \
+        --prefix=$OSSL_PREFIX --openssldir=$OSSL_PREFIX --libdir=lib \
+        && make -j"$J" build_libs && make install_dev DESTDIR="$OSSL" ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    OSSL=$OSSL$OSSL_PREFIX
     ( cd "$S_PG" && CC=$MCC meson setup "$W/b" --buildtype=release --auto-features=disabled -Dssl=openssl \
         -Dextra_include_dirs="$OSSL/include" -Dextra_lib_dirs="$OSSL/lib" \
         -Dtap_tests=disabled -Ddocs=disabled \
@@ -202,8 +209,10 @@ elif [ "$HOST" = macos ]; then
 else
     J=$(nproc 2>/dev/null || echo 4)
     OSSL=$W/ossl
-    ( cd "$S_OSSL" && ./Configure $OSSL_TARGET no-shared no-tests no-docs -fPIC --prefix="$OSSL" --libdir=lib \
-        && make -j"$J" build_libs && make install_dev ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    ( cd "$S_OSSL" && ./Configure $OSSL_TARGET no-shared no-tests no-docs -fPIC no-autoload-config \
+        --prefix=$OSSL_PREFIX --openssldir=$OSSL_PREFIX --libdir=lib \
+        && make -j"$J" build_libs && make install_dev DESTDIR="$OSSL" ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    OSSL=$OSSL$OSSL_PREFIX
     ( cd "$S_PG" && meson setup "$W/b" --buildtype=release --auto-features=disabled -Dssl=openssl \
         -Dextra_include_dirs="$OSSL/include" -Dextra_lib_dirs="$OSSL/lib" \
         -Dtap_tests=disabled -Ddocs=disabled \
@@ -226,6 +235,13 @@ else
     printf 'CREATE %s\nADDLIB %s\nADDLIB %s\nADDLIB %s\nADDLIB %s\nADDLIB %s\nSAVE\nEND\n' \
         "$W/done/libpq_linux_$ARCH.a" "$L/libpq.a" "$W/b/src/common/libpgcommon_shlib.a" \
         "$W/b/src/port/libpgport_shlib.a" "$OSSL/lib/libssl.a" "$OSSL/lib/libcrypto.a" | ar -M >> "$LOG" 2>&1 || fail "the merged archive"
+fi
+
+if [ "$HOST" != windows ]; then
+    for o in $OUTS; do
+        rc=0; grep -aqF "$W/ossl" "$W/done/$(basename "$o")" || rc=$?
+        [ $rc = 1 ] || { echo "libpq: $o holds the build folder $W/ossl (grep: $rc)" >&2; exit 1; }
+    done
 fi
 
 mkdir -p "$OUT"
