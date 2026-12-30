@@ -49,8 +49,17 @@ private function IdPath_( byref gitId as string ) as string
     return Tko.Modules.NoDotSegments( s )
 end function
 
-function GitEntryDir( byref root as string, byref gitId as string, byref rev as string ) as string
-    return root & "/_git/" & IdPath_( gitId ) & "/" & rev
+'' ONE LOCATION, ONE ENTRY. An identity leaves out the scheme and more, so a folder of the project,
+'' "host/a/b", and "https://host/a/b" have the same one, and an entry made from the folder answered
+'' for the other (GHSA-9gpq-r9fp-h3r9). Only the https:// location its path spells has the plain name.
+function GitEntryDir( byref root as string, byref gitId as string, byref loc as string, byref rev as string ) as string
+    dim as string p = IdPath_( gitId )
+    if (loc <> "https://" & p) andalso (loc <> "https://" & p & ".git") then
+        dim as StrVec key
+        key.Push( loc & chr( 10 ) )
+        p &= "_" & mid( TreeHashOfLines( key ), len( TREEHASH_PREFIX ) + 1, 16 )
+    end if
+    return root & "/_git/" & p & "/" & rev
 end function
 
 function EntryTree( byref entryDir as string, byref tree as string ) as boolean
@@ -398,9 +407,9 @@ end function
 
 function FetchGit _
     ( byref ctx as Tko.CompilerContext, byref root as string, byref lname as string, _
-      byref loc as string, byref gitId as string, byref rev as string, byref tree as string, _
-      byref entryDir as string ) as boolean
-    entryDir = GitEntryDir( root, gitId, rev )
+      byref loc as string, byref gitId as string, byref tag as string, byref rev as string, _
+      byref tree as string, byref entryDir as string ) as boolean
+    entryDir = GitEntryDir( root, gitId, loc, rev )
     dim as string have
     if EntryTree( entryDir, have ) then
         if (len( tree ) > 0) andalso (have <> tree) then
@@ -429,8 +438,13 @@ function FetchGit _
     '' THE COMMIT: a tag object peels to the commit it names (ls-remote of a bundle lists no
     '' peeled '^{}' line), and the commit is what the store and the lock are keyed by.
     if ok then
+        '' A TAG'S LOCKED COMMIT IS ONE THE CLONE BROUGHT: git would otherwise ask the host for it, and
+        '' a host may have commits that no branch or tag of the repository reaches.
+        dim as string was = environ( "GIT_NO_LAZY_FETCH" )
+        if len( tag ) > 0 then setenviron( "GIT_NO_LAZY_FETCH=1" )
         ok = Git_( ctx, lname, tmp, "-C " & Tko.Spawn.QuoteArg( tmp & "/repo" ) & " rev-parse --verify " & _
                    Tko.Spawn.QuoteArg( rev & "^{commit}" ), outText )
+        if len( tag ) > 0 then setenviron( "GIT_NO_LAZY_FETCH=" & was )
         if ok then
             dim as string c = trim( outText, any chr( 9, 10, 13, 32 ) )
             if len( c ) <> 40 then
@@ -438,7 +452,7 @@ function FetchGit _
                 ok = false
             elseif c <> rev then
                 rev = c
-                entryDir = GitEntryDir( root, gitId, rev )
+                entryDir = GitEntryDir( root, gitId, loc, rev )
                 if EntryTree( entryDir, have ) then
                     RemoveTree_( tmp )
                     if (len( tree ) > 0) andalso (have <> tree) then
@@ -449,6 +463,17 @@ function FetchGit _
                     return true
                 end if
             end if
+        end if
+    end if
+    '' THE LOCK'S COMMIT IS USED, a moved tag's too, but not without a word where the tag names another.
+    if ok andalso (len( tag ) > 0) then
+        ok = Git_( ctx, lname, tmp, "-C " & Tko.Spawn.QuoteArg( tmp & "/repo" ) & _
+                   " for-each-ref --count=1 ""--format=%(objectname) %(*objectname)"" " & _
+                   Tko.Spawn.QuoteArg( "refs/tags/" & tag ), outText )
+        dim as string now_ = trim( outText, any chr( 10, 13, 32 ) )
+        if instr( now_, " " ) > 0 then now_ = mid( now_, instr( now_, " " ) + 1 )
+        if ok andalso (now_ <> rev) then
+            ctx.diags.ReportGlobal( Tko.TKO1442, lname, "tag '" & tag & "' names " & iif( len( now_ ) > 0, now_, "nothing" ), rev )
         end if
     end if
     if ok then

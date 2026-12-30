@@ -514,7 +514,7 @@ end function
 private sub StyleCode_( byref o as ustring, byref st as ThemeStyle, byval idx as long )
     dim as ustring at = "        gStyles_( " & idx & " )"
     dim as TKTHEME_STYLE d = StyleData( st )
-    o &= at & ".Name = " & Quote_( st.Name ) & NL
+    o &= at & ".Name = " & codegen.Literal( st.Name ) & NL
     for r as long = 0 to TKROLE_COUNT - 1
         dim as TKCOLOR_SRC x = d.remap( r )
         if x.kind = TKSRC_NONE then continue for
@@ -688,7 +688,7 @@ public function Generate( byref doc as ThemeDoc, byref moduleName as const ustri
         dim as Array( of ustring ) files = EmbeddedFonts( doc )
         o &= "' The fonts, inside the program ([fonts] embed): tkEdit copies them into fonts/ beside this file." & NL
         for i as long = 0 to files.Count( ) - 1
-            o &= "#embed gFont" & i & "_ " & Quote_( EMBED_DIR & "/" & files[i] ) & NL
+            o &= "#embed gFont" & i & "_ " & codegen.Literal( EMBED_DIR & "/" & files[i] ) & NL
         next
         o &= NL
     end if
@@ -698,19 +698,19 @@ public function Generate( byref doc as ThemeDoc, byref moduleName as const ustri
         ' registered as "mem:<file>" and looked up there: no font file is read from disk
         dim as Array( of ustring ) files = EmbeddedFonts( doc )
         for i as long = 0 to files.Count( ) - 1
-            o &= "    tkHost_AddFontData( " & Quote_( "mem:" & files[i] ) & ", @gFont" & i & "_( 0 ), ubound( gFont" & i & "_ ) + 1 )" & NL
+            o &= "    tkHost_AddFontData( " & codegen.Literal( "mem:" & files[i] ) & ", @gFont" & i & "_( 0 ), ubound( gFont" & i & "_ ) + 1 )" & NL
         next
         o &= "    o.FontDir = ""mem:""" & NL
-        o &= "    o.FontUIFile = " & Quote_( EmbedName_( doc.UIFile, TK_FONT_UI ) ) & NL
-        o &= "    o.FontUIBoldFile = " & Quote_( EmbedName_( doc.UIBold, TK_FONT_UI_BOLD ) ) & NL
+        o &= "    o.FontUIFile = " & codegen.Literal( EmbedName_( doc.UIFile, TK_FONT_UI ) ) & NL
+        o &= "    o.FontUIBoldFile = " & codegen.Literal( EmbedName_( doc.UIBold, TK_FONT_UI_BOLD ) ) & NL
         o &= "    o.FontUISize = " & UISizeExpr_( doc ) & NL
-        o &= "    o.GlyphFontFile = " & Quote_( TK_FONT_ICONS ) & NL
-        o &= "    o.FontMonoFile = " & Quote_( EmbedName_( doc.MonoFile, TK_FONT_MONO ) ) & NL
+        o &= "    o.GlyphFontFile = " & codegen.Literal( TK_FONT_ICONS ) & NL
+        o &= "    o.FontMonoFile = " & codegen.Literal( EmbedName_( doc.MonoFile, TK_FONT_MONO ) ) & NL
     else
-        if len( doc.UIFile ) then o &= "    o.FontUIFile = " & Quote_( doc.UIFile ) & NL
-        if len( doc.UIBold ) then o &= "    o.FontUIBoldFile = " & Quote_( doc.UIBold ) & NL
+        if len( doc.UIFile ) then o &= "    o.FontUIFile = " & codegen.Literal( doc.UIFile ) & NL
+        if len( doc.UIBold ) then o &= "    o.FontUIBoldFile = " & codegen.Literal( doc.UIBold ) & NL
         o &= "    o.FontUISize = " & UISizeExpr_( doc ) & NL
-        if len( doc.MonoFile ) then o &= "    o.FontMonoFile = " & Quote_( doc.MonoFile ) & NL
+        if len( doc.MonoFile ) then o &= "    o.FontMonoFile = " & codegen.Literal( doc.MonoFile ) & NL
     end if
     o &= "end sub" & NL & NL
 
@@ -725,7 +725,7 @@ public function Generate( byref doc as ThemeDoc, byref moduleName as const ustri
         next
         for i as long = 0 to recType.Count( ) - 1
             dim as ustring at = "        gTypes_( " & i & " )"
-            o &= at & ".TypeName = " & Quote_( recType[i] ) & " : " & "gTypes_( " & i & " ).StyleName = " & Quote_( recStyle[i] ) & NL
+            o &= at & ".TypeName = " & codegen.Literal( recType[i] ) & " : " & "gTypes_( " & i & " ).StyleName = " & codegen.Literal( recStyle[i] ) & NL
             if recN[i] then o &= at & ".pSrc = @gSrc_( " & recAt[i] & " ) : gTypes_( " & i & " ).n = " & recN[i] & NL
         next
         o &= "    end scope" & NL

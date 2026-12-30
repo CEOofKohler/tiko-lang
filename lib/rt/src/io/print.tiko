@@ -129,7 +129,7 @@ end sub
 '' is 8 -- so this space-fills, and a port that wrote a tab would be wrong on
 '' every target while looking more natural.
 private sub hPadTo _
-	( byval h as FB_FILE ptr, byval current_x as int32, byval new_x as int32 )
+	( byval h as FB_FILE ptr, byval current_x as int64, byval new_x as int64 )
 
 	if( new_x <= current_x ) then
 		tkrt_PrintBufferEx( h, TKORT_NEWLINE, TKORT_NEWLINE_LEN )
@@ -158,14 +158,15 @@ sub tkort_PrintPadEx alias "fb_PrintPadEx" ( byval h as FB_FILE ptr, byval mask 
 	dim as FB_FILE ptr t = tkort_HandleDeref( h )
 	if( t = nullptr ) then exit sub
 
-	dim as int32 old_x = cast( int32, t->line_length ) + 1
-	dim as int32 new_x = old_x + FB_TAB_WIDTH - 1
-	new_x = (new_x \ FB_TAB_WIDTH) * FB_TAB_WIDTH + 1
+	'' 64 BITS: past 2 GiB on one line the column was negative in 32, and hPadTo's count more
+	'' than its buffer holds.
+	dim as int64 old_x = cast( int64, t->line_length ) + 1
+	dim as int64 new_x = ((old_x + FB_TAB_WIDTH - 1) \ FB_TAB_WIDTH) * FB_TAB_WIDTH + 1
 
 	'' AND IT WRAPS: padding that would run past the handle's width starts the
 	'' next line instead. A width of 0 means "no limit".
 	if( t->width <> 0 ) then
-		if( new_x > cast( int32, t->width ) ) then new_x = 1
+		if( new_x > cast( int64, t->width ) ) then new_x = 1
 	end if
 
 	hPadTo( h, old_x, new_x )

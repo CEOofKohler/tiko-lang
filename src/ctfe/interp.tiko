@@ -43,6 +43,21 @@ private function Fail_( byref it as Interp, byval kind as CtfeFail, byref text a
 end function
 
 '' A CALL: a new frame with its own local slots, each a fresh block of memory.
+'' A VALUE INTO ONE OF A FRAME'S SLOTS. A whole record is held there until the call returns, so
+'' its bytes are memory in use as a block's are.
+private function Hold_( byref it as Interp, byval fr as CtfeFrame ptr, byref slot as CtfeVal, byref v as CtfeVal ) as boolean
+    if (v.kind = CK_AGG) orelse (slot.kind = CK_AGG) then
+        dim as int64 more = cast( int64, len( v.bytes ) ) - len( slot.bytes )
+        if more > it.memLimit - it.memUsed then
+            return Fail_( it, CF_LIMIT, "more than " & str( it.memLimit \ (1024 * 1024) ) & " MB of memory" )
+        end if
+        it.memUsed += more
+        fr->held += more
+    end if
+    slot = v
+    return true
+end function
+
 private function Enter_ _
     ( byref it as Interp, byval fidx as int32, byref args as containers.Array( of CtfeVal ), _
       byval retTemp as uint32 ) as boolean
@@ -103,8 +118,12 @@ private function Enter_ _
     nf->firstBlock = first
     nf->temps.Reserve( f->nextTemp + 1 )
     nf->temps.SetCount( f->nextTemp + 1 )
-    nf->args = args
     nf->locals = slots
+    for i as int32 = 0 to args.Count - 1
+        dim as CtfeVal none_
+        nf->args.Push( none_ )
+        if Hold_( it, nf, nf->args[i], args[i] ) = false then return false
+    next
     return true
 end function
 
@@ -112,6 +131,7 @@ end function
 '' refused when it is used rather than read as whatever the slot held.
 private sub Leave_( byref it as Interp )
     dim as int32 top = it.frames.Count - 1
+    it.memUsed -= it.frames[top].held
     for i as int32 = 0 to it.frames[top].locals.Count - 1
         dim as int32 bi = cast( int32, it.frames[top].locals[i] ) - 1
         it.memUsed -= len( it.blocks[bi].bytes )
@@ -237,9 +257,10 @@ private function Args_ _
     return true
 end function
 
-private function Set_( byval fr as CtfeFrame ptr, byref ins as MirInst, byref v as CtfeVal ) as boolean
-    if (ins.result > 0) andalso (cast( int32, ins.result ) < fr->temps.Count) then fr->temps[cast( int32, ins.result )] = v
-    return true
+private function Set_ _
+    ( byref it as Interp, byval fr as CtfeFrame ptr, byref ins as MirInst, byref v as CtfeVal ) as boolean
+    if (ins.result = 0) orelse (cast( int32, ins.result ) >= fr->temps.Count) then return true
+    return Hold_( it, fr, fr->temps[cast( int32, ins.result )], v )
 end function
 
 '' ONE INSTRUCTION. A call pushes a frame and returns at once; 'fr' is not used after that,
@@ -264,13 +285,13 @@ private function Exec_ _
         else
             r = IntVal( ins.imm, rt )
         end if
-        return Set_( fr, ins, r )
+        return Set_( it, fr, ins, r )
 
     case M_ALLOCA
         dim as int32 slot = cast( int32, ins.imm )
         if (slot < 0) orelse (slot >= fr->locals.Count) then return Fail_( it, CF_REFUSED, "an alloca of a slot that does not exist" )
         r = PtrNull( ) : r.hi = fr->locals[slot]
-        return Set_( fr, ins, r )
+        return Set_( it, fr, ins, r )
 
     case M_LOAD
         if Get_( it, fr, ins.a, a ) = false then return false
@@ -285,7 +306,7 @@ private function Exec_ _
         if MemLoad( it, a, rt, asz, r, why ) = false then
             return Fail_( it, iif( left( why, 6 ) = "a null", CF_TRAP, CF_REFUSED ), why )
         end if
-        return Set_( fr, ins, r )
+        return Set_( it, fr, ins, r )
 
     case M_STORE
         if Get_( it, fr, ins.a, a ) = false then return false
@@ -299,14 +320,14 @@ private function Exec_ _
         if Get_( it, fr, ins.a, a ) = false then return false
         if a.kind <> CK_PTR then return Fail_( it, CF_REFUSED, "a field of a value that is not an address" )
         a.lo += cast( uint64, ins.imm )
-        return Set_( fr, ins, a )
+        return Set_( it, fr, ins, a )
 
     case M_PTR_ADD
         if Get_( it, fr, ins.a, a ) = false then return false
         if Get_( it, fr, ins.b, b ) = false then return false
         if (a.kind <> CK_PTR) orelse (b.kind <> CK_INT) then return Fail_( it, CF_REFUSED, "address arithmetic on values of the wrong kinds" )
         a.lo += b.lo
-        return Set_( fr, ins, a )
+        return Set_( it, fr, ins, a )
 
     case M_ADD, M_SUB, M_MUL, M_SDIV, M_UDIV, M_FDIV, M_SREM, M_UREM, _
          M_AND, M_OR, M_XOR, M_SHL, M_LSHR, M_ASHR, _
@@ -319,7 +340,7 @@ private function Exec_ _
         if EvalBinary( op, rt, a, b, r, why, trap ) = false then
             return Fail_( it, iif( trap, CF_TRAP, CF_REFUSED ), why )
         end if
-        return Set_( fr, ins, r )
+        return Set_( it, fr, ins, r )
 
     case M_NEG, M_NOT, M_IABS, M_TRUNC, M_SEXT, M_ZEXT, M_FPTRUNC, M_FPEXT, _
          M_FPTOSI, M_FPTOUI, M_SITOFP, M_UITOFP, M_NEARBYINT, M_FLOOR, M_SQRT, _
@@ -328,11 +349,11 @@ private function Exec_ _
         if EvalUnary( op, rt, a, r, why, trap ) = false then
             return Fail_( it, iif( trap, CF_TRAP, CF_REFUSED ), why )
         end if
-        return Set_( fr, ins, r )
+        return Set_( it, fr, ins, r )
 
     case M_FUNC_ADDR
         r = PtrNull( ) : r.hi = CTFE_FN_BASE + cast( uint64, ins.callee )
-        return Set_( fr, ins, r )
+        return Set_( it, fr, ins, r )
 
     case M_CALL, M_CALL_IND
         dim as int32 fidx = cast( int32, ins.callee )
@@ -364,7 +385,7 @@ private function Exec_ _
             end if
             dim as CtfeVal sp = PtrNull( )
             sp.hi = it.slotsBlock
-            return Set_( fr, ins, sp )
+            return Set_( it, fr, ins, sp )
         case "memset", "memcpy", "memmove"
             dim as containers.Array( of CtfeVal ) args
             if Args_( it, fr, ins, it.m->functions[cast( int32, ins.callee )], args ) = false then return false
@@ -376,7 +397,7 @@ private function Exec_ _
                 ok = MemCopy( it, args[0], args[1], cast( int64, args[2].lo ), why )
             end if
             if ok = false then return Fail_( it, iif( left( why, 6 ) = "a null", CF_TRAP, CF_REFUSED ), why )
-            return Set_( fr, ins, args[0] )
+            return Set_( it, fr, ins, args[0] )
         end select
         '' THE RUNTIME'S STRING CALLS (stage 2) run over descriptors in this memory (interpstr.tiko).
         if RtlStringKnows( rn ) then
@@ -384,7 +405,7 @@ private function Exec_ _
             if Args_( it, fr, ins, it.m->functions[cast( int32, ins.callee )], sargs ) = false then return false
             dim as CtfeVal sr
             dim as int32 h = RtlString( it, rn, sargs, cast( MirType, it.m->functions[cast( int32, ins.callee )]->retTy ), sr, why )
-            if h = 0 then return Set_( fr, ins, sr )
+            if h = 0 then return Set_( it, fr, ins, sr )
             if h = 1 then return Fail_( it, iif( left( why, 9 ) = "more than", CF_LIMIT, CF_REFUSED ), why )
         end if
         return Fail_( it, CF_REFUSED, "a call to the runtime's '" & rn & "'" )
@@ -419,7 +440,7 @@ private function Term_( byref it as Interp, byref result as CtfeVal, byref done 
             return true
         end if
         dim as CtfeFrame ptr caller = @it.frames[it.frames.Count - 1]
-        if (rtmp > 0) andalso (cast( int32, rtmp ) < caller->temps.Count) then caller->temps[cast( int32, rtmp )] = rv
+        if (rtmp > 0) andalso (cast( int32, rtmp ) < caller->temps.Count) then return Hold_( it, caller, caller->temps[cast( int32, rtmp )], rv )
         return true
 
     case MTERM_BR

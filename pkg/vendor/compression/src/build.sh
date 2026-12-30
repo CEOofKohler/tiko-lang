@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build vendor/compression's libraries -- zlib 1.4 with its minizip, zstd 1.6.0, liblzma (xz
-# 5.8.4), brotli 1.2.1, lz4 1.11.1 and bzip2 1.0.8, all in ONE static archive and ONE shared
+# 5.8.5), brotli 1.2.1, lz4 1.11.1 and bzip2 1.0.8, all in ONE static archive and ONE shared
 # library -- from six pinned source archives. Run by build/vendorfetch.sh (the 'script' entries
 # in ../fetch.toml), which downloads and verifies them and passes them as TIKO_VENDOR_INPUTS in
 # that order. Measured in RFC-0006 P0 (claude-docs docs/tiko-vendor/probes/cp0/P0-RESULTS.md).
@@ -133,7 +133,7 @@ compile zstd "$ZD" "$ZSTDS" "-I$ZD -I$ZD/common -DZSTD_DISABLE_ASM -DZSTD_LEGACY
 # liblzma: every check, filter and match finder, the lzip decoder, threads (xz/config.h).
 XS=$(cd "$X" && ls liblzma/common/*.c liblzma/check/*.c liblzma/lz/*.c liblzma/lzma/*.c liblzma/rangecoder/*.c liblzma/delta/*.c liblzma/simple/*.c \
      | grep -v -e tablegen -e _small.c -e crc_clmul_consts_gen)
-XS="$XS common/tuklib_physmem.c common/tuklib_cpucores.c"
+XS="$XS common/tuklib_physmem.c common/tuklib_cpucores.c common/tuklib_cgroup.c"
 XI="-DHAVE_CONFIG_H -I$HERE/xz -I$X/liblzma/api -I$X/liblzma/common -I$X/liblzma/check -I$X/liblzma/lz -I$X/liblzma/rangecoder -I$X/liblzma/lzma -I$X/liblzma/delta -I$X/liblzma/simple -I$X/common"
 compile lzma "$X" "$XS" "$XI $HID" "-DLZMA_API_STATIC" "$(win -DDLL_EXPORT)"
 # brotli

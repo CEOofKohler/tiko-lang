@@ -67,6 +67,11 @@ rm -rf "$W"; mkdir -p "$W/src" "$W/done"
 LOG=$W/build.log
 : > "$LOG"
 fail() { echo "mariadb: $1 failed -- $LOG" >&2; tail -25 "$LOG" >&2; exit 1; }
+# OPENSSL'S OWN FOLDERS off Windows (GHSA-jc4r-w58v-wqvx). libcrypto keeps the folder it was
+# configured with: openssl.cnf, the certificates and the modules are read from there. It was the
+# build's temporary folder, which anyone on the machine may make again. /usr/local/ssl is
+# OpenSSL's default and root's to write; the build installs below it in its own folder (DESTDIR).
+OSSL_PREFIX=/usr/local/ssl
 tar -xzf "$SRC_CC" -C "$W/src"
 S_CC=$(ls -d "$W"/src/mariadb-connector-c-*)
 
@@ -102,8 +107,10 @@ elif [ "$HOST" = macos ]; then
     J=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
     tar -xzf "$SRC_OSSL" -C "$W/src"
     S_OSSL=$(ls -d "$W"/src/openssl-*); OSSL=$W/ossl
-    ( cd "$S_OSSL" && ./Configure $OSSL_TARGET no-shared no-tests no-docs CC=$MCC --prefix="$OSSL" --libdir=lib \
-        && make -j"$J" build_libs && make install_dev ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    ( cd "$S_OSSL" && ./Configure $OSSL_TARGET no-shared no-tests no-docs CC=$MCC no-autoload-config \
+        --prefix=$OSSL_PREFIX --openssldir=$OSSL_PREFIX --libdir=lib \
+        && make -j"$J" build_libs && make install_dev DESTDIR="$OSSL" ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    OSSL=$OSSL$OSSL_PREFIX
     cmake -S "$S_CC" -B "$W/b" "${C[@]}" -DWITH_SSL=OPENSSL -DOPENSSL_ROOT_DIR="$OSSL" \
         -DOPENSSL_USE_STATIC_LIBS=ON -DCMAKE_C_COMPILER=$MCC \
         -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DCMAKE_OSX_ARCHITECTURES=arm64 \
@@ -123,8 +130,10 @@ else
     J=$(nproc 2>/dev/null || echo 4)
     tar -xzf "$SRC_OSSL" -C "$W/src"
     S_OSSL=$(ls -d "$W"/src/openssl-*); OSSL=$W/ossl
-    ( cd "$S_OSSL" && ./Configure $OSSL_TARGET no-shared no-tests no-docs -fPIC --prefix="$OSSL" --libdir=lib \
-        && make -j"$J" build_libs && make install_dev ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    ( cd "$S_OSSL" && ./Configure $OSSL_TARGET no-shared no-tests no-docs -fPIC no-autoload-config \
+        --prefix=$OSSL_PREFIX --openssldir=$OSSL_PREFIX --libdir=lib \
+        && make -j"$J" build_libs && make install_dev DESTDIR="$OSSL" ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    OSSL=$OSSL$OSSL_PREFIX
     cmake -S "$S_CC" -B "$W/b" "${C[@]}" -DWITH_SSL=OPENSSL -DOPENSSL_ROOT_DIR="$OSSL" \
         -DOPENSSL_USE_STATIC_LIBS=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_COMPILER=gcc \
         >> "$LOG" 2>&1 || fail "configure"
@@ -138,6 +147,13 @@ else
     nm -D --defined-only "$W/done/$SO" > "$W/exports.txt"
     grep -q ' mysql_real_connect@' "$W/exports.txt" || { echo "mariadb: $SO does not export mysql_real_connect" >&2; exit 1; }
     if grep -q ' SSL_\| EVP_' "$W/exports.txt"; then echo "mariadb: $SO exports OpenSSL" >&2; exit 1; fi
+fi
+
+if [ "$HOST" != windows ]; then
+    for o in $OUTS; do
+        rc=0; grep -aqF "$W/ossl" "$W/done/$(basename "$o")" || rc=$?
+        [ $rc = 1 ] || { echo "mariadb: $o holds the build folder $W/ossl (grep: $rc)" >&2; exit 1; }
+    done
 fi
 
 mkdir -p "$OUT"

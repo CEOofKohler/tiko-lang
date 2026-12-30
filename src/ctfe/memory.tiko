@@ -25,6 +25,7 @@ function NewBlock( byref it as Interp, byval size as int64, byref why as string 
         return 0
     end if
     it.memUsed += size
+    it.steps += size \ 64
     dim as CtfeBlock b
     b.bytes = string( cast( int32, size ), 0 )
     b.tags = string( cast( int32, size ), 0 )
@@ -90,6 +91,7 @@ function MemLoad _
     dim as ubyte ptr tg = cast( ubyte ptr, strptr( it.blocks[bi].tags ) ) + off
 
     if t = MT_AGG then
+        it.steps += n \ 64
         r.kind = CK_AGG : r.ty = cast( uint8, MT_AGG )
         r.bytes = string( n, 0 ) : r.tags = string( n, 0 )
         CopyBytes_( cast( ubyte ptr, strptr( r.bytes ) ), p, n )
@@ -157,6 +159,7 @@ function MemStore _
 
     select case v.kind
     case CK_AGG
+        it.steps += n \ 64
         CopyBytes_( p, cast( ubyte ptr, strptr( v.bytes ) ), n )
         CopyBytes_( tg, cast( ubyte ptr, strptr( v.tags ) ), n )
         return true
@@ -205,6 +208,7 @@ function MemFill _
     dim as int32 bi = Locate_( it, addr, cast( int32, n ), off, why )
     if bi < 0 then return false
     if it.blocks[bi].readOnly then why = "a string literal written" : return false
+    it.steps += n \ 64
     dim as ubyte ptr d = cast( ubyte ptr, strptr( it.blocks[bi].bytes ) ) + off
     dim as ubyte ptr t = cast( ubyte ptr, strptr( it.blocks[bi].tags ) ) + off
     for i as int32 = 0 to cast( int32, n ) - 1
@@ -224,6 +228,7 @@ function MemCopy _
     dim as int32 db = Locate_( it, dst, cast( int32, n ), doff, why )
     if db < 0 then return false
     if it.blocks[db].readOnly then why = "a string literal written" : return false
+    it.steps += n \ 64
     '' Through a copy, so an overlap reads the source as it was.
     dim as string bs = mid( it.blocks[sb].bytes, so + 1, cast( int32, n ) )
     dim as string ts = mid( it.blocks[sb].tags, so + 1, cast( int32, n ) )
@@ -240,6 +245,7 @@ function MemRead _
     dim as int32 off
     dim as int32 bi = Locate_( it, addr, cast( int32, n ), off, why )
     if bi < 0 then return false
+    it.steps += n \ 64
     dim as ubyte ptr tg = cast( ubyte ptr, strptr( it.blocks[bi].tags ) ) + off
     for i as int32 = 0 to cast( int32, n ) - 1
         if tg[i] <> 0 then why = "an address read as characters" : return false
@@ -256,6 +262,7 @@ function MemWrite _
     dim as int32 bi = Locate_( it, addr, n, off, why )
     if bi < 0 then return false
     if it.blocks[bi].readOnly then why = "a string literal written" : return false
+    it.steps += n \ 64
     CopyBytes_( cast( ubyte ptr, strptr( it.blocks[bi].bytes ) ) + off, cast( ubyte ptr, strptr( bytes ) ), n )
     dim as ubyte ptr tg = cast( ubyte ptr, strptr( it.blocks[bi].tags ) ) + off
     for i as int32 = 0 to n - 1 : tg[i] = 0 : next
@@ -280,7 +287,7 @@ function MemUnits _
             if tg[o + k] <> 0 then why = "an address read as characters" : return false
             if p[o + k] <> 0 then zero = false
         next
-        if zero then n = (o - off) \ unit : return true
+        if zero then n = (o - off) \ unit : it.steps += n \ 64 : return true
         o += unit
     wend
     why = "a string with no terminator inside its variable"

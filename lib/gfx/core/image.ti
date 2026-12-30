@@ -51,6 +51,16 @@ namespace TkoGfx
 
 const IMAGE_HEADER_SIZE = 32
 
+'' WHAT TkoImageNew ALLOCATED, header included, in the low half of the eight bytes before the
+'' free pointer, and 'TGFX' in the high half. The header is no place to learn it from: BLOAD
+'' writes over the header with a file's bytes.
+const IMAGE_MARK      = &h5447465800000000ll
+const IMAGE_MARK_SIZE = 8
+
+private function ImageMarkAt( byval img as TkoAbi.PUT_HEADER ptr ) as longint ptr
+    return cptr( longint ptr, cptr( ubyte ptr, img ) - sizeof( any ptr ) - IMAGE_MARK_SIZE )
+end function
+
 '' Pitch gfxlib2 chooses: rows padded up to a 16-BYTE boundary.
 ''
 '' MEASURED, not guessed. The first version here padded to 4 bytes, which is
@@ -83,17 +93,18 @@ private function TkoImageNew( _
     dim as long pitch = ImagePitch( w, bpp )
     dim as integer bytes = cast( integer, pitch ) * h
 
-    '' Room for the header, the pixels, the stashed pointer, and slack to align.
+    '' Room for the header, the pixels, the size's mark, the stashed pointer, and slack to align.
     dim as integer p_size = sizeof( any ptr )
-    dim as any ptr raw = allocate( bytes + IMAGE_HEADER_SIZE + p_size + 16 )
+    dim as any ptr raw = allocate( bytes + IMAGE_HEADER_SIZE + IMAGE_MARK_SIZE + p_size + 16 )
     if raw = nullptr then return nullptr
 
-    dim as integer addr_ = cast( integer, raw ) + p_size + 15
+    dim as integer addr_ = cast( integer, raw ) + IMAGE_MARK_SIZE + p_size + 15
     addr_ = addr_ and (not 15)
     dim as TkoAbi.PUT_HEADER ptr img = cptr( TkoAbi.PUT_HEADER ptr, addr_ )
 
-    '' The free pointer lives immediately before the header.
+    '' The free pointer lives immediately before the header, and the size before that.
     cptr( any ptr ptr, img )[-1] = raw
+    *ImageMarkAt( img ) = IMAGE_MARK or (bytes + IMAGE_HEADER_SIZE)
 
     img->htype  = TkoAbi.PUT_HEADER_NEW
     img->bpp    = bpp
@@ -117,12 +128,17 @@ end sub
 '' The bytes an image MADE BY TkoImageNew holds, header included -- 0 for anything else, a
 '' buffer GET filled among them: its real size is only its owner's to know, and it may be
 '' larger than the picture in it. TkoImageNew's free pointer, right before the header, is
-'' what tells the two apart. It is not read where it could lie on another page; there the
-'' header alone decides.
+'' what tells the two apart, and the size is the one marked beside it, whatever picture the
+'' header describes now. Neither is read where it could lie on another page; there the header
+'' alone decides.
 private function TkoImageCapacity( byval img as TkoAbi.PUT_HEADER ptr ) as longint
     if img = nullptr then return 0
     dim as uinteger at = cast( uinteger, img )
     if (at and 15) <> 0 then return 0
+    if (at and 4095) <> 0 then
+        dim as longint mark = *ImageMarkAt( img )
+        if (mark and &hFFFFFFFF00000000ll) = IMAGE_MARK then return mark and &hFFFFFFFFll
+    end if
     if img->htype <> TkoAbi.PUT_HEADER_NEW then return 0
     if (img->bpp <> 1) andalso (img->bpp <> 2) andalso (img->bpp <> 4) then return 0
     if (img->width <= 0) orelse (img->height <= 0) then return 0
@@ -134,12 +150,14 @@ private function TkoImageCapacity( byval img as TkoAbi.PUT_HEADER ptr ) as longi
     return cast( longint, img->pitch ) * img->height + IMAGE_HEADER_SIZE
 end function
 
-'' True when a header that came from outside describes an image inside 'cap' bytes.
+'' True when a header that came from outside describes an image inside 'cap' bytes, its rows as
+'' far apart as every image's are: with any other pitch TkoImageCapacity above would no longer
+'' know the image by its header.
 private function TkoImageFits( byval img as TkoAbi.PUT_HEADER ptr, byval cap as longint ) as boolean
     if img->htype <> TkoAbi.PUT_HEADER_NEW then return false
     if (img->bpp <> 1) andalso (img->bpp <> 2) andalso (img->bpp <> 4) then return false
     if (img->width <= 0) orelse (img->height <= 0) then return false
-    if img->pitch < cast( longint, img->width ) * img->bpp then return false
+    if img->pitch <> ((cast( longint, img->width ) * img->bpp + 15) and (not 15ll)) then return false
     return cast( longint, img->pitch ) * img->height + IMAGE_HEADER_SIZE <= cap
 end function
 
@@ -156,21 +174,38 @@ private sub SurfaceFromImage( byref s as Surface, byval img as TkoAbi.PUT_HEADER
     SurfaceInit( s, TkoImagePixels( img ), img->width, img->height, img->pitch, img->bpp )
 end sub
 
-'' IMAGEINFO. Returns 0 on success, non-zero for a malformed image -- gfxlib2
-'' reports FB_RTERROR_ILLEGALFUNCTIONCALL and fills everything with -1.
+'' What a picture says of itself, for PUT's source and every drawing target. Returns 0 on
+'' success, non-zero for a malformed image, everything -1.
+''
+'' A FIRST WORD OTHER THAN 7 IS THE OLD 4-BYTE HEADER, QuickBASIC's: bytes per pixel in bits 0-2
+'' (0: the screen's, 'screenBpp'), width in 3-15, height in 16-31, and the pixels right after
+'' it, rows not padded. Read as a new one, the four numbers were the picture's own pixels.
 private function TkoImageQuery( _
         byval img as TkoAbi.PUT_HEADER ptr, _
         byref w as long, byref h as long, byref bpp as long, byref pitch as long, _
-        byref pixels as any ptr, byref size as long ) as long
+        byref pixels as any ptr, byref size as long, _
+        byval screenBpp as long ) as long
 
-    if (img = nullptr) orelse (img->htype = 0) then
+    dim as ulong oh = 0
+    if img <> nullptr then oh = img->htype
+    dim as long oldBpp = oh and 7
+    if oldBpp = 0 then oldBpp = screenBpp
+    if (oh = 0) orelse ((oh <> TkoAbi.PUT_HEADER_NEW) andalso (oldBpp <> 1) andalso (oldBpp <> 2) andalso (oldBpp <> 4)) then
         w = -1 : h = -1 : bpp = -1 : pitch = -1 : size = -1
         pixels = nullptr
         return 1
     end if
 
-    '' Only the new-style header is produced here; the old 4-byte form is a
-    '' read-only compatibility case handled by the GET/PUT path.
+    if oh <> TkoAbi.PUT_HEADER_NEW then
+        w      = (oh shr 3) and &h1FFF
+        h      = (oh shr 16) and &hFFFF
+        bpp    = oldBpp
+        pitch  = w * bpp
+        pixels = cptr( ubyte ptr, img ) + 4
+        size   = pitch * h + 4
+        return 0
+    end if
+
     w      = img->width
     h      = img->height
     bpp    = img->bpp

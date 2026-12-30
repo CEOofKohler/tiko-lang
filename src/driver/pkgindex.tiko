@@ -3,6 +3,7 @@
 #import "std/containers"
 #import "std/fs"
 #include once "driver/pkgindex.ti"
+#include once "driver/manifest.ti"
 #include once "driver/pkghttp.ti"
 #include once "driver/tomlsub.ti"
 #include once "driver/modresolve.ti"
@@ -135,6 +136,15 @@ function IndexFile _
     return r
 end function
 
+'' A target names a side file of the entry: [a-z0-9_-], as in the lock (pkglock.tiko BadField_).
+private function TargetOk_( byref t as string ) as boolean
+    for i as int32 = 0 to len( t ) - 1
+        dim as uint8 c = t[i]
+        if (((c >= 97) andalso (c <= 122)) orelse ((c >= 48) andalso (c <= 57)) orelse (c = 95) orelse (c = 45)) = false then return false
+    next
+    return len( t ) > 0
+end function
+
 function EntryVersions( byref text_ as string, byref vers as StrVec, byref why as string ) as boolean
     vers.Clear( )
     dim as Tko.Toml.Doc d
@@ -157,6 +167,13 @@ function EntryVersions( byref text_ as string, byref vers as StrVec, byref why a
         dim as string dp = p & "deps."
         for k as int32 = 0 to d.path.Count - 1
             if (left( d.path[k], len( dp ) ) = dp) andalso (d.kind[k] = "s") then
+                '' THE ID BECOMES A FOLDER OF THE STORE, so it is held to what a manifest's and the
+                '' lock's are (GHSA-9gpq-r9fp-h3r9): '../../x/y' settled a package outside it.
+                dim as string bad = Tko.Modules.PkgNameWhy( left( d.value[k], instrrev( d.value[k], "@" ) - 1 ) )
+                if (instrrev( d.value[k], "@" ) = 0) orelse (len( bad ) > 0) then
+                    why = "version " & v & ": a dependency '" & d.value[k] & "' is not owner/name@version"
+                    return false
+                end if
                 deps &= iif( len( deps ) > 0, chr( 1 ), "" ) & mid( d.path[k], len( dp ) + 1 ) & "=" & d.value[k]
             end if
         next
@@ -166,6 +183,10 @@ function EntryVersions( byref text_ as string, byref vers as StrVec, byref why a
         for k as int32 = 0 to d.path.Count - 1
             if (left( d.path[k], len( np ) ) <> np) orelse (right( d.path[k], 4 ) <> ".url") then continue for
             dim as string tgt = mid( d.path[k], len( np ) + 1, len( d.path[k] ) - len( np ) - 4 )
+            if TargetOk_( tgt ) = false then
+                why = "version " & v & ": natives '" & tgt & "' is not a target's name"
+                return false
+            end if
             dim as string ntree
             if Tko.Toml.DocGet( d, np & tgt & ".tree", kind, ntree ) = false then
                 why = "version " & v & ": natives." & tgt & " lacks a tree"

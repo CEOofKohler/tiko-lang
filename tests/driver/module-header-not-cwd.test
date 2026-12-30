@@ -1,0 +1,26 @@
+'' A MODULE'S HEADER IS NOT LOOKED FOR IN THE WORKING DIRECTORY: its object is stored once, for every
+'' project, and a header of the folder one build started in went into all of them. 'cfg.ti' is beside
+'' the module here, and 'build/.mhc/here.ti' only where the build is run.
+'' TEST: cli
+'' ENV: TIKO_MODCACHE=build/.mhc/cache
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' CLEAN: build/.mhc
+'' WRITE: build/.mhc/here.ti :: const FROM_CWD = 1\n
+'' WRITE: build/.mhc/here.h :: #define FROM_CWD_H 1\n
+'' WRITE: build/.mhc/libs/acme/good/cfg.ti :: const BESIDE = 5\n
+'' WRITE: build/.mhc/libs/acme/good/good.tiko :: #module "good"\n#include once "cfg.ti"\npublic function Five( ) as long\n    return BESIDE\nend function\n
+'' WRITE: build/.mhc/libs/acme/bad/bad.tiko :: #module "bad"\n#include once "build/.mhc/here.ti"\npublic function One( ) as long\n    return FROM_CWD\nend function\n
+'' WRITE: build/.mhc/libs/acme/badh/badh.tiko :: #module "badh"\n#cinclude "build/.mhc/here.h"\npublic function One( ) as long\n    return FROM_CWD_H\nend function\n
+'' WRITE: build/.mhc/good.tiko :: #import "acme/good"\n#include once "build/.mhc/here.ti"\nprint good.Five( ) + FROM_CWD\n
+'' WRITE: build/.mhc/bad.tiko :: #import "acme/bad"\nprint bad.One( )\n
+'' WRITE: build/.mhc/badh.tiko :: #import "acme/badh"\nprint badh.One( )\n
+'' STEP-EXIT: 1
+'' STEP: -target windows-x86_64 -i build/.mhc/libs build/.mhc/bad.tiko -o build/.mhc/bad.exe
+'' STEP-OUT: error TKO0301: cannot open include file 'build/.mhc/here.ti'
+'' STEP-EXIT: 1
+'' STEP: -target windows-x86_64 -i build/.mhc/libs build/.mhc/badh.tiko -o build/.mhc/badh.exe
+'' STEP-OUT: 'build/.mhc/here.h' file not found
+'' ARGS: -target windows-x86_64 -i build/.mhc/libs build/.mhc/good.tiko -o build/.mhc/good.exe
+'' EXPECT-EXIT: 0
+'' RUN: build/.mhc/good.exe
+'' EXPECT-RUN-OUT:  6

@@ -124,9 +124,20 @@ const CONTAINERS_KEYED_CAPACITY as longint = 256
 '' slot cannot be worked out. A DENSE RUN OF SMALL INTEGERS must still spread as it does under
 '' 2^64 / phi, and a multiplier close to a simple fraction of 2^64 piles it up. How close it is
 '' shows in its continued fraction, by a large term; so the terms are what is chosen, each 1, 2 or
-'' 3 (phi's are all 1), and the multiplier is the fraction they make. About 2^60 can come out.
+'' 3 (phi's are all 1), and the multiplier is the fraction they make. The first 26 to 46 terms settle
+'' the 64 bits, so some 2^41 to 2^46 multipliers can come out, not 2^64.
+''
+'' THE TERMS ARE DRAWN FROM THE KEY'S SIPHASH, not from the key: an integer key hashes the same
+'' under every key, so the multiplier is what a table of integers could give away, and the key
+'' that text is hashed under must not follow from it.
 function ContainersMult( byval key as ulongint ) as ulongint
-    dim as ulongint r = key, p0 = 1, q0 = 0, p1 = 0, q1 = 1
+#if __TIKO_HASHVALUE__ >= 2
+    dim as string tag = "containers.mult"
+    dim as ulongint r = hashvalue( tag, key )
+#else
+    dim as ulongint r = key
+#endif
+    dim as ulongint p0 = 1, q0 = 0, p1 = 0, q1 = 1
     dim as ulongint trits = 0
     do
         if( trits < 3 ) then

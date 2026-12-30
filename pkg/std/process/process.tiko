@@ -386,13 +386,15 @@ private function hCmdMeta( byval c as ulong ) as boolean
     return FALSE
 end function
 
-'' What makes cmd split or interpret an unquoted argument.
+'' Whether an argument holding this character is quoted: every one but the few cmd is known to
+'' take as it is. A list of the ones that split missed the vertical tab, the form feed, U+00A0
+'' and the full-width forms the code page turns into quotes and ampersands.
 private function hCmdNeedsQuote( byval c as ulong ) as boolean
     select case c
-    case 32, 9, 34, 38, 40, 41, 91, 93, 123, 125, 94, 61, 59, 33, 39, 43, 44, 96, 126, 124, 60, 62
-        return TRUE                                       '' blank " & ( ) [ ] { } ^ = ; ! ' + , ` ~ | < >
+    case 48 to 57, 65 to 90, 97 to 122 : return FALSE
+    case 95, 45, 46, 47, 92, 58, 64, 35 : return FALSE    '' _ - . / \ : @ #
     end select
-    return FALSE
+    return TRUE
 end function
 
 '' FALSE when cmd.exe cannot be handed `s` safely: '%' (it expands even inside

@@ -484,8 +484,8 @@ A tiko program can be the library: `tiko -dll plugin.tiko` builds a DLL or share
 - `#inclib`, `#libpath`, `-l`, `-p` link installed libraries. `#foreignlib name static|dynamic
   "path"` links one inside the project, relative to the declaring file, picked per platform.
 - `#cinclude "header.h"` turns a C header into declarations through clang, layout-checked; the
-  header is found under the working directory, then beside the file, then in `-cinclude`
-  directories.
+  header is found under the working directory (not a module's), then beside the file, then in
+  `-cinclude` directories.
 - `dylibload`, `dylibsymbol` and `dylibfree` load a library while the program runs.
 
 ## Exercises

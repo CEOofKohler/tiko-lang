@@ -59,7 +59,7 @@ print ubound( res.Logo ) + 1
 The path is searched exactly as an `#include "..."` path is:
 
 1. the folder of the file that holds the `#embed`. A header that embeds `"data.bin"` finds the file beside the header, wherever the header is included from;
-2. the working directory;
+2. the working directory, except for a module's files, which are compiled once for every project;
 3. each `-i` folder, then the toolchain's include folder.
 
 An absolute path is used as written.

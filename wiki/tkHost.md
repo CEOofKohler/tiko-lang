@@ -121,6 +121,7 @@ Rules a widget author relies on:
 - **Notify like the controls do**: callbacks for user actions only; setters are silent.
 - `tkWidget_SetTextKind( w, kind )` says which screen keyboard a text widget asks for: `TK_TEXT_DEFAULT` (SDL's own; every widget's default), `TK_TEXT_LINE`, `TK_TEXT_MULTILINE`, `TK_TEXT_DECIMAL`, `TK_TEXT_INTEGER` or `TK_TEXT_PASSWORD`. A focused widget's text input restarts with the new kind, and focus moving to a widget of another kind restarts it too -- on a phone 120 ms later, because Android loses a start that comes straight after a stop. `tkHost_TextKindOn( h )` is the kind the live text input was started with, -1 when none is on.
 - `tkHost_SetTextInputArea` tells the IME where to put its candidate window; `tkHost_SetClipboardText`, `GetClipboardText` and `HasClipboardText` reach the clipboard.
+- `tkHost_OpenUrl` opens a web page or a mail address in the user's program for it. It takes `http:`, `https:` and `mailto:` and returns FALSE for anything else: the system starts a program from a `file:` address or a plain path.
 
 ## Fonts and icons
 
@@ -422,6 +423,7 @@ sub tkHost_SetDragRect( byval h as TK_HOST ptr, byref rc as TKRECT )
 sub tkHost_SetClipboardText( byref s as ustring )
 function tkHost_GetClipboardText() as ustring
 function tkHost_HasClipboardText() as boolean
+function tkHost_OpenUrl( byref url as const ustring ) as boolean
 ```
 
 ### See also

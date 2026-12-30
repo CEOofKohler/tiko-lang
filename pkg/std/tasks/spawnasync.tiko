@@ -95,10 +95,11 @@ sub SpawnDrop_( of F )( byval fr as F ptr, byval started as boolean )
     if fr = 0 then exit sub
     if started then
         dim as SpawnHead ptr h = cast( SpawnHead ptr, fr )
+        '' Copied out first, as in SpawnDone_: once the frame is ABANDONED the thunk may free it.
+        dim as async.Resumer k
+        k.h = h->k
         dim as int32 expected = SPW_RUNNING
         if __tko_atomic_cas( @h->state, @expected, SPW_ABANDONED, 0, 3, 1 ) then
-            dim as async.Resumer k
-            k.h = h->k
             k.Unhold( )
             exit sub
         end if

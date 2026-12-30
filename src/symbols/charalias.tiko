@@ -395,6 +395,7 @@ end function
 '' 'widep' is set when a part is wide, which makes the whole one: '@( "a" + wstr( "b" ) )' is a 'wstring ptr'.
 function ConstTextAddr( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable, byref types as Tko.TypeContext, byref names as Tko.Interner, byref info as Tko.SemanticInfo, byref srcMgr as Tko.SourceManager, byval n as Tko.NodeId, byval depth as int32, byval widep as boolean ptr ) as boolean
     if (n = Tko.NODE_NONE) orelse (depth > 4096) then return false
+    if depth = 0 then info.textSeen.Clear( )
     select case ast.Kind( n )
     case Tko.N_STRING_LIT, Tko.N_STRCAT
         if widep <> nullptr then if IsWideType_( types, info.TypeOf_( n ) ) orelse LitHasUnicodeEscape( ast, syms, info, srcMgr, n ) then *widep = true
@@ -412,7 +413,8 @@ function ConstTextAddr( byref ast as Tko.AstArena, byref syms as Tko.SymbolTable
         '' 'const W2 = "x" & W' is wide by its part.
         if (widep <> nullptr) andalso (*widep = false) andalso (s->payload <> 0) andalso ((s->flags and Tko.SYMF_BUILTIN) = 0) then
             dim as Tko.NodeId item = cast( Tko.NodeId, s->payload )
-            if ast.Kind( item ) = Tko.N_VAR_ITEM then ConstTextAddr( ast, syms, types, names, info, srcMgr, ast.StmtOf( item )->b, depth + 1, widep )
+            '' Once in a search: constants that each name the last four times took 4^n visits.
+            if (ast.Kind( item ) = Tko.N_VAR_ITEM) andalso info.textSeen.Add( cast( uint32, item ) ) then ConstTextAddr( ast, syms, types, names, info, srcMgr, ast.StmtOf( item )->b, depth + 1, widep )
         end if
         return true
     case Tko.N_BINARY

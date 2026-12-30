@@ -401,6 +401,11 @@ public function TlsCoreOpen( byref c as TlsCore, byref cfg as const TlsConfig, b
         if( len( nm ) = 0 ) then return TlsFail( TLS_INVALID_ARGUMENT, 0, op, "" )
         '' EMPTY ONCE ITS BRACKETS ARE GONE is empty too (TlsStream.Connect says why).
         if( ( len( nm ) = 2 ) andalso ( left( nm, 1 ) = "[" ) ) then return TlsFail( TLS_INVALID_ARGUMENT, 0, op, nm )
+        '' A NUL ENDS THE NAME for every engine: "[" & chr( 0 ) & "x]" was the empty name again,
+        '' and "good.example" & chr( 0 ) & ".evil" was checked as good.example.
+        for i as long = 0 to len( nm ) - 1
+            if( nm[i] = 0 ) then return TlsFail( TLS_INVALID_ARGUMENT, 0, op, nm )
+        next
     end if
     c.hServer = server
     c.hInEof = FALSE

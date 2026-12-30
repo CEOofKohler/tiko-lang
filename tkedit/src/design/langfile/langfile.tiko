@@ -446,7 +446,7 @@ public function Generate( byref proj as LangProject, byref moduleName as const u
     if anyEmbed then
         o &= "' Inside the program." & NL
         for i as long = 0 to proj.Languages.Count( ) - 1
-            if proj.Languages[i].Embed then o &= "#embed gLang" & i & "_ " & Quote_( CatalogFile( proj.Languages[i].Code ) ) & NL
+            if proj.Languages[i].Embed then o &= "#embed gLang" & i & "_ " & codegen.Literal( CatalogFile( proj.Languages[i].Code ) ) & NL
         next
         o &= NL
     end if
@@ -460,11 +460,11 @@ public function Generate( byref proj as LangProject, byref moduleName as const u
     o &= "end function" & NL & NL
     o &= "' The forms' own language and every catalog, before a form is built." & NL
     o &= "public sub Register( )" & NL
-    o &= "    tkLanguage_SetBase( " & Quote_( proj.BaseCode ) & ", " & Quote_( proj.BaseName ) & " )" & NL
+    o &= "    tkLanguage_SetBase( " & codegen.Literal( proj.BaseCode ) & ", " & codegen.Literal( proj.BaseName ) & " )" & NL
     for i as long = 0 to proj.Languages.Count( ) - 1
         dim byref as LangInfo x = proj.Languages[i]
-        dim as ustring args = Quote_( x.Code ) & ", " & Quote_( x.Name )
-        dim as ustring f = Quote_( x.Code & ".toml" )
+        dim as ustring args = codegen.Literal( x.Code ) & ", " & codegen.Literal( x.Name )
+        dim as ustring f = codegen.Literal( x.Code & ".toml" )
         if x.Embed then
             o &= "    tkLanguage_AddData( " & args & ", @gLang" & i & "_( 0 ), ubound( gLang" & i & "_ ) + 1 )" & NL
             o &= "    if len( Beside_( " & f & " ) ) then tkLanguage_AddFile( " & args & ", Beside_( " & f & " ) )" & NL
@@ -472,7 +472,7 @@ public function Generate( byref proj as LangProject, byref moduleName as const u
             o &= "    if len( Beside_( " & f & " ) ) then" & NL
             o &= "        tkLanguage_AddFile( " & args & ", Beside_( " & f & " ) )" & NL
             o &= "    else" & NL
-            o &= "        tkLanguage_AddFile( " & args & ", " & Quote_( moduleName & "/" & CatalogFile( x.Code ) ) & " )" & NL
+            o &= "        tkLanguage_AddFile( " & args & ", " & codegen.Literal( moduleName & "/" & CatalogFile( x.Code ) ) & " )" & NL
             o &= "    end if" & NL
         end if
     next
@@ -482,7 +482,7 @@ public function Generate( byref proj as LangProject, byref moduleName as const u
     o &= "public function UseSystem( ) as boolean" & NL
     o &= "    return tkLanguage_UseSystem( )" & NL
     o &= "end function" & NL & NL
-    o &= "' One language by its code (" & Quote_( proj.BaseCode ) & ": the forms' own). False when the program hasn't it." & NL
+    o &= "' One language by its code (" & codegen.Literal( proj.BaseCode ) & ": the forms' own). False when the program hasn't it." & NL
     o &= "public function Use( byref code as const ustring ) as boolean" & NL
     o &= "    return tkLanguage_Use( code )" & NL
     o &= "end function" & NL

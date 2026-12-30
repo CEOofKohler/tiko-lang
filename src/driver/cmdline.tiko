@@ -469,8 +469,13 @@ private function SourcePathOk_( byref p as string ) as boolean
     next
     if len( q ) = 0 then return true
     if q[0] = asc( "/" ) then return false
-    if (len( q ) >= 2) andalso (q[1] = asc( ":" )) then return false
-    return instr( "/" & q & "/", "/../" ) = 0
+    '' ':' anywhere: a drive, or on Windows another stream of a file.
+    if instr( q, ":" ) > 0 then return false
+    '' NOR INTO A REPOSITORY'S OWN FOLDER, where git runs what it finds: '.git/hooks/post-checkout',
+    '' and 'git~1', its short name (GHSA-9gpq-r9fp-h3r9).
+    dim as string parts = "/" & Tko.Text.LowerAscii( q ) & "/"
+    if (instr( parts, "/.git" ) > 0) orelse (instr( parts, "/git~" ) > 0) then return false
+    return instr( parts, "/../" ) = 0
 end function
 
 '' A linker option that is followed by its value as the next piece ('-rpath,$ORIGIN'), or
@@ -589,7 +594,7 @@ private function SourceOptionOk_ _
     select case id
     case Tko.OPT_OUTPUT, Tko.OPT_EXEOUT
         if SourcePathOk_( value ) then return true
-        why = "a source may name its output only relative to the build, without '..'"
+        why = "a source may name its output only relative to the build, without '..' or '.git'"
         return false
     case Tko.OPT_LINKOPT
         return true                             '' SourceLinkOk_, once Parse knows the target

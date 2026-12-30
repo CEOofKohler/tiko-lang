@@ -563,7 +563,7 @@ function Client.Send( byref req as const Request ) as HttpResultResponse
             discard rs.Close( )
             return HttpFail( of Response )( HTTP_BODY_TOO_LARGE, 0, "Send", rs.Url )
         end if
-        res.Body.Reserve( rs.hLength )
+        res.Body.Reserve( iif( rs.hLength < 65536, rs.hLength, 65536 ) )    '' a claim until it arrives
     end if
     dim as ubyte ptr chunk = allocate( HTTP_BUF )
     do

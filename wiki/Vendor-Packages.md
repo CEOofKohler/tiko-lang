@@ -53,7 +53,7 @@ Every routine, type and constant of the library's C header is callable as the li
 | `vendor/miniaudio` | miniaudio 0.11.26, audio playback, capture and decoding, with stb_vorbis 1.25 for Ogg Vorbis. On Android, static | `static`, `dynamic` (the default) |
 | `vendor/pl_mpeg` | pl_mpeg (c871f2b, patched): MPEG-1 video, MP2 audio, the MPEG program stream | `static`, `dynamic` (the default) |
 | `vendor/compression/codecs` | the tiko layer over `vendor/compression`: bytes, text, files, `fs.Stream`s and `.zip` archives; the format detected; `std/fs` errors; checksums on | chosen on `vendor/compression` |
-| `vendor/compression` | seven compression libraries in one: zlib 1.4 (deflate, zlib, gzip) with its minizip (.zip), zstd 1.6.0, xz 5.8.4's liblzma, brotli 1.2.1, lz4 1.11.1, bzip2 1.0.8 | `static`, `dynamic` (the default); Android static |
+| `vendor/compression` | seven compression libraries in one: zlib 1.4 (deflate, zlib, gzip) with its minizip (.zip), zstd 1.6.0, xz 5.8.5's liblzma, brotli 1.2.1, lz4 1.11.1, bzip2 1.0.8 | `static`, `dynamic` (the default); Android static |
 | `vendor/libssh2` | libssh2 1.11.1 with upstream's later security fixes, the SSH-2 client library: SFTP, SCP, remote commands, with OpenSSL 3.5.10's libcrypto inside | `static`, `dynamic` (the default) |
 | `vendor/libcurl` | curl 8.24.0's libcurl: files over FTP, FTPS, SFTP and SCP (and HTTP, HTTPS) by URL, with libssh2 1.11.1 and OpenSSL 3.5.10 inside | `static`, `dynamic` (the default) |
 
@@ -156,7 +156,7 @@ Some modules need files that no link names: a font they draw with, a library the
 runtime = ["fonts/ui.ttf", "fonts/ui-mono.ttf", "lib/editcore"]
 ```
 
-- Each entry is a path relative to the **module's** directory, as `#foreignlib "lib/x"` is. It may climb out of it with `..`; an absolute path is `TKO0144`.
+- Each entry is a path relative to the **module's** directory, as `#foreignlib "lib/x"` is. It may climb out of it with `..`, but not out of the package; that and an absolute path are `TKO0144`.
 - An entry whose file name has **no extension** is a shared library, spelled as the target spells one: `lib/editcore` is `lib/editcore.dll` for windows-x86_64, `lib/libeditcore.so` for linux-x86_64 and linux-arm64, and `lib/libeditcore.dylib` for macos-arm64.
 - After a link that succeeds, each listed file of **each module the program imports** is copied into the output's directory, flat, under its own file name. A copy already there with the same size and no older is left alone. A module of the package that the program does not import brings nothing.
 - A listed file that is not there is `TKO0176`, before anything is compiled: `module 'vendor.ui' needs 'lib/editcore' at run time, and there is no '.../pkg/vendor/ui/lib/libeditcore.so'`.

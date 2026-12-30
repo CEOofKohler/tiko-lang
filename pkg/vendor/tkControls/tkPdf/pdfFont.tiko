@@ -249,10 +249,11 @@ end sub
 ' depth alone lets a small font ask for 100^8.
 const TTF_MAX_PARTS = 1024
 sub PdfTtf_Outline( byval f as PDF_TTF ptr, byval g as long, byref t as TTF_XF, byref s as string, byval depth as long = 0 )
-    if (f->oLoca < 0) orelse (f->oGlyf < 0) orelse (g < 0) orelse (g >= f->numGlyphs) orelse (depth > 8) then exit sub
+    ' COUNTED BEFORE IT IS REFUSED: a part too deep, or a glyph the font does not have, was free.
     if depth = 0 then f->nParts = 0
     f->nParts += 1
     if f->nParts > TTF_MAX_PARTS then exit sub
+    if (f->oLoca < 0) orelse (f->oGlyf < 0) orelse (g < 0) orelse (g >= f->numGlyphs) orelse (depth > 8) then exit sub
     dim as long g0, g1
     if f->locaLong then
         g0 = U32_( f, f->oLoca + g * 4 ) : g1 = U32_( f, f->oLoca + g * 4 + 4 )
@@ -290,7 +291,7 @@ sub PdfTtf_Outline( byval f as PDF_TTF ptr, byval g as long, byref t as TTF_XF, 
             ct.c = t.a * sc + t.c * sd : ct.d = t.b * sc + t.d * sd
             XfPt( t, dx, dy, ct.e, ct.f )
             PdfTtf_Outline( f, gi, ct, s, depth + 1 )
-        loop while (flags and &h20) andalso (f->nParts <= TTF_MAX_PARTS)
+        loop while (flags and &h20) andalso (f->nParts <= TTF_MAX_PARTS) andalso (q < f->oGlyf + g1)
         exit sub
     end if
     ' simple: contours of on / off-curve points

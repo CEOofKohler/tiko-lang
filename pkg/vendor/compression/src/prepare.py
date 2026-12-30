@@ -45,7 +45,7 @@ def write(p, s):
 
 
 def lzma(src, out):
-    api = os.path.join(src, "xz-5.8.4/src/liblzma/api")
+    api = os.path.join(src, "xz-5.8.5/src/liblzma/api")
     s = read(os.path.join(api, "lzma.h"))
     inc = re.compile(r'^#include "lzma/(\w+)\.h"[ \t]*$', re.M)
     n = len(inc.findall(s))

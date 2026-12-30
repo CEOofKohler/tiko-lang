@@ -23,6 +23,7 @@
 #import "std/containers"
 #import "std/config"
 #import "std/fs"
+#import "tkc/netpath"
 #import "vendor/sqlite3" link static
 #import "vendor/tkControls/tkReportDef"
 #import "vendor/tkControls/tkReportSqlite"
@@ -198,10 +199,18 @@ private sub CValue_( byval p as any ptr, byval masterRow as int32, byval row as 
     if r >= 0 then SValue_( p, r, f, v )
 end sub
 
+' No statement of a report's names another database: 'attach' opens any file, or another machine's.
+private function Authorize_ cdecl( byval p as any ptr, byval action as int32, byval a as const zstring ptr, byval b as const zstring ptr, _
+                                   byval c as const zstring ptr, byval d as const zstring ptr ) as int32
+    return iif( action = SQLITE_ATTACH, SQLITE_DENY, SQLITE_OK )
+end function
+
 ' Whether source si is read live: SQLite, its design_db there, and so are its master and children.
 private function CanLive_( byval def as TK_REPORTDEF ptr, byval si as int32, byref dir_ as const ustring ) as boolean
     dim byref as TKRD_SOURCE s = def->sources(si)
     if (s.kind <> "sqlite") orelse (len( s.designDb ) = 0) then return false
+    if fs.PathIsLocal( s.designDb ) = false then return false       ' the project's own (GHSA-xc38-cv9f-rm99)
+    if netpath.Refused( fs.PathJoin( dir_, s.designDb ) ) then return false
     if fs.IsFile( fs.PathJoin( dir_, s.designDb ) ) = false then return false
     if len( s.parent ) then
         dim as int32 pi_ = tkReportDef_FindSource( def, s.parent )
@@ -233,6 +242,7 @@ public sub BindDesignData( byval def as TK_REPORTDEF ptr, byref dir_ as const us
             dim as sqlite3 ptr db
             dim as string path8 = fs.PathJoin( dir_, s.designDb )
             if sqlite3_open_v2( strptr( path8 ), @db, SQLITE_OPEN_READONLY, 0 ) = SQLITE_OK then
+                sqlite3_set_authorizer( db, @Authorize_, 0 )
                 data_.Dbs.Push( db )
                 if tkReportSqlite_BindDef( def, s.name_, db ) then
                     data_.Live.Push( s.name_ )

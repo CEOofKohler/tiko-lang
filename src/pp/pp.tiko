@@ -930,6 +930,14 @@ private function OverVolume_( byref e as PpEngine, byval n as int32, byval at as
     e.stopped = true : return true
 end function
 
+'' ...AND THE MACRO-USE CAP: counts one, true once there are too many.
+private function OverExpansions_( byref e as PpEngine, byval at as SourceLoc ) as boolean
+    e.outp->expansionCount += 1
+    if e.outp->expansionCount <= PP_MAX_EXPANSIONS then return false
+    if e.stopped = false then Report( e, TKO0991, at, "more than " & PP_MAX_EXPANSIONS & " macro expansions" )
+    e.stopped = true : return true
+end function
+
 private sub EmitTok( byref e as PpEngine, byref t as Token )
     WarnIgnoredSuffix( e, t )
     '' A KEYWORD THAT HAS BEEN '#undef'ED leaves as an identifier. Done on the way

@@ -51,6 +51,9 @@ const SELCASE_DISCARD as int32 = 2
 const SELCASE_TIMEOUT as int32 = 3
 const SELCASE_ELSE    as int32 = 4
 
+'' std/tasks select.tiko's SELECT_MAXCASES, the size of the context's own array.
+const SELCASE_MAX     as int32 = 32
+
 '' 'select channel' is spelled with a CONTEXTUAL word: 'channel' is not reserved, so it
 '' arrives as an identifier and is recognised by spelling, exactly as 'defer', 'spawn'
 '' and 'each' are.
@@ -292,6 +295,12 @@ function ParseSelectChannel_ _
     '' never be reached; tiko accepted the pair and the timeout was dead code.
     if sawTimeout andalso sawElse then
         ErrorNode( p, Tko.TKO0942 )
+        bad = true
+    end if
+
+    '' One more would be written past the context's array: nothing there tests the index.
+    if kinds.Count > SELCASE_MAX then
+        p.diags->Report( Tko.TKO1441, Tko.PointRange( lc ), trim( str( kinds.Count ) ), trim( str( SELCASE_MAX ) ) )
         bad = true
     end if
 

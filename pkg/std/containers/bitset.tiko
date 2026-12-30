@@ -243,6 +243,8 @@ end sub
 sub BitSet.UnionWith( byref o as BitSet )
     if( o.nbits > this.nbits ) then
         this.Resize( o.nbits )
+        '' no memory: this set is as it was, and o's words do not fit it
+        if( this.nbits < o.nbits ) then error 4 : exit sub
     end if
     for w as long = 0 to ubound( o.words )
         this.words( w ) or= o.words( w )
@@ -273,6 +275,8 @@ end sub
 sub BitSet.SymmetricDifferenceWith( byref o as BitSet )
     if( o.nbits > this.nbits ) then
         this.Resize( o.nbits )
+        '' no memory: this set is as it was, and o's words do not fit it
+        if( this.nbits < o.nbits ) then error 4 : exit sub
     end if
     for w as long = 0 to ubound( o.words )
         this.words( w ) xor= o.words( w )

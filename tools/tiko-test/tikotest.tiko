@@ -16,7 +16,7 @@
 ''     '' EXPECT-OUT[win64]: ...    required only when running for that target
 ''     '' EXPECT-NOT: other text    forbidden substring (repeatable)
 ''     '' EXPECT-FILE: path        the run must CREATE this file (repeatable)
-''     '' EXPECT-NO-FILE: path     the run must NOT create it (repeatable)
+''     '' EXPECT-NO-FILE: path     the run must NOT create it, a file or a folder (repeatable)
 ''     '' EXPECT-FILE-HAS: p :: s  the file must exist and contain those bytes
 ''     '' EXPECT-FILE-NOT-HAS: p :: s   ...and must NOT contain them
 ''                              in both, \t \n \r and \\ in s are TAB, LF, CR, backslash
@@ -1108,7 +1108,7 @@ function CheckOne_ _
         dim as Array( of string ) nm_
         Expand_( none_, nm_ )
         for each n_ as string in nm_
-            if FileExists_( n_ ) then
+            if FileExists_( n_ ) orelse fs.IsDir( n_ ) then
                 why = "unexpectedly created: " & n_
                 return false
             end if

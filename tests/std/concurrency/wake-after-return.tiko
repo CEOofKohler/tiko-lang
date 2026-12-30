@@ -1,0 +1,34 @@
+'' std/tasks: receivers whose time runs out just as a value is handed to them, each on a thread
+'' of its own, which ends at once.
+#import "std/tasks"
+using tasks
+
+const ROUNDS = 4000
+
+dim shared as Channel( of long ) ch
+dim shared as long got, late
+dim shared as any ptr mu
+
+sub Receiver( byval p as any ptr )
+    dim as long v
+    dim as boolean ok = ch.ReceiveFor( v, 1 )
+    mutexlock( mu )
+    if ok then got += 1 else late += 1
+    mutexunlock( mu )
+end sub
+
+ch = Channel( of long )( 0 )
+mu = mutexcreate( )
+dim as long sent
+for i as long = 1 to ROUNDS
+    dim as any ptr t = threadcreate( @Receiver )
+    dim as double t0 = timer
+    '' about when the millisecond is up
+    do while timer - t0 < 0.0009 + (i mod 40) * 0.00004
+        if (i and 1) andalso ch.TrySend( i ) then sent += 1 : exit do
+    loop
+    if (i and 1) = 0 then if ch.TrySend( i ) then sent += 1
+    threadwait( t )
+next
+print "each value once: "; sent = got
+print "each receiver once: "; got + late = ROUNDS

@@ -261,7 +261,8 @@ private async function SBody_( byval srv as Server ptr, byval c as AConn_ ptr, b
     select case wb.Mode
     case WIRE_BODY_LENGTH
         if wb.Length > srv->MaxBodyBytes then return 413
-        body->Reserve( wb.Length )
+        '' NOT THE WHOLE LENGTH: it is only what the head claims, and no byte of it is here yet.
+        body->Reserve( iif( wb.Length < 65536, wb.Length, 65536 ) )
         dim as int64 left_ = wb.Length
         do
             dim as int64 k = c->buf.Count( ) - c->pos

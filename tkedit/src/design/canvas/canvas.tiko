@@ -533,9 +533,15 @@ function FormCanvas.LoadText( byref text as const ustring ) as boolean
     dim as ustring e
     if formfile.Parse( text, d, e ) = false then return false
     if d.Problems.Count( ) then return false
-    for each c as FormControl in d.Controls
-        if catalog.Find( c.TypeName ) = 0 then return false
-        if (len( c.Parent ) > 0) andalso (FindControl( d, c.Parent ) < 0) then return false
+    for i as long = 0 to d.Controls.Count( ) - 1
+        if catalog.Find( d.Controls[i].TypeName ) = 0 then return false
+        ' its parent comes first: Rebuild puts it on a widget that is there already
+        if len( d.Controls[i].Parent ) then
+            dim as long at = FindControl( d, d.Controls[i].Parent )
+            if (at < 0) orelse (at >= i) then return false
+            if (catalog.Find( d.Controls[at].TypeName )->ContainerKind = TKMETA_CONTAINER_PAGES) _
+               andalso ((d.Controls[i].Page < 0) orelse (d.Controls[i].Page >= d.Controls[at].Pages.Count( ))) then return false
+        end if
     next
     Doc = d
     ' what was selected stays selected, if it's still there
@@ -775,7 +781,7 @@ sub FormCanvas.ApplyItems( byref c as FormControl, byval w as TK_WIDGET ptr )
                     menus( 0 ) = tkPopupMenu_Create( w->pHost )
                     tkMenuBar_SetDropDown( w, at_, menus( 0 ) )
                 end if
-            elseif Live then
+            elseif Live andalso (menus( it.Level - 1 ) <> 0) then      ' 0: indented past its parent
                 if it.Text = "-" then
                     tkPopupMenu_AddSeparator( menus( it.Level - 1 ) )
                 else

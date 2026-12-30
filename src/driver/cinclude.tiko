@@ -10,6 +10,7 @@
 '' what is new (cimport/state.tiko). The session tracks the unit by its root file.
 
 #import "std/containers"
+#import "std/fs"
 #include once "support/diskcache.ti"
 #include once "driver/cinclude.ti"
 #include once "driver/cimportmode.ti"
@@ -108,6 +109,28 @@ private sub ReportFailure_ _
     end select
 end sub
 
+'' A MODULE'S QUOTED HEADER, spelled so that clang does not look for it in the working directory:
+'' the module's object is every project's (pp/ppforeignlib.tiko PpQuotedCandidates_), and clang
+'' looks there first, beside the unit it is given. Found beside the module's files or in a folder
+'' a -copt names, it is that file; else '<name>', which is looked for in the -cinclude folders and
+'' the system's alone.
+private function ModuleHeader_ _
+    ( byref ctx as Tko.CompilerContext, byref h as string, byref dirs as Tko.StrVec ) as string
+    if left( h, 1 ) = "<" then return h
+    if fs.PathIsAbsolute( h ) then return h
+    for i as int32 = 0 to dirs.Count - 1
+        dim as string p = fs.PathJoin( dirs[i], h )
+        if fs.IsFile( p ) then return p
+    next
+    dim as Tko.StrVec more
+    COptPaths( ctx.options.cOpts, more )
+    for i as int32 = 0 to more.Count - 1
+        dim as string p = fs.PathJoin( more[i], h )
+        if fs.IsFile( p ) then return p
+    next
+    return "<" & h & ">"
+end function
+
 private function Import_ _
     ( byval ctx as Tko.CompilerContext ptr, byval s as CIncludeSession_ ptr, _
       byref header as string, byval unicode as boolean, _
@@ -165,6 +188,11 @@ private function Import_ _
             if dirs[i] = sd then seen = true
         next
         if seen = false then dirs.Push( sd )
+    end if
+    if ctx->unit.modFileCount > 0 then
+        for i as int32 = 0 to chain.Count - 1
+            chain[i] = ModuleHeader_( *ctx, chain[i], dirs )
+        next
     end if
     dim as string key = Key_( *ctx, chain, dirs, unicode )
 

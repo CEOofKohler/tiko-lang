@@ -88,6 +88,11 @@ tar -xzf "$SRC_SSH2" -C "$W/src"
 tar -xJf "$SRC_CURL" -C "$W/src"
 S_SSH2=$(ls -d "$W"/src/libssh2-*); S_CURL=$(ls -d "$W"/src/curl-*)
 fail() { echo "libcurl: $1 failed -- $LOG" >&2; tail -25 "$LOG" >&2; exit 1; }
+# OPENSSL'S OWN FOLDERS off Windows (GHSA-jc4r-w58v-wqvx). libcrypto keeps the folder it was
+# configured with: openssl.cnf, the certificates and the modules are read from there. It was the
+# build's temporary folder, which anyone on the machine may make again. /usr/local/ssl is
+# OpenSSL's default and root's to write; the build installs below it in its own folder (DESTDIR).
+OSSL_PREFIX=/usr/local/ssl
 
 # The protocols and dependencies (RFC-0004 FT-5): every optional library off. PICKY_COMPILER off:
 # curl's own extra -W set (-Wformat-non-iso on its I64 formats: 24 warnings, RFC-0004 P0).
@@ -158,8 +163,10 @@ elif [ "$HOST" = macos ]; then
     OSSL=$W/ossl
     tar -xzf "$SRC_OSSL" -C "$W/src"
     S_OSSL=$(ls -d "$W"/src/openssl-*)
-    ( cd "$S_OSSL" && ./Configure darwin64-arm64-cc no-shared no-tests no-docs CC=$MCC --prefix="$OSSL" --libdir=lib \
-        && make -j"$J" build_libs && make install_dev ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    ( cd "$S_OSSL" && ./Configure darwin64-arm64-cc no-shared no-tests no-docs CC=$MCC no-autoload-config \
+        --prefix=$OSSL_PREFIX --openssldir=$OSSL_PREFIX --libdir=lib \
+        && make -j"$J" build_libs && make install_dev DESTDIR="$OSSL" ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    OSSL=$OSSL$OSSL_PREFIX
     cmake -S "$S_CURL" -B "$W/st" $COMMON -DCMAKE_C_COMPILER=$MCC -DCMAKE_OSX_ARCHITECTURES=arm64 \
         -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DCURL_USE_OPENSSL=ON -DOPENSSL_ROOT_DIR="$OSSL" \
         -DOPENSSL_USE_STATIC_LIBS=ON -DLIBSSH2_LIBRARY="$SSH2_A" -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON \
@@ -188,8 +195,10 @@ else
     OSSL=$W/ossl
     tar -xzf "$SRC_OSSL" -C "$W/src"
     S_OSSL=$(ls -d "$W"/src/openssl-*)
-    ( cd "$S_OSSL" && ./Configure $OSSL_TARGET no-shared no-tests no-docs -fPIC --prefix="$OSSL" --libdir=lib \
-        && make -j"$J" build_libs && make install_dev ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    ( cd "$S_OSSL" && ./Configure $OSSL_TARGET no-shared no-tests no-docs -fPIC no-autoload-config \
+        --prefix=$OSSL_PREFIX --openssldir=$OSSL_PREFIX --libdir=lib \
+        && make -j"$J" build_libs && make install_dev DESTDIR="$OSSL" ) >> "$LOG" 2>&1 || fail "OpenSSL"
+    OSSL=$OSSL$OSSL_PREFIX
     cmake -S "$S_CURL" -B "$W/st" $COMMON -DCMAKE_C_COMPILER=gcc -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
         -DCURL_USE_OPENSSL=ON -DOPENSSL_ROOT_DIR="$OSSL" -DOPENSSL_USE_STATIC_LIBS=ON \
         -DLIBSSH2_LIBRARY="$SSH2_A" -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON \
@@ -210,6 +219,13 @@ else
     fi
     printf 'CREATE %s\nADDLIB %s\nADDLIB %s\nADDLIB %s\nSAVE\nEND\n' "$W/done/libcurl_linux_$ARCH.a" \
         "$W/st/lib/libcurl.a" "$OSSL/lib/libssl.a" "$SSH2_A" | ar -M >> "$LOG" 2>&1 || fail "the merged archive"
+fi
+
+if [ "$HOST" != windows ]; then
+    for o in $OUTS; do
+        rc=0; grep -aqF "$W/ossl" "$W/done/$(basename "$o")" || rc=$?
+        [ $rc = 1 ] || { echo "libcurl: $o holds the build folder $W/ossl (grep: $rc)" >&2; exit 1; }
+    done
 fi
 
 mkdir -p "$OUT"

@@ -41,6 +41,7 @@
 #include once "inc/iolock.ti"
 #include once "inc/sysbind.ti"
 #include once "inc/upath.ti"
+#include once "inc/strnul.ti"
 
 '' See the file header. windows.h's value on Windows, fb.h's elsewhere.
 #ifdef __FB_WIN32__
@@ -290,6 +291,7 @@ end function
 '' The CRT's return value, unchanged, and the temp deleted afterwards. See the
 '' file header on why there is no NULL check and no fb_ErrorSetNum.
 function tkort_ChDir alias "fb_ChDir" ( byval path as FBSTRING ptr ) as int32
+	if( hStrCutByNul( path ) <> 0 ) then tkrt_DelTemp( path ) : return -1
 	#ifdef __FB_WIN32__
 		dim as int32 res = hWideDirCall( path->data, 0 )
 	#elseif defined( __FB_UNIX__ )
@@ -302,6 +304,7 @@ function tkort_ChDir alias "fb_ChDir" ( byval path as FBSTRING ptr ) as int32
 end function
 
 function tkort_MkDir alias "fb_MkDir" ( byval path as FBSTRING ptr ) as int32
+	if( hStrCutByNul( path ) <> 0 ) then tkrt_DelTemp( path ) : return -1
 	#ifdef __FB_WIN32__
 		dim as int32 res = hWideDirCall( path->data, 1 )
 	#elseif defined( __FB_UNIX__ )
@@ -314,6 +317,7 @@ function tkort_MkDir alias "fb_MkDir" ( byval path as FBSTRING ptr ) as int32
 end function
 
 function tkort_RmDir alias "fb_RmDir" ( byval path as FBSTRING ptr ) as int32
+	if( hStrCutByNul( path ) <> 0 ) then tkrt_DelTemp( path ) : return -1
 	#ifdef __FB_WIN32__
 		dim as int32 res = hWideDirCall( path->data, 2 )
 	#elseif defined( __FB_UNIX__ )
@@ -356,7 +360,7 @@ function tkort_Shell alias "fb_Shell" ( byval program as FBSTRING ptr ) as int32
 
 	dim as int32 errcode = -1
 
-	if( (program <> nullptr) andalso (program->data <> nullptr) ) then
+	if( (program <> nullptr) andalso (program->data <> nullptr) andalso (hStrCutByNul( program ) = 0) ) then
 		errcode = tkrt_hShell( program->data )
 	end if
 

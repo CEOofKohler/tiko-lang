@@ -247,7 +247,8 @@ A `select` may have one `timeout` or one `else`, not both — writing both is `T
 `else` would fire first every time, and the timeout could never be reached. When
 several cases are ready at once, one is chosen in a varying order, so a channel that is always
 ready cannot starve the others. A closed channel counts as ready to receive, and a nil channel
-never does — assigning a nil channel to a variable is how a case is switched off.
+never does — assigning a nil channel to a variable is how a case is switched off. One `select` takes at
+most 32 receive and send cases (`TKO1441`).
 
 
 ## Coordinating goroutines

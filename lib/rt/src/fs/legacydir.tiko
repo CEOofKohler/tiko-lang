@@ -52,6 +52,7 @@
 #include once "inc/thread.ti"
 #include once "inc/sysbind.ti"
 #include once "inc/upath.ti"
+#include once "inc/strnul.ti"
 
 const TKORT_DIR_MAX_PATH = 1024      '' fb.h's MAX_PATH, which is NOT Windows'
                                      '' 260 -- fbc defines its own.
@@ -70,6 +71,7 @@ extern "c"   '' NON-FBCALL: the TLS allocator and the string internals are all
 		( byval dst as zstring ptr, byval src as zstring ptr, byval l as integer )
 	declare function tkrt_hStrDelTemp_NoLock alias "fb_hStrDelTemp_NoLock" _
 		( byval s as FBSTRING ptr ) as int32
+	declare function tkrt_DelTemp alias "fb_hStrDelTemp" ( byval s as FBSTRING ptr ) as int32
 	declare sub fb_StrLock alias "fb_StrLock" ( )
 	declare sub fb_StrUnlock alias "fb_StrUnlock" ( )
 end extern
@@ -382,6 +384,12 @@ function tkort_Dir alias "fb_Dir" _
 	'' out_attrib IS OPTIONAL and is redirected at a local rather than tested
 	'' at every write -- so everything below can assume it.
 	if( out_attrib = nullptr ) then out_attrib = @tmp_attrib
+
+	if( hStrCutByNul( filespec ) <> 0 ) then
+		*out_attrib = 0
+		tkrt_DelTemp( filespec )
+		return TKORT_NULLSTR()
+	end if
 
 	l = FB_STRSIZE( filespec )
 

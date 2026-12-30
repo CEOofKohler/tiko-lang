@@ -59,7 +59,10 @@ function WideTextConst_( byref c as Ctx, byval id as Tko.NodeId, byval depth as 
         end select
     case Tko.N_IDENT, Tko.N_MEMBER
         dim as Tko.ScopeId sc
-        return WideTextConst_( c, ConstInitOf_( c, id, sc ), depth + 1 )
+        dim as Tko.NodeId wi = ConstInitOf_( c, id, sc )
+        if (wi = Tko.NODE_NONE) orelse c.constNotWide.Contains( cast( uint32, wi ) ) then return false
+        if WideTextConst_( c, wi, depth + 1 ) then return true
+        c.constNotWide.Add( cast( uint32, wi ) )
     end select
     return false
 end function
@@ -145,7 +148,11 @@ function ConstWideUnitsOf_ _
     case Tko.N_IDENT, Tko.N_MEMBER
         dim as Tko.ScopeId sc
         dim as Tko.NodeId init = ConstInitOf_( c, id, sc )
-        return ConstWideUnitsOf_( c, init, units, sc, depth + 1 )
+        if c.constWideEmpty.Contains( cast( uint32, init ) ) then return true
+        dim as int32 was = units.Count
+        if (was > CONST_TEXT_MAX) orelse (ConstWideUnitsOf_( c, init, units, sc, depth + 1 ) = false) then return false
+        if units.Count = was then c.constWideEmpty.Add( cast( uint32, init ) )
+        return true
     case Tko.N_TUPLE
         if ConstStringTextOf_( c, id, bt, 2, scope_ ) = false then return false
         PushBytes_( units, bt )

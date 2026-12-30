@@ -50,6 +50,7 @@
 #include once "inc/print.ti"
 #include once "inc/sysbind.ti"
 #include once "inc/upath.ti"
+#include once "inc/strnul.ti"
 
 '' fb.h's MAX_PATH, which is fbc's own 1024 and NOT Windows' 260.
 const TKORT_EXEC_MAXPATH = 1024
@@ -156,8 +157,9 @@ function tkort_ExecEx alias "fb_ExecEx" _
 	dim as int32 res = -1
 
 	'' A MISSING PROGRAM CONSUMES BOTH ARGUMENTS AND FAILS. This happens before
-	'' the lock, so it is the LOCKING delete.
-	if( (program = nullptr) orelse (program->data = nullptr) ) then
+	'' the lock, so it is the LOCKING delete. So does one that a NUL would cut short.
+	if( (program = nullptr) orelse (program->data = nullptr) orelse _
+	    (hStrCutByNul( program ) <> 0) orelse (hStrCutByNul( args ) <> 0) ) then
 		tkrt_hStrDelTemp( args )
 		tkrt_hStrDelTemp( program )
 		return -1

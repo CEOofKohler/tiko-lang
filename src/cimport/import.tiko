@@ -164,6 +164,8 @@ function CImportRun( byref api as ClangApi, byref opts as CImportOptions, _
     '' THE ARGUMENTS OUTLIVE THE PARSE: argv holds pointers into these strings.
     dim as Tko.StrVec av
     av.Push( "-x" ) : av.Push( "c" ) : av.Push( "-std=c11" )
+    '' '#pragma clang __debug' can end the process on purpose, and a scan runs in the editor's.
+    av.Push( "-Xclang" ) : av.Push( "-disable-pragma-debug-crash" )
     av.Push( "--target=" & opts.triple )
     dim as string rdir = ClangResourceDir( api )
     if len( rdir ) then av.Push( "-resource-dir=" & rdir )

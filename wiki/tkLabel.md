@@ -10,7 +10,7 @@ The label is transparent by default, so it shows whatever is behind it. `tkLabel
 
 A click is reported only when a click callback is set. Without one the label takes no mouse input of its own. The callback runs on the mouse release, and only if the cursor is still inside the label.
 
-Any run of the text can be a **link**: a few words inside an ordinary sentence, drawn in the link colour and underlined, with the hand cursor over them. A click on a link goes to the link callback; if no callback handles it, the link's URL opens in the browser.
+Any run of the text can be a **link**: a few words inside an ordinary sentence, drawn in the link colour and underlined, with the hand cursor over them. A click on a link goes to the link callback; if no callback handles it, the link's URL opens in the browser when it starts with `http:`, `https:` or `mailto:`. Any other is the callback's to open.
 
 ## Importing
 
@@ -136,7 +136,7 @@ end type
 type TKLABEL_STATE   ' per-instance state; reach it through the procedures
 
 type LBL_ClickCallbackSub as sub( byval hLabel as TK_WIDGET ptr, byval id as long )
-' A link was clicked: TRUE = handled. Unhandled, its URL (when it has one) opens in the browser.
+' A link was clicked: TRUE = handled. Unhandled, an http, https or mailto URL opens.
 type LBL_LinkClickFunc as function( byval hLabel as TK_WIDGET ptr, byval id as long, _
                                     byval nLink as long, byref url as ustring ) as boolean
 

@@ -154,11 +154,16 @@ private sub ContextTakeColors( byref c as GfxContext )
     c.draw.bg_color = ScreenCtx.draw.bg_color
 end sub
 
+'' What an old image header that names no pixel size means: the screen's, 0 with none open.
+private function ScreenPixelBytes( ) as long
+    return iif( TheScreen.isOpen <> 0, ScreenCtx.surf.bpp, 0 )
+end function
+
 '' Build a context over an image, from the header as it reads NOW.
 private sub ContextBindImage( byref c as GfxContext, byval img as TkoAbi.PUT_HEADER ptr )
     dim as long w, h, bpp, pitch, size
     dim as any ptr px
-    if TkoImageQuery( img, w, h, bpp, pitch, px, size ) <> 0 then
+    if TkoImageQuery( img, w, h, bpp, pitch, px, size, ScreenPixelBytes( ) ) <> 0 then
         c.inuse = 0
         exit sub
     end if
@@ -194,7 +199,7 @@ private function ContextOf( byval target as any ptr ) as GfxContext ptr
     '' it. The other order is the aliasing defect in the file header.
     dim as long w, h, bpp, pitch, size
     dim as any ptr px
-    if TkoImageQuery( img, w, h, bpp, pitch, px, size ) <> 0 then return nullptr
+    if TkoImageQuery( img, w, h, bpp, pitch, px, size, ScreenPixelBytes( ) ) <> 0 then return nullptr
 
     for i as integer = 0 to GFXCTX_IMAGES - 1
         if ImageCtx(i).inuse andalso (ImageCtx(i).target = target) then

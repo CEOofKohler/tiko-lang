@@ -1,0 +1,13 @@
+'' RUN: a picture with QuickBASIC's 4-byte header is read by that header, as PUT's source and as a
+'' drawing target. It was read as a 32-byte one, from its own pixels: PUT refused it, and a
+'' drawing statement wrote outside it.
+'' TEST: cli
+'' ARGS: -target windows-x86_64 tests/codegen/src/gfx-old-header.bas -o tests/codegen/gfxoldheader.exe
+'' ENV: TIKO_LIBPATH=build/obj/rtlib/windows-x86_64
+'' ENV: TIKO_INCLUDE=toolchains/tiko-windows/inc
+'' EXPECT-EXIT: 0
+'' RUN: tests/codegen/gfxoldheader.exe
+'' EXPECT-RUN-EXIT: 0
+'' EXPECT-RUN-OUT: put 00990
+'' EXPECT-RUN-OUT: pset 1 106
+'' EXPECT-RUN-OUT: screen's 099

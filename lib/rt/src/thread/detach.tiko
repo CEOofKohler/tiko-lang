@@ -27,12 +27,16 @@ sub tkort_ThreadDetach alias "fb_ThreadDetach" ( byval thread as FBTHREAD ptr )
 	if( thread = nullptr ) then exit sub
 	if( (thread->flags and FBTHREAD_MAIN) <> 0 ) then exit sub
 
+	'' THE ID IS READ FIRST: once DETACHED is in, a thread that is just ending frees the
+	'' FBTHREAD. The handle, or the pthread, is still ours to let go of. fbc reads it after.
+	dim as typeof( thread->id ) id = thread->id
+
 	flags = fb_AtomicSetThreadFlags( @thread->flags, FBTHREAD_DETACHED )
 
 #if defined( __FB_WIN32__ ) or defined( __FB_WIN64__ )
-	w_CloseHandle( thread->id )
+	w_CloseHandle( id )
 #elseif defined( __FB_UNIX__ )
-	u_pthread_detach( thread->id )
+	u_pthread_detach( id )
 #else
 	#error "thread/detach: no thread backend for this target"
 #endif

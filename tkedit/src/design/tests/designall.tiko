@@ -34,6 +34,9 @@
 #import "tkd/rrecords"
 #import "tkd/rwizard"
 #import "tkd/rpreview"
+#import "vendor/sqlite3" link static
+#import "vendor/tkControls/tkReport"
+#import "vendor/tkControls/tkReportSqlite"
 #import "vendor/tkControls/tkReportDef"
 #import "vendor/tkControls/tkBind"
 #import "vendor/tkControls/tkPrint"
@@ -49,6 +52,8 @@ using tkTheme
 using tkMeta
 using tkIconPanel
 using tkReportDef
+using tkReport
+using tkReportSqlite
 using tkBind
 using tkPrint
 
@@ -2714,16 +2719,16 @@ private sub PutBe_( byref b as Array( of ubyte ), byval v as ulong, byval n as l
     next
 end sub
 
-' A font of one glyph made of sixteen of itself: nested as deep as is allowed, 16^8 parts.
-private sub BombFont_( byref path as const ustring )
+' A font of one glyph made of nParts of itself: nested as deep as is allowed, nParts^8 parts.
+private sub BombFont_( byref path as const ustring, byval nParts as long )
     dim as string tags( 0 to 6 ) = { "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp" }
     dim as Array( of ubyte ) t( 0 to 6 ), b
     PutBe_( t( 0 ), 0, 2 ) : PutBe_( t( 0 ), 1, 2 ) : PutBe_( t( 0 ), 3, 2 ) : PutBe_( t( 0 ), 10, 2 ) : PutBe_( t( 0 ), 12, 4 )
     PutBe_( t( 0 ), 12, 2 ) : PutBe_( t( 0 ), 0, 2 ) : PutBe_( t( 0 ), 28, 4 ) : PutBe_( t( 0 ), 0, 4 ) : PutBe_( t( 0 ), 1, 4 )
     PutBe_( t( 0 ), &hE000, 4 ) : PutBe_( t( 0 ), &hE000, 4 ) : PutBe_( t( 0 ), 1, 4 )
     PutBe_( t( 1 ), &hFFFF, 2 ) : PutBe_( t( 1 ), 0, 4 ) : PutBe_( t( 1 ), 0, 4 )
-    for i as long = 1 to 16
-        PutBe_( t( 1 ), iif( i < 16, &h22, 2 ), 2 ) : PutBe_( t( 1 ), 1, 2 ) : PutBe_( t( 1 ), 0, 2 )
+    for i as long = 1 to nParts
+        PutBe_( t( 1 ), iif( i < nParts, &h22, 2 ), 2 ) : PutBe_( t( 1 ), 1, 2 ) : PutBe_( t( 1 ), 0, 2 )
     next
     for i as long = 0 to 26 : PutBe_( t( 2 ), iif( i = 9, 1000, 0 ), 2 ) : next
     for i as long = 0 to 17 : PutBe_( t( 3 ), iif( i = 17, 2, 0 ), 2 ) : next
@@ -2749,7 +2754,7 @@ end sub
 sub UntrustedSuite( )
     discard fs.CreateDirAll( "tests/bin/glyphs" )
     const as string bomb = "tests/bin/glyphs/bomb.ttf"
-    BombFont_( bomb )
+    BombFont_( bomb, 16 )
     dim as Array( of fontwriter.GlyphTake ) list
     dim as fontwriter.GlyphTake tk
     tk.Path = bomb : tk.Code = &hE000 : tk.Target = &hE000
@@ -2760,6 +2765,12 @@ sub UntrustedSuite( )
     dim as double t0 = timer
     discard fontwriter.Build( list, "Bomb", bytes, problem )
     Check( (timer - t0 < 5) andalso (instr( problem, "makes no sense" ) > 0), "untrusted: a glyph of 16^8 parts is given up", problem )
+    ' its parts at the deepest level are not drawn, and count all the same
+    BombFont_( bomb, 9000 )
+    t0 = timer
+    problem = ""
+    discard fontwriter.Build( list, "Bomb", bytes, problem )
+    Check( (timer - t0 < 5) andalso (instr( problem, "makes no sense" ) > 0), "untrusted: so is one of 9000 parts a level", problem & " " & (timer - t0) )
 
     Check( strings.Replace( resfile.FileIn( "p", "logo.png" ), "\", "/" ) = "p/files/logo.png", "untrusted: a resource's file is in files/" )
     dim as ustring outs( 0 to 5 ) = { "../../victim.txt", "/victim.txt", "sub/logo.png", "..", ".", "" }
@@ -2776,6 +2787,75 @@ sub UntrustedSuite( )
 #ifdef TIKO_OS_WINDOWS
     Check( len( resfile.FileIn( "p", "a.png:x" ) ) + len( resfile.FileIn( "p", "\\127.0.0.1\a\b" ) ) = 0, "untrusted: nor a stream or another machine" )
 #endif
+end sub
+
+' A form file somebody else wrote: what the canvas would index by is refused before it is built.
+sub HostileFormSuite( )
+    dim as ustring menu = Header( ) & Ctl( "mb", "MenuBar" ) & LF & "[[control.items]]" & LF & "text = ""File""" & LF _
+        & LF & "[[control.items]]" & LF & "text = ""Open""" & LF & "level = "
+    Accepted( menu & "1" & LF, "a menu item one level in" )
+    Refused( menu & "-1" & LF, "indented too far" )
+    Refused( menu & "-100000000" & LF, "indented too far" )
+    Refused( menu & "3" & LF, "indented too far" )
+    dim as ustring kid = Ctl( "p1", "Panel", "parent = ""p2""" & LF ), dad = Ctl( "p2", "Panel" )
+    dim as ustring tabs = Ctl( "tc", "TabControl", "pages = [ ""One"" ]" & LF )
+    dim as canvas.FormCanvas c                                ' no window: LoadText only reads and keeps
+    Check( c.LoadText( menu & "1" & LF ), "hostile: a good menu loads" )
+    Check( c.LoadText( menu & "-1" & LF ) = false, "hostile: an item left of the bar does not" )
+    Check( c.LoadText( Header( ) & dad & kid ), "hostile: a parent before its child loads" )
+    Check( c.LoadText( Header( ) & kid & dad ) = false, "hostile: one after it does not" )
+    Check( c.LoadText( Header( ) & Ctl( "p1", "Panel", "parent = ""p1""" & LF ) ) = false, "hostile: nor a control that is its own" )
+    Check( c.LoadText( Header( ) & tabs & Ctl( "b", "Button", "parent = ""tc""" & LF & "page = 0" & LF ) ), "hostile: a control on a tab's page loads" )
+    Check( c.LoadText( Header( ) & tabs & Ctl( "b", "Button", "parent = ""tc""" & LF & "page = 1" & LF ) ) = false, "hostile: on a page that isn't there it does not" )
+end sub
+
+' No text of a data file becomes code of the generated module: written as a tiko string, where a
+' quote is doubled and a backslash is nothing special, or refused where it stands in the code itself.
+sub HostileCodeSuite( )
+    dim as ustring e, q = !"x\" ) : end 7 '", lit = !"\"x\"\" ) : end 7 '\""
+    dim as langfile.LangProject lp
+    lp.BaseCode = "en" : lp.BaseName = q
+    dim as langfile.LangInfo li
+    li.Code = "fr" : li.Name = q
+    lp.Languages.Push( li )
+    dim as ustring g = langfile.Generate( lp, "appLanguages", "appLanguages.tklang", "" )
+    Check( instr( g, "tkLanguage_SetBase( ""en"", " & lit & " )" ) > 0, "hostile: a language's name is a tiko string", g )
+    Check( instr( g, "tkLanguage_AddData( ""fr"", " & lit & "," ) > 0, "hostile: and every other's", g )
+    dim as resfile.ResourceDoc rd
+    dim as resfile.Resource rs
+    rs.Name = q : rs.Kind = "image" : rs.File = q : rs.Embed = false
+    rd.Items.Push( rs )
+    g = resfile.Generate( rd, "appResources", "appResources.tkres", "" )
+    Check( instr( g, ", Where_( " & lit & " ) )" ) > 0, "hostile: a resource's file", g )
+    dim as themefile.ThemeDoc td
+    td.UIFile = q : td.EmbedFonts = false
+    g = themefile.Generate( td, "appTheme", "appTheme.tktheme", "" )
+    Check( instr( g, "o.FontUIFile = " & lit & LF ) > 0, "hostile: a theme's font", g )
+
+    dim as ustring inj = "x\""\n#print y\n#import \""z"
+    Refused( Header( ) & "data_module = """ & inj & """" & LF, "is not a module" )
+    Refused( Header( ) & Ctl( "g1", "Custom", "custom_type = ""Gauge""" & LF & "custom_module = """ & inj & """" & LF ), "is not a module" )
+    Refused( Header( ) & Ctl( "rv", "ReportViewer", "report = """ & inj & "/rptOrders""" & LF ), "is not a report module" )
+    dim as ustring orphan = Header( ) & LF & "[[orphan]]" & LF & "handler = ""OnIt""" & LF & "params = "
+    Accepted( orphan & """byval hCtrl as TK_WIDGET ptr, byref Text as ustring""" & LF, "an orphan with an event's parameters" )
+    Refused( orphan & """) : end sub : sub x(""" & LF, "is not a handler's parameters" )
+    Refused( orphan & """byval x as long\nend type""" & LF, "is not a handler's parameters" )
+    Refused( Header( ) & Ctl( "c", "ComboBox", "items_source = ""f( ) : g( )""" & LF & "display_field = ""N""" & LF ), "is not a name or a call" )
+    ' every event's own parameters pass, so a handler the designer orphans still does
+    dim as ustring bad
+    for i as long = 0 to tkMeta_Count( ) - 1
+        dim as TKMETA_CONTROL ptr m = tkMeta_At( i )
+        for k as long = 0 to m->NumEvents - 1
+            dim as ustring t = orphan & """" & catalog.ElementParams( m->Events( k ).Params ) & """" & LF
+            if ProblemsOf( t ).Count( ) then bad &= m->Name & "." & m->Events( k ).Name & " "
+        next
+    next
+    Check( len( bad ) = 0, "hostile: the catalog's parameters are all accepted", bad )
+
+    dim as glyphfile.GlyphDoc gd
+    dim as ustring gt = "format = 1" & LF & LF & "[codes]" & LF & """Fluent:E824"" = ""E001 ) : end 7 '""" & LF & """Fluent:E825"" = ""E002""" & LF
+    Check( glyphfile.Parse( gt, gd, e ) andalso (gd.Codes.Count( ) = 1) andalso (gd.Codes[0].Value = "E002") andalso (gd.Problems.Count( ) = 1), _
+           "hostile: a glyph's code is hex digits", e )
 end sub
 
 ' GLYPHS.md V4: one font of glyphs from five, each at its new code (the tree's fonts: vendorfetch.sh)
@@ -3681,6 +3761,8 @@ EmbedFontsSuite( )
 GlyphValueSuite( )
 GlyphFileSuite( )
 UntrustedSuite( )
+HostileFormSuite( )
+HostileCodeSuite( )
 FontWriterSuite( )
 BindSuite( )
 Bind2Suite( )
@@ -3693,6 +3775,7 @@ NavSuite( )
 DataGridSuite( bAccept )
 ControlArraySuite( bAccept )
 ReportCodegenSuite( bAccept )
+PreviewDataSuite( )
 ReportEditsSuite( )
 ReportPalettesSuite( )
 ReportDataItemsSuite( )

@@ -580,6 +580,10 @@ public function Resolve( byref host as const ustring, byval port as ushort = 0, 
     dim as ustring h = host
     if( ( len( h ) >= 2 ) andalso ( h[0] = 91 ) andalso ( h[len( h ) - 1] = 93 ) ) then h = mid( h, 2, len( h ) - 2 )
     if( len( h ) = 0 ) then return NetFail( of NetAddrList )( NET_INVALID_ADDRESS, 0, "Resolve", host )
+    '' A NUL ends the name for the resolver, so another host than the one written was looked up.
+    for i as long = 0 to len( h ) - 1
+        if( h[i] = 0 ) then return NetFail( of NetAddrList )( NET_INVALID_ADDRESS, 0, "Resolve", host )
+    next
     dim as IpAddress lit
     if( NetParseIpRange( h, 0, len( h ), lit ) ) then
         if( ( ( family = AF_IPV4 ) andalso lit.IsV6( ) ) orelse ( ( family = AF_IPV6 ) andalso lit.IsV4( ) ) ) then

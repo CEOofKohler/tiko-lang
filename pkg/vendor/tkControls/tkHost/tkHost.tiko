@@ -3281,6 +3281,16 @@ public sub tkHost_SetClipboardText( byref s as ustring )
     SDL_SetClipboardText( strptr( u8 ) )
 end sub
 
+' Opens a web page or a mail address in the user's program for it: http:, https: and mailto: only.
+' SDL_OpenURL hands anything to the system, which starts a program or opens a share from "file:" and a
+' plain path; a link's address may be a document's own text. FALSE: another kind, or not opened.
+public function tkHost_OpenUrl( byref url as const ustring ) as boolean
+    dim as ustring low = lcase( url )
+    if (left( low, 5 ) <> "http:") andalso (left( low, 6 ) <> "https:") andalso (left( low, 7 ) <> "mailto:") then return false
+    dim as string u8 = url
+    return SDL_OpenURL( strptr( u8 ) )
+end function
+
 public function tkHost_GetClipboardText() as ustring
     dim as zstring ptr p = SDL_GetClipboardText()
     if p = 0 then return ""

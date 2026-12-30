@@ -1428,7 +1428,7 @@ private function PpExpand _
         dim as TokenVec ptr buf = new TokenVec
         PpSubstitute( e, m, args, use.loc, *buf )
         TrimExpansionTail_( use, *buf )
-        e.outp->expansionCount += 1
+        if OverExpansions_( e, use.loc ) then delete buf : return true
         PushFrame( e, buf, m->name, FILE_NONE, true, use.loc, args.closeLoc )
         return true
     end if
@@ -1437,7 +1437,7 @@ private function PpExpand _
     dim as TokenVec ptr buf = new TokenVec
     dim as ArgList empty
     PpSubstitute( e, m, empty, use.loc, *buf )
-    e.outp->expansionCount += 1
+    if OverExpansions_( e, use.loc ) then delete buf : return true
     PushFrame( e, buf, m->name, FILE_NONE, true, use.loc )
     return true
 end function

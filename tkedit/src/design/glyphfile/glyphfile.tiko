@@ -191,6 +191,18 @@ private function Quote_( byref s as const ustring ) as ustring
     return o & """"
 end function
 
+' One to six hex digits, as HexOf_ reads.
+private function IsHex_( byref s as const ustring ) as boolean
+    if (len( s ) = 0) orelse (len( s ) > 6) then return false
+    for i as long = 1 to len( s )
+        select case asc( mid( s, i, 1 ) )
+        case 48 to 57, 65 to 70, 97 to 102
+        case else : return false
+        end select
+    next
+    return true
+end function
+
 ' False when the text isn't TOML or is a newer format; errText says why. Content faults go to Problems.
 public function Parse( byref text as const ustring, byref doc as GlyphDoc, byref errText as ustring ) as boolean
     dim as config.ConfigResultToml r = config.ParseToml( text )
@@ -225,8 +237,13 @@ public function Parse( byref text as const ustring, byref doc as GlyphDoc, byref
     dim as config.TomlValue ptr codes = root.Find( "codes" )
     if codes then
         for i as long = 0 to codes->Count( ) - 1
-            dim as ustring none = ""
-            PutSetting( doc.Codes, codes->KeyAt( i ), codes->Item( i ).AsString( ).ValueOr( none ) )
+            ' the generated code has the number in it; one that is no number is given out again
+            dim as ustring none = "", code = codes->Item( i ).AsString( ).ValueOr( none )
+            if IsHex_( code ) = false then
+                doc.Problems.Push( "codes." & codes->KeyAt( i ) & ": '" & code & "' is not a character code" )
+                continue for
+            end if
+            PutSetting( doc.Codes, codes->KeyAt( i ), code )
         next
     end if
     return true

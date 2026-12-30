@@ -101,9 +101,16 @@ sub tkort_WstrAssignMid alias "fb_WstrAssignMid" _
 	if( src_len = 0 ) then exit sub
 
 	if( dst_len = 0 ) then
-		'' A bare pointer: assume it is large enough, and derive a bound that
-		'' cannot clamp anything away.
-		dst_len = FB_WSTR_LEN( dst ) + src_len
+		'' A bare pointer: the text it holds is all the room there is known to be. fbc adds
+		'' the source's length and so writes the whole source, past the block's end.
+		'' The clamp has no -1 here: the length excludes the terminator already.
+		dst_len = FB_WSTR_LEN( dst )
+		if( (start_ > 0) andalso (start_ <= dst_len) ) then
+			if( (length < 1) orelse (length > src_len) ) then length = src_len
+			if( length > dst_len - (start_ - 1) ) then length = dst_len - (start_ - 1)
+			FB_WSTR_MOVE( @dst[start_ - 1], src, length )
+		end if
+		exit sub
 	end if
 
 	if( (start_ > 0) andalso (start_ <= dst_len) ) then

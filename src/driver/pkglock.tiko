@@ -568,7 +568,7 @@ private function EntryOf_( byref ctx as Tko.CompilerContext, byref root as strin
     if ctx.pkgNodeKind[i] = "index" then
         return IndexEntryDir( root, ctx.pkgNodeId[i], ctx.pkgNodeVersion[i], ctx.pkgNodeTree[i], ctx.pkgNodeNatives[i] )
     end if
-    return GitEntryDir( root, ctx.pkgNodeId[i], ctx.pkgNodeRev[i] )
+    return GitEntryDir( root, ctx.pkgNodeId[i], ctx.pkgNodeSource[i], ctx.pkgNodeRev[i] )
 end function
 
 private function Ensure_ _
@@ -598,7 +598,7 @@ private function Ensure_ _
         if CheckIndex_( ctx, root, i ) = false then return false
         ok = OriginOrMirror_( ctx, root, i, lname, IndexSource( ctx.pkgNodeIndex[i], ctx.pkgNodeSource[i] ), tree, entry_, "" )
     else
-        ok = FetchGit( ctx, root, lname, ctx.pkgNodeSource[i], ctx.pkgNodeId[i], rev, tree, entry_ )
+        ok = FetchGit( ctx, root, lname, ctx.pkgNodeSource[i], ctx.pkgNodeId[i], ctx.pkgNodeTag[i], rev, tree, entry_ )
     end if
     if ok = false then return false
     ctx.pkgNodeDir[i] = entry_

@@ -37,8 +37,9 @@ const as long TAB_HEIGHT_DEFAULT = 30
 const as long GROUP_PADDING = 8
 const as long GROUP_CAPTION = 16
 
-' A tiko string expression for `s`. Anything a literal can't hold joins on as a chr( ).
-private function Literal_( byref s as const ustring ) as ustring
+' A tiko string expression for `s`. Anything a literal can't hold joins on as a chr( ). Every
+' generated module writes a text it was given with this; a file format's quoting is not tiko's.
+public function Literal( byref s as const ustring ) as ustring
     dim as ustring o = """"
     for i as long = 1 to len( s )
         dim as ustring ch = mid( s, i, 1 )
@@ -67,14 +68,14 @@ dim shared as Array( of TrEntry ) gTexts_
 ' A text the program shows: through the translator when the form asks for that and there is anything
 ' to translate. The key says where it's from.
 private function TextExpr_( byref doc as FormDoc, byref key_ as const ustring, byref s as const ustring ) as ustring
-    if (doc.Translate = false) orelse (len( trim( s ) ) = 0) then return Literal_( s )
+    if (doc.Translate = false) orelse (len( trim( s ) ) = 0) then return Literal( s )
     if gCollect_ then
         dim as TrEntry e
         e.Key = doc.ModuleName & "." & key_
         e.Text = s
         gTexts_.Push( e )
     end if
-    return "tkForms_Tr( " & Literal_( doc.ModuleName & "." & key_ ) & ", " & Literal_( s ) & " )"
+    return "tkForms_Tr( " & Literal( doc.ModuleName & "." & key_ ) & ", " & Literal( s ) & " )"
 end function
 
 ' Properties of kind "text" that are not words a person reads: never translated.
@@ -130,12 +131,12 @@ private function ValueExpr_( byref v as const ustring, byref kind_ as const ustr
         if cp then
             dim as ustring want = ucase( GlyphRef( GlyphFontKey( v ), cp ) )
             for each s as Setting in gGlyphCodes_
-                if ucase( s.Key ) = want then return "wchr( &h" & ucase( s.Value ) & " )"
+                if ucase( s.Key ) = want then return "wchr( &h" & hex( valuint( "&h" & s.Value ) ) & " )"
             next
             return "wchr( &h" & hex( cp ) & " )"
         end if
     end select
-    return Literal_( v )
+    return Literal( v )
 end function
 
 ' A "list" property's arguments.
@@ -676,7 +677,7 @@ private sub WindowCode_( byref doc as FormDoc, byref o as ustring )
     case "Fullscreen" : o &= "    tkForm_SetWindowState( Handle, TKFORM_STATE_FULLSCREEN )" & NL
     end select
     if doc.AlwaysOnTop then o &= "    tkForm_SetAlwaysOnTop( Handle, true )" & NL
-    if len( doc.Icon ) then o &= "    tkForm_SetIcon( Handle, " & Literal_( doc.Icon ) & " )" & NL
+    if len( doc.Icon ) then o &= "    tkForm_SetIcon( Handle, " & Literal( doc.Icon ) & " )" & NL
 end sub
 
 ' The statements that fill a control, whose widget is h, with its entries.
@@ -703,7 +704,7 @@ private sub ItemsCode_( byref doc as FormDoc, byval idx as long, byref h as cons
                 o &= "        tkPopupMenu_AddSeparator( menus( " & (it.Level - 1) & " ) )" & NL
             else
                 dim as ustring accel
-                if len( it.Key ) then accel = ", KeyLabel( " & Literal_( it.Key ) & " )"
+                if len( it.Key ) then accel = ", KeyLabel( " & Literal( it.Key ) & " )"
                 o &= "        tkPopupMenu_AddItem( menus( " & (it.Level - 1) & " ), " & (base_ + i) & ", " & TextExpr_( doc, c.Name & "." & ItemId( c, i ), it.Text ) & accel & " )" & NL
                 if hasKids then
                     o &= "        menus( " & it.Level & " ) = tkPopupMenu_Create( tkForm_Host( Handle ) )" & NL
@@ -726,7 +727,7 @@ private sub ItemsCode_( byref doc as FormDoc, byval idx as long, byref h as cons
                 o &= "        tkPopupMenu_AddSeparator( menus( " & it.Level & " ) )" & NL
             else
                 dim as ustring accel
-                if len( it.Key ) then accel = ", KeyLabel( " & Literal_( it.Key ) & " )"
+                if len( it.Key ) then accel = ", KeyLabel( " & Literal( it.Key ) & " )"
                 o &= "        tkPopupMenu_AddItem( menus( " & it.Level & " ), " & (base_ + i) & ", " & TextExpr_( doc, c.Name & "." & ItemId( c, i ), it.Text ) & accel & " )" & NL
                 if hasKids andalso (it.Level < 2) then
                     o &= "        menus( " & (it.Level + 1) & " ) = tkPopupMenu_Create( tkForm_Host( Handle ) )" & NL
@@ -778,7 +779,7 @@ private sub ItemsCode_( byref doc as FormDoc, byval idx as long, byref h as cons
                 if len( it.Summary ) then o &= "        c_.summary = " & catalog.GridSummaryConst( it.Summary ) & NL
                 if len( it.Mask ) then
                     o &= "        c_.maskKind = " & catalog.GridMaskKindConst( it.MaskKind ) & NL
-                    o &= "        c_.mask = " & Literal_( it.Mask ) & NL
+                    o &= "        c_.mask = " & Literal( it.Mask ) & NL
                 end if
                 o &= "        tkDataGrid_SetColumnInfo( " & h & ", " & i & ", c_ )" & NL
                 o &= "    end scope" & NL
@@ -811,7 +812,7 @@ private sub ColorsCode_( byref c as FormControl, byval m as TKMETA_CONTROL ptr, 
     dim as Array( of TKCOLOR_SRC ) list
     colorval.Entries( c.Colors, m, list )
     if list.Count( ) = 0 then
-        o &= "    tkTheme_SetRecipeNamed( " & h & ", " & Literal_( c.StyleName ) & ", 0, 0 )" & NL
+        o &= "    tkTheme_SetRecipeNamed( " & h & ", " & Literal( c.StyleName ) & ", 0, 0 )" & NL
         exit sub
     end if
     o &= "    scope" & NL
@@ -819,7 +820,7 @@ private sub ColorsCode_( byref c as FormControl, byval m as TKMETA_CONTROL ptr, 
     for k as long = 0 to list.Count( ) - 1
         o &= "        r( " & k & " ) = " & colorval.SrcExpr( list[k], str( list[k].slot ) ) & "    ' " & m->Colors( list[k].slot ).Name & NL
     next
-    o &= "        tkTheme_SetRecipeNamed( " & h & ", " & Literal_( c.StyleName ) & ", @r( 0 ), " & list.Count( ) & " )" & NL
+    o &= "        tkTheme_SetRecipeNamed( " & h & ", " & Literal( c.StyleName ) & ", @r( 0 ), " & list.Count( ) & " )" & NL
     o &= "    end scope" & NL
 end sub
 
@@ -1081,7 +1082,7 @@ end function
 private sub ListErrors_( byref doc as FormDoc, byref o as ustring )
     for each c as FormControl in doc.Controls
         dim as ustring missing = catalog.ListMissing( c )
-        if len( missing ) then o &= "#error " & Literal_( c.Name & ": " & missing & " (Form Designer)" ) & NL
+        if len( missing ) then o &= "#error " & Literal( c.Name & ": " & missing & " (Form Designer)" ) & NL
     next
 end sub
 
@@ -1380,8 +1381,8 @@ end function
 
 ' A control's rules as a tkBind_Rule( ... ) argument.
 private function RuleArg_( byref c as FormControl, byval m as TKMETA_CONTROL ptr ) as ustring
-    dim as ustring r = "tkBind_Rule( " & iif( c.Required, "true", "false" ) & ", " & Literal_( c.Minimum ) & ", " _
-        & Literal_( c.Maximum ) & ", " & c.MaxLength & ", " & Literal_( c.Format )
+    dim as ustring r = "tkBind_Rule( " & iif( c.Required, "true", "false" ) & ", " & Literal( c.Minimum ) & ", " _
+        & Literal( c.Maximum ) & ", " & c.MaxLength & ", " & Literal( c.Format )
     if len( m->BindNone ) then r &= ", true, " & m->BindNone
     return r & " )"
 end function
@@ -1438,20 +1439,20 @@ private sub BindingCode_( byref doc as FormDoc, byref o as ustring )
         if catalog.BindsByValue( c ) then
             dim as ustring hv = c.Name & ".Handle"
             o &= "    tkComboBox_SetCurSel( " & hv & ", tkBind_IndexOf( " & c.Name & "_Values_, tkBind_Text( r." & c.Bind & " ) ) )" & NL
-            o &= "    tkBind_LoadedPick( bindErrors_, " & hv & ", " & Literal_( c.Bind ) & ", tkBind_Text( r." & c.Bind & " ), tkComboBox_GetCurSel( " & hv & " ) )" & NL
+            o &= "    tkBind_LoadedPick( bindErrors_, " & hv & ", " & Literal( c.Bind ) & ", tkBind_Text( r." & c.Bind & " ), tkComboBox_GetCurSel( " & hv & " ) )" & NL
             continue for
         end if
         dim as ustring fmt
-        if len( c.Format ) then fmt = ", " & Literal_( c.Format )
+        if len( c.Format ) then fmt = ", " & Literal( c.Format )
         o &= "    " & m->BindSet & "( " & c.Name & ".Handle, tkBind_" & BindFn_( m->BindKind ) & "( r." & c.Bind & fmt & " ) )" & NL
         if ReadBack_( m->BindKind ) andalso len( m->BindGet ) then
-            o &= "    tkBind_Loaded( bindErrors_, " & c.Name & ".Handle, " & Literal_( c.Bind ) & ", r." & c.Bind & ", " & BindGot_( m->BindKind, m->BindGet, c.Name ) & " )" & NL
+            o &= "    tkBind_Loaded( bindErrors_, " & c.Name & ".Handle, " & Literal( c.Bind ) & ", r." & c.Bind & ", " & BindGot_( m->BindKind, m->BindGet, c.Name ) & " )" & NL
         end if
         if c.TypeName = "TextBox" then o &= "    tkTextBox_SetError( " & c.Name & ".Handle, false )" & NL
         if len( c.Bind2 ) andalso catalog.Bind2Holds( c ) then
             o &= "    " & m->Bind2Set & "( " & c.Name & ".Handle, tkBind_" & BindFn_( m->Bind2Kind ) & "( r." & c.Bind2 & " ) )" & NL
             if ReadBack_( m->Bind2Kind ) andalso len( m->Bind2Get ) then
-                o &= "    tkBind_Loaded( bindErrors_, " & c.Name & ".Handle, " & Literal_( c.Bind2 ) & ", r." & c.Bind2 & ", " & BindGot_( m->Bind2Kind, m->Bind2Get, c.Name ) & " )" & NL
+                o &= "    tkBind_Loaded( bindErrors_, " & c.Name & ".Handle, " & Literal( c.Bind2 ) & ", r." & c.Bind2 & ", " & BindGot_( m->Bind2Kind, m->Bind2Get, c.Name ) & " )" & NL
             end if
         end if
     next
@@ -1471,17 +1472,17 @@ private sub BindingCode_( byref doc as FormDoc, byref o as ustring )
         dim as TKMETA_CONTROL ptr m = catalog.Find( c.TypeName )
         if m->BindLoadOnly then continue for
         if catalog.BindsByValue( c ) then
-            o &= "    tkBind_CheckPick( bindErrors_, " & c.Name & ".Handle, " & Literal_( c.Bind ) & ", r." & c.Bind & ", " & c.Name & "_Values_, " _
+            o &= "    tkBind_CheckPick( bindErrors_, " & c.Name & ".Handle, " & Literal( c.Bind ) & ", r." & c.Bind & ", " & c.Name & "_Values_, " _
                 & "tkComboBox_GetCurSel( " & c.Name & ".Handle ), " & RuleArg_( c, m ) & " )" & NL
             continue for
         end if
         if Checked_( m->BindKind ) then
-            dim as ustring tail_ = c.Name & ".Handle, " & Literal_( c.Bind ) & ", r." & c.Bind & ", " & BindGot_( m->BindKind, m->BindGet, c.Name ) & ", " & RuleArg_( c, m ) & " )"
+            dim as ustring tail_ = c.Name & ".Handle, " & Literal( c.Bind ) & ", r." & c.Bind & ", " & BindGot_( m->BindKind, m->BindGet, c.Name ) & ", " & RuleArg_( c, m ) & " )"
             o &= "    tkBind_Check( bindErrors_, " & tail_ & NL
             if len( c.Minimum ) orelse len( c.Maximum ) then o &= "    tkBind_Range( bindErrors_, " & tail_ & NL
         end if
         if len( c.Bind2 ) andalso catalog.Bind2Holds( c ) andalso Checked_( m->Bind2Kind ) then
-            o &= "    tkBind_Check( bindErrors_, " & c.Name & ".Handle, " & Literal_( c.Bind2 ) & ", r." & c.Bind2 & ", " _
+            o &= "    tkBind_Check( bindErrors_, " & c.Name & ".Handle, " & Literal( c.Bind2 ) & ", r." & c.Bind2 & ", " _
                 & BindGot_( m->Bind2Kind, m->Bind2Get, c.Name ) & ", tkBind_Rule( ) )" & NL
         end if
     next
@@ -1513,7 +1514,7 @@ private sub BindingCode_( byref doc as FormDoc, byref o as ustring )
             continue for
         end if
         dim as ustring fmt
-        if len( c.Format ) andalso (m->BindKind = "text") then fmt = ", " & Literal_( c.Format )
+        if len( c.Format ) andalso (m->BindKind = "text") then fmt = ", " & Literal( c.Format )
         o &= "    tkBind_Put( r." & c.Bind & ", " & BindGot_( m->BindKind, m->BindGet, c.Name ) & fmt & " )" & NL
         if len( c.Bind2 ) andalso catalog.Bind2Holds( c ) then
             o &= "    tkBind_Put( r." & c.Bind2 & ", " & BindGot_( m->Bind2Kind, m->Bind2Get, c.Name ) & " )" & NL
@@ -1615,7 +1616,7 @@ private sub NavCode_( byref doc as FormDoc, byref o as ustring )
         if catalog.BindsByValue( c ) then
             o &= "    if tkBind_DiffersPick( r." & c.Bind & ", " & c.Name & "_Values_, tkComboBox_GetCurSel( " & c.Name & ".Handle ) ) then return true" & NL
         elseif m->BindKind = "text" then
-            o &= "    if tkBind_Differs( r." & c.Bind & ", " & BindGot_( m->BindKind, m->BindGet, c.Name ) & ", " & Literal_( c.Format ) & " ) then return true" & NL
+            o &= "    if tkBind_Differs( r." & c.Bind & ", " & BindGot_( m->BindKind, m->BindGet, c.Name ) & ", " & Literal( c.Format ) & " ) then return true" & NL
         elseif Checked_( m->BindKind ) orelse (m->BindKind = "bool") then
             o &= "    if tkBind_Differs( r." & c.Bind & ", " & BindGot_( m->BindKind, m->BindGet, c.Name ) & " ) then return true" & NL
         end if
@@ -1774,18 +1775,18 @@ public function Generate( byref doc as FormDoc, byref moduleName as const ustrin
             end if
         next
     next
-    if needsMenu then o &= "#import " & Literal_( "vendor/tkControls/tkPopupMenu" ) & NL
-    if needsKeys then o &= "#import " & Literal_( "vendor/tkControls/tkKeys" ) & NL
+    if needsMenu then o &= "#import " & Literal( "vendor/tkControls/tkPopupMenu" ) & NL
+    if needsKeys then o &= "#import " & Literal( "vendor/tkControls/tkKeys" ) & NL
     dim as boolean binds = HasBinding_( doc )
     ' a ValidationError handler names TKBIND_ERRORS, bound controls or not
     dim as boolean needsBind = binds orelse (FindSetting( doc.Events, "ValidationError" ) >= 0) orelse AnyList_( doc )
-    if needsBind then o &= "#import " & Literal_( "vendor/tkControls/tkBind" ) & NL
+    if needsBind then o &= "#import " & Literal( "vendor/tkControls/tkBind" ) & NL
     ' the records' module: what DataType and the lists' ItemTypes come from
-    if (binds orelse AnyList_( doc )) andalso (len( doc.DataModule ) > 0) then o &= "#import " & Literal_( doc.DataModule ) & NL
-    if AnyList_( doc ) then o &= "#import " & Literal_( "std/containers" ) & NL
+    if (binds orelse AnyList_( doc )) andalso (len( doc.DataModule ) > 0) then o &= "#import " & Literal( doc.DataModule ) & NL
+    if AnyList_( doc ) then o &= "#import " & Literal( "std/containers" ) & NL
     dim as Array( of ustring ) customMods = CustomModules_( doc )
     for each mo as ustring in customMods
-        o &= "#import """ & mo & """" & NL
+        o &= "#import " & Literal( mo ) & NL
     next
     ' the report modules ReportViewers show (Report Designer RD4), each once
     dim as Array( of ustring ) rptMods
@@ -1798,7 +1799,7 @@ public function Generate( byref doc as FormDoc, byref moduleName as const ustrin
         next
         if seen = false then
             rptMods.Push( rm )
-            o &= "#import " & Literal_( rm ) & NL
+            o &= "#import " & Literal( rm ) & NL
         end if
     next
     o &= NL & "using tkForms" & NL & "using tkApp" & NL & "using tkLayout" & NL
@@ -1874,7 +1875,7 @@ public function Generate( byref doc as FormDoc, byref moduleName as const ustrin
                 dim as long b = ItemBase_( doc, c )
                 for k as long = 0 to doc.Controls[c].Items.Count( ) - 1
                     if len( doc.Controls[c].Items[k].Key ) then
-                        o &= "        tkKeys_BindText( keys, " & Literal_( doc.Controls[c].Items[k].Key ) & ", " & (b + k) & " )" & NL
+                        o &= "        tkKeys_BindText( keys, " & Literal( doc.Controls[c].Items[k].Key ) & ", " & (b + k) & " )" & NL
                     end if
                 next
             end if

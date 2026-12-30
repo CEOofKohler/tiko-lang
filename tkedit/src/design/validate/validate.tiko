@@ -64,7 +64,7 @@ private function IsControlWord_( byref s as const ustring ) as boolean
 end function
 
 ' A dotted name: "Contact", "contactdb.Contact", "Address.City" -- each part an identifier.
-private function IsDottedName_( byref s as const ustring ) as boolean
+public function IsDottedName( byref s as const ustring ) as boolean
     if len( s ) = 0 then return false
     dim as long at = 1
     do
@@ -74,6 +74,32 @@ private function IsDottedName_( byref s as const ustring ) as boolean
         if dot = 0 then return true
         at = dot + 1
     loop
+end function
+
+' No quote and no line break or other control character: nothing that ends a string or a line.
+private function IsPlainText_( byref s as const ustring ) as boolean
+    for i as long = 1 to len( s )
+        dim as ulong c = asc( mid( s, i, 1 ) )
+        if (c < 32) orelse (c = 34) orelse (c = 127) then return false
+    next
+    return true
+end function
+
+' What an #import can name: "../contactdb", "widgets/gauge".
+public function IsModulePath( byref s as const ustring ) as boolean
+    return (len( s ) > 0) andalso IsPlainText_( s )
+end function
+
+' The parameters of an event, as the catalog writes them: names, commas and dots. An orphan's are
+' read from the form file and written into the generated code.
+private function IsParamList_( byref s as const ustring ) as boolean
+    for i as long = 1 to len( s )
+        select case asc( mid( s, i, 1 ) )
+        case 65 to 90, 97 to 122, 48 to 57, 95, 32, 44, 46
+        case else : return false
+        end select
+    next
+    return true
 end function
 
 private function AllDigits_( byref s as const ustring ) as boolean
@@ -167,14 +193,14 @@ private function IsElementField_( byref s as const ustring ) as boolean
         if (op = 0) orelse (len( trim( mid( t, op + 1, len( t ) - op - 1 ) ) ) > 0) then return false
         t = rtrim( left( t, op - 1 ) )
     end if
-    return IsDottedName_( t )
+    return IsDottedName( t )
 end function
 
 ' An ItemsSource: a name (People, contactdb.All) or a call (contactdb.Countries( )), parentheses
 ' balanced, on one line.
-private function IsSourceExpr_( byref s as const ustring ) as boolean
+public function IsSourceExpr( byref s as const ustring ) as boolean
     dim as ustring t = trim( s )
-    if (len( t ) = 0) orelse instr( t, chr( 10 ) ) orelse instr( t, chr( 34 ) ) then return false
+    if (len( t ) = 0) orelse (IsPlainText_( t ) = false) then return false
     dim as long op = instr( t, "(" )
     dim as ustring head_ = t
     if op then
@@ -184,12 +210,15 @@ private function IsSourceExpr_( byref s as const ustring ) as boolean
         for i as long = op to len( t )
             select case mid( t, i, 1 )
             case "(" : depth += 1
-            case ")" : depth -= 1 : if depth < 0 then return false
+            case ")"
+                depth -= 1
+                ' the call ends the text: "f( ) : g( )" is two statements
+                if (depth < 0) orelse ((depth = 0) andalso (i < len( t ))) then return false
             end select
         next
         if depth <> 0 then return false
     end if
-    return IsDottedName_( head_ )
+    return IsDottedName( head_ )
 end function
 
 ' B3's list binding on one control.
@@ -213,17 +242,17 @@ private sub CheckList_( byref doc as FormDoc, byref c as FormControl, byval m as
         exit sub
     end if
     if len( c.ItemsField ) then
-        if IsDottedName_( c.ItemsField ) = false then
+        if IsDottedName( c.ItemsField ) = false then
             out_.Push( c.Name & ": items field '" & c.ItemsField & "' is not a field name" )
         elseif len( doc.DataType ) = 0 then
             out_.Push( c.Name & ": an ItemsField needs the form's DataType first" )
         end if
     end if
-    if len( c.ItemsSource ) andalso (IsSourceExpr_( c.ItemsSource ) = false) then
+    if len( c.ItemsSource ) andalso (IsSourceExpr( c.ItemsSource ) = false) then
         out_.Push( c.Name & ": items source '" & c.ItemsSource & "' is not a name or a call (People, contactdb.Countries( ))" )
     end if
     dim as boolean src = catalog.HasListSource( c )
-    if len( c.ItemType ) andalso (IsDottedName_( c.ItemType ) = false) then
+    if len( c.ItemType ) andalso (IsDottedName( c.ItemType ) = false) then
         out_.Push( c.Name & ": item type '" & c.ItemType & "' is not a type name" )
     end if
     if shape = "items" then
@@ -235,7 +264,7 @@ private sub CheckList_( byref doc as FormDoc, byref c as FormControl, byval m as
     else
         if (shape = "grid") andalso len( c.CheckField ) then out_.Push( c.Name & ": a DataGrid has no CheckField: give a column the Kind check and a Field" )
         ' G5b: shown in place, so the array must be one that lives on, not a call's copy
-        if c.ItemsLive andalso len( c.ItemsSource ) andalso (IsDottedName_( c.ItemsSource ) = false) then
+        if c.ItemsLive andalso len( c.ItemsSource ) andalso (IsDottedName( c.ItemsSource ) = false) then
             out_.Push( c.Name & ": a live grid's ItemsSource must be an array it can change, a name (Lines), not '" & c.ItemsSource & "'" )
         end if
         if len( c.DisplayField ) orelse len( c.ValueField ) then out_.Push( c.Name & ": a " & m->Name & " shows columns: give each column a Field" )
@@ -270,7 +299,7 @@ private sub CheckNav_( byref doc as FormDoc, byref c as FormControl, byval m as 
         out_.Push( c.Name & ": a Navigator takes ItemsSource (its records) and Follows, nothing else of a list" )
     end if
     if len( c.ItemsSource ) then
-        if IsDottedName_( c.ItemsSource ) = false then
+        if IsDottedName( c.ItemsSource ) = false then
             out_.Push( c.Name & ": a Navigator's records must be an array it can change, a name (People), not '" & c.ItemsSource & "'" )
         elseif len( doc.DataType ) = 0 then
             out_.Push( c.Name & ": a Navigator needs the form's DataType first, the type of its records" )
@@ -509,8 +538,11 @@ public sub Check( byref doc as FormDoc, byref moduleName as const ustring, byref
         out_.Push( "form file name '" & moduleName & "' can't be a module name" )
     end if
     if (doc.ClientW <= 0) orelse (doc.ClientH <= 0) then out_.Push( "form: width and height must be positive" )
-    if len( doc.DataType ) andalso (IsDottedName_( doc.DataType ) = false) then
+    if len( doc.DataType ) andalso (IsDottedName( doc.DataType ) = false) then
         out_.Push( "form: data type '" & doc.DataType & "' is not a type name (Contact, or contactdb.Contact)" )
+    end if
+    if len( doc.DataModule ) andalso (IsModulePath( doc.DataModule ) = false) then
+        out_.Push( "form: data module '" & doc.DataModule & "' is not a module (../contactdb)" )
     end if
     select case doc.StartPosition
     case "", "CenterScreen", "CenterOwner"
@@ -621,6 +653,8 @@ public sub Check( byref doc as FormDoc, byref moduleName as const ustring, byref
             ' one message for either: the two are filled in one at a time, and the first mustn't be refused
             if (IsIdentifier( c.CustomType ) = false) orelse (len( c.CustomModule ) = 0) then
                 out_.Push( c.Name & ": a custom control needs the name of its type and the module it's in" )
+            elseif IsModulePath( c.CustomModule ) = false then
+                out_.Push( c.Name & ": '" & c.CustomModule & "' is not a module (../widgets/gauge)" )
             end if
         end if
 
@@ -634,7 +668,7 @@ public sub Check( byref doc as FormDoc, byref moduleName as const ustring, byref
             rstem = mid( rstem, rk + 1 )
             if c.TypeName <> "ReportViewer" then
                 out_.Push( c.Name & ": only a ReportViewer shows a report" )
-            elseif IsDottedName_( rstem ) = false orelse (instr( rstem, "." ) > 0) then
+            elseif IsDottedName( rstem ) = false orelse (instr( rstem, "." ) > 0) orelse (IsModulePath( c.Report ) = false) then
                 out_.Push( c.Name & ": report '" & c.Report & "' is not a report module (rptOrders, ../reports/rptOrders)" )
             elseif len( c.ItemsSource ) then
                 out_.Push( c.Name & ": a ReportViewer shows a designed report or its own list, not both" )
@@ -649,7 +683,7 @@ public sub Check( byref doc as FormDoc, byref moduleName as const ustring, byref
         if len( c.Bind ) then
             if len( m->BindKind ) = 0 then
                 out_.Push( c.Name & ": a " & m->Name & " can't be bound to a field" )
-            elseif IsDottedName_( c.Bind ) = false then
+            elseif IsDottedName( c.Bind ) = false then
                 out_.Push( c.Name & ": bind '" & c.Bind & "' is not a field name (Name, or Address.City)" )
             elseif len( doc.DataType ) = 0 then
                 out_.Push( c.Name & ": binding to a field needs the form's DataType first" )
@@ -664,7 +698,7 @@ public sub Check( byref doc as FormDoc, byref moduleName as const ustring, byref
                 out_.Push( c.Name & ": a " & m->Name & " has no second value to bind" )
             elseif len( c.Bind ) = 0 then
                 out_.Push( c.Name & ": " & m->Bind2Name & " needs Bind first" )
-            elseif IsDottedName_( c.Bind2 ) = false then
+            elseif IsDottedName( c.Bind2 ) = false then
                 out_.Push( c.Name & ": " & m->Bind2Name & " '" & c.Bind2 & "' is not a field name (Name, or Address.City)" )
             elseif catalog.Bind2Holds( c ) = false then
                 out_.Push( c.Name & ": " & m->Bind2Name & " needs " & m->Bind2When )
@@ -740,5 +774,6 @@ public sub Check( byref doc as FormDoc, byref moduleName as const ustring, byref
 
     for each o as FormOrphan in doc.Orphans
         AddHandler_( handlers, "orphan", o.Handler, o.Params, doc, out_ )
+        if IsParamList_( o.Params ) = false then out_.Push( "orphan: '" & o.Params & "' is not a handler's parameters" )
     next
 end sub

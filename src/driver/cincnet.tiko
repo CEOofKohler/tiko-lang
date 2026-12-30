@@ -23,7 +23,7 @@ private function Spliced_( byref t as string ) as string
         if t[i] = 92 then
             '' clang takes blanks between the backslash and the line's end.
             dim as int32 k = i + 1
-            while (k < len( t )) andalso ((t[k] = 32) orelse (t[k] = 9) orelse (t[k] = 13))
+            while (k < len( t )) andalso ((t[k] = 32) orelse (t[k] = 9) orelse ((t[k] >= 11) andalso (t[k] <= 13)))
                 k += 1
             wend
             if (k < len( t )) andalso (t[k] = 10) then
@@ -88,7 +88,8 @@ end function
 '' Every header name in one file's text, into names; "" or why the file is refused.
 private function Names_( byref ctx as Tko.CompilerContext, byref t as string, byref names as Tko.StrVec ) as string
     if instr( t, "include_alias" ) > 0 then return NET_COMPUTED
-    if (instr( t, "dependency" ) > 0) andalso ((instr( t, "_Pragma" ) > 0) orelse (instr( t, "__pragma" ) > 0)) then return NET_COMPUTED
+    '' A pragma in the text may be pasted from parts, '_Pragma( ... )' of 'depend' and 'ency'.
+    if (instr( t, "_Pragma" ) > 0) orelse (instr( t, "__pragma" ) > 0) then return NET_COMPUTED
     dim as int32 i = 0
     while i < len( t )
         dim as int32 at = -1
@@ -132,6 +133,15 @@ private function Names_( byref ctx as Tko.CompilerContext, byref t as string, by
     return ""
 end function
 
+'' BYTES CLANG READS IN ITS OWN WAY: a NUL is a blank to it, and a CR alone ends a line.
+private function OddBytes_( byref t as string ) as boolean
+    for i as int32 = 0 to len( t ) - 1
+        if t[i] = 0 then return true
+        if (t[i] = 13) andalso ((i + 1 >= len( t )) orelse (t[i + 1] <> 10)) then return true
+    next
+    return false
+end function
+
 private sub Queue_( byref ctx as Tko.CompilerContext, byref files as Tko.StrVec, byref p as string )
     if ctx.sources.RefusesPath( p ) then return
     if fs.IsFile( p ) = false then return
@@ -142,16 +152,34 @@ private sub Queue_( byref ctx as Tko.CompilerContext, byref files as Tko.StrVec,
     files.Push( full )
 end sub
 
+private sub AddOnce_( byref v as Tko.StrVec, byref s as string )
+    for i as int32 = 0 to v.Count - 1
+        if v[i] = s then return
+    next
+    v.Push( s )
+end sub
+
 private sub Find_ _
-    ( byref ctx as Tko.CompilerContext, byref nm as string, byref beside as string, byref dirs as Tko.StrVec, _
-      byref files as Tko.StrVec )
-    Queue_( ctx, files, fs.PathJoin( beside, nm ) )
+    ( byref ctx as Tko.CompilerContext, byref nm as string, byref dirs as Tko.StrVec, byref files as Tko.StrVec )
     for i as int32 = 0 to dirs.Count - 1
         Queue_( ctx, files, fs.PathJoin( dirs[i], nm ) )
     next
     for i as int32 = 0 to ctx.options.cIncludes.Count - 1
         Queue_( ctx, files, fs.PathJoin( ctx.options.cIncludes[i], nm ) )
     next
+end sub
+
+'' The names from 'tried' on, in every folder; and the ones before it, in the folders from 'newDirs' on.
+private sub TryAll_ _
+    ( byref ctx as Tko.CompilerContext, byref wanted as Tko.StrVec, byref tried as int32, byref here_ as Tko.StrVec, _
+      byval newDirs as int32, byref dirs as Tko.StrVec, byref files as Tko.StrVec )
+    for i as int32 = 0 to wanted.Count - 1
+        for d as int32 = iif( i < tried, newDirs, 0 ) to here_.Count - 1
+            Queue_( ctx, files, fs.PathJoin( here_[d], wanted[i] ) )
+        next
+        if i >= tried then Find_( ctx, wanted[i], dirs, files )
+    next
+    tried = wanted.Count
 end sub
 
 sub COptPaths( byref copts as Tko.StrVec, byref paths as Tko.StrVec )
@@ -180,7 +208,7 @@ function ScanRefusesImport _
     for i as int32 = 0 to dirs.Count - 1
         if ctx.sources.RefusesPath( dirs[i] ) then return NET_WHY
     next
-    dim as Tko.StrVec files, all_, more
+    dim as Tko.StrVec files, all_, more, wanted, here_
     for i as int32 = 0 to dirs.Count - 1
         all_.Push( dirs[i] )
     next
@@ -194,19 +222,30 @@ function ScanRefusesImport _
         dim as string h = headers[i]
         if (left( h, 1 ) = "<") andalso (right( h, 1 ) = ">") then h = mid( h, 2, len( h ) - 2 )
         if ctx.sources.RefusesPath( h ) then return NET_WHY
-        Find_( ctx, h, curdir( ), all_, files )
+        AddOnce_( wanted, h )
     next
-    dim as int32 k = 0
+    '' EVERY NAME IN EVERY FOLDER of a file met: for a Windows target clang looks beside each file
+    '' that is being included, not beside the one naming the header alone.
+    dim as int32 k = 0, tried = 0
+    here_.Push( curdir( ) )
+    for i as int32 = 0 to files.Count - 1
+        AddOnce_( here_, fs.PathParent( files[i] ) )
+    next
+    TryAll_( ctx, wanted, tried, here_, 0, all_, files )
     while k < files.Count
         if k >= NET_MAX_FILES then return NET_COMPUTED
-        dim as string t, here = fs.PathParent( files[k] )
+        dim as string t
         if Tko.DiskCache.ReadAll( files[k], t ) = false then return NET_COMPUTED
+        if OddBytes_( t ) then return NET_COMPUTED
         dim as Tko.StrVec names
         dim as string why = Names_( ctx, Spliced_( t ), names )
         if len( why ) > 0 then return why
         for i as int32 = 0 to names.Count - 1
-            Find_( ctx, names[i], here, all_, files )
+            AddOnce_( wanted, names[i] )
         next
+        dim as int32 folders = here_.Count
+        AddOnce_( here_, fs.PathParent( files[k] ) )
+        TryAll_( ctx, wanted, tried, here_, folders, all_, files )
         k += 1
     wend
     return ""
