@@ -962,7 +962,12 @@ private function LoadLib() as boolean
     if base_ then sPath = *base_ & SCINTK_FILE
 #ifndef TKCE_SCINTK_STATIC_
     gLib.so = SDL_LoadObject( strptr( sPath ) )
+#ifndef TIKO_OS_WINDOWS
+#ifndef TIKO_OS_MACOS
+    ' By its bare name only on Linux: elsewhere that also looks in the current folder.
     if gLib.so = 0 then gLib.so = SDL_LoadObject( SCINTK_FILE )
+#endif
+#endif
     if gLib.so = 0 then gLib.sError = "cannot load " & sPath & ": " & *SDL_GetError() : return false
 #endif
     gLib.Create = Need( "SciTk_Create" )

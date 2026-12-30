@@ -37,6 +37,8 @@ private sub CollectSources_( byref d as string, byref outv as Tko.StrVec, byval 
     for k as int32 = 0 to es.Count - 1
         dim as string nm = es[k].Name( )
         if left( nm, 1 ) = "." then continue for
+        '' A LINK IS NOT FOLLOWED: its target may lie outside the folder, and formatting writes it.
+        if es[k].IsSymlink( ) then continue for
         if es[k].IsDirectory( ) then
             if Tko.Text.LowerAscii( nm ) = "out" then continue for
             nm &= "/"
