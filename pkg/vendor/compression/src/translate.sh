@@ -24,7 +24,7 @@ ARC=$(cd "${1:?usage: translate.sh <ARCHIVES> [TIKO]}" && pwd); T=${2:-$ROOT/bin
 SR=${SYSROOT:-//wsl.localhost/Ubuntu}
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 # Each archive is known by its top directory, not its file name (GitHub's are all v<version>).
-for a in zlib-1.4 zstd-1.6.0 xz-5.8.4 brotli-1.2.1 lz4-1.11.1 bzip2-1.0.8; do
+for a in zlib-1.4 zstd-1.6.0 xz-5.8.5 brotli-1.2.1 lz4-1.11.1 bzip2-1.0.8; do
     f=$(for x in "$ARC"/*.tar.gz; do tar -tzf "$x" 2>/dev/null | head -1 | grep -q "^$a/" && echo "$x"; done | head -1)
     [ -f "$f" ] || { echo "translate.sh: no archive of $a in $ARC" >&2; exit 1; }
     tar -xzf "$f" -C "$W" --exclude='*/tests/*' --exclude='*/tests' || exit 1

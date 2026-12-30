@@ -1,5 +1,5 @@
 /* liblzma's config.h for vendor/compression (claude-docs tiko-vendor RFC-0006 CP-9): what xz's own
- * CMakeLists.txt (5.8.4) defines for a default build -- every check, filter, match finder and
+ * CMakeLists.txt (5.8.5) defines for a default build -- every check, filter, match finder and
  * the lzip decoder, threads on -- written by hand so no CMake or autotools runs. Included
  * through -DHAVE_CONFIG_H (src/common/sysdefs.h). One file for every target, branching on
  * the compiler's own predefines. */
